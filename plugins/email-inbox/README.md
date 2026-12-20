@@ -16,7 +16,15 @@ The site's Worker needs an `email()` event handler and a Cloudflare Email Routin
 
 ## Database and deployment
 
-Apply migration `0005_email_inbox.sql` to each environment before enabling the Email Worker route. The deployment should be staged first; production rollout and routing changes are separate, explicit operations. This plugin does not configure Cloudflare resources automatically.
+There is no migration file to apply: the inbox tables
+(`email_inbox_messages`, `email_inbox_attachments`) are created
+idempotently from code (`ensureInboxSchema` in
+`src/lib/email-inbox-store.ts`) on first ingest, so a fresh copy
+works without a manual DDL step. Deployment is the normal workflow
+(staging on push to `main`, production manual — see
+`docs/environment-manifest.md`); the only external step is the
+Email Routing rule above. This plugin does not configure
+Cloudflare resources automatically.
 
 ## MCP tools
 
@@ -36,8 +44,16 @@ Messages ingested by the earlier sanitizer already lost their style blocks in st
 
 ## Rollout checklist (owner)
 
-1. Push to main; apply migration 0005 to the staging D1 (the deploy workflow does not run D1 migrations automatically) and run the inbox tests.
-2. Cloudflare, Email Routing for the test address: add a rule sending to Worker `ilhamsafaricom-staging`. Send a test email; confirm it in Admin, Inbox.
-3. Connect the staging EmDash MCP with a `plugins:manage` account; call `email_inbox__list`, then `email_inbox__get`.
-4. Run production.yml; apply migration 0005 to the production D1; add the Email Routing rule for ilhamsafari.com targeting `ilhamsafaricom-production`. Keep existing destinations until a live message is stored.
+1. Deploy staging (push to `main` runs the Deploy Staging
+   workflow; no migration step) and run the inbox tests
+   (`bun test plugins/email-inbox/`).
+2. Cloudflare, Email Routing for the test address: add a rule
+   sending to the staging Worker (name in `wrangler.jsonc`). Send a
+   test email; confirm it in Admin, Inbox.
+3. Connect the staging EmDash MCP with a `plugins:manage` account;
+   call `email_inbox__list`, then `email_inbox__get`.
+4. Production is a separate, explicit operation: run the Deploy
+   Production workflow, add the Email Routing rule for the
+   production domain targeting the production Worker, and keep
+   existing destinations until a live message is stored.
 5. Repeat the agent check on the production MCP.
