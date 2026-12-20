@@ -97,6 +97,41 @@ describe("Kontrak E feed/search SQL = resolveGate(postGate) matrix", () => {
     }
   });
 
+  test("H2 teaser classification = gate answer; default list excludes exactly the teasers", () => {
+    // listPosts opt-in selects the clause as gate_allowed (full row
+    // when 1, redacted teaser when 0); without the opt-in the same
+    // clause is the WHERE filter, so locked rows never appear at
+    // all (search/sitemap/llms/MCP default). Both forms must agree
+    // with the one gate answer. Representative doors (visitor,
+    // member tiers, staff, override, author); the full 12-door
+    // matrix above already proves the WHERE form for every door.
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_test_overrides
+             ON community_overrides(user_id, resource_type, resource_id)`);
+    for (const door of DOORS.filter((d) => ["visitor", "standard L1",
+      "premium L1", "vip L9", "staff non-member", "override standard",
+      "author standard"].includes(d.name))) {
+      const gate = postGateSqlClause({
+        userId: door.userId, tier: door.actor.tier, level: door.actor.level,
+        activeMember: door.actor.activeMember, staff: door.actor.staff,
+      });
+      const classified = new Map((db.query(
+        `SELECT p.id, (${gate.clause}) AS gate_allowed FROM community_posts p
+         LEFT JOIN community_categories c ON c.id = p.category_id`)
+        .all(...gate.binds) as { id: string; gate_allowed: number }[])
+        .map((r) => [r.id, r.gate_allowed === 1]));
+      const visibleDefault = new Set((db.query(
+        `SELECT p.id FROM community_posts p
+         LEFT JOIN community_categories c ON c.id = p.category_id
+         WHERE ${gate.clause}`).all(...gate.binds) as { id: string }[])
+        .map((r) => r.id));
+      const mismatches = posts.filter((p) =>
+        classified.get(p.id) !== expectedPost(p, door)
+        || visibleDefault.has(p.id) !== expectedPost(p, door))
+        .map((p) => `${door.name} post=${p.gate_tier}/${p.gate_level} cat=${p.category_gate_tier}/${p.category_gate_level}`);
+      expect(mismatches).toEqual([]);
+    }
+  });
+
   test("unknown stored tier is member, never free (stricter wins)", () => {
     expect(gateTierRank("gold")).toBe(gateTierRank("member"));
     expect(gateTierRank(null)).toBe(0);
@@ -200,6 +235,15 @@ describe("Kontrak E mirrors stay dead (inventory)", () => {
       /\bTIER_RANK\b|audienceRank|export function canAccess\(/.test(f.text))
       .map((f) => f.rel);
     expect(hits).toEqual([]);
+  });
+  test("H2 lockedTeasers opt-in has exactly one caller: the feed page", () => {
+    // Default-off is the contract: search/sitemap/llms/MCP stay
+    // closed only while no other door passes the option.
+    const hits = files.filter((f) => /\blockedTeasers\b/.test(f.text))
+      .map((f) => f.rel.replaceAll("\\", "/"));
+    expect(hits).toHaveLength(2);
+    expect(hits.some((r) => r.endsWith("community/src/feed.ts"))).toBe(true);
+    expect(hits.some((r) => r.endsWith("community/[slug]/index.astro"))).toBe(true);
   });
   test("no hand-built synthetic gate object outside rules.ts", () => {
     const hits = files

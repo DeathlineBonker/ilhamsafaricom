@@ -281,6 +281,36 @@ export function postGateSqlClause(viewer: FeedViewer): { clause: string; binds: 
       ...(override ? [viewer.userId] : [])],
   };
 }
+/** H2 locked teaser: a post the viewer may not open, shown in the
+ *  feed as title + short excerpt + gate label only. The marker and
+ *  the redaction live here (the feed data door); PostRow itself is
+ *  unchanged, so every other door keeps returning plain rows. */
+export type FeedPostRow = PostRow & { locked_teaser?: boolean };
+export const TEASER_EXCERPT_CHARS = 160;
+/** Server-side redaction for a locked teaser row: the body becomes a
+ *  ~160-char plain-text excerpt (bodyExcerpt never leaks media/embed
+ *  URLs) and everything that could carry the locked content or its
+ *  discussion — rich body, image, author bio, commenter identities,
+ *  like state — is emptied before the row leaves this module. The
+ *  title is normalized through postDisplay so a legacy media-path
+ *  title cannot leak the media URL either. */
+export function redactLockedTeaser(post: PostRow): FeedPostRow {
+  const display = postDisplay(post.title, post.body);
+  return {
+    ...post,
+    title: display.title,
+    body: bodyExcerpt(display.body,
+      display.body === post.body ? post.body_pt : undefined,
+      TEASER_EXCERPT_CHARS),
+    body_pt: "",
+    image_url: "",
+    author_bio: "",
+    commenter_names: null,
+    commenter_avatars: null,
+    liked_by_me: 0,
+    locked_teaser: true,
+  };
+}
 export async function listPosts(
   categorySlug: string | null,
   page: number,
@@ -288,8 +318,13 @@ export async function listPosts(
   query: string | null = null,
   sort: FeedSort = "default",
   viewer: FeedViewer = {},
-  opts: { countOnly?: boolean; exactTotal?: boolean; cursor?: string | null } = {},
-): Promise<{ posts: PostRow[]; total: number; hasMore: boolean; nextCursor: string | null }> {
+  opts: { countOnly?: boolean; exactTotal?: boolean; cursor?: string | null;
+    /** H2 opt-in, feed page only: locked posts return as redacted
+     *  teasers instead of being filtered out. Default off, so
+     *  search/sitemap/llms/MCP keep excluding locked posts exactly
+     *  as before. */
+    lockedTeasers?: boolean } = {},
+): Promise<{ posts: FeedPostRow[]; total: number; hasMore: boolean; nextCursor: string | null }> {
   const db = await getDb();
   const size = clampLimit(perPage, { default: 30, max: 500 });
   const q = (query ?? "").trim().slice(0, 100);
@@ -324,15 +359,26 @@ export async function listPosts(
   const order = relevance
     ? `${bm25} ASC, p.created_at DESC, p.id DESC`
     : feedOrderStable(sort);
-  // Unified gate filter: locked posts never reach list/search/sitemap
-  // (title+excerpt would leak). One clause, shared with hydration.
+  // Unified gate filter: by default locked posts never reach
+  // list/search/sitemap (title+excerpt would leak). One clause,
+  // shared with hydration. H2 teaser opt-in (feed page only) drops
+  // the filter and instead selects the SAME clause as a per-row
+  // gate_allowed flag, so teaser classification can never disagree
+  // with the gate answer (author/staff/override included); locked
+  // rows are redacted below before they leave this module.
   const gate = postGateSqlClause(viewer);
+  const lockedTeasers = opts.lockedTeasers === true;
+  const selectSql = lockedTeasers
+    ? postSelect.replace(/\n  FROM community_(posts_fts|posts)/,
+        (_m, t) => `,\n         (${gate.clause}) AS gate_allowed\n  FROM community_${t}`)
+    : postSelect;
   const where = "p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL"
-    + (categorySlug ? " AND c.slug = ?" : "") + searchClause + ` AND ${gate.clause}`;
+    + (categorySlug ? " AND c.slug = ?" : "") + searchClause
+    + (lockedTeasers ? "" : ` AND ${gate.clause}`);
   const binds: unknown[] = [COMMUNITY_ID,
     ...(categorySlug ? [categorySlug] : []),
     ...(q && !match ? [like, like] : []),
-    ...gate.binds];
+    ...(lockedTeasers ? [] : gate.binds)];
   if (opts.countOnly) {
     // Capped count for tab badges: never scan past 100 matches.
     const count = await db.prepare(
@@ -381,9 +427,10 @@ export async function listPosts(
         ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>()
       : Promise.resolve(null),
     db.prepare(
-      `${postSelect} WHERE ${matchClause}${where}${afterClause} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ).bind(...likedBind, ...(match ? [match] : []), ...binds, ...after.binds, size + 1, offset)
-      .all<PostRow & { search_rank?: number }>(),
+      `${selectSql} WHERE ${matchClause}${where}${afterClause} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ).bind(...likedBind, ...(lockedTeasers ? gate.binds : []),
+      ...(match ? [match] : []), ...binds, ...after.binds, size + 1, offset)
+      .all<PostRow & { search_rank?: number; gate_allowed?: number }>(),
   ]);
   const all = rows.results ?? [];
   const hasMore = all.length > size;
@@ -404,7 +451,14 @@ export async function listPosts(
   // count — search passes exactTotal for its honest total.
   const total = count ? count.n ?? 0
     : offset + posts.length + (hasMore ? 1 : 0);
-  return { posts, total, hasMore, nextCursor };
+  // Teaser redaction is the last step and fail-closed: a row is
+  // only returned in full when the gate clause said allowed.
+  const pagePosts: FeedPostRow[] = posts.map((p) => {
+    if (!lockedTeasers) return p;
+    const { gate_allowed, ...row } = p;
+    return gate_allowed ? row : redactLockedTeaser(row);
+  });
+  return { posts: pagePosts, total, hasMore, nextCursor };
 }
 
 /** Search-cache hydration: cached IDs re-checked against D1 with the

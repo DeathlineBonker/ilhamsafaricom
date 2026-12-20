@@ -8,7 +8,7 @@ const t = currentLocale === "id"
 	: { title: "Page not found", lead: "This page doesn’t exist or has moved.", home: "Go home", contact: "Contact us" };
 ---
 
-<Base title={t.title}>
+<Base title={t.title} robots="noindex, nofollow">
 	<section class="container empty-state">
 		<p class="display not-found__code">404</p>
 		<h1 class="display empty-state__title">{t.title}</h1>

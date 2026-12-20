@@ -832,16 +832,15 @@ export async function createLesson(input: {
   const id = crypto.randomUUID();
   await db
     .prepare(
-      // Phase H1 default: the FIRST lesson of a course is gate Free
-      // (visitor preview through the one gate system; owner changes
-      // it in the same gate editor). Later lessons inherit.
+      // Phase H2 default: every new lesson inherits the course gate
+      // (module gate in between when set). No automatic Free preview
+      // — the team sets Free/Members/Premium/VIP per lesson in the
+      // gate editor, and the preview badge derives from the actual
+      // effective gate (has_preview). Existing lessons unchanged.
       `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, sort_order, created_at, bloom, gate_tier, gate_level, gate_mode)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?, ?,
-         CASE WHEN (SELECT COUNT(*) FROM community_lessons WHERE course_id = ?) = 0 THEN 'free' ELSE NULL END,
-         0,
-         CASE WHEN (SELECT COUNT(*) FROM community_lessons WHERE course_id = ?) = 0 THEN 'custom' ELSE 'inherit' END)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?, ?, NULL, 0, 'inherit')`,
     )
-    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, input.video_url ?? "", input.course_id, new Date().toISOString(), normalizeBloom(input.bloom), input.course_id, input.course_id)
+    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, input.video_url ?? "", input.course_id, new Date().toISOString(), normalizeBloom(input.bloom))
     .run();
   return { id };
 }

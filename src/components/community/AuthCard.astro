@@ -19,7 +19,7 @@ interface Props {
 const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null } = Astro.props;
 const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
-<Base title={`${heading} | ${siteConfig.domain}`} chrome={false}>
+<Base title={`${heading} | ${siteConfig.domain}`} chrome={false} robots="noindex, nofollow">
   <p class="auth__back"><BackButton href="/" label={`Back to ${siteConfig.domain}`} /></p>
   <section class="auth">
     <div class="auth__card">

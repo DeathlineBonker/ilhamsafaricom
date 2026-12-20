@@ -89,7 +89,10 @@ const [feed, pending] = await Promise.all([
     : listPosts(category, 1, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
         activeMember: ctx.activeMember, staff },
-      { cursor: feedCursor }),
+      // H2: this feed page is the ONLY locked-teaser opt-in caller.
+      // Search (?q=) stays closed like search/sitemap/llms/MCP,
+      // which never pass the option and keep excluding locked posts.
+      { cursor: feedCursor, lockedTeasers: !q }),
   canRoleNumber(user?.role, "moderation.queue", { isOwner: viewerIsOwner }) && !privateGate && !postPartialEarly ? moderationQueue(1).catch(() => null) : Promise.resolve(null),
 ]);
 // Contract A: one mention-label query for the whole feed page
@@ -151,7 +154,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   role={user?.role ?? 0}
   activeTab="community"
   indexable={true}
-  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
+  jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.filter((p) => !p.locked_teaser).map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
   {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentCursor={commentCursorParam} commentId={highlightCommentId} />}
   <h1 class="sr-only">{community.name}</h1>
@@ -284,7 +287,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       </nav>
     </span>
   </div>
-  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} levelConfig={levelConfig} />)}</div>
+  <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} viewerIsMember={isActiveMember} joinHref={joinHref} mentionNames={feedMentionNames} levelConfig={levelConfig} />)}</div>
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a>} to see inside.</p>
   ) : feed.posts.length === 0 && (

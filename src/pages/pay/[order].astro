@@ -20,7 +20,7 @@ const guestToken = Astro.url.searchParams.get("t") ?? "";
 // valid guest token authorizes the order.
 const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`;
 ---
-<Base title="Payment" chrome={false} cacheHints={false}>
+<Base title="Payment" chrome={false} cacheHints={false} robots="noindex, nofollow">
   {brandCommunity && <header style={`display:flex;align-items:center;gap:12px;justify-content:center;padding:24px 16px 0;${brandCommunity.accent_color ? `--color-brand:${brandCommunity.accent_color}` : ""}`}>
     {(brandCommunity.logo_url || brandCommunity.cover_url) && <img src={brandCommunity.logo_url || brandCommunity.cover_url} alt="" width="44" height="44" style="border-radius:10px;object-fit:cover" />}
     <div><p style="margin:0;font-weight:700">{brandCommunity.name}</p>{brandCommunity.tagline && <p style="margin:2px 0 0;opacity:.75">{brandCommunity.tagline}</p>}</div>
