@@ -141,7 +141,7 @@ describe("phase H1 indexable default + JSON-LD builders", () => {
     });
     expect(bare.isAccessibleForFree).toBeUndefined();
     expect(bare.image).toBeUndefined();
-    expect(bare.hasPart).toBeUndefined();
+    expect(bare.syllabusSections).toBeUndefined();
   });
   test("breadcrumb + item list positions are 1-based and honest", () => {
     const crumbs = breadcrumbJsonLd([
