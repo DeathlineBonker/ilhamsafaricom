@@ -11,7 +11,7 @@ import { call, gateSetBody, invalidateCache, type GateSetRequest } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { LessonEditor } from "../LessonEditor";
-import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateLabel } from "../rules";
+import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateDiffersFromParent, gateLabel } from "../rules";
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
@@ -205,6 +205,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [formSaved, setFormSaved] = useState("");
   const [modules, setModules] = useState<(ModuleRow & { lesson_count?: number })[]>([]);
   const [lessons, setLessons] = useState<LessonRow[]>([]);
+  // Which course the loaded outline belongs to + first-load flag, so
+  // the outline never claims "empty" while detail is still loading
+  // and never shows the previous course's outline as the new one's.
+  const [detailFor, setDetailFor] = useState("");
+  const [detailLoading, setDetailLoading] = useState(false);
+  const detailForRef = useRef("");
   const [moduleTitle, setModuleTitle] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
   const [openGateLesson, setOpenGateLesson] = useState("");
@@ -304,7 +310,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   }, [selected]);
 
   const loadDetail = useCallback(async (courseId: string) => {
-    if (!courseId) { setModules([]); setLessons([]); return; }
+    if (!courseId) {
+      setModules([]); setLessons([]);
+      detailForRef.current = ""; setDetailFor(""); setDetailLoading(false);
+      return;
+    }
+    // First load for this course: clear the previous outline and show
+    // loading. Reload after an action (same course) keeps the outline
+    // on screen until fresh data lands.
+    if (detailForRef.current !== courseId) {
+      setModules([]); setLessons([]); setDetailLoading(true);
+    }
     try {
       // Summary rows only: lessons carry no body_pt (phase 3); the
       // editor fetches the one lesson it opens (get-lesson).
@@ -312,10 +328,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         call<(ModuleRow & { lesson_count?: number })[]>("classroom", { action: "list-modules", course_id: courseId }),
         call<LessonRow[]>("classroom", { action: "list-lessons", course_id: courseId }),
       ]);
-      if (selectedRef.current === courseId) { setModules(mods); setLessons(less); }
+      if (selectedRef.current === courseId) {
+        setModules(mods); setLessons(less);
+        detailForRef.current = courseId; setDetailFor(courseId);
+      }
     } catch (e) {
       if (selectedRef.current === courseId)
         setError(e instanceof Error ? e.message : "Could not load modules and lessons.");
+    } finally {
+      if (selectedRef.current === courseId) setDetailLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -741,8 +762,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const lessonRow = (l: LessonRow) => {
     const { chain, names } = lessonChain(l);
     const eff = effectiveGateWithSource(chain);
-    const parentEff = effectiveGateWithSource(chain.slice(0, -1));
-    const gateDiffers = eff.tier !== parentEff.tier || eff.level !== parentEff.level;
+    const gateDiffers = gateDiffersFromParent(chain);
     return (
     <div key={l.id}>
       <Row
@@ -844,7 +864,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         </>)}
         <span className="ml-auto">{arrangeToggle}</span>
       </div>
-      {modules.length === 0 && lessons.length === 0 && (
+      {detailLoading && detailFor !== selectedCourse.id ? (
+        <Skeleton label="Loading modules and lessons…" />
+      ) : modules.length === 0 && lessons.length === 0 && (
         <EmptyState>No modules or lessons yet.</EmptyState>
       )}
       {(arrange ? modules : modules.slice(0, moduleRenderLimit)).map((m) => {
@@ -853,8 +875,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         const items = matched.slice(0, lessonLimitFor(m.id));
         const collapsed = collapsedModules.has(m.id) && !lessonSearch;
         const eff = effectiveGateWithSource([selectedCourse, m]);
-        const courseEff = effectiveGateWithSource([selectedCourse]);
-        const gateDiffers = eff.tier !== courseEff.tier || eff.level !== courseEff.level;
+        const gateDiffers = gateDiffersFromParent([selectedCourse, m]);
         const setCollapsed = (value: boolean) => setCollapsedModules((prev) => {
           const next = new Set(prev);
           value ? next.add(m.id) : next.delete(m.id);

@@ -1057,6 +1057,17 @@ export function effectiveGate(chain: GateFields[]): EffectiveGate {
   const { tier, level } = effectiveGateWithSource(chain);
   return { tier, level };
 }
+/** One owner for the admin outline badge decision: a module/lesson
+ *  shows its gate badge only when its effective gate differs from its
+ *  parent's, compared by tier RANK (standard/member are one rank) and
+ *  level — never by tier string. Chain is [course, module?, lesson?]. */
+export function gateDiffersFromParent(chain: GateFields[]): boolean {
+  if (chain.length < 2) return false;
+  const child = effectiveGate(chain);
+  const parent = effectiveGate(chain.slice(0, -1));
+  return gateTierRank(child.tier) !== gateTierRank(parent.tier)
+    || child.level !== parent.level;
+}
 
 // ---------- Gate Stage 2: one-click admin gate.set ----------
 export type GateTarget = "course" | "module" | "lesson";
