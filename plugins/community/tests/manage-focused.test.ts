@@ -10,42 +10,64 @@ import { join } from "node:path";
 // are the single Manage foundation; anything beyond them stays banned.
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const admin = (f: string) => read(`../src/admin/${f}`);
+// One reachability assertion per behaviour (Kontrak I ratchet).
+const hasAll = (src: string, parts: string[]) =>
+  parts.every((part) => src.includes(part));
 
 describe("manage focused", () => {
   test("Settings: subtabs + one sticky save, stale copy gone", () => {
     const s = admin("SettingsTab.tsx");
-    expect(s).toContain("<WindowTabs");
-    expect(s).toContain("<StickySaveBar");
+    expect(hasAll(s, ["<WindowTabs", "<StickySaveBar",
+      'Disclosure title="Dry-run preview"'])).toBe(true);
     expect(s.match(/<StickySaveBar/g)?.length).toBe(1);
     expect(s).not.toContain("EmDash Admin (role 50)");
-    expect(s).toContain('Disclosure title="Dry-run preview"');
   });
 
   test("Overview: queue before System disclosure, compact empties", () => {
     const o = admin("OverviewTab.tsx");
     expect(o.indexOf("Moderation queue")).toBeLessThan(o.indexOf('title="System"'));
-    expect(o).toContain("<EmptyState compact>");
-    expect(o).toContain("<SidePanel");
+    expect(hasAll(o, ["<EmptyState compact>", "<SidePanel"])).toBe(true);
   });
 
   test("Access folded per kind + confirm before Free", () => {
     const r = admin("ResourcesTab.tsx");
-    expect(r).toContain("<Disclosure");
+    expect(hasAll(r, ["<Disclosure", "confirmDialog"])).toBe(true);
     expect(r.toLowerCase()).toContain("free?");
-    expect(r).toContain("confirmDialog");
     expect(r).not.toContain("useConfirm");
   });
 
   test("Members/Quests detail in SidePanel, confirm role raise", () => {
-    expect(admin("MembersTab.tsx")).toContain("<SidePanel");
-    expect(admin("MembersTab.tsx")).toContain('title="Filters"');
+    expect(hasAll(admin("MembersTab.tsx"),
+      ["<SidePanel", 'title="Filters"'])).toBe(true);
     expect(admin("QuestsTab.tsx")).toContain("<SidePanel");
   });
 
-  test("Plans one save model, Events more options, Classroom gate badge", () => {
+  test("Plans one save model, Events more options, Classroom gate reachable", () => {
     expect(admin("PlansTab.tsx")).not.toContain("Save offer");
     expect(admin("EventsTab.tsx")).toContain('title="More options"');
-    expect(admin("ClassroomTab.tsx")).toContain("Change access");
+    // Gate stays reachable at every level through the one
+    // GateControl door: course via "Change access", module/lesson
+    // via their row menu "Access gate".
+    const classroom = admin("ClassroomTab.tsx");
+    expect(classroom).toContain("Change access");
+    for (const target of ['target="course"', 'target="module"', 'target="lesson"'])
+      expect(classroom).toContain(`<GateControl ${target}`);
+    expect(classroom.match(/>Access gate</g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("Classroom outline tree: shared primitives, add rows, no text glyphs", () => {
+    // Phase B: curriculum is a Collapsible outline tree (shadcn
+    // sidebar-11 + Circle/Teachable) composed from the window
+    // owner's row/tree primitives — no second row system, no
+    // always-open add toolbar/input, no text-symbol icons.
+    const win = admin("window.tsx");
+    for (const name of ["TreeGroup", "TreeAddRow", "DragHandle"])
+      expect(win).toContain(`export function ${name}`);
+    const classroom = admin("ClassroomTab.tsx");
+    for (const glyph of ["▸", "▾", "⠿", "‹", "›"]) {
+      expect(classroom).not.toContain(glyph);
+      expect(win).not.toContain(glyph);
+    }
   });
 
   test("primitives + animation + reduced motion, only approved pilot deps", () => {
