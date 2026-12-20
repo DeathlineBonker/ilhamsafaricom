@@ -6,7 +6,8 @@ import PostCard from "./PostCard.astro";
 import { localizePath } from "../utils/locale";
 import { formatDate } from "../lib/format";
 import { siteConfig } from "../../site.config";
-import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
+import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../plugins/community/src/constants";
+import { getCommunityBySlug } from "../../plugins/community/src/store";
 import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 import "../styles/prose.css";
 
@@ -16,6 +17,7 @@ interface Props {
 }
 
 const { post, otherPosts } = Astro.props;
+const communityName = (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
 
 // Bylines are already hydrated by getEmDashEntry.
 const bylines = post.data.bylines ?? [];
@@ -150,8 +152,8 @@ const hasHeadings = (post.data.content ?? []).some(
 				<section class="post-discussion" aria-labelledby="discussion-title">
 					<h2 id="discussion-title" class="eyebrow">{Astro.currentLocale === "id" ? "Diskusi" : "Discussion"}</h2>
 					<p>{Astro.currentLocale === "id"
-						? `Diskusi hidup di ${siteConfig.community.name}.`
-						: `Discussion lives in ${siteConfig.community.name}.`}</p>
+						? `Diskusi hidup di ${communityName}.`
+						: `Discussion lives in ${communityName}.`}</p>
 					<a href={COMMUNITY_PATH} class="arrow-link">
 						{Astro.currentLocale === "id" ? "Ikut diskusi" : "Join the discussion"}
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>

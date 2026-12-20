@@ -114,6 +114,8 @@ export function extractMessageId(result: unknown): string | null {
  *  silently. */
 export function renderEmailTemplate(opts: {
   brand?: string;
+  brandLogo?: string;
+  accentColor?: string;
   heading: string;
   bodyHtml: string;
   ctaLabel: string;
@@ -123,9 +125,9 @@ export function renderEmailTemplate(opts: {
 }): string {
   return `<!doctype html><html><body style="margin:0;background:#f4f0e8;font-family:Georgia,serif;color:#1c1a18">
 <div style="max-width:560px;margin:0 auto;padding:32px 24px">
-${opts.brand ? `<p style="letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:#5e5953">${escapeHtml(opts.brand)}</p>\n` : ""}<h1 style="font-size:26px;line-height:1.25;margin:8px 0 16px">${escapeHtml(opts.heading)}</h1>
+${opts.brandLogo ? `<img src="${escapeHtml(opts.brandLogo)}" alt="" width="48" height="48" style="border-radius:10px;object-fit:cover" />\n` : ""}${opts.brand ? `<p style="letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:${opts.accentColor && /^#[0-9a-fA-F]{6}$/.test(opts.accentColor) ? opts.accentColor : "#5e5953"}">${escapeHtml(opts.brand)}</p>\n` : ""}<h1 style="font-size:26px;line-height:1.25;margin:8px 0 16px">${escapeHtml(opts.heading)}</h1>
 ${opts.bodyHtml}
-<p style="margin:28px 0"><a href="${escapeHtml(opts.ctaUrl)}" style="background:#3f5244;color:#fbf9f5;padding:12px 22px;border-radius:4px;text-decoration:none;font-family:Helvetica,Arial,sans-serif;font-size:15px">${escapeHtml(opts.ctaLabel)}</a></p>
+<p style="margin:28px 0"><a href="${escapeHtml(opts.ctaUrl)}" style="background:${opts.accentColor && /^#[0-9a-fA-F]{6}$/.test(opts.accentColor) ? opts.accentColor : "#3f5244"};color:#fbf9f5;padding:12px 22px;border-radius:4px;text-decoration:none;font-family:Helvetica,Arial,sans-serif;font-size:15px">${escapeHtml(opts.ctaLabel)}</a></p>
 <p style="font-size:13px;color:#5e5953">Or open: ${escapeHtml(opts.ctaUrl)}</p>
 ${opts.afterCtaHtml ? `${opts.afterCtaHtml}\n` : ""}${opts.footerHtml ? `${opts.footerHtml}\n` : ""}</div></body></html>`;
 }

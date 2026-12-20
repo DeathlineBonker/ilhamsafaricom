@@ -14,7 +14,7 @@ export function cleanText(s: string, max = 500): string {
   return s.replace(/\s+/g, " ").trim().slice(0, max);
 }
 export function communityJsonLd(o: {
-  name: string; description: string; url: string; image?: string | null;
+  name: string; description: string; url: string; image?: string | null; logo?: string | null;
   memberCount: number;
   rating?: { average: number; count: number } | null;
   reviews?: { author: string; rating: number; body: string; datePublished: string }[];
@@ -26,7 +26,8 @@ export function communityJsonLd(o: {
     description: cleanText(o.description, 300),
     url: o.url,
     mainEntityOfPage: o.url,
-    ...(o.image ? { image: o.image, logo: o.image } : {}),
+    ...(o.image ? { image: o.image } : {}),
+    ...((o.logo || o.image) ? { logo: o.logo || o.image } : {}),
     interactionStatistic: {
       "@type": "InteractionCounter",
       interactionType: "https://schema.org/JoinAction",

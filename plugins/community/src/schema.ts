@@ -299,7 +299,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 48;
+export const SCHEMA_VERSION = 49;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -447,6 +447,9 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community_events", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
     // Admin Depth C: community settings columns + posts author index.
     await addColumn("community", "cover_url", "cover_url TEXT NOT NULL DEFAULT ''");
+    await addColumn("community", "logo_url", "logo_url TEXT NOT NULL DEFAULT ''");
+    await addColumn("community", "tagline", "tagline TEXT NOT NULL DEFAULT ''");
+    await addColumn("community", "accent_color", "accent_color TEXT NOT NULL DEFAULT ''");
     await addColumn("community", "join_mode", "join_mode TEXT NOT NULL DEFAULT 'open'");
     await addColumn("community", "moderation_default", "moderation_default TEXT NOT NULL DEFAULT 'first_time'");
     await db.prepare("CREATE INDEX IF NOT EXISTS idx_community_posts_author ON community_posts (community_id, author_id)").run();

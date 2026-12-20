@@ -86,6 +86,9 @@ export interface Community {
   description_pt?: string;
   visibility: string;
   cover_url: string;
+  logo_url?: string;
+  tagline?: string;
+  accent_color?: string;
   join_mode: string;
   moderation_default: string;
   // Gate Stage 3: minimum XP level for actions/leaderboard (0 = off).
@@ -194,6 +197,12 @@ export interface CommunitySummary {
 
 export const summaryInputSchema = z.object({}).passthrough();
 
+export function accentContrastOk(hex: string): boolean {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
+  const rgb = [1,3,5].map((i)=>parseInt(hex.slice(i,i+2),16)/255).map((v)=>v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4);
+  const lum = 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2];
+  return (1.05/(lum+0.05)) >= 3 && ((lum+0.05)/0.05) >= 3;
+}
 export const updateInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   name: z.string().trim().min(1).max(80),
@@ -201,6 +210,9 @@ export const updateInputSchema = z.object({
   description_pt: z.string().max(120000).optional(),
   visibility: z.enum(["public", "private"]).optional(),
   cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
+  logo_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Logo must be an http(s) or site-relative URL").optional(),
+  tagline: z.string().trim().max(150).optional(),
+  accent_color: z.string().trim().refine((v) => v === "" || accentContrastOk(v), "Accent color needs at least 3:1 contrast against white and black").optional(),
   join_mode: z.enum(["open", "invite"]).optional(),
   comment_min_level: z.number().int().min(0).max(9).optional(),
   leaderboard_min_level: z.number().int().min(0).max(9).optional(),
@@ -1604,14 +1616,14 @@ export function validEventTimes(startsAt: string, endsAt: string): boolean {
 // + a downloadable .ics data URI (Apple/Other). Pure + unit-tested.
 const calStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 const icsEscape = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
-export function addToCalendarLinks(e: {
+export function addToCalendarLinks(e: { communityName?: string;
   id: string; title: string; description: string; starts_at: string; ends_at: string;
   location: string; join_url: string;
 }): { google: string; outlook: string; yahoo: string; ics: string } {
   const details = [e.description, e.join_url].filter(Boolean).join("\n");
   const q = (o: Record<string, string>) => new URLSearchParams(o).toString();
   const ics = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", `PRODID:-//${siteConfig.community.name}//Calendar//EN`,
+    "BEGIN:VCALENDAR", "VERSION:2.0", `PRODID:-//${e.communityName || siteConfig.community.name}//Calendar//EN`,
     "BEGIN:VEVENT", `UID:${e.id}@${siteConfig.domain}`,
     `DTSTAMP:${calStamp(new Date().toISOString())}`,
     `DTSTART:${calStamp(e.starts_at)}`, `DTEND:${calStamp(e.ends_at)}`,

@@ -1,7 +1,8 @@
 ---
 import { siteConfig } from "../../site.config";
 import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
-import { communityProof } from "../../plugins/community/src/store";
+import { communityProof, getCommunityBySlug } from "../../plugins/community/src/store";
+import { COMMUNITY_SLUG } from "../../plugins/community/src/constants";
 import { localizePath } from "../utils/locale";
 import Marquee from "./home21/Marquee";
 import NumberTicker from "./home21/NumberTicker";
@@ -10,19 +11,20 @@ import NumberTicker from "./home21/NumberTicker";
 // courses, next event) supporting the ask below it. All numbers/titles are live from D1 -- nothing static to go
 // stale or fake. Fail-open: homepage never breaks on community data.
 const id = Astro.currentLocale === "id";
+const communityName = (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
 const t = id ? {
-  eyebrow: `Komunitas ${siteConfig.community.name}`,
+  eyebrow: `Komunitas ${communityName}`,
   headline: "Hemat berjam-jam tiap minggu dengan sistem yang bisa kamu jalankan.",
   lead: "Lesson, quest mingguan, event live, jawaban sesama builder. Mulai gratis; upgrade kalau sudah balik modal.",
   members: "member", courses: "course", events: "event mendatang",
-  nextEvent: "Event berikutnya", open: `Buka ${siteConfig.community.name}`, discuss: "Diskusikan proyekmu",
+  nextEvent: "Event berikutnya", open: `Buka ${communityName}`, discuss: "Diskusikan proyekmu",
   inside: "Classroom",
 } : {
-  eyebrow: `${siteConfig.community.name} community`,
+  eyebrow: `${communityName} community`,
   headline: "Save hours weekly with systems you can run.",
   lead: "Lessons, weekly quests, live events, answers from builders. Start free; upgrade when it pays for itself.",
   members: "members", courses: "courses", events: "upcoming events",
-  nextEvent: "Next event", open: `Open ${siteConfig.community.name}`, discuss: "Discuss your project",
+  nextEvent: "Next event", open: `Open ${communityName}`, discuss: "Discuss your project",
   inside: "Classroom",
 };
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };

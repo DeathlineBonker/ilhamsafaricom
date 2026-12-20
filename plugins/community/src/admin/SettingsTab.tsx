@@ -34,6 +34,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [descriptionPt, setDescriptionPt] = useState("");
   const [visibility, setVisibility] = useState("public");
   const [coverUrl, setCoverUrl] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [tagline, setTagline] = useState("");
+  const [accentColor, setAccentColor] = useState("");
   const [joinMode, setJoinMode] = useState("open");
   const [quotas, setQuotas] = useState({ standard: 0, premium: 0, vip: 0 });
   const [referralEnabled, setReferralEnabled] = useState(true);
@@ -100,6 +103,9 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? ""),
     visibility !== summary.community.visibility,
     coverUrl !== summary.community.cover_url,
+    logoUrl !== (summary.community.logo_url ?? ""),
+    tagline !== (summary.community.tagline ?? ""),
+    accentColor !== (summary.community.accent_color ?? ""),
     joinMode !== summary.community.join_mode,
     quotas.standard !== (summary.community.quota_standard ?? 0),
     quotas.premium !== (summary.community.quota_premium ?? 0),
@@ -130,7 +136,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       setDescription(data.community.description);
       setDescriptionPt(data.community.description_pt ?? "");
       setVisibility(data.community.visibility);
-      setCoverUrl(data.community.cover_url);
+      setCoverUrl(data.community.cover_url); setLogoUrl(data.community.logo_url ?? ""); setTagline(data.community.tagline ?? ""); setAccentColor(data.community.accent_color ?? "");
       setJoinMode(data.community.join_mode);
       setQuotas({ standard: data.community.quota_standard ?? 0, premium: data.community.quota_premium ?? 0, vip: data.community.quota_vip ?? 0 });
       setReferralEnabled(data.community.referral_enabled !== 0);
@@ -194,7 +200,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     setError("");
     try {
       const data = await call<CommunitySummary>("update", {
-        name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl,
+        name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl, logo_url: logoUrl, tagline, accent_color: accentColor,
         join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
         posting_gate: postingGate, raid_mode: raidMode,
         ...(levelsDirty && levelsCheck.ok ? { level_config: levelsCheck.config } : {}),
@@ -217,7 +223,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     if (!summary) return;
     const c = summary.community;
     setName(c.name); setDescription(c.description); setDescriptionPt(c.description_pt ?? "");
-    setVisibility(c.visibility); setCoverUrl(c.cover_url); setJoinMode(c.join_mode);
+    setVisibility(c.visibility); setCoverUrl(c.cover_url); setLogoUrl(c.logo_url ?? ""); setTagline(c.tagline ?? ""); setAccentColor(c.accent_color ?? ""); setJoinMode(c.join_mode);
     setQuotas({ standard: c.quota_standard ?? 0, premium: c.quota_premium ?? 0, vip: c.quota_vip ?? 0 });
     setReferralEnabled(c.referral_enabled !== 0); setReferralDays(c.referral_reward_days ?? 30);
     setWatchedWords(c.watched_words ?? ""); setAutomodEnabled(c.automod_enabled !== 0);
@@ -251,7 +257,21 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             value={description} valuePt={descriptionPt}
             onChange={(text, pt) => { setDescription(text); setDescriptionPt(pt); }} />
         )}
-        <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} disabled={!isOwner} />
+        <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} disabled={!isOwner} guidance="Banner, recommended 1084×576." />
+        <MediaPicker label="Community logo" value={logoUrl} onChange={setLogoUrl} disabled={!isOwner} square guidance="Square logo, recommended 512×512. Empty uses the cover, then initials." />
+        <Field label="Tagline" htmlFor="settings-tagline">
+          <Input id="settings-tagline" disabled={!isOwner} value={tagline} maxLength={150}
+            onChange={(e) => setTagline(e.target.value)} placeholder="Short description for the rail and search results" />
+        </Field>
+        <Field label="Accent color" htmlFor="settings-accent">
+          <div className="flex items-center gap-3">
+            <input id="settings-accent" type="color" disabled={!isOwner} value={accentColor || "#3f5244"}
+              onChange={(e) => setAccentColor(e.target.value)} aria-label="Accent color picker" />
+            <Input disabled={!isOwner} value={accentColor} maxLength={7} placeholder="#3f5244 (empty = default)"
+              onChange={(e) => setAccentColor(e.target.value)} aria-label="Accent color hex" />
+            {accentColor && <span aria-hidden="true" className="rounded px-3 py-1 text-sm text-white" style={{ background: accentColor }}>Preview</span>}
+          </div>
+        </Field>
         <div className={formGridClass}>
           <Field label="Visibility" htmlFor="settings-visibility">
             <NativeSelect id="settings-visibility" value={visibility} disabled={!isOwner} onChange={(e) => setVisibility(e.target.value)}>

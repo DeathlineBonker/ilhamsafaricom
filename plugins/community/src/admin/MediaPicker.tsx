@@ -1,7 +1,7 @@
 // The ONE cover picker (media R4): upload through the R3 uploader
 // only — free URL / hotlink entry is dead. A cover value stored
 // before R4 still displays as-is; it can be replaced by uploading
-// or cleared with Remove cover, never edited as a URL.
+// or cleared with Remove image, never edited as a URL.
 import { useId, useState } from "react";
 import { Button } from "../../../../src/components/ui/button";
 import { Label } from "../../../../src/components/ui/label";
@@ -15,6 +15,7 @@ export function MediaPicker({
   onChange,
   guidance,
   bannerPreview = false,
+  square = false,
   disabled = false,
 }: {
   label: string;
@@ -24,6 +25,7 @@ export function MediaPicker({
   guidance?: string;
   /** Also preview the wide course-page banner crop (N2). */
   bannerPreview?: boolean;
+  square?: boolean;
   /** Owner-only copy (Settings cover): staff see, never edit. */
   disabled?: boolean;
 }) {
@@ -36,7 +38,7 @@ export function MediaPicker({
       {value && (
         <img
           src={value} alt=""
-          className="block aspect-video w-full max-w-80 rounded-lg object-cover"
+          className={square ? "block aspect-square w-32 rounded-lg object-cover" : "block aspect-video w-full max-w-80 rounded-lg object-cover"}
         />
       )}
       {value && bannerPreview && (

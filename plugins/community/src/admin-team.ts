@@ -71,7 +71,7 @@ export function capabilitiesFor(a: ActorContext) {
  *  broadcast cadence. Operational = moderation machinery
  *  (raid mode, watched words, AutoMod). */
 export const BUSINESS_SETTING_FIELDS = [
-  "name", "description", "description_pt", "cover_url",
+  "name", "description", "description_pt", "cover_url", "logo_url", "tagline", "accent_color",
   "visibility", "join_mode", "posting_gate",
   "comment_min_level", "leaderboard_min_level",
   "quota_standard", "quota_premium", "quota_vip",
@@ -90,7 +90,7 @@ export function businessSettingChanges(
   const boolFields = new Set(["referral_enabled"]);
   // Stored-null defaults the settings form resends as concrete values.
   const defaults: Record<string, unknown> = {
-    cover_url: "", description_pt: "", posting_gate: "first-post",
+    cover_url: "", logo_url: "", tagline: "", accent_color: "", description_pt: "", posting_gate: "first-post",
     comment_min_level: 0, leaderboard_min_level: 0,
     quota_standard: 0, quota_premium: 0, quota_vip: 0,
     referral_reward_days: 30, broadcast_min_interval_hours: 72,
