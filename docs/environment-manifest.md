@@ -6,11 +6,15 @@ failure, enforced by `plugins/community/tests/environment-parity.test.ts`
 and by both deploy workflows (identical pattern, only the target
 environment differs).
 
-Copying this system = clone the repo, run `npm run setup:copy`
+Copying this system = clone the repo, do the manual checklist in
+§5 exactly once per copy (accounts, domain, external credentials —
+things no workflow can invent), run `npm run setup:copy` once
 (creates the Cloudflare resources and writes their names/IDs +
 domains into `wrangler.jsonc`), fill the GitHub Environment secrets
-(§2, names in `.env.example`), run the external checklist (§5), run
-the workflow. No dashboard step beyond §5 is part of the system.
+(§2, names in `.env.example`), then let GitHub Actions do
+everything else (§5, "Automatic"). No dashboard step beyond §5 is
+part of the system, and nothing in §5's automatic list is ever
+done by hand.
 
 ## 1. Vars (declared in `wrangler.jsonc`, same keys every environment)
 
@@ -37,19 +41,19 @@ the Worker does not satisfy this; the GitHub Environment is the one
 declared source. Template repos do not copy secrets or
 environments, so filling them is always a manual step per copy.
 
-| Secret | Used by |
-|---|---|
-| `CLOUDFLARE_API_TOKEN` | workflow deploy + D1 migration |
-| `CLOUDFLARE_ACCOUNT_ID` | workflow deploy + D1 migration |
-| `EMDASH_AUTH_SECRET` | EmDash staff auth |
-| `EMDASH_ENCRYPTION_KEY` | EmDash encryption |
-| `EMDASH_PREVIEW_SECRET` | EmDash preview |
-| `EMDASH_OAUTH_GOOGLE_CLIENT_ID` | Google sign-in, both doors (EmDash admin + Better Auth member) |
-| `EMDASH_OAUTH_GOOGLE_CLIENT_SECRET` | Google sign-in, both doors |
-| `BETTER_AUTH_SECRET` | Better Auth member sessions (≥32 chars, unique per environment) |
-| `TURNSTILE_SITE_KEY` | Turnstile widget (public value, stored as secret for one sync path) |
-| `TURNSTILE_SECRET_KEY` | Turnstile server verify (magic link + join) |
-| `COMMUNITY_HASH_SECRET` | Pepper for ban-evasion email/IP hashes (unique per environment) |
+| Secret | Used by | Where the value comes from (manual, §5) |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | workflow deploy + D1 migration | Created in the copy's Cloudflare account (API token with Workers/D1/R2/KV edit on that account); same token may serve both environments |
+| `CLOUDFLARE_ACCOUNT_ID` | workflow deploy + D1 migration | The copy's Cloudflare account ID (not a secret value, stored here for one sync path) |
+| `EMDASH_AUTH_SECRET` | EmDash staff auth | Generate random ≥32 chars, unique per environment |
+| `EMDASH_ENCRYPTION_KEY` | EmDash encryption of plugin secret settings | Generate random ≥32 chars, unique per environment; changing it later makes stored plugin secrets unreadable — keep it with backups |
+| `EMDASH_PREVIEW_SECRET` | EmDash preview | Generate random ≥32 chars, unique per environment |
+| `EMDASH_OAUTH_GOOGLE_CLIENT_ID` | Google sign-in, both doors (EmDash admin + Better Auth member) | Google OAuth client for this environment's hostname (§5.4) |
+| `EMDASH_OAUTH_GOOGLE_CLIENT_SECRET` | Google sign-in, both doors | Same Google OAuth client |
+| `BETTER_AUTH_SECRET` | Better Auth member sessions | Generate random ≥32 chars, unique per environment; rotating it logs out every member session in that environment |
+| `TURNSTILE_SITE_KEY` | Turnstile widget (public value, stored as secret for one sync path) | Turnstile widget for this environment's hostname (§5.5) |
+| `TURNSTILE_SECRET_KEY` | Turnstile server verify (magic link + join) | Same Turnstile widget |
+| `COMMUNITY_HASH_SECRET` | Pepper for ban-evasion email/IP hashes | Generate random ≥32 chars, unique per environment; rotating it orphans old ban-evasion hashes (bans themselves still apply) |
 
 One name per function. There are no fallback names: no
 `MEMBER_GOOGLE_*`, no `EMDASH_TURNSTILE_*`, no second name for any of them.
@@ -86,50 +90,134 @@ the workflow to the target D1 before deploy.
 - Secret **values** (names identical, §2)
 
 
-## 5. External checklist (outside the codebase, exact values)
+## 5. Manual setup — the complete list, in order
 
-Per copy, once, in this order — domain first, because OAuth and
-Turnstile bind to the final hostname:
+Everything not listed here is automatic (see "Automatic" below).
+Manual means: a human with the copy owner's accounts does it once
+per copy (per environment where stated). Secret **values** are
+never committed, never in chat; they live only in the GitHub
+Environments. Order matters: domain first, because OAuth and
+Turnstile bind to the final hostname.
 
-1. **Setup script**: `npm run setup:copy -- --name <slug> --domain
-   <apex-domain>` in the copy's own Cloudflare account. It creates
-   or reuses (by name, idempotent) D1/R2/KV per environment, writes
-   names/IDs/routes/`BETTER_AUTH_URL` into `wrangler.jsonc`, keeps
-   ratelimit namespaces disjoint, and prints this checklist.
-   `--dry-run` prints the plan without creating or writing.
-2. **Cloudflare account + zone + R2**: the custom domain's zone
-   exists in the account and nameservers point at Cloudflare; R2 is
-   activated (subscription checkout, free tier is fine) before the
-   setup script creates buckets. Everything else is declarative in
-   `wrangler.jsonc`: the apex route, the production `www` alias
-   route (the deploy registers its DNS record + certificate), and
-   the www -> apex 301 in `src/worker.ts`. No manual DNS record or
-   Redirect Rule for the site itself.
-3. **Google OAuth client** (one per environment): authorized redirect
+1. **Accounts + repo**: a GitHub repo for the copy (clone/template
+   of this codebase) and a Cloudflare account owned by the copy.
+   Edit `site.config.ts` to the copy's identity (name, domain,
+   contact/from email, community name, social links) and commit.
+2. **Domain + R2 in Cloudflare**: add the apex domain as a zone in
+   that account, point the registrar nameservers at Cloudflare,
+   wait until the zone is active. Activate R2 on the account
+   (subscription checkout; free tier is fine). No DNS records for
+   the site itself are created by hand — the deploy registers the
+   custom-domain routes, their DNS records and certificates, and
+   the `www` -> apex redirect is code (`src/worker.ts`).
+3. **One-time resource setup**: locally, logged in to the copy's
+   Cloudflare account (`npx wrangler login`), run
+   `npm run setup:copy -- --name <slug> --domain <apex-domain>`
+   (`--dry-run` prints the plan first; staging hostname defaults
+   to `dev.<apex>`, override with `--staging-domain`). It creates
+   or reuses by name, per environment: D1 database, R2 bucket,
+   SESSION/MCP_SSO_KV/SEARCH_CACHE_KV namespaces; writes worker
+   names, resource IDs, routes and `BETTER_AUTH_URL` into
+   `wrangler.jsonc`; keeps ratelimit namespaces disjoint between
+   environments. Commit the rewritten `wrangler.jsonc`. Idempotent:
+   rerunning reuses, never duplicates.
+4. **Google OAuth client, one per environment** (staging hostname
+   and production hostname are different clients): in Google
+   Cloud, create an OAuth web client with authorized redirect
    URIs exactly
    - `<BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback`
    - `<BETTER_AUTH_URL>/api/auth/callback/google`
-4. **Turnstile widget**: hostname = the environment's custom domain;
-   site key + secret key go into the GitHub Environment (§2).
-5. **GitHub Environments** `staging` and `production` exist with every
-   §2 secret filled (`.env.example` is the name list). Production
-   environment protection rules are the owner's choice.
-6. **Email**: Mailketing sender domain verified (MX/SPF/DKIM records
-   at the DNS provider) and an Email Routing rule sending the inbox
-   address to this Worker. Mailketing token itself is plugin
-   settings data (§2), entered in the EmDash admin.
-7. **First EmDash admin — immediately after first deploy**: open
+
+   (`<BETTER_AUTH_URL>` = `https://dev.<apex>` for staging,
+   `https://<apex>` for production.) Client ID + secret go into
+   that environment's GitHub Environment (§2). The consent screen
+   is the copy owner's branding decision.
+5. **Turnstile widget, one per hostname** (`dev.<apex>` and
+   `<apex>`): create in the copy's Cloudflare account; site key +
+   secret key go into that environment's GitHub Environment (§2).
+6. **GitHub Environments + secrets**: create Environments named
+   exactly `staging` and `production` in the copy's repo and fill
+   every §2 secret in both (`.env.example` is the name list;
+   values differ per environment except the Cloudflare token/
+   account pair, which may be shared). Generated secrets: random
+   ≥32 chars, unique per environment. Template repos never copy
+   secrets or environments, so this step is always manual.
+   Production environment protection rules (required reviewers)
+   are the owner's choice.
+7. **Email**: Mailketing account for the copy; verify the sender
+   domain in Mailketing and add the MX/SPF/DKIM records it gives
+   you to the Cloudflare zone. Enable Cloudflare Email Routing on
+   the zone and add a rule sending the inbox/contact address
+   (`site.config.ts` contact email) to this Worker. The Mailketing
+   API token is **not** an env secret: after step 9, enter it once
+   per environment in the EmDash admin (Mailketing plugin
+   settings), with the verified from-address.
+8. **First deploy, staging**: push to `main` (or run **Deploy
+   Staging** manually). The workflow does everything in
+   "Automatic" below. On a fresh database the bootstrap step
+   defers with a loud warning — that is expected, not a failure.
+9. **First EmDash admin, immediately after first deploy**: open
    `<BETTER_AUTH_URL>/_emdash/admin` and complete the setup wizard
-   (passkey is bound to the hostname) before announcing the address.
-   Whoever reaches the wizard first becomes admin; there is no
-   email in code to claim it instead. Then rerun the workflow so
-   the deferred bootstrap (§6) applies.
-8. **First community owner**: a fresh deployment has no community
-   owner. The first member who signs in (Better Auth) claims
-   ownership; after that, owner moves only by transfer in Manage.
-   Team roles are granted by the owner in Manage → Members. No
-   email/name in code. Make sure the first sign-in is the owner,
-   before going public.
+   (passkey is bound to the hostname) before announcing the
+   address. Whoever reaches the wizard first becomes admin; there
+   is no email in code to claim it instead. Then rerun the
+   workflow so the deferred bootstrap (§6) applies, and enter the
+   Mailketing token (step 7).
+10. **First community owner**: a fresh deployment has no community
+    owner. The first member who signs in (Better Auth) claims
+    ownership; after that, owner moves only by transfer in
+    Manage. Make sure the first sign-in is the owner, before going
+    public. Team roles are granted by the owner in Manage →
+    Members. No email/name in code.
+11. **Production**: run **Deploy Production** manually
+    (workflow_dispatch — production never deploys on push), then
+    repeat steps 9–10 on the production hostname. Same workflow
+    pattern, same system, its own secrets/OAuth/Turnstile from
+    steps 4–6.
+12. **Business configuration** (owner's data, not setup): prices,
+    plans/benefits, bank account, Moota token, content — entered
+    in Manage/admin per environment. The system runs without
+    them; selling does not.
+
+Existing environments: if a required secret exists only on the
+Worker (installed by hand before this manifest), the workflow
+fails naming it — the value cannot be read back out of
+Cloudflare. Either enter the original value into the GitHub
+Environment, or rotate that secret in that environment knowing
+the §2 consequences (staging rotation is cheap; production
+rotation logs out members and orphans hashes, so prefer entering
+the original values there).
+
+### Automatic — GitHub Actions does this, never by hand
+
+Both workflows (Deploy Staging on push to `main`, Deploy
+Production manual) run the identical pattern; only the target
+environment differs:
+
+- Read host/database/origin/team domain from `wrangler.jsonc`
+  (never hardcoded in the workflow).
+- Validate every §2 secret exists in the GitHub Environment;
+  missing/empty fails **before** deploy, naming the secret.
+- Run the test suite, typecheck, and build for that environment.
+- Apply the Better Auth `ba_*` migration (0001) to the target D1,
+  idempotently, and verify the 5 tables. Community schema
+  migrates automatically from code on first run.
+- Deploy the Worker with all secrets synced atomically
+  (`--secrets-file`); bindings, cron, ratelimits, Durable Object,
+  cache and observability come from `wrangler.jsonc` (§3);
+  custom-domain routes register their DNS + certificates;
+  `www` 301-redirects to apex in code.
+- Apply bootstrap data (0002) once the EmDash tables exist;
+  defer loudly with rerun instructions on a fresh copy (§6).
+- Machine-verify the deployed system: auth endpoint, key
+  surfaces, Turnstile widget present, secret names on the Worker.
+  Failing verification is a red workflow, never called green (§7).
+
+Also automatic, outside the workflows: `setup:copy` resource
+creation (step 3, once per copy) and everything the running
+system does itself (sessions, queues, cron, notifications,
+payment expiry). If a step is not in §5.1–§5.12, it is not a
+manual step; needing one is a portability bug to fix in code.
 
 ## 6. Bootstrap data (declared, idempotent, applied by workflow)
 
