@@ -11,7 +11,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "deploy": "astro build && wrangler deploy",
+    "setup:copy": "node scripts/setup-copy.mjs",
+    "deploy": "echo 'Deploys run through GitHub Actions only (Deploy Staging / Deploy Production workflows). See docs/environment-manifest.md.' && exit 1",
     "typecheck": "astro check"
   },
   "dependencies": {

@@ -262,12 +262,23 @@ describe("B1 dark flag + route surface", () => {
 		expect(route).toContain("prerender = false");
 		expect(route).toContain("handleMemberAuthRequest");
 		const wrangler = readFileSync(`${ROOT}wrangler.jsonc`, "utf8");
-		// Henry 2026-12-17: Better Auth door ON staging (top-level +
-		// env.staging), still OFF production until proven.
-		expect(wrangler.match(/"MEMBER_AUTH_ENABLED": "1"/g)?.length).toBe(3);
+		// Better Auth door ON in both environments (env blocks own
+		// vars; the top level is shared shape only). BETTER_AUTH_URL
+		// must correspond to each environment's canonical route —
+		// behaviour, not this copy's literal hostnames, so a fresh
+		// copy passes unchanged.
+		expect(wrangler.match(/"MEMBER_AUTH_ENABLED": "1"/g)?.length).toBe(2);
 		expect(wrangler).not.toContain('"MEMBER_AUTH_ENABLED": "0"');
-		expect(wrangler).toContain('"BETTER_AUTH_URL": "https://dev.ilhamsafari.com"');
-		expect(wrangler).toContain('"BETTER_AUTH_URL": "https://ilhamsafari.com"');
+		const cfg = JSON.parse(
+			wrangler.replace(/(?<!:)\/\/[^\n]*/g, "").replace(/,(\s*[}\]])/g, "$1"),
+		);
+		for (const envName of ["staging", "production"]) {
+			const env = cfg.env[envName];
+			const route = env.routes.find(
+				(r: any) => r.custom_domain && !r.pattern.startsWith("www."),
+			);
+			expect(env.vars.BETTER_AUTH_URL).toBe(`https://${route.pattern}`);
+		}
 		// Secret names documented, values never in repo config.
 		expect(wrangler).toContain("BETTER_AUTH_SECRET");
 		expect(wrangler).not.toContain(TEST_SECRET);

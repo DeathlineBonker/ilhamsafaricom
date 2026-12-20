@@ -1,5 +1,12 @@
 -- Bootstrap system data (docs/environment-manifest.md §6).
--- Idempotent; applied by both deploy workflows after the ba_* migration.
+-- Idempotent; applied by both deploy workflows AFTER deploy, and only
+-- once every table it touches exists (allowed_domains, options,
+-- _emdash_collections, community). On a fresh copy those EmDash
+-- tables are born at first run / setup wizard, so the workflow
+-- defers this file with a loud warning instead of dying on an empty
+-- database; rerunning the workflow after the wizard applies it.
+-- SQL cannot guard a missing table (prepare fails before any WHERE),
+-- so the existence check lives in the workflow, not here.
 -- The workflow substitutes __SITE_STAGING__ (true|false) and
 -- __TEAM_DOMAIN__ (apex domain) and __SITE_ORIGIN__ before applying.
 --
