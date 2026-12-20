@@ -7,6 +7,8 @@
 // settings (Henry 2026-12-18: kept, not deleted) stay stored below for
 // their future GW stages; nothing live reads them (orders.ts loads them
 // only inside the dormant registry boundary) and buyers never see them.
+import { siteConfig } from "../../../site.config";
+
 export const PLUGIN_ID = "payment";
 export const PLUGIN_VERSION = "0.1.0";
 // No admin pages: Manage Payment tab is the one desk (Kontrak H §3c).
@@ -34,7 +36,7 @@ export const LIVE_SETTINGS_SCHEMA = {
   },
   bankName: { type: "string" as const, label: "Bank name", placeholder: "BCA" },
   bankAccountNumber: { type: "string" as const, label: "Bank account number", placeholder: "1234567890" },
-  bankAccountName: { type: "string" as const, label: "Account holder name", placeholder: "PT. ILHAM POLYMATH ORCHESTRA" },
+  bankAccountName: { type: "string" as const, label: "Account holder name", placeholder: siteConfig.legalName },
   disabledMethods: { type: "string" as const, label: "Disabled payment methods (comma ids)", placeholder: "bank-transfer" },
   methodOrder: { type: "string" as const, label: "Payment method order (comma ids)", placeholder: "bank-transfer" },
   alertEmails: {
@@ -46,7 +48,7 @@ export const LIVE_SETTINGS_SCHEMA = {
   siteOrigin: {
     type: "string" as const,
     label: "Site origin for payment email links",
-    description: "e.g. https://ilhamsafari.com — used to build absolute /pay links (with guest token) in cashier email.",
+    description: `e.g. https://${siteConfig.domain} — used to build absolute /pay links (with guest token) in cashier email.`,
     placeholder: "https://example.com",
   },
 };

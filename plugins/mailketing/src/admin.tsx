@@ -7,6 +7,7 @@ import type { PluginAdminExports } from "emdash";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
 import pluginAdminCss from "../../../src/styles/plugin-admin.css?raw";
+import { siteConfig } from "../../../site.config";
 
 const SETTINGS_API = "/_emdash/api/admin/plugins/mailketing/settings";
 const TEST_API = "/api/mailketing-settings";
@@ -152,10 +153,10 @@ function MailketingSettingsPage() {
             </button>
           </div>
           <label htmlFor="mk-from">From email</label>
-          <input id="mk-from" type="email" value={fromEmail} placeholder="noreply@ilhamsafari.com"
+          <input id="mk-from" type="email" value={fromEmail} placeholder={siteConfig.mailFromEmail}
             onChange={(e) => { setFromEmail(e.target.value); setSaved(false); }} />
           <label htmlFor="mk-name">From name</label>
-          <input id="mk-name" value={fromName} placeholder="Ilham Safari"
+          <input id="mk-name" value={fromName} placeholder={siteConfig.mailFromName}
             onChange={(e) => { setFromName(e.target.value); setSaved(false); }} />
           <div className="mk-row">
             <button type="button" className="mk-btn" disabled={saving} onClick={() => void save()}>

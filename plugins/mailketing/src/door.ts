@@ -1,3 +1,4 @@
+import { siteConfig } from "../../../site.config";
 import { PLUGIN_ID, SETTINGS_KEYS } from "./constants";
 import { sendViaMailketing, takeLastDeliveryMessageId } from "./mailer";
 
@@ -97,7 +98,7 @@ export async function sendSiteEmail(
   const result = await sendViaMailketing(message, {
     apiToken,
     defaultFromEmail: fromEmail,
-    defaultFromName: typeof fromName === "string" && fromName.trim() ? fromName : "Ilham Safari",
+    defaultFromName: typeof fromName === "string" && fromName.trim() ? fromName : siteConfig.mailFromName,
   });
   return { via: "direct", messageId: result.messageId };
 }

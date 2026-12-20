@@ -1,4 +1,5 @@
 ---
+import { siteConfig } from "../../site.config";
 interface Props { locale?: string }
 const isId = Astro.props.locale === "id" || Astro.currentLocale === "id";
 const t = isId
@@ -6,12 +7,12 @@ const t = isId
       placeholder: "Hasil yang kamu inginkan + kerja repetitif yang menyita waktu…",
       send: "Kirim pesan", sending: "Mengirim…",
       ok: "Terkirim ✓ Balasan ke emailmu.",
-      fail: "Gagal. Coba lagi, atau email hello@ilhamsafari.com." }
+      fail: `Gagal. Coba lagi, atau email ${siteConfig.contactEmail}.` }
   : { heading: "Send a message", name: "Name", email: "Email", message: "Message",
       placeholder: "Outcome you want + repetitive work eating your time…",
       send: "Send message", sending: "Sending…",
       ok: "Sent ✓ Reply to your email.",
-      fail: "Failed. Try again, or email hello@ilhamsafari.com." };
+      fail: `Failed. Try again, or email ${siteConfig.contactEmail}.` };
 ---
 <section class="container contact-form" aria-labelledby="contact-form-heading">
   <h2 id="contact-form-heading" class="section-headline">{t.heading}</h2>

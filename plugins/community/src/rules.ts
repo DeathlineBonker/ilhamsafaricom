@@ -1,3 +1,4 @@
+import { siteConfig } from "../../../site.config";
 import { formatIdr, longDate } from "../../../src/lib/format";
 import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
 export { TIER_SLOTS, tierRank } from "./constants";
@@ -1610,8 +1611,8 @@ export function addToCalendarLinks(e: {
   const details = [e.description, e.join_url].filter(Boolean).join("\n");
   const q = (o: Record<string, string>) => new URLSearchParams(o).toString();
   const ics = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Self Dev Quest//Calendar//EN",
-    "BEGIN:VEVENT", `UID:${e.id}@ilhamsafari.com`,
+    "BEGIN:VCALENDAR", "VERSION:2.0", `PRODID:-//${siteConfig.community.name}//Calendar//EN`,
+    "BEGIN:VEVENT", `UID:${e.id}@${siteConfig.domain}`,
     `DTSTAMP:${calStamp(new Date().toISOString())}`,
     `DTSTART:${calStamp(e.starts_at)}`, `DTEND:${calStamp(e.ends_at)}`,
     `SUMMARY:${icsEscape(e.title)}`,

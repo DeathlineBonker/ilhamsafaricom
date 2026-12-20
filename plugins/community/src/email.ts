@@ -4,6 +4,7 @@ import { escapeHtml, longDate, sha256 } from "../../../src/lib/format";
 // decides bell + email lane; prefs are TWO toggles; mandatory email
 // has no toggle. Mailketing sends ONE recipient per API call, so
 // every email is enqueued and drained by the cron hook.
+import { siteConfig } from "../../../site.config";
 import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
 import { getDb, getLevelConfig } from "./store";
 import { effectiveTierSql } from "./schema";
@@ -111,7 +112,26 @@ export async function resolveOrigin(origin?: string): Promise<string> {
   }
   const row = await db.prepare("SELECT site_origin FROM community WHERE id = ?")
     .bind(COMMUNITY_ID).first<{ site_origin: string }>().catch(() => null);
-  return row?.site_origin || "https://ilhamsafari.com";
+  if (row?.site_origin) return row.site_origin;
+  // Fallback origin: the environment's canonical BETTER_AUTH_URL,
+  // then the configured domain — never a hardcoded copy owner.
+  try {
+    const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
+    const configured = typeof env.BETTER_AUTH_URL === "string" ? env.BETTER_AUTH_URL.trim() : "";
+    if (/^https?:\/\/[^/]+$/.test(configured)) return configured;
+  } catch { /* outside the Worker runtime: config domain below */ }
+  return `https://${siteConfig.domain}`;
+}
+
+/** Brand name for email: the Manage-edited DB community name wins;
+ *  site.config is the default when the row is missing/blank. */
+export async function communityBrandName(): Promise<string> {
+  try {
+    const db = await getDb();
+    const row = await db.prepare("SELECT name FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<{ name: string }>().catch(() => null);
+    return row?.name?.trim() || COMMUNITY_NAME;
+  } catch { return COMMUNITY_NAME; }
 }
 
 interface PrefsRow {
@@ -204,7 +224,7 @@ export interface EmailContent {
   bodyPt?: string;
 }
 
-export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null) {
+export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null, brand: string = COMMUNITY_NAME) {
   const cta = `${origin}${content.ctaPath}`;
   const paragraphs = content.body.split(/\n{2,}/).filter(Boolean);
   const pt = content.bodyPt ? parsePortableText(content.bodyPt) : null;
@@ -212,14 +232,14 @@ export function renderEmail(content: EmailContent, origin: string, unsubscribeUr
     ? renderPortableEmailHtml(truncatePortable(pt, 2000), origin)
     : "";
   const html = renderEmailTemplate({
-    brand: COMMUNITY_NAME,
+    brand,
     heading: content.heading,
     bodyHtml: richHtml || paragraphs
       .map((p) => `<p style="font-size:16px;line-height:1.6">${escapeHtml(p)}</p>`).join(""),
     ctaLabel: content.ctaLabel,
     ctaUrl: cta,
     footerHtml: unsubscribeUrl
-      ? `<p style="font-size:12px;color:#5e5953;border-top:1px solid #e3ddd3;padding-top:14px">You receive this because you are a member of ${escapeHtml(COMMUNITY_NAME)}. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#5e5953">Unsubscribe</a></p>`
+      ? `<p style="font-size:12px;color:#5e5953;border-top:1px solid #e3ddd3;padding-top:14px">You receive this because you are a member of ${escapeHtml(brand)}. <a href="${escapeHtml(unsubscribeUrl)}" style="color:#5e5953">Unsubscribe</a></p>`
       : null,
   });
   const text = `${content.heading}\n\n${content.body}\n\n${content.ctaLabel}: ${cta}` +
@@ -284,9 +304,10 @@ async function nonMandatoryCountToday(db: any, now = new Date()): Promise<number
 export async function enqueueEmails(opts: {
   kind: string; category: EmailCategory; recipients: Recipient[];
   content: EmailContent; origin?: string; transactional?: boolean;
-  dedupePrefix: string;
+  dedupePrefix: string; brand?: string;
 }): Promise<number> {
   try {
+    const brand = opts.brand ?? await communityBrandName();
     const origin = await resolveOrigin(opts.origin);
     const db = await getDb();
     // Credit brakes for non-mandatory mail only: stopped addresses
@@ -306,7 +327,7 @@ export async function enqueueEmails(opts: {
       if (!prefsAllow(prefs, opts.category, opts.transactional)) continue;
       const unsub = opts.transactional ? null
         : `${origin}${COMMUNITY_PATH}/unsubscribe?token=${token}&category=${opts.category}`;
-      const rendered = renderEmail(opts.content, origin, unsub);
+      const rendered = renderEmail(opts.content, origin, unsub, brand);
       const queuedRow = await enqueueOutboxRow(db, communityOutbox(), {
         dedupeKey: `${opts.dedupePrefix}:${r.user_id}`,
         priority: emailPriority(opts.category, opts.kind),
@@ -369,13 +390,14 @@ export async function notifyEvent(opts: NotifyEventOpts): Promise<number> {
   if (!opts.email || lane === "none" || lane === "summary") return 0;
   const category: EmailCategory = lane === "mandatory"
     ? "transactional" : "announcements";
+  const brand = await communityBrandName();
   return enqueueEmails({
     kind: opts.emailKind ?? opts.kind,
     category,
     transactional: lane === "mandatory",
     recipients,
     content: {
-      subject: `[${COMMUNITY_NAME}] ${opts.email.subject}`,
+      subject: `[${brand}] ${opts.email.subject}`,
       heading: opts.email.subject,
       body: opts.email.body,
       bodyPt: opts.email.bodyPt,
@@ -383,7 +405,7 @@ export async function notifyEvent(opts: NotifyEventOpts): Promise<number> {
       ctaPath: opts.email.ctaPath ?? opts.href,
     },
     origin: opts.origin,
-    dedupePrefix: opts.dedupeKey,
+    dedupePrefix: opts.dedupeKey, brand,
   });
 }
 
@@ -402,7 +424,7 @@ export async function enqueueManageEmail(opts: {
   const rendered = renderEmail({
     subject: opts.subject, heading: opts.heading, body: opts.body,
     ctaLabel: opts.ctaLabel, ctaPath: opts.ctaPath,
-  }, origin, null);
+  }, origin, null, await communityBrandName());
   const queued = await enqueueOutboxRow(db, communityOutbox(), {
     dedupeKey: opts.dedupeKey,
     priority: 0,
@@ -576,18 +598,19 @@ export async function broadcastAnnouncement(opts: BroadcastOpts): Promise<number
 /** Welcome: one realtime email once per member (matrix footnote). */
 export async function sendWelcome(user: { id: string; email?: string | null; name?: string | null }, origin?: string) {
   if (!user.email) return 0;
+  const brand = await communityBrandName();
   await notify(user.id, "system", "system",
-    `Welcome to ${COMMUNITY_NAME}`, COMMUNITY_PATH, { dedupeKey: "welcome" });
+    `Welcome to ${brand}`, COMMUNITY_PATH, { dedupeKey: "welcome" });
   return enqueueEmails({
     kind: "welcome", category: "transactional", transactional: true,
     recipients: [{ user_id: user.id, email: user.email }],
     content: {
-      subject: `Welcome to ${COMMUNITY_NAME}`,
+      subject: `Welcome to ${brand}`,
       heading: `Welcome${user.name ? `, ${user.name.split(" ")[0]}` : ""}`,
       body: "You are in. Start with the feed, pick a course in the Classroom, and take your first Quest when you are ready.\n\nYour progress, points and level grow as you create — not just consume.",
       ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH,
     },
-    origin, dedupePrefix: "welcome",
+    origin, dedupePrefix: "welcome", brand,
   });
 }
 
@@ -774,6 +797,7 @@ export async function sweepDailySummary(now = new Date()): Promise<number> {
       ORDER BY m.user_id ASC LIMIT ?`,
   ).bind(COMMUNITY_ID, since, ...SUMMARY_KINDS, SUMMARY_SWEEP_BATCH)
     .all<Recipient>().catch(() => ({ results: [] as Recipient[] }));
+  const brand = await communityBrandName();
   let queued = 0;
   for (const member of members.results ?? []) {
     const items = await db.prepare(
@@ -793,13 +817,13 @@ export async function sweepDailySummary(now = new Date()): Promise<number> {
       kind: "daily_summary", category: "daily_summary",
       recipients: [member],
       content: {
-        subject: `Your ${COMMUNITY_NAME} summary`,
+        subject: `Your ${brand} summary`,
         heading: "While you were away",
         body: lines.join("\n\n"),
         ctaLabel: "Open notifications",
         ctaPath: `${COMMUNITY_PATH}/notifications`,
       },
-      dedupePrefix: `daily-summary:${date}`,
+      dedupePrefix: `daily-summary:${date}`, brand,
     });
     if (!sent) {
       // Dedupe replay (already queued today) still stamps; cap /
