@@ -58,7 +58,8 @@ describe("escapeLike", () => {
 
 import { gateSetDetail } from "../src/classroom";
 import {
-  classroomInputSchema, effectiveGateWithSource, normalizeGateInput,
+  classroomInputSchema, effectiveGateWithSource, gateDiffersFromParent,
+  normalizeGateInput,
   tierSlotForGate,
 } from "../src/rules";
 import { canSetGate, canViewGates, capabilitiesFor } from "../src/admin-team";
@@ -217,17 +218,41 @@ describe("curriculum outline behaviour", () => {
   test("gate badge only when it differs from the parent gate", () => {
     const course = { gate_tier: "premium", gate_level: 0, gate_mode: "custom" };
     const inherit = { gate_tier: null, gate_level: 0, gate_mode: "inherit" };
-    const same = effectiveGateWithSource([course, inherit]);
-    const courseEff = effectiveGateWithSource([course]);
-    expect(same.tier).toBe(courseEff.tier);
-    expect(same.level).toBe(courseEff.level);
-    const stricter = effectiveGateWithSource([course,
-      { gate_tier: "vip", gate_level: 2, gate_mode: "custom" }]);
-    expect(stricter.tier).not.toBe(courseEff.tier);
-    // Both module and lesson rows gate their badge on that diff,
-    // while the gate itself stays reachable via the row menu.
-    expect(tab.match(/gateDiffers/g)?.length).toBeGreaterThanOrEqual(4);
-    expect(tab).toContain(">Access gate</DropdownMenuItem>");
+    const custom = (gate_tier: string, gate_level = 0) =>
+      ({ gate_tier, gate_level, gate_mode: "custom" });
+    // Behaviour of the one badge owner (rank + level, not strings):
+    expect(gateDiffersFromParent([course])).toBe(false);
+    expect(gateDiffersFromParent([course, inherit])).toBe(false);
+    expect(gateDiffersFromParent([course, inherit, inherit])).toBe(false);
+    expect(gateDiffersFromParent([course, custom("vip")])).toBe(true);
+    expect(gateDiffersFromParent([course, custom("member")])).toBe(true);
+    expect(gateDiffersFromParent([course, custom("premium", 2)])).toBe(true);
+    expect(gateDiffersFromParent([course, custom("premium")])).toBe(false);
+    // standard/member are one rank: alias alone never shows a badge.
+    expect(gateDiffersFromParent(
+      [custom("standard"), custom("member")])).toBe(false);
+    expect(gateDiffersFromParent(
+      [custom("member"), custom("standard", 1)])).toBe(true);
+    // Both module and lesson rows ask the one helper; the gate itself
+    // stays reachable via the row menu.
+    expect(hasAll(tab, [
+      "gateDiffersFromParent(chain)",
+      "gateDiffersFromParent([selectedCourse, m])",
+      ">Access gate</DropdownMenuItem>",
+    ])).toBe(true);
+  });
+
+  test("outline never claims empty while detail is loading", () => {
+    // EmptyState is behind the first-load flag for the selected
+    // course; reloads after an action keep the loaded outline.
+    expect(hasAll(tab, [
+      "detailLoading && detailFor !== selectedCourse.id",
+      '<Skeleton label="Loading modules and lessons…" />',
+      "detailForRef.current !== courseId",
+      "<EmptyState>No modules or lessons yet.</EmptyState>",
+    ])).toBe(true);
+    expect(tab.indexOf("Loading modules and lessons"))
+      .toBeLessThan(tab.indexOf("No modules or lessons yet."));
   });
 
   test("text glyphs are lucide icons now", () => {
