@@ -267,3 +267,38 @@ describe("curriculum outline behaviour", () => {
     expect(tab).toContain("ChevronLeft");
   });
 });
+
+// Phase C Manage UI taxonomy: the editor payloads the tabs send must
+// pass the one input schema, and Bloom stays framework-not-gate.
+import { bloomBand, effectiveBloom, questInputSchema } from "../src/rules";
+
+describe("taxonomy editor payloads (phase C)", () => {
+  test("course update carries outcome/prerequisite/bloom/topics", () => {
+    const parsed = classroomInputSchema.parse({
+      action: "update-course", course_id: "c1", title: "Course",
+      outcome: "Ship a system", prerequisite_course_id: null,
+      bloom: "apply", category_ids: ["t1", "t2"],
+    });
+    expect(parsed.bloom).toBe("apply");
+    expect(parsed.category_ids).toEqual(["t1", "t2"]);
+    expect(classroomInputSchema.safeParse({
+      action: "update-course", course_id: "c1", title: "Course", bloom: "genius",
+    }).success).toBe(false);
+  });
+  test("quest update carries bloom/related/topics/sort_order", () => {
+    const parsed = questInputSchema.parse({
+      action: "update", id: "q1", title: "Quest", sort_order: 3,
+      related_course_id: "c1", bloom: "create", category_ids: ["t9"],
+    });
+    expect(parsed.sort_order).toBe(3);
+    expect(parsed.related_course_id).toBe("c1");
+  });
+  test("bloom bands collapse for display; lesson inherits course", () => {
+    expect(bloomBand("remember")).toBe("Fondasi");
+    expect(bloomBand("analyze")).toBe("Praktik");
+    expect(bloomBand("create")).toBe("Mahir");
+    expect(bloomBand(null)).toBeNull();
+    expect(effectiveBloom(null, "apply")).toBe("apply");
+    expect(effectiveBloom("create", "apply")).toBe("create");
+  });
+});

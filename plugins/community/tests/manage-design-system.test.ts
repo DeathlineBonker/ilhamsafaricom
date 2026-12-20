@@ -132,6 +132,23 @@ describe("Manage design system pilot", () => {
       expect(existsSync(new URL(`../../../src/components/ui/${ui}.tsx`, import.meta.url))).toBe(true);
   });
 
+  test("taxonomy controls have one owner; no second access system", () => {
+    // Phase C: TopicPicker/BloomSelect compose in window.tsx over the
+    // foundation; tabs consume them. The cancelled duplicate
+    // mechanisms (preview_mode, about_video_url, topics table UI)
+    // must not reappear in Manage.
+    const win = read("../src/admin/window.tsx");
+    const exports = new Set([...win.matchAll(/export function (\w+)/g)].map((m) => m[1]));
+    for (const name of ["TopicPicker", "BloomSelect"])
+      expect(exports.has(name)).toBe(true);
+    for (const tab of ["ClassroomTab.tsx", "QuestsTab.tsx", "SettingsTab.tsx"]) {
+      const src = read(`../src/admin/${tab}`);
+      expect(src).not.toContain("preview_mode");
+      expect(src).not.toContain("about_video_url");
+      expect(src).not.toContain("community_topics");
+    }
+  });
+
   test("pilot dependencies are the approved set", () => {
     for (const dep of ["tailwindcss", "@tailwindcss/vite", "radix-ui",
       "class-variance-authority", "clsx", "tailwind-merge", "lucide-react"])

@@ -9,23 +9,26 @@ import { Input } from "../../../../src/components/ui/input";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, SidePanel, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu,
-  Row, SectionHeader, Skeleton, actionsClass, formGridClass, formatNumber,
-  mutedClass, statusVariant, tierVariant,
+  Badge, BloomSelect, SidePanel, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu,
+  Row, SectionHeader, Skeleton, TopicPicker, actionsClass, formGridClass, formatNumber,
+  listToolsClass, mutedClass, statusVariant, tierVariant,
 } from "./window";
-import { TIER_LABELS, tierSlotForGate, type QuestRow, type SubmissionRow } from "../rules";
+import { Label } from "../../../../src/components/ui/label";
+import { TIER_LABELS, tierSlotForGate, type BloomLevel, type Category, type CourseRow, type QuestRow, type SubmissionRow } from "../rules";
 import { renderBodyHtml } from "../portable";
 
 interface Draft {
   id?: string; title: string; description: string; description_pt?: string; points: number;
   gate_tier: string; gate_level: number; status: "draft" | "published";
+  bloom: BloomLevel | null; related_course_id: string; category_ids: string[];
 }
 // Smart defaults (audit v2): reuse last points/tier.
 const blank = (): Draft => {
   let last: Partial<Draft> = {};
   try { last = JSON.parse(localStorage.getItem("sdq-last-quest") ?? "{}"); } catch { /* ignore */ }
   return { title: "", description: "", description_pt: "", points: last.points ?? 10,
-    gate_tier: "member", gate_level: 0, status: "draft" };
+    gate_tier: "member", gate_level: 0, status: "draft",
+    bloom: null, related_course_id: "", category_ids: [] };
 };
 
 export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false, canManageQuests = true }: {
@@ -49,6 +52,17 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   const [reviewingId, setReviewingId] = useState("");
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [questTopics, setQuestTopics] = useState<Category[]>([]);
+  const [courseOptions, setCourseOptions] = useState<CourseRow[]>([]);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [topicFilter, setTopicFilter] = useState("");
+  useEffect(() => {
+    void call<Category[]>("categories", { action: "list", kind: "quest" })
+      .then(setQuestTopics).catch(() => undefined);
+    void call<{ courses: CourseRow[] }>("classroom", { action: "list-admin", page: 1, page_size: 25 })
+      .then((d) => setCourseOptions(d.courses)).catch(() => undefined);
+  }, []);
   const [error, setError] = useState("");
   const ask = confirmDialog;
 
@@ -82,6 +96,8 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       points: found.points,
       gate_tier: found.gate_tier ?? "member", gate_level: found.gate_level ?? 0,
       status: found.status === "published" ? "published" : "draft",
+      bloom: found.bloom ?? null, related_course_id: found.related_course_id ?? "",
+      category_ids: (found.topics ?? []).map((t) => t.id),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quests, selection]);
@@ -104,6 +120,8 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         points: draft.points,
         gate_tier: draft.gate_tier, gate_level: draft.gate_level,
         status: publish ? "published" : draft.status,
+        bloom: draft.bloom, related_course_id: draft.related_course_id || null,
+        category_ids: draft.category_ids,
       });
       try { localStorage.setItem("sdq-last-quest", JSON.stringify(
         { points: draft.points })); } catch { /* ignore */ }
@@ -126,6 +144,39 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     await load();
   };
 
+  // Curated order (phase B sort_order): swap with the neighbour on
+  // this page, renumbering the page sequentially so legacy rows that
+  // all share sort_order 0 still move deterministically.
+  const moveQuest = async (quest: QuestRow, direction: "up" | "down") => {
+    if (!quests || busy) return;
+    const idx = quests.findIndex((q) => q.id === quest.id);
+    const j = direction === "up" ? idx - 1 : idx + 1;
+    if (idx < 0 || j < 0 || j >= quests.length) return;
+    const ordered = [...quests];
+    [ordered[idx], ordered[j]] = [ordered[j], ordered[idx]];
+    setBusy(true); setError("");
+    try {
+      const base = (page - 1) * 100;
+      for (let i = 0; i < ordered.length; i++) {
+        const q = ordered[i];
+        if ((q.sort_order ?? 0) === base + i + 1) continue;
+        await call("quests", {
+          action: "update", id: q.id, title: q.title, description: q.description,
+          description_pt: q.description_pt ?? "", points: q.points,
+          gate_tier: q.gate_tier ?? "member", gate_level: q.gate_level ?? 0,
+          status: q.status === "published" ? "published" : "draft",
+          sort_order: base + i + 1, bloom: q.bloom ?? null,
+          related_course_id: q.related_course_id ?? null,
+          category_ids: (q.topics ?? []).map((t) => t.id),
+        });
+      }
+      notify("Quest order saved");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Reorder failed");
+    } finally { setBusy(false); }
+  };
+
   const review = async (sub: SubmissionRow, decision: "approved" | "rejected") => {
     if (busy) return;
     setBusy(true);
@@ -144,29 +195,69 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     } finally { setBusy(false); }
   };
 
+  const questMatches = (q: QuestRow) =>
+    (!search || q.title.toLowerCase().includes(search.trim().toLowerCase()))
+    && (!statusFilter || q.status === statusFilter)
+    && (!topicFilter || (q.topics ?? []).some((t) => t.id === topicFilter));
+
   return (
     <Card className="mt-5 p-5">
       <SectionHeader title="Quests" action={canManageQuests
         ? <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
         : undefined} />
       {error && !draft && !reviewingId && <ErrorAlert>{error}</ErrorAlert>}
+      {quests !== null && quests.length > 0 && (
+        <div className={listToolsClass}>
+          <Label htmlFor="quests-search">Search quests</Label>
+          <Input id="quests-search" type="search" value={search} placeholder="Search quests…"
+            className="min-w-48 flex-1" onChange={(e) => setSearch(e.target.value)} />
+          <Label htmlFor="quests-status-filter">Status</Label>
+          <NativeSelect id="quests-status-filter" value={statusFilter} className="w-auto"
+            onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+          </NativeSelect>
+          {questTopics.length > 0 && (<>
+            <Label htmlFor="quests-topic-filter">Topic</Label>
+            <NativeSelect id="quests-topic-filter" value={topicFilter} className="w-auto"
+              onChange={(e) => setTopicFilter(e.target.value)}>
+              <option value="">All topics</option>
+              {questTopics.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </NativeSelect>
+          </>)}
+        </div>
+      )}
       {quests === null && !error && <Skeleton label="Loading quests…" />}
       {quests?.length === 0 && <EmptyState>No quests yet. Create the first challenge.</EmptyState>}
-      {quests?.map((quest) => (
+      {quests !== null && quests.length > 0 && (search || statusFilter || topicFilter)
+        && !quests.some((q) => questMatches(q)) && (
+        <EmptyState>No quests match on this page.</EmptyState>
+      )}
+      {quests?.filter(questMatches).map((quest) => (
         <Row key={quest.id} onClick={() => onSelect(quest.id)}
           title={quest.title}
           badges={<>
             <Badge variant={tierVariant(tierSlotForGate(quest.gate_tier))}>{TIER_LABELS[tierSlotForGate(quest.gate_tier)]}</Badge>
             <Badge variant={statusVariant(quest.status)}>{quest.status}</Badge>
             <Badge>+{quest.points} pts</Badge>
+            {(quest.topics ?? []).map((t) => <Badge key={t.id} variant="muted">{t.label}</Badge>)}
           </>}
           meta={`${formatNumber(quest.submission_count)} submissions · ${formatNumber(quest.approved_count)} approved`}
-          actions={
+          actions={<>
+            {canManageQuests && !search && !statusFilter && !topicFilter && (<>
+              <Button type="button" variant="ghost" size="sm" aria-label={`Move ${quest.title} up`}
+                disabled={busy || quests?.[0]?.id === quest.id}
+                onClick={(e) => { e.stopPropagation(); void moveQuest(quest, "up"); }}>↑</Button>
+              <Button type="button" variant="ghost" size="sm" aria-label={`Move ${quest.title} down`}
+                disabled={busy || quests?.[quests.length - 1]?.id === quest.id}
+                onClick={(e) => { e.stopPropagation(); void moveQuest(quest, "down"); }}>↓</Button>
+            </>)}
             <OverflowMenu>
               <DropdownMenuItem onSelect={() => onSelect(quest.id)}>Edit quest</DropdownMenuItem>
               <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => void remove(quest)}>Delete quest</DropdownMenuItem>
             </OverflowMenu>
-          } />
+          </>} />
       ))}
 
       {quests !== null && total > 0 && (
@@ -286,6 +377,23 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
                 <option value="vip">VIP</option>
               </NativeSelect>
             </Field>
+            <BloomSelect id="quests-bloom" label="Bloom level (optional)"
+              value={draft.bloom} onChange={(bloom) => edit({ bloom })} />
+            <Field label="Related course (optional)" htmlFor="quests-related-course">
+              <NativeSelect id="quests-related-course" value={draft.related_course_id}
+                onChange={(e) => edit({ related_course_id: e.target.value })}>
+                <option value="">None</option>
+                {courseOptions.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {draft.related_course_id
+                  && !courseOptions.some((c) => c.id === draft.related_course_id) && (
+                  <option value={draft.related_course_id}>Current related course</option>
+                )}
+              </NativeSelect>
+            </Field>
+            <TopicPicker label="Topics (optional)" topics={questTopics}
+              selected={draft.category_ids}
+              onChange={(category_ids) => edit({ category_ids })}
+              emptyHint="No quest topics yet — add them in Settings → Categories." />
             <Field label="Minimum level" htmlFor="quests-level">
               <NativeSelect id="quests-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                 onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
