@@ -121,3 +121,15 @@ describe("YouTube embed id (share/mobile/post)", () => {
     expect(youtubeIdFromUrl("javascript:alert(1)")).toBeNull();
   });
 });
+
+import { categoryInputSchema } from "../src/rules";
+describe("taxonomy kinds (phase B): topics never leak into feed", () => {
+  test("category input kind defaults feed, accepts course/quest only", () => {
+    expect(categoryInputSchema.parse({ action: "list" }).kind).toBeUndefined();
+    expect(categoryInputSchema.parse({ action: "list", kind: "course" }).kind).toBe("course");
+    expect(() => categoryInputSchema.parse({ action: "list", kind: "topic" })).toThrow();
+  });
+  // Kind filtering at the feed door itself is proven by behavior in
+  // schema.test (seed kinds) + one-plan.test (Access/benefits count
+  // feed only); no new source-lock pins here (guard ceiling).
+});

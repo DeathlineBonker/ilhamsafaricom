@@ -125,7 +125,7 @@ const GROUP_QUERIES: Record<ResourceKind, {
   },
   category: {
     select: "id, label AS title, gate_tier, gate_level, gate_read_only",
-    from: "community_categories WHERE community_id = ?",
+    from: "community_categories WHERE community_id = ? AND kind = 'feed'",
     title: "label", order: "sort_order, label, id",
   },
   post: {
@@ -205,8 +205,9 @@ export async function setResourceGate(
 ): Promise<ResourceGateRow> {
   const db = await getDb();
   const table = TABLES[kind];
-  const row = await db.prepare(`SELECT id FROM ${table} WHERE id = ? AND community_id = ?`)
-    .bind(id, COMMUNITY_ID).first<{ id: string }>();
+  const row = await db.prepare(
+    `SELECT id FROM ${table} WHERE id = ? AND community_id = ?${kind === "category" ? " AND kind = 'feed'" : ""}`,
+  ).bind(id, COMMUNITY_ID).first<{ id: string }>();
   if (!row) throw new Error(`${kind} not found`);
   const level = Math.min(9, Math.max(0, Math.floor(input.gate_level ?? 0)));
   if (kind === "course" || kind === "module" || kind === "lesson") {
@@ -239,7 +240,7 @@ export async function setResourceGate(
   if (kind === "category") {
     const tier = input.gate_tier ?? "free";
     await db.prepare(
-      "UPDATE community_categories SET gate_tier = ?, gate_level = ?, gate_read_only = ? WHERE id = ?",
+      "UPDATE community_categories SET gate_tier = ?, gate_level = ?, gate_read_only = ? WHERE id = ? AND kind = 'feed'",
     ).bind(tier, level, input.gate_read_only ? 1 : 0, id).run();
     await logAdmin(actor, "gate.set", `category:${id}`,
       `${tier} level ${level}${input.gate_read_only ? " read-only" : ""}`, reason);
@@ -346,7 +347,7 @@ async function loadPlanBenefits(
           AND (ends_at IS NULL OR ends_at > ?)`) },
     { kind: "category", binds: [COMMUNITY_ID], sql: bucket(
       AUDIENCE_RANK_SQL("COALESCE(gate_tier, 'free')"), "COALESCE(gate_level, 0)",
-      `community_categories WHERE community_id = ?`) },
+      `community_categories WHERE community_id = ? AND kind = 'feed'`) },
     { kind: "post", binds: [COMMUNITY_ID], sql: bucket(
       `MAX(${AUDIENCE_RANK_SQL("p.gate_tier")}, ${AUDIENCE_RANK_SQL("c.gate_tier")})`,
       "COALESCE(p.gate_level, 0)",

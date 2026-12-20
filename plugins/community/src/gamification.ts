@@ -8,7 +8,7 @@ import { membershipStaffRoles } from "./identity";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
 import { normalizeRichBody } from "./portable";
 import {
-  gateForResource,
+  gateForResource, normalizeBloom,
   isSafeUrl,
   levelForPoints,
   levelTitle,
@@ -19,7 +19,7 @@ import {
   type LeaderboardRow,
   type QuestInput,
   type QuestRow,
-  type SubmissionRow,
+  type SubmissionRow, type TopicRef,
   type UnlockRow,
 } from "./rules";
 // levelForPoints (rules.ts, pure) is the single level source; re-exported
@@ -31,7 +31,7 @@ import { emailForUser, notifyEvent } from "./email";
 import { sharedCached } from "./shared-cache";
 import { mentionNamesRecord } from "./member-mentions";
 import {
-  clampLimit, cursorAfterDesc, decodeCursor, encodeCursor, pageMeta,
+  clampLimit, decodeCursor, encodeCursor, pageMeta,
 } from "../../../src/lib/pagination";
 
 const now = () => new Date().toISOString();
@@ -305,7 +305,7 @@ export async function leaderboardRank(
 // ---------- Quests ----------
 
 const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.points, q.gate_tier, q.gate_level,
-  q.status, q.created_at,
+  q.sort_order, q.related_course_id, q.bloom, q.status, q.created_at,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id) AS submission_count,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id AND s.status = 'approved') AS approved_count,
   (SELECT s.status FROM community_quest_submissions s
@@ -322,6 +322,63 @@ const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.p
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_link_url
   FROM community_quests q`;
 
+/** Curated quest order (phase B): team sort_order first, newest
+ *  inside one order value, id tie-breaker. One definition for the
+ *  member cursor list and the Manage list. */
+export const QUEST_ORDER = "q.sort_order ASC, q.created_at DESC, q.id DESC";
+/** Keyset fragment matching QUEST_ORDER (mixed ASC/DESC, so the
+ *  generic desc helper cannot express it). Pure. Unit-tested. */
+export function questCursorAfter(
+  cur: { s?: unknown; t?: unknown; id?: unknown } | null,
+): { sql: string; binds: (string | number)[] } {
+  if (!cur || typeof cur.s !== "number" || typeof cur.t !== "string" || typeof cur.id !== "string")
+    return { sql: "", binds: [] };
+  return {
+    sql: "(q.sort_order > ? OR (q.sort_order = ? AND (q.created_at < ? OR (q.created_at = ? AND q.id < ?))))",
+    binds: [cur.s, cur.s, cur.t, cur.t, cur.id],
+  };
+}
+
+async function attachQuestTopics(rows: QuestRow[]): Promise<QuestRow[]> {
+  if (!rows.length) return rows;
+  const db = await getDb();
+  const ids = rows.map((r) => r.id);
+  const found = await db.prepare(
+    `SELECT a.target_id, c.id, c.slug, c.label FROM community_category_assignments a
+       JOIN community_categories c ON c.id = a.category_id AND c.kind = 'quest'
+      WHERE a.community_id = ? AND a.target_kind = 'quest'
+        AND a.target_id IN (${ids.map(() => "?").join(",")})
+      ORDER BY c.sort_order, c.label, c.id`,
+  ).bind(COMMUNITY_ID, ...ids).all<{ target_id: string } & TopicRef>();
+  const byQuest = new Map<string, TopicRef[]>();
+  for (const r of found.results ?? []) {
+    const list = byQuest.get(r.target_id) ?? [];
+    list.push({ id: r.id, slug: r.slug, label: r.label });
+    byQuest.set(r.target_id, list);
+  }
+  return rows.map((r) => ({ ...r, topics: byQuest.get(r.id) ?? [] }));
+}
+
+async function setQuestTopics(questId: string, categoryIds: string[] | undefined): Promise<void> {
+  if (categoryIds === undefined) return;
+  const db = await getDb();
+  const ids = [...new Set(categoryIds)];
+  if (ids.length) {
+    const rows = await db.prepare(
+      `SELECT id FROM community_categories WHERE community_id = ? AND kind = 'quest'
+        AND id IN (${ids.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...ids).all<{ id: string }>();
+    if ((rows.results ?? []).length !== ids.length) throw new Error("Topic not found");
+  }
+  await db.prepare(
+    "DELETE FROM community_category_assignments WHERE community_id = ? AND target_kind = 'quest' AND target_id = ?",
+  ).bind(COMMUNITY_ID, questId).run();
+  for (const categoryId of ids)
+    await db.prepare(
+      "INSERT OR IGNORE INTO community_category_assignments (community_id, category_id, target_kind, target_id) VALUES (?, ?, 'quest', ?)",
+    ).bind(COMMUNITY_ID, categoryId, questId).run();
+}
+
 /** Member quests, cursor-paged (pagination phase 2): stable
  *  (created_at, id) DESC keyset, exact total, one extra row fetched
  *  so hasMore/nextCursor are honest. A broken cursor = first page. */
@@ -330,10 +387,7 @@ export async function listQuestsPage(
 ): Promise<{ quests: QuestRow[]; total: number; hasMore: boolean; nextCursor: string | null }> {
   const db = await getDb();
   const size = clampLimit(limit, { default: 20, max: 100 });
-  const cur = decodeCursor(cursor);
-  const frag = cursorAfterDesc(["q.created_at", "q.id"],
-    typeof cur?.t === "string" && typeof cur?.id === "string"
-      ? [cur.t, cur.id] : [undefined, undefined]);
+  const frag = questCursorAfter(decodeCursor(cursor));
   const uid = userId ?? "";
   const [countRow, rows] = await Promise.all([
     db.prepare(
@@ -343,20 +397,20 @@ export async function listQuestsPage(
     db.prepare(
       `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
        ${frag.sql ? `AND ${frag.sql}` : ""}
-       ORDER BY q.created_at DESC, q.id DESC LIMIT ?`,
+       ORDER BY ${QUEST_ORDER} LIMIT ?`,
     ).bind(uid, uid, uid, uid, uid, uid, COMMUNITY_ID, ...frag.binds, size + 1)
       .all<QuestRow>(),
   ]);
   const fetched = rows.results ?? [];
   const hasMore = fetched.length > size;
-  const quests = hasMore ? fetched.slice(0, size) : fetched;
+  const quests = await attachQuestTopics(hasMore ? fetched.slice(0, size) : fetched);
   const last = quests[quests.length - 1];
   return {
     quests,
     total: countRow?.n ?? 0,
     hasMore,
     nextCursor: hasMore && last
-      ? encodeCursor({ t: last.created_at, id: last.id }) : null,
+      ? encodeCursor({ s: last.sort_order ?? 0, t: last.created_at, id: last.id }) : null,
   };
 }
 
@@ -379,16 +433,17 @@ export async function listQuestsAdmin(page = 1, perPage = 25): Promise<{
   const meta = pageMeta(countRow?.n ?? 0, page, size);
   const rows = await db.prepare(
     `${QUEST_SELECT} WHERE q.community_id = ?
-      ORDER BY q.created_at DESC, q.id DESC LIMIT ? OFFSET ?`,
+      ORDER BY ${QUEST_ORDER} LIMIT ? OFFSET ?`,
   ).bind("", "", "", "", "", "", COMMUNITY_ID, meta.perPage, meta.offset).all<QuestRow>();
-  return { quests: rows.results ?? [], total: meta.total,
+  return { quests: await attachQuestTopics(rows.results ?? []), total: meta.total,
     page: meta.page, pages: meta.pages };
 }
 
 export async function getQuestAdmin(id: string): Promise<QuestRow | null> {
   const db = await getDb();
-  return db.prepare(`${QUEST_SELECT} WHERE q.community_id = ? AND q.id = ?`)
+  const row = await db.prepare(`${QUEST_SELECT} WHERE q.community_id = ? AND q.id = ?`)
     .bind("", "", "", "", "", "", COMMUNITY_ID, id).first<QuestRow>();
+  return row ? (await attachQuestTopics([row]))[0] : null;
 }
 
 /** Quest review queue, honestly paged (pagination phase 1): exact
@@ -437,34 +492,64 @@ function checkedQuest(input: QuestInput) {
     gate_tier: input.gate_tier ?? "member",
     gate_level: input.gate_level ?? 0,
     status: input.status ?? "draft",
+    bloom: normalizeBloom(input.bloom),
   };
+}
+
+async function checkedRelatedCourse(id: string | null | undefined): Promise<string | null> {
+  if (!id) return null;
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT id FROM community_courses WHERE id = ? AND community_id = ?",
+  ).bind(id, COMMUNITY_ID).first<{ id: string }>();
+  if (!row) throw new Error("Course not found");
+  return id;
 }
 
 export async function createQuest(input: QuestInput): Promise<{ id: string }> {
   const v = checkedQuest(input);
   const db = await getDb();
   const id = crypto.randomUUID();
+  const related = await checkedRelatedCourse(input.related_course_id);
   await db.prepare(
-    `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, gate_tier, gate_level, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), now()).run();
+    `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, gate_tier, gate_level, status, created_at, updated_at, sort_order, related_course_id, bloom)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_quests WHERE community_id = ?)), ?, ?)`,
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), now(),
+    input.sort_order ?? null, COMMUNITY_ID, related, v.bloom).run();
+  await setQuestTopics(id, input.category_ids);
   return { id };
 }
 
 export async function updateQuest(id: string, input: QuestInput): Promise<{ id: string }> {
   const v = checkedQuest(input);
   const db = await getDb();
+  // Taxonomy fields: undefined keeps, explicit null clears — a form
+  // that does not know them yet never wipes owner data by saving.
+  const related = input.related_course_id === undefined
+    ? undefined : await checkedRelatedCourse(input.related_course_id);
   await db.prepare(
     `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
-       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?
+       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?,
+       sort_order = COALESCE(?, sort_order),
+       related_course_id = CASE WHEN ? THEN ? ELSE related_course_id END,
+       bloom = CASE WHEN ? THEN ? ELSE bloom END
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), id, COMMUNITY_ID).run();
+  ).bind(v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(),
+    input.sort_order ?? null,
+    related === undefined ? 0 : 1, related ?? null,
+    input.bloom === undefined ? 0 : 1, v.bloom,
+    id, COMMUNITY_ID).run();
+  await setQuestTopics(id, input.category_ids);
   return { id };
 }
 
 export async function deleteQuest(id: string): Promise<{ id: string; deleted: true }> {
   const db = await getDb();
   await db.prepare("DELETE FROM community_quest_submissions WHERE quest_id = ?").bind(id).run();
+  await db.prepare(
+    "DELETE FROM community_category_assignments WHERE target_kind = 'quest' AND target_id = ?",
+  ).bind(id).run();
   await db.prepare("DELETE FROM community_quests WHERE id = ? AND community_id = ?")
     .bind(id, COMMUNITY_ID).run();
   return { id, deleted: true };

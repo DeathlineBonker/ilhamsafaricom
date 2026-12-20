@@ -64,8 +64,14 @@ describe("A0 query budget: hot-path prepare() ceilings", () => {
   // one means the page got heavier on the single D1 thread — justify
   // in the PR or fold queries instead.
   const ceilings: Record<string, number> = {
-    "plugins/community/src/feed.ts": 83,
-    "plugins/community/src/classroom.ts": 65,
+    // Phase B taxonomy 2026-12-20, Henry approved 13-file revision:
+    // feed +2 for cross-kind slug check, kind lookup, assignment
+    // cleanup on topic delete; classroom +9 for topic set/attach,
+    // prerequisite check, delete cleanup, duplicate assignment copy.
+    // Admin taxonomy writes + one batched topic attach per list,
+    // not per-row N+1 on member hot paths.
+    "plugins/community/src/feed.ts": 85,
+    "plugins/community/src/classroom.ts": 74,
     "plugins/community/src/store.ts": 43,
     "plugins/community/src/members.ts": 26,
     "plugins/community/src/tiers.ts": 23,

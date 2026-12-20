@@ -98,3 +98,26 @@ describe("Gate Stage 3 level gates", () => {
     expect(summarizeUnlocks([])).toEqual({});
   });
 });
+
+import { questCursorAfter, QUEST_ORDER } from "../src/gamification";
+describe("quest taxonomy + curated order (phase B)", () => {
+  test("input accepts sort/related/bloom/topics, rejects bad bloom", () => {
+    const ok = questInputSchema.parse({
+      action: "create", title: "Q", sort_order: 3,
+      related_course_id: "c1", bloom: "analyze", category_ids: ["t1"],
+    });
+    expect(ok.sort_order).toBe(3);
+    expect(() => questInputSchema.parse(
+      { action: "create", title: "Q", bloom: "level-9" })).toThrow();
+  });
+  test("cursor matches curated order; broken/legacy cursor = first page", () => {
+    expect(QUEST_ORDER).toBe("q.sort_order ASC, q.created_at DESC, q.id DESC");
+    const frag = questCursorAfter({ s: 2, t: "2026-12-20T00:00:00Z", id: "q9" });
+    expect(frag.binds).toEqual([2, 2, "2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z", "q9"]);
+    expect(frag.sql).toContain("q.sort_order > ?");
+    expect(questCursorAfter(null)).toEqual({ sql: "", binds: [] });
+    // Pre-phase-B cursor has no sort key: restart, never skip rows.
+    expect(questCursorAfter({ t: "2026-12-20T00:00:00Z", id: "q9" }))
+      .toEqual({ sql: "", binds: [] });
+  });
+});

@@ -590,7 +590,7 @@ export async function handleManageRoute(
         // Gate = value authority: staff create member-gated, owner gates.
         if (i.gate_tier && i.gate_tier !== "member" && i.gate_tier !== "standard" && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");
-        const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, gate_tier: i.gate_tier, cover_url: i.cover_url, status: i.status });
+        const out = await c.createCourse({ title: i.title, description: i.description, description_pt: i.description_pt, gate_tier: i.gate_tier, cover_url: i.cover_url, status: i.status, outcome: i.outcome, prerequisite_course_id: i.prerequisite_course_id, bloom: i.bloom, category_ids: i.category_ids });
         await (await members()).logAdmin(user.id, "course.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
         return out;
       }
@@ -599,7 +599,7 @@ export async function handleManageRoute(
         const wantedGate = !i.gate_tier || i.gate_tier === "standard" ? "member" : i.gate_tier;
         if (existing && wantedGate !== (existing.gate_tier ?? "member") && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");
-        const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, cover_url: i.cover_url, status: i.status });
+        const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, cover_url: i.cover_url, status: i.status, outcome: i.outcome, prerequisite_course_id: i.prerequisite_course_id, bloom: i.bloom, category_ids: i.category_ids });
         await (await members()).logAdmin(user.id, "course.update", i.course_id, i.title, String((i as any).reason ?? ""));
         return out;
       }
@@ -660,7 +660,7 @@ export async function handleManageRoute(
         return out;
       }
       if (i.action === "create-lesson" && i.course_id && i.title) {
-        const out = await c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_pt: i.body_pt, video_url: i.video_url });
+        const out = await c.createLesson({ course_id: i.course_id, module_id: i.module_id, title: i.title, body: i.body, body_pt: i.body_pt, video_url: i.video_url, bloom: i.bloom });
         await (await members()).logAdmin(user.id, "lesson.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
         return out;
       }
@@ -684,7 +684,7 @@ export async function handleManageRoute(
           ? c.listLessonsAdminPage(i.course_id, { page: i.page, page_size: i.page_size, search: i.search })
           : c.listLessonsAdmin(i.course_id);
       if (i.action === "update-lesson" && i.lesson_id && i.title) {
-        await c.updateLesson(i.lesson_id, { title: i.title, body_pt: i.body_pt, video_url: i.video_url, module_id: i.module_id });
+        await c.updateLesson(i.lesson_id, { title: i.title, body_pt: i.body_pt, video_url: i.video_url, module_id: i.module_id, bloom: i.bloom });
         await (await members()).logAdmin(user.id, "lesson.update", i.lesson_id, i.title, String((i as any).reason ?? ""));
         return { id: i.lesson_id };
       }
@@ -901,7 +901,7 @@ export async function handleManageRoute(
       // Authorization before field validation: explicitly setting ANY
       // gate on create — including gate_tier='free' (public) — is
       // owner-only (Kontrak D §9.1). No gate fields = staff create.
-      if (i.action === "create"
+      if (i.action === "create" && (i.kind ?? "feed") === "feed"
         && (i.gate_tier || (i.gate_level ?? 0) !== 0 || i.gate_read_only)
         && !canSetGate(actor))
         throw new Error("Only the community owner can set access gates.");
@@ -913,13 +913,13 @@ export async function handleManageRoute(
         requireManageFields(i, i.action, ["id", "slowmode_seconds"]);
       else if (i.action !== "list") unknownManageAction("categories", i.action);
       if (i.action === "create" && i.label) {
-        return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, reason);
+        return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only, kind: i.kind }, actorId, reason);
       }
       if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label, actorId, reason);
       if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction, actorId, reason);
       if (i.action === "delete" && i.id) return f.deleteCategory(i.id, actorId, reason);
       if (i.action === "slowmode" && i.id) return f.setCategorySlowmode(i.id, i.slowmode_seconds ?? 0, actorId, reason);
-      if (i.action === "list") return f.listCategories();
+      if (i.action === "list") return f.listCategories(i.kind ?? "feed");
       return unknownManageAction("categories", i.action);
     }
   }

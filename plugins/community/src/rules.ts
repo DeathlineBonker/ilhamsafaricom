@@ -302,10 +302,39 @@ export function validateCommunityUpdate(input: unknown): CommunityUpdate {
 
 export type ContentStatus = "pending" | "published" | "hidden";
 
+/** One taxonomy table, three kinds (phase B): feed categories keep
+ *  gate/slowmode/moderator scope; course/quest topics are labels only
+ *  (gate stays the one rules.ts system on the course/quest itself). */
+export const CATEGORY_KINDS = ["feed", "course", "quest"] as const;
+export type CategoryKind = typeof CATEGORY_KINDS[number];
+export interface TopicRef { id: string; slug: string; label: string }
+
+/** Bloom framework constant (not owner data, not a gate): six levels,
+ *  member display collapses to Fondasi/Praktik/Mahir. Optional on
+ *  course/lesson/quest; a lesson without one inherits its course. */
+export const BLOOM_LEVELS = ["remember", "understand", "apply", "analyze", "evaluate", "create"] as const;
+export type BloomLevel = typeof BLOOM_LEVELS[number];
+export const bloomSchema = z.enum(BLOOM_LEVELS).nullable().optional();
+export function normalizeBloom(raw: unknown): BloomLevel | null {
+  return BLOOM_LEVELS.includes(raw as BloomLevel) ? raw as BloomLevel : null;
+}
+export function bloomBand(raw: unknown): "Fondasi" | "Praktik" | "Mahir" | null {
+  switch (normalizeBloom(raw)) {
+    case "remember": case "understand": return "Fondasi";
+    case "apply": case "analyze": return "Praktik";
+    case "evaluate": case "create": return "Mahir";
+    default: return null;
+  }
+}
+export function effectiveBloom(lessonBloom: unknown, courseBloom: unknown): BloomLevel | null {
+  return normalizeBloom(lessonBloom) ?? normalizeBloom(courseBloom);
+}
+
 export interface Category {
   id: string;
   slug: string;
   label: string;
+  kind?: CategoryKind;
   sort_order: number;
   post_count?: number;
   // Unified resource gate (v17): audience + level; read_only categories
@@ -431,6 +460,7 @@ export const moderationInputSchema = z.object({
 export const categoryInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   action: z.enum(["list", "create", "delete", "rename", "reorder", "slowmode"]),
+  kind: z.enum(CATEGORY_KINDS).optional(),
   direction: z.enum(["up", "down"]).optional(),
   label: z.string().trim().min(1).max(60).optional(),
   id: z.string().max(80).optional(),
@@ -1448,6 +1478,10 @@ export interface CourseRow extends GateFields {
   cover_url: string;
   status: string;
   sort_order: number;
+  outcome?: string;
+  prerequisite_course_id?: string | null;
+  bloom?: BloomLevel | null;
+  topics?: TopicRef[];
   lesson_count: number;
   done_count: number;
   completions: number;
@@ -1467,6 +1501,7 @@ export interface LessonRow extends GateFields {
   body?: string;
   body_pt?: string;
   video_url: string;
+  bloom?: BloomLevel | null;
   done: number;
 }
 
@@ -1500,6 +1535,11 @@ export const classroomInputSchema = z.object({
   gate_level: z.number().int().min(0).max(9).optional(),
   gate_mode: z.enum(["inherit", "custom"]).optional(),
   apply_to_children: z.boolean().optional(),
+  // Phase B taxonomy/Bloom (data, never a gate).
+  outcome: z.string().trim().max(300).optional(),
+  prerequisite_course_id: z.string().max(80).nullable().optional(),
+  bloom: bloomSchema,
+  category_ids: z.array(z.string().max(80)).max(20).optional(),
 });
 
 // ---------- Membership gate (P0 security) ----------
@@ -1543,6 +1583,8 @@ export function inviteRedeemAllowed(status: string | null | undefined): boolean 
 // collapse to a generic fallback; the real error stays server-side.
 const USER_FACING_ERRORS = new Set([
   "Another category already uses that name", "Category label needs letters or numbers",
+  "Topic not found", "Course not found", "Slowmode only applies to feed categories",
+  "A course cannot be its own prerequisite",
   "Cover must be a URL", "Email is not configured yet. Set up Mailketing first.",
   "End must be after start", "Event not found", "Join link must start with https://",
   "Lesson not found", "Link must start with https://", "Parent comment not found",
@@ -1768,6 +1810,8 @@ export interface LeaderboardRow {
 export interface QuestRow {
   id: string; title: string; description: string; description_pt?: string; points: number;
   gate_tier?: string | null; gate_level?: number | null;
+  sort_order?: number; related_course_id?: string | null;
+  bloom?: BloomLevel | null; topics?: TopicRef[];
   status: string; created_at: string;
   submission_count: number; approved_count: number;
   my_status: string | null; my_note: string | null; my_submission_id?: string | null;
@@ -1792,6 +1836,10 @@ export const questInputSchema = z.object({
   submission_id: z.string().max(80).optional(),
   decision: z.enum(["approved", "rejected"]).optional(),
   review_note: z.string().trim().max(500).optional(),
+  sort_order: z.number().int().min(0).max(100000).optional(),
+  related_course_id: z.string().max(80).nullable().optional(),
+  bloom: bloomSchema,
+  category_ids: z.array(z.string().max(80)).max(20).optional(),
 });
 export type QuestInput = z.infer<typeof questInputSchema>;
 

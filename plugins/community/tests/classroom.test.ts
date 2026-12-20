@@ -55,3 +55,36 @@ describe("orderedLessons + lessonNeighbors (Gate Stage 4)", () => {
     expect(lessonPath("c1", "l1")).toBe("/community/sdq/classroom/c1?lesson=l1");
   });
 });
+
+import { bloomBand, classroomInputSchema, effectiveBloom } from "../src/rules";
+describe("Bloom framework (phase B, never a gate)", () => {
+  test("lesson inherits course bloom, own value wins, garbage is null", () => {
+    expect(effectiveBloom(null, "apply")).toBe("apply");
+    expect(effectiveBloom("create", "apply")).toBe("create");
+    expect(effectiveBloom("nonsense", null)).toBeNull();
+    expect(effectiveBloom(undefined, undefined)).toBeNull();
+  });
+  test("member band collapses six levels to Fondasi/Praktik/Mahir", () => {
+    expect(bloomBand("remember")).toBe("Fondasi");
+    expect(bloomBand("understand")).toBe("Fondasi");
+    expect(bloomBand("apply")).toBe("Praktik");
+    expect(bloomBand("analyze")).toBe("Praktik");
+    expect(bloomBand("evaluate")).toBe("Mahir");
+    expect(bloomBand("create")).toBe("Mahir");
+    expect(bloomBand(null)).toBeNull();
+  });
+  test("course input accepts outcome/prerequisite/topics, rejects bad bloom", () => {
+    const ok = classroomInputSchema.parse({
+      action: "create-course", title: "C", outcome: "Ship a site",
+      prerequisite_course_id: "c0", bloom: "apply", category_ids: ["t1", "t2"],
+    });
+    expect(ok.category_ids).toEqual(["t1", "t2"]);
+    expect(() => classroomInputSchema.parse(
+      { action: "create-course", title: "C", bloom: "mastery" })).toThrow();
+    // Clearing is explicit null; omitting keeps (undefined).
+    expect(classroomInputSchema.parse(
+      { action: "update-course", course_id: "c1", title: "C", bloom: null }).bloom).toBeNull();
+    expect(classroomInputSchema.parse(
+      { action: "update-course", course_id: "c1", title: "C" }).bloom).toBeUndefined();
+  });
+});
