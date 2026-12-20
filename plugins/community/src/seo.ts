@@ -10,6 +10,19 @@ import { siteConfig } from "../../../site.config";
 export function robotsFor(visibility: string, indexable: boolean): string | undefined {
   return visibility === "private" || !indexable ? "noindex, nofollow" : undefined;
 }
+// Phase H1: indexability is a system default owned here, not a
+// per-page opt-in. Public tabs are indexable when the community is
+// public (robotsFor still closes private); members (privacy),
+// manage and personal surfaces (activeTab "none": profile,
+// notifications, search, checkout, confirm-setting, unsubscribe)
+// are never indexable. An explicit page prop still wins.
+const INDEXABLE_TABS = new Set([
+  "community", "classroom", "calendar", "quests", "leaderboard",
+  "about", "plans",
+]);
+export function indexableForTab(tab: string): boolean {
+  return INDEXABLE_TABS.has(tab);
+}
 export function cleanText(s: string, max = 500): string {
   return s.replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -68,6 +81,54 @@ export function feedJsonLd(o: {
         "@type": "ListItem", position: i + 1, name: p.title, url: p.url,
       })),
     },
+  };
+}
+// Phase H1 JSON-LD builders: one owner (this file), values always
+// derived from visible page data — never invented ratings/prices.
+export function breadcrumbJsonLd(items: { name: string; url: string }[]) {
+  return {
+    "@context": "https://schema.org", "@type": "BreadcrumbList",
+    itemListElement: items.map((item, i) => ({
+      "@type": "ListItem", position: i + 1, name: item.name, item: item.url,
+    })),
+  };
+}
+export function itemListJsonLd(o: {
+  name: string; url: string; items: { name: string; url: string }[];
+}) {
+  return {
+    "@context": "https://schema.org", "@type": "ItemList",
+    name: o.name, url: o.url, numberOfItems: o.items.length,
+    itemListElement: o.items.map((item, i) => ({
+      "@type": "ListItem", position: i + 1, name: item.name, url: item.url,
+    })),
+  };
+}
+export function courseJsonLd(o: {
+  name: string; description: string; url: string;
+  providerName: string; providerUrl: string;
+  image?: string | null; outcome?: string | null;
+  educationalLevel?: string | null;
+  topics?: string[]; modules?: string[];
+  hasFreePreview?: boolean;
+}) {
+  return {
+    "@context": "https://schema.org", "@type": "Course",
+    name: o.name, description: cleanText(o.description, 300), url: o.url,
+    provider: { "@type": "Organization", name: o.providerName, url: o.providerUrl },
+    ...(o.image ? { image: o.image } : {}),
+    ...(o.outcome ? { teaches: cleanText(o.outcome, 300) } : {}),
+    ...(o.educationalLevel ? { educationalLevel: o.educationalLevel } : {}),
+    ...(o.topics?.length ? { about: o.topics } : {}),
+    ...(o.modules?.length ? {
+      hasCourseInstance: {
+        "@type": "CourseInstance", courseMode: "online",
+      },
+      syllabusSections: o.modules.map((name) => ({
+        "@type": "Syllabus", name,
+      })),
+    } : {}),
+    ...(o.hasFreePreview ? { isAccessibleForFree: true } : {}),
   };
 }
 // P1: HTTP cache for public pages. Only anonymous public renders are
@@ -168,6 +229,12 @@ export function robotsTxt(origin: string, visibility: string): string {
     `User-agent: ${agent}`,
     ...(visibility === "private" ? ["Disallow: /community/"] : ["Allow: /"]),
     "Disallow: /_emdash/",
+    "Disallow: /api/",
+    "Disallow: /pay/",
+    "Disallow: /community/*/sign-in",
+    "Disallow: /community/*/join",
+    "Disallow: /community/*/manage",
+    "Disallow: /community/*/checkout",
     "",
   ];
   return [
@@ -183,6 +250,7 @@ export function llmsTxt(
   origin: string,
   community: { name: string; description: string; visibility: string; path: string } | null,
   posts: { title: string; url: string }[] = [],
+  courses: { title: string; url: string }[] = [],
 ): string {
   const lines = [
     `# ${siteConfig.siteName}`,
@@ -204,9 +272,18 @@ export function llmsTxt(
       `> ${cleanText(community.description, 300)}`,
       "",
       `- [Community feed](${origin}${community.path}): public member discussions`,
+      `- [Classroom](${origin}${community.path}/classroom): courses, free previews where offered`,
+      `- [Quests](${origin}${community.path}/quests): practice quests with mentor review`,
+      `- [Calendar](${origin}${community.path}/calendar): upcoming events`,
+      `- [Plans](${origin}${community.path}/plans): membership plans and prices`,
       `- [About ${community.name}](${origin}${community.path}/about): membership, reviews, joining`,
       "",
     );
+    if (courses.length > 0) {
+      lines.push("## Courses", "");
+      for (const c of courses.slice(0, 50)) lines.push(`- [${cleanText(c.title, 120)}](${c.url})`);
+      lines.push("");
+    }
     if (posts.length > 0) {
       lines.push("## Recent community discussions", "");
       for (const p of posts.slice(0, 20)) lines.push(`- [${cleanText(p.title, 120)}](${p.url})`);

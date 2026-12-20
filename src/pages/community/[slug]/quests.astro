@@ -5,10 +5,11 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { listQuestsPage, listSubmissionsPage } from "../../../../plugins/community/src/gamification";
-import { gateForResource, gateLabel, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
+import { listQuestsPage, listQuestTopics, listSubmissionsPage, normalizeQuestStatusFilter } from "../../../../plugins/community/src/gamification";
+import { bloomBand, gateForResource, gateLabel, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers } from "../../../../plugins/community/src/store";
+import { itemListJsonLd } from "../../../../plugins/community/src/seo";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
@@ -17,10 +18,30 @@ const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx:
 // Load more fetches the same URL with the next cursor and appends.
 // A broken cursor renders the first page (helper contract).
 const cursor = Astro.url.searchParams.get("cursor");
-const [memberCount, questPage] = await Promise.all([
+// Phase H1 filters: topic (one taxonomy) + my submission status.
+const topicSlug = (Astro.url.searchParams.get("topic") ?? "").trim().slice(0, 80);
+const statusFilter = normalizeQuestStatusFilter(Astro.url.searchParams.get("status"));
+const filtered = !!(topicSlug || statusFilter !== "all");
+const [memberCount, questPage, topics] = await Promise.all([
   countMembers(community.id),
-  listQuestsPage(user?.id ?? null, cursor, 20),
+  listQuestsPage(user?.id ?? null, cursor, 20, { topicSlug: topicSlug || null, status: statusFilter }),
+  listQuestTopics(),
 ]);
+const filterHref = (topic: string | null, status: string, cur?: string | null) => {
+  const params = new URLSearchParams();
+  if (topic) params.set("topic", topic);
+  if (status !== "all") params.set("status", status);
+  if (cur) params.set("cursor", cur);
+  const qs = params.toString();
+  return `${COMMUNITY_PATH}/quests${qs ? `?${qs}` : ""}`;
+};
+const statusOptions = [
+  { value: "all", label: "All quests" },
+  { value: "todo", label: "Not started" },
+  { value: "pending", label: "In review" },
+  { value: "approved", label: "Approved" },
+  { value: "rejected", label: "Needs work" },
+];
 const quests = questPage.quests;
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
@@ -42,8 +63,34 @@ const statusLabel: Record<string, string> = {
 ---
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Quests" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}>
-  <h1 class="sr-only">Quests</h1>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}
+  description={community.tagline || `Practice quests in ${community.name}: do real work, get mentor review, earn points.`}
+  jsonLd={quests.length ? itemListJsonLd({
+    name: `${community.name} quests`,
+    url: `${Astro.url.origin}${COMMUNITY_PATH}/quests`,
+    items: quests.map((q) => ({ name: q.title, url: `${Astro.url.origin}${COMMUNITY_PATH}/quests` })),
+  }) : null}>
+  <h1 class="page-title">Quests</h1>
+  <p class="page-sub">Do real work, submit it, a mentor reviews it — approved work earns points.</p>
+  {(topics.length > 0 || user) && (
+    <div class="filters">
+      {user && (
+        <nav class="filters__row" aria-label="Quest status">
+          {statusOptions.map((o) => (
+            <a class:list={["chip", { "chip--active": statusFilter === o.value }]} href={filterHref(topicSlug || null, o.value)} aria-current={statusFilter === o.value ? "page" : undefined}>{o.label}</a>
+          ))}
+        </nav>
+      )}
+      {topics.length > 0 && (
+        <nav class="filters__row" aria-label="Quest topics">
+          <a class:list={["chip", { "chip--active": !topicSlug }]} href={filterHref(null, statusFilter)} aria-current={!topicSlug ? "page" : undefined}>All topics</a>
+          {topics.map((t) => (
+            <a class:list={["chip", { "chip--active": topicSlug === t.slug }]} href={filterHref(t.slug, statusFilter)} aria-current={topicSlug === t.slug ? "page" : undefined}>{t.label} ({t.quest_count})</a>
+          ))}
+        </nav>
+      )}
+    </div>
+  )}
   {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
     <div class="staff-bar">
       <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Manage quests</a>
@@ -71,7 +118,8 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "quest.manage", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : <> <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>}
+  {quests.length === 0 && filtered && <p class="cm-empty">No quests match your filter. <a href={`${COMMUNITY_PATH}/quests`}>Clear filters</a></p>}
+  {quests.length === 0 && !filtered && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "quest.manage", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : <> <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>}
   {questPage.total > 0 && (
     <p class="quest-count" role="status" data-quest-count>Showing {quests.length} of {questPage.total} {questPage.total === 1 ? "quest" : "quests"}</p>
   )}
@@ -83,6 +131,15 @@ const statusLabel: Record<string, string> = {
           <span class="quest__points">+{q.points} points</span>
         </div>
         <RichBody class="quest__desc" body={q.description} pt={q.description_pt} />
+        {(bloomBand(q.bloom) || (q.topics?.length ?? 0) > 0) && (
+          <p class="badges">
+            {bloomBand(q.bloom) && <span class="badge">{bloomBand(q.bloom)}</span>}
+            {(q.topics ?? []).map((t) => <span class="badge">{t.label}</span>)}
+          </p>
+        )}
+        {q.related_course_id && q.related_course_title && (
+          <p class="quest__related">Practice from <a href={`${COMMUNITY_PATH}/classroom/${q.related_course_id}`}>{q.related_course_title}</a></p>
+        )}
         <p class="quest__meta">
           {gateLabel(gateOf(q))} · {q.approved_count} completed
           {q.my_status && <> · <strong>{statusLabel[q.my_status] ?? q.my_status}</strong></>}
@@ -95,7 +152,7 @@ const statusLabel: Record<string, string> = {
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {!user ? (
-          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`} data-astro-reload>Join to start</a>
+          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`} data-astro-reload>Join free to start</a>
         ) : !unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
             Unlock with {gateLabel(gateOf(q))}
@@ -120,7 +177,7 @@ const statusLabel: Record<string, string> = {
     <div class="quest-more">
       {questPage.hasMore && questPage.nextCursor && (
         <a class="quest-more__btn" data-load-more data-next-cursor={questPage.nextCursor}
-          href={`${COMMUNITY_PATH}/quests?cursor=${encodeURIComponent(questPage.nextCursor)}`}>Load more quests</a>
+          href={filterHref(topicSlug || null, statusFilter, questPage.nextCursor)}>Load more quests</a>
       )}
       <p class="quest-more__end" data-quest-end hidden={questPage.hasMore}>No more quests.</p>
       <span class="form-msg" role="status" data-load-more-msg></span>
@@ -298,7 +355,6 @@ const statusLabel: Record<string, string> = {
     if (msg) msg.textContent = "";
     try {
       const url = new URL(window.location.href);
-      url.search = "";
       url.searchParams.set("cursor", cursor);
       const res = await apiFetch(url.toString(), { headers: { accept: "text/html" } });
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
@@ -322,7 +378,9 @@ const statusLabel: Record<string, string> = {
       if (count) count.textContent = `Showing ${shown} of ${total} ${total === 1 ? "quest" : "quests"}`;
       if (next?.dataset.nextCursor && added > 0) {
         loadBtn.dataset.nextCursor = next.dataset.nextCursor;
-        loadBtn.href = `${window.location.pathname}?cursor=${encodeURIComponent(next.dataset.nextCursor)}`;
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("cursor", next.dataset.nextCursor);
+        loadBtn.href = nextUrl.pathname + nextUrl.search;
       } else {
         loadBtn.remove();
         const end = document.querySelector<HTMLElement>("[data-quest-end]");
@@ -382,4 +440,14 @@ const statusLabel: Record<string, string> = {
   .quest__withdraw { margin-left: 4px; font: inherit; font-size: 13px; font-weight: 650; padding: 6px 10px; min-height: 44px; display: inline-flex; align-items: center; vertical-align: middle; box-sizing: border-box; border: 0; background: none; color: inherit; opacity:.75; cursor: pointer; }
   .quest__withdraw:disabled { opacity: 0.55; }
 @media(max-width:640px){.review input{min-width:0;flex:1 1 100%}.quest{padding:16px}.quest__head{flex-wrap:wrap}.submit button,.quest__cta{min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}}
+  .page-title { margin: 0 0 6px; font-size: 28px; }
+  .page-sub { margin: 0 0 20px; color: var(--color-muted); line-height: 1.55; max-width: 68ch; }
+  .filters { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+  .filters__row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 8px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); color: inherit; text-decoration: none; font-size: 13.5px; font-weight: 600; }
+  .chip--active { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 0; }
+  .badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); }
+  .quest__related { margin: 10px 0 0; font-size: 13.5px; color: var(--color-muted); }
+  .quest__related a { color: inherit; font-weight: 650; }
 </style>

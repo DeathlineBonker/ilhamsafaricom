@@ -99,32 +99,59 @@ async function checkedPrerequisite(courseId: string | null, prerequisiteId: stri
   return prerequisiteId;
 }
 
-export async function listCourses(userId: string | null): Promise<CourseRow[]> {
+/** Catalog course: CourseRow + has_preview derived from the ONE
+ *  gate system (phase H1) — a lesson whose effective gate is Free
+ *  (custom lesson, else custom module, else course) is a preview a
+ *  visitor can actually open. No second preview column, no bypass. */
+export type CatalogCourse = CourseRow & { has_preview: number };
+const HAS_PREVIEW = `EXISTS (SELECT 1 FROM community_lessons lp
+               LEFT JOIN community_modules mp ON mp.id = lp.module_id
+              WHERE lp.course_id = c.id AND (
+                (lp.gate_mode = 'custom' AND lp.gate_tier = 'free' AND COALESCE(lp.gate_level, 0) = 0)
+                OR (COALESCE(lp.gate_mode, 'inherit') <> 'custom' AND mp.id IS NOT NULL
+                    AND mp.gate_mode = 'custom' AND mp.gate_tier = 'free' AND COALESCE(mp.gate_level, 0) = 0)
+                OR (COALESCE(lp.gate_mode, 'inherit') <> 'custom'
+                    AND (mp.id IS NULL OR COALESCE(mp.gate_mode, 'inherit') <> 'custom')
+                    AND c.gate_tier = 'free' AND COALESCE(c.gate_level, 0) = 0)
+              ))`;
+const COURSE_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.outcome, c.prerequisite_course_id, c.bloom, c.created_at AS _created_at,
+            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
+            (SELECT COUNT(*) FROM community_progress p
+               JOIN community_lessons l2 ON l2.id = p.lesson_id
+              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count,
+            (SELECT COUNT(*) FROM community_progress p3 JOIN community_lessons l3 ON l3.id = p3.lesson_id WHERE l3.course_id = c.id) AS completions,
+                        ${HAS_PREVIEW} AS has_preview`;
+type CatalogRow = CatalogCourse & { _created_at: string };
+/** One query owner for every catalog read (list/page/search/
+ *  hydrate/get): same select, same has_preview derivation. */
+async function queryCourses(sql: string, binds: unknown[]): Promise<CatalogRow[]> {
   const db = await getDb();
-  const rows = await db
-    .prepare(
-      `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.outcome, c.prerequisite_course_id, c.bloom,
-              (SELECT COUNT(*) FROM community_progress p3 JOIN community_lessons l3 ON l3.id = p3.lesson_id WHERE l3.course_id = c.id) AS completions,
-              (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
-              (SELECT COUNT(*) FROM community_progress p
-                 JOIN community_lessons l2 ON l2.id = p.lesson_id
-                WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
-       FROM community_courses c
+  const rows = await db.prepare(sql).bind(...binds).all<CatalogRow>();
+  return rows.results ?? [];
+}
+const stripCreated = (rows: CatalogRow[]): CatalogCourse[] =>
+  rows.map(({ _created_at, ...row }) => row);
+
+export async function listCourses(userId: string | null): Promise<CatalogCourse[]> {
+  const rows = await queryCourses(
+    `${COURSE_SELECT} FROM community_courses c
        WHERE c.community_id = ? AND c.status = 'published'
        ORDER BY c.sort_order, c.created_at, c.id`,
-    )
-    .bind(userId ?? "", COMMUNITY_ID)
-    .all<CourseRow>();
-  return attachCourseTopics(rows.results ?? []);
+    [userId ?? "", COMMUNITY_ID]);
+  return attachCourseTopics(stripCreated(rows));
 }
 
 /** Member classroom Load more (pagination phase 3): cursor over the
  *  curated order (sort_order, created_at, id) — a course inserted or
  *  reordered above the cursor never duplicates/skips the next slice.
- *  Broken cursor = first page. Total is a real COUNT. */
+ *  Broken cursor = first page. Total is a real COUNT.
+ *  Phase H1: topic filter (one taxonomy, kind='course') + search
+ *  through the existing FTS index as a filter, curated order kept
+ *  so the cursor stays valid; short queries fall back to LIKE. */
 export async function listCoursesPage(
-  userId: string | null, opts: { cursor?: string | null; limit?: number } = {},
-): Promise<PageResult<CourseRow>> {
+  userId: string | null,
+  opts: { cursor?: string | null; limit?: number; topicSlugs?: string[]; search?: string } = {},
+): Promise<PageResult<CatalogCourse>> {
   const db = await getDb();
   const limit = clampLimit(opts.limit, { default: 24, max: 100 });
   const cur = decodeCursor(opts.cursor);
@@ -134,32 +161,125 @@ export async function listCoursesPage(
          typeof cur.t === "string" ? cur.t : undefined,
          typeof cur.id === "string" ? cur.id : undefined])
     : { sql: "", binds: [] as (string | number)[] };
+  const q = (opts.search ?? "").trim().slice(0, 100);
+  const { ftsQuery } = q ? await import("./feed") : { ftsQuery: (_: string) => null };
+  const match = q ? ftsQuery(q) : null;
+  const like = `%${escapeLike(q.toLowerCase())}%`;
+  const slugs = [...new Set((opts.topicSlugs ?? []).filter(Boolean))].slice(0, 20);
+  const filters: string[] = [];
+  const filterBinds: unknown[] = [];
+  if (slugs.length) {
+    filters.push(`EXISTS (SELECT 1 FROM community_category_assignments a
+       JOIN community_categories cat ON cat.id = a.category_id AND cat.kind = 'course'
+      WHERE a.community_id = c.community_id AND a.target_kind = 'course'
+        AND a.target_id = c.id AND cat.slug IN (${slugs.map(() => "?").join(",")}))`);
+    filterBinds.push(...slugs);
+  }
+  if (q && !match) {
+    filters.push("(LOWER(c.title) LIKE ? ESCAPE '\\' OR LOWER(c.description) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.outcome, '')) LIKE ? ESCAPE '\\')");
+    filterBinds.push(like, like, like);
+  }
+  const from = match
+    ? "community_courses_fts CROSS JOIN community_courses c ON c.id = community_courses_fts.course_id"
+    : "community_courses c";
+  const where = `${match ? "community_courses_fts MATCH ? AND " : ""}c.community_id = ? AND c.status = 'published'`
+    + (filters.length ? ` AND ${filters.join(" AND ")}` : "")
+    + (after.sql ? ` AND ${after.sql}` : "");
   const totalRow = await db.prepare(
-    "SELECT COUNT(*) AS n FROM community_courses c WHERE c.community_id = ? AND c.status = 'published'",
-  ).bind(COMMUNITY_ID).first<{ n: number }>();
-  const rows = await db.prepare(
-    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.outcome, c.prerequisite_course_id, c.bloom, c.created_at AS _created_at,
-            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
-            (SELECT COUNT(*) FROM community_progress p
-               JOIN community_lessons l2 ON l2.id = p.lesson_id
-              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count,
-            (SELECT COUNT(*) FROM community_progress p3 JOIN community_lessons l3 ON l3.id = p3.lesson_id WHERE l3.course_id = c.id) AS completions
-     FROM community_courses c
-     WHERE c.community_id = ? AND c.status = 'published'${after.sql ? ` AND ${after.sql}` : ""}
+    `SELECT COUNT(*) AS n FROM ${from} WHERE ${where}`,
+  ).bind(...(match ? [match] : []), COMMUNITY_ID, ...filterBinds, ...after.binds)
+    .first<{ n: number }>();
+  const rows = await queryCourses(
+    `${COURSE_SELECT} FROM ${from} WHERE ${where}
      ORDER BY c.sort_order, c.created_at, c.id LIMIT ?`,
-  ).bind(userId ?? "", COMMUNITY_ID, ...after.binds, limit + 1)
-    .all<CourseRow & { _created_at: string }>();
-  const all = rows.results ?? [];
-  const hasMore = all.length > limit;
-  const slice = hasMore ? all.slice(0, limit) : all;
+    [userId ?? "", ...(match ? [match] : []), COMMUNITY_ID, ...filterBinds, ...after.binds, limit + 1]);
+  const hasMore = rows.length > limit;
+  const slice = hasMore ? rows.slice(0, limit) : rows;
   const last = slice[slice.length - 1];
   return {
-    items: await attachCourseTopics(slice.map(({ _created_at, ...row }) => row)),
+    items: await attachCourseTopics(stripCreated(slice)),
     total: totalRow?.n ?? 0,
     hasMore,
     nextCursor: hasMore && last
       ? encodeCursor({ s: last.sort_order, t: last._created_at, id: last.id }) : null,
   };
+}
+
+/** Course topics that actually label a published course (filter
+ *  chips never offer an empty topic). One taxonomy table. */
+export async function listCourseTopics(): Promise<(TopicRef & { course_count: number })[]> {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT cat.id, cat.slug, cat.label, COUNT(DISTINCT c.id) AS course_count
+       FROM community_categories cat
+       JOIN community_category_assignments a
+         ON a.category_id = cat.id AND a.target_kind = 'course'
+       JOIN community_courses c ON c.id = a.target_id AND c.status = 'published'
+      WHERE cat.community_id = ? AND cat.kind = 'course'
+      GROUP BY cat.id, cat.slug, cat.label, cat.sort_order
+      ORDER BY cat.sort_order, cat.label, cat.id`,
+  ).bind(COMMUNITY_ID).all<TopicRef & { course_count: number }>();
+  return rows.results ?? [];
+}
+
+export interface ContinueCourse {
+  id: string; title: string; cover_url: string;
+  lesson_count: number; done_count: number;
+  next_lesson_id: string | null; next_lesson_title: string | null;
+}
+/** Continue learning: in-progress published courses, most recently
+ *  touched first, with the next unfinished lesson. Member only —
+ *  callers pass a real user id; anonymous gets []. */
+export async function continueLearning(userId: string | null, limit = 3): Promise<ContinueCourse[]> {
+  if (!userId) return [];
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT c.id, c.title, c.cover_url,
+            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
+            (SELECT COUNT(*) FROM community_progress p
+               JOIN community_lessons l2 ON l2.id = p.lesson_id
+              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count,
+            (SELECT l3.id FROM community_lessons l3
+               LEFT JOIN community_modules m3 ON m3.id = l3.module_id
+              WHERE l3.course_id = c.id AND NOT EXISTS (
+                SELECT 1 FROM community_progress p3
+                 WHERE p3.lesson_id = l3.id AND p3.user_id = ?)
+              ORDER BY COALESCE(m3.sort_order, 1000000000), l3.sort_order, l3.created_at, l3.id
+              LIMIT 1) AS next_lesson_id,
+            (SELECT l4.title FROM community_lessons l4
+               LEFT JOIN community_modules m4 ON m4.id = l4.module_id
+              WHERE l4.course_id = c.id AND NOT EXISTS (
+                SELECT 1 FROM community_progress p4
+                 WHERE p4.lesson_id = l4.id AND p4.user_id = ?)
+              ORDER BY COALESCE(m4.sort_order, 1000000000), l4.sort_order, l4.created_at, l4.id
+              LIMIT 1) AS next_lesson_title
+       FROM community_courses c
+      WHERE c.community_id = ? AND c.status = 'published'
+        AND EXISTS (SELECT 1 FROM community_progress p5
+               JOIN community_lessons l5 ON l5.id = p5.lesson_id
+              WHERE l5.course_id = c.id AND p5.user_id = ?)
+        AND EXISTS (SELECT 1 FROM community_lessons l6
+              WHERE l6.course_id = c.id AND NOT EXISTS (
+                SELECT 1 FROM community_progress p6
+                 WHERE p6.lesson_id = l6.id AND p6.user_id = ?))
+      ORDER BY (SELECT MAX(p7.completed_at) FROM community_progress p7
+               JOIN community_lessons l7 ON l7.id = p7.lesson_id
+              WHERE l7.course_id = c.id AND p7.user_id = ?) DESC, c.id
+      LIMIT ?`,
+  ).bind(userId, userId, userId, COMMUNITY_ID, userId, userId, userId,
+    clampLimit(limit, { default: 3, max: 10 })).all<ContinueCourse>();
+  return rows.results ?? [];
+}
+
+/** Related = same topic(s), derived — no manual relation table.
+ *  Reuses the catalog page query with the topic filter. */
+export async function relatedCourses(
+  course: { id: string; topics?: TopicRef[] }, userId: string | null, limit = 3,
+): Promise<CatalogCourse[]> {
+  const slugs = (course.topics ?? []).map((t) => t.slug);
+  if (!slugs.length) return [];
+  const page = await listCoursesPage(userId, { topicSlugs: slugs, limit: limit + 1 });
+  return page.items.filter((c) => c.id !== course.id).slice(0, limit);
 }
 
 /** Contract 4: FTS course search with pagination (was: load every course
@@ -199,52 +319,32 @@ export async function searchCourses(
   const order = match
     ? "bm25(community_courses_fts, 0, 4.0, 1.0) ASC, c.sort_order, c.created_at, c.id"
     : "c.sort_order, c.created_at, c.id";
-  const rows = await db.prepare(
-    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.outcome, c.prerequisite_course_id, c.bloom,
-            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
-            (SELECT COUNT(*) FROM community_progress p
-               JOIN community_lessons l2 ON l2.id = p.lesson_id
-              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
-     FROM ${courseFrom}
+  const rows = await queryCourses(
+    `${COURSE_SELECT} FROM ${courseFrom}
      WHERE ${matchClause}c.community_id = ? AND c.status = 'published'${clause}
      ORDER BY ${order} LIMIT ? OFFSET ?`,
-  ).bind(userId ?? "", ...(match ? [match] : []), ...binds, meta.perPage, meta.offset)
-    .all<CourseRow>();
-  return { courses: await attachCourseTopics(rows.results ?? []), total, page: meta.page, pages: meta.pages };
+    [userId ?? "", ...(match ? [match] : []), ...binds, meta.perPage, meta.offset]);
+  return { courses: await attachCourseTopics(stripCreated(rows)), total, page: meta.page, pages: meta.pages };
 }
 
 /** Search-cache hydration: published-only re-check in D1, order kept. */
-export async function hydrateSearchCourses(ids: string[], userId: string | null): Promise<CourseRow[]> {
+export async function hydrateSearchCourses(ids: string[], userId: string | null): Promise<CatalogCourse[]> {
   if (!ids.length) return [];
-  const db = await getDb();
-  const rows = await db.prepare(
-    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.outcome, c.prerequisite_course_id, c.bloom,
-            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
-            (SELECT COUNT(*) FROM community_progress p
-               JOIN community_lessons l2 ON l2.id = p.lesson_id
-              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
-     FROM community_courses c
+  const rows = await queryCourses(
+    `${COURSE_SELECT} FROM community_courses c
      WHERE c.community_id = ? AND c.status = 'published'
        AND c.id IN (${ids.map(() => "?").join(",")})`,
-  ).bind(userId ?? "", COMMUNITY_ID, ...ids).all<CourseRow>();
-  const byId = new Map((rows.results ?? []).map((r) => [r.id, r]));
+    [userId ?? "", COMMUNITY_ID, ...ids]);
+  const byId = new Map(stripCreated(rows).map((r) => [r.id, r]));
   return attachCourseTopics(ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])));
 }
 
-export async function getCourse(id: string, userId: string | null): Promise<CourseRow | null> {
-  const db = await getDb();
-  const row = await db
-    .prepare(
-      `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.outcome, c.prerequisite_course_id, c.bloom,
-              (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
-              (SELECT COUNT(*) FROM community_progress p
-                 JOIN community_lessons l2 ON l2.id = p.lesson_id
-                WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
-       FROM community_courses c
+export async function getCourse(id: string, userId: string | null): Promise<CatalogCourse | null> {
+  const rows = await queryCourses(
+    `${COURSE_SELECT} FROM community_courses c
        WHERE c.community_id = ? AND c.status = 'published' AND c.id = ?`,
-    )
-    .bind(userId ?? "", COMMUNITY_ID, id)
-    .first<CourseRow>();
+    [userId ?? "", COMMUNITY_ID, id]);
+  const row = stripCreated(rows)[0];
   return row ? (await attachCourseTopics([row]))[0] : null;
 }
 
@@ -423,7 +523,7 @@ export interface CourseAdminQuery {
   summary?: boolean;
 }
 export interface CourseAdminPage {
-  courses: CourseRow[]; total: number; page: number; pages: number; page_size: number;
+  courses: CatalogCourse[]; total: number; page: number; pages: number; page_size: number;
   hasMore: boolean;
 }
 
@@ -455,7 +555,8 @@ const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.c
               0 AS done_count,
               (SELECT COUNT(*) FROM community_progress p
                  JOIN community_lessons l2 ON l2.id = p.lesson_id
-                WHERE l2.course_id = c.id) AS completions
+                WHERE l2.course_id = c.id) AS completions,
+              ${HAS_PREVIEW} AS has_preview
        FROM community_courses c`;
 
 export async function listCoursesAdminPage(q: CourseAdminQuery = {}): Promise<CourseAdminPage> {
@@ -474,17 +575,17 @@ export async function listCoursesAdminPage(q: CourseAdminQuery = {}): Promise<Co
   const rows = await db
     .prepare(`${select} WHERE ${where} ORDER BY c.sort_order, c.created_at, c.id LIMIT ? OFFSET ?`)
     .bind(...binds, pageSize, offset)
-    .all<CourseRow>();
+    .all<CatalogCourse>();
   return { courses: await attachCourseTopics(rows.results ?? []), total, page, pages, page_size: pageSize,
            hasMore: page < pages };
 }
 
-export async function getCourseAdmin(id: string): Promise<CourseRow | null> {
+export async function getCourseAdmin(id: string): Promise<CatalogCourse | null> {
   const db = await getDb();
   const row = await db
     .prepare(`${ADMIN_SELECT} WHERE c.community_id = ? AND c.id = ?`)
     .bind(COMMUNITY_ID, id)
-    .first<CourseRow>();
+    .first<CatalogCourse>();
   return row ? (await attachCourseTopics([row]))[0] : null;
 }
 
@@ -731,10 +832,16 @@ export async function createLesson(input: {
   const id = crypto.randomUUID();
   await db
     .prepare(
-      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, sort_order, created_at, bloom)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?, ?)`,
+      // Phase H1 default: the FIRST lesson of a course is gate Free
+      // (visitor preview through the one gate system; owner changes
+      // it in the same gate editor). Later lessons inherit.
+      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, sort_order, created_at, bloom, gate_tier, gate_level, gate_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?, ?,
+         CASE WHEN (SELECT COUNT(*) FROM community_lessons WHERE course_id = ?) = 0 THEN 'free' ELSE NULL END,
+         0,
+         CASE WHEN (SELECT COUNT(*) FROM community_lessons WHERE course_id = ?) = 0 THEN 'custom' ELSE 'inherit' END)`,
     )
-    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, input.video_url ?? "", input.course_id, new Date().toISOString(), normalizeBloom(input.bloom))
+    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, input.video_url ?? "", input.course_id, new Date().toISOString(), normalizeBloom(input.bloom), input.course_id, input.course_id)
     .run();
   return { id };
 }
@@ -907,8 +1014,8 @@ export async function duplicateCourse(id: string): Promise<{ id: string } | null
   const less = (await db.prepare("SELECT * FROM community_lessons WHERE course_id = ? ORDER BY sort_order, created_at").bind(id).all<any>()).results ?? [];
   for (const l of less) {
     await db.prepare(
-      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, gate_tier, gate_level, gate_mode, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, bloom, gate_tier, gate_level, gate_mode, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(crypto.randomUUID(), COMMUNITY_ID, newId, l.module_id ? modMap.get(l.module_id) ?? null : null,
       l.title, l.body, l.body_pt ?? "", l.video_url, l.bloom, l.gate_tier ?? null, l.gate_level ?? 0, l.gate_mode ?? "inherit", l.sort_order, now).run();
   }

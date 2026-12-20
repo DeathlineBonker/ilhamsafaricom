@@ -109,8 +109,10 @@ describe("N1 one locked treatment", () => {
     const sm = decls(tokens, ".locked-chip--sm");
     expect(sm.some((d) => d.prop === "font-size"
       && parseFloat(d.value) <= 12)).toBe(true);
-    // Locked classroom cover is keyboard-visible.
-    expect(decls(classroom, ".cover--locked:focus-visible").length)
+    // H1: locked classroom cover is a LINK into the course (gate
+    // chip stays as the label), keyboard-visible like any cover.
+    expect(classroom).not.toContain("cover--locked");
+    expect(decls(classroom, ".cover:focus-visible").length)
       .toBeGreaterThan(0);
   });
 

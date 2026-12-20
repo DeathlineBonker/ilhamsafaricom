@@ -1,13 +1,13 @@
 ---
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../../plugins/community/src/page-context";
-import GateModal from "../../../../components/community/GateModal.astro";
-import { COMMUNITY_PATH } from "../../../../../plugins/community/src/constants";
-import { canRoleNumber } from "../../../../../plugins/community/src/capability";
-import { listCoursesPage } from "../../../../../plugins/community/src/classroom";
-import { gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
+import { COMMUNITY_PATH, lessonPath } from "../../../../../plugins/community/src/constants";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
+import { canRoleNumber } from "../../../../../plugins/community/src/capability";
+import { continueLearning, listCoursesPage, listCourseTopics } from "../../../../../plugins/community/src/classroom";
+import { bloomBand, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
+import { itemListJsonLd } from "../../../../../plugins/community/src/seo";
 import { countMembers } from "../../../../../plugins/community/src/store";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -15,10 +15,20 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx: ctx } = pageCtx;
 // Pagination phase 3: cursor Load more over the curated course order;
 // ?cursor= keeps place on back/refresh/share, broken cursor = first page.
+// Phase H1: ?q= search (FTS filter) + ?topic= filter ride the same
+// cursor page; changing filter/search resets the cursor.
 const courseCursor = Astro.url.searchParams.get("cursor");
-const [memberCount, coursePage] = await Promise.all([
+const searchQ = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
+const topicSlug = (Astro.url.searchParams.get("topic") ?? "").trim().slice(0, 80);
+const filtered = !!(searchQ || topicSlug);
+const [memberCount, coursePage, topics, continueCourses] = await Promise.all([
   countMembers(community.id),
-  listCoursesPage(user?.id ?? null, { cursor: courseCursor, limit: 24 }),
+  listCoursesPage(user?.id ?? null, {
+    cursor: courseCursor, limit: 24,
+    topicSlugs: topicSlug ? [topicSlug] : [], search: searchQ,
+  }),
+  listCourseTopics(),
+  isActiveMember ? continueLearning(user?.id ?? null) : Promise.resolve([]),
 ]);
 const courses = coursePage.items;
 const courseTotal = coursePage.total ?? courses.length;
@@ -27,60 +37,100 @@ const gates = courses.map((c) => resolveGate([c],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
     override: ctx.overrides.has(`course:${c.id}`) }));
 const unlocked = gates.map((g) => g.allowed);
-const ctaFor = (i: number) => {
-  const d = gates[i].denyReason;
-  return d === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/classroom`)}` }
-    : d === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
-    : d === "tier:premium" ? { label: "Upgrade to Premium", href: checkoutPath("premium") }
-    : d === "tier:vip" ? { label: "Upgrade to VIP", href: checkoutPath("vip") }
-    : d ? { label: `Reach Level ${gates[i].gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
-    : null;
-};
 const pct = (c: (typeof courses)[number]) =>
   c.lesson_count ? Math.round((c.done_count / c.lesson_count) * 100) : 0;
+const filterHref = (topic: string | null, cursor?: string | null) => {
+  const params = new URLSearchParams();
+  if (searchQ) params.set("q", searchQ);
+  if (topic) params.set("topic", topic);
+  if (cursor) params.set("cursor", cursor);
+  const qs = params.toString();
+  return `${COMMUNITY_PATH}/classroom${qs ? `?${qs}` : ""}`;
+};
+const jsonLd = courses.length ? itemListJsonLd({
+  name: `${community.name} courses`,
+  url: `${Astro.url.origin}${COMMUNITY_PATH}/classroom`,
+  items: courses.map((c) => ({
+    name: c.title,
+    url: `${Astro.url.origin}${COMMUNITY_PATH}/classroom/${c.id}`,
+  })),
+}) : null;
 ---
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Classroom" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
-  <h1 class="sr-only">Classroom</h1>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}
+  description={community.tagline || `Courses in ${community.name}: browse the catalog, open a course outline, and preview free lessons before joining.`}
+  jsonLd={jsonLd}>
+  <h1 class="page-title">Classroom</h1>
+  <p class="page-sub">{courseTotal} {courseTotal === 1 ? "course" : "courses"}{filtered ? " match your filter" : ` in ${community.name}`}. Open any course to see its outline{!user ? " — free preview lessons play before you join" : ""}.</p>
+  {continueCourses.length > 0 && (
+    <section class="continue" aria-label="Continue learning">
+      <h2>Continue learning</h2>
+      <div class="continue__row">
+        {continueCourses.map((c) => (
+          <a class="continue__card" href={c.next_lesson_id ? lessonPath(c.id, c.next_lesson_id) : `${COMMUNITY_PATH}/classroom/${c.id}`}>
+            <strong>{c.title}</strong>
+            <small>{c.done_count}/{c.lesson_count} lessons{c.next_lesson_title ? ` · Next: ${c.next_lesson_title}` : ""}</small>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+  {(topics.length > 0 || filtered) && (
+    <div class="filters">
+      <form class="filters__search" method="get" action={`${COMMUNITY_PATH}/classroom`} role="search">
+        {topicSlug && <input type="hidden" name="topic" value={topicSlug} />}
+        <input type="search" name="q" value={searchQ} placeholder="Search courses" aria-label="Search courses" maxlength="100" />
+        <button type="submit">Search</button>
+      </form>
+      {topics.length > 0 && (
+        <nav class="filters__topics" aria-label="Course topics">
+          <a class:list={["chip", { "chip--active": !topicSlug }]} href={filterHref(null)} aria-current={!topicSlug ? "page" : undefined}>All topics</a>
+          {topics.map((t) => (
+            <a class:list={["chip", { "chip--active": topicSlug === t.slug }]} href={filterHref(t.slug)} aria-current={topicSlug === t.slug ? "page" : undefined}>{t.label} ({t.course_count})</a>
+          ))}
+        </nav>
+      )}
+    </div>
+  )}
   <div class="grid" id="course-list">
     {courses.map((course, i) => (
       <article class="course" data-course-id={course.id}>
-        {unlocked[i] ? (
-          <a class="cover" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>
-            {course.cover_url
-              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" />
-              : <span class="cover__blank" />}
-          </a>
-        ) : (
-          <button type="button" class="cover cover--locked" data-gate-open={`locked-${course.id}`}
-            aria-haspopup="dialog" aria-label={`${course.title} — ${gateLabel(gates[i].gate)}`}>
-            {course.cover_url
-              ? <img src={course.cover_url} alt="" loading="lazy" decoding="async" class="locked-cover" />
-              : <span class="cover__blank locked-cover" />}
+        <a class="cover" href={`${COMMUNITY_PATH}/classroom/${course.id}`}
+          aria-label={unlocked[i] ? course.title : `${course.title} — ${gateLabel(gates[i].gate)}${course.has_preview ? ", free preview inside" : ""}`}>
+          {course.cover_url
+            ? <img src={course.cover_url} alt={`${course.title} cover`} loading="lazy" decoding="async" class:list={[{ "locked-cover": !unlocked[i] }]} />
+            : <span class:list={["cover__blank", { "locked-cover": !unlocked[i] }]} />}
+          {!unlocked[i] && (
             <span class="locked-chip locked-chip--center">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
               {gateLabel(gates[i].gate)}
             </span>
-          </button>
-        )}
-        {unlocked[i]
-          ? <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
-          : <button type="button" class="course__title course__title--btn" data-gate-open={`locked-${course.id}`}>{course.title}</button>}
-        {!unlocked[i] && ctaFor(i) && (
-          <GateModal id={`locked-${course.id}`} title={course.title}
-            label={gateLabel(gates[i].gate)} image={course.cover_url}
-            body={bodyExcerpt(course.description, course.description_pt, 240)}
-            ctaLabel={ctaFor(i)!.label} ctaHref={ctaFor(i)!.href} />
-        )}
-        <p class="course__desc">{bodyExcerpt(course.description, course.description_pt)}</p>
-        <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
+          )}
+        </a>
+        <a class="course__title" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>{course.title}</a>
+        {(course.has_preview && !unlocked[i]) || (course.topics?.length ?? 0) > 0 || bloomBand(course.bloom) ? (
+          <p class="badges">
+            {course.has_preview && !unlocked[i] && <span class="badge badge--preview">Free preview</span>}
+            {bloomBand(course.bloom) && <span class="badge">{bloomBand(course.bloom)}</span>}
+            {(course.topics ?? []).map((t) => <span class="badge">{t.label}</span>)}
+          </p>
+        ) : null}
+        <p class="course__desc">{course.outcome || bodyExcerpt(course.description, course.description_pt)}</p>
+        {gates[i].denyReason === "tier:premium" && <a class="course__upgrade" href={checkoutPath("premium")}>Upgrade to Premium</a>}
+        {gates[i].denyReason === "tier:vip" && <a class="course__upgrade" href={checkoutPath("vip")}>Upgrade to VIP</a>}
+        {isActiveMember
+          ? <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
+          : <p class="course__lessons">{course.lesson_count} {course.lesson_count === 1 ? "lesson" : "lessons"}</p>}
       </article>
     ))}
     {courses.length === 0 && courseCursor && (
-      <p class="cm-empty">No more courses. <a href={`${COMMUNITY_PATH}/classroom`}>Back to the top</a></p>
+      <p class="cm-empty">No more courses. <a href={filterHref(topicSlug || null)}>Back to the top</a></p>
     )}
-    {courses.length === 0 && !courseCursor && (
+    {courses.length === 0 && !courseCursor && filtered && (
+      <p class="cm-empty">No courses match your filter. <a href={`${COMMUNITY_PATH}/classroom`}>Clear search and topics</a></p>
+    )}
+    {courses.length === 0 && !courseCursor && !filtered && (
       <p class="cm-empty">No courses yet.
         {canRoleNumber(user?.role, "gate.view", { isOwner })
           ? <> <a href={`${COMMUNITY_PATH}/manage#classroom`} data-astro-reload>Create the first course</a></>
@@ -91,11 +141,11 @@ const pct = (c: (typeof courses)[number]) =>
   {courses.length > 0 && (
     <div class="courses-more">
       {coursePage.nextCursor
-        ? <a class="courses-more__btn" href={`${COMMUNITY_PATH}/classroom?cursor=${encodeURIComponent(coursePage.nextCursor)}`}
+        ? <a class="courses-more__btn" href={filterHref(topicSlug || null, coursePage.nextCursor)}
             data-load-more data-load-list="course-list" data-next-cursor={coursePage.nextCursor}
             data-load-end-text="No more courses.">Load more courses</a>
         : courseTotal > courses.length || courseCursor
-          ? <p class="courses-more__end">No more courses. {courseCursor && <a href={`${COMMUNITY_PATH}/classroom`}>Back to the top</a>}</p>
+          ? <p class="courses-more__end">No more courses. {courseCursor && <a href={filterHref(topicSlug || null)}>Back to the top</a>}</p>
           : null}
       <p class="count">{courseTotal} {courseTotal === 1 ? "course" : "courses"}</p>
     </div>
@@ -174,7 +224,25 @@ const pct = (c: (typeof courses)[number]) =>
   .bar { position: relative; height: 20px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
   .bar span { position: absolute; inset: 0 auto 0 0; background: var(--color-brand); border-radius: 999px; }
   .bar em { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-style: normal; font-weight: 650; mix-blend-mode: difference; color: #fff; }
-  .cover--locked { width: 100%; border: 0; padding: 0; cursor: pointer; font: inherit; }
   .course__title--btn { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; }
-  .cover--locked:focus-visible, .course__title--btn:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
+  .page-title { margin: 0 0 6px; font-size: 28px; }
+  .page-sub { margin: 0 0 20px; color: var(--color-muted); line-height: 1.55; max-width: 68ch; }
+  .continue { margin-bottom: 24px; } .continue h2 { font-size: 17px; margin: 0 0 10px; }
+  .continue__row { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+  @media (max-width: 1024px) { .continue__row { grid-template-columns: minmax(0,1fr); } }
+  .continue__card { display: flex; flex-direction: column; gap: 4px; min-height: 44px; box-sizing: border-box; padding: 14px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; color: inherit; text-decoration: none; }
+  .continue__card small { color: var(--color-muted); }
+  .filters { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
+  .filters__search { display: flex; gap: 8px; flex-wrap: wrap; }
+  .filters__search input { flex: 1 1 220px; min-height: 44px; box-sizing: border-box; font: inherit; padding: 10px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: none; color: inherit; }
+  .filters__search button { min-height: 44px; box-sizing: border-box; font: inherit; font-weight: 650; padding: 10px 18px; border-radius: 999px; border: 0; cursor: pointer; background: var(--color-brand); color: var(--color-on-brand); }
+  .filters__topics { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 8px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); color: inherit; text-decoration: none; font-size: 13.5px; font-weight: 600; }
+  .chip--active { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
+  .badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); }
+  .badge--preview { background: var(--color-brand); color: var(--color-on-brand); }
+  .course__upgrade { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; font-size: 13.5px; font-weight: 700; color: var(--color-brand); }
+  .course__lessons { margin: 0; font-size: 13px; color: var(--color-muted); font-weight: 600; }
+  .cover:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
 </style>

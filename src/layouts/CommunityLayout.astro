@@ -14,7 +14,7 @@ import { actionLevelAllowed, canReadInside, joinPricePromise, parseCommunityLink
 import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
-import { robotsFor } from "../../plugins/community/src/seo";
+import { indexableForTab, robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { isModeratorActor } from "../../plugins/community/src/admin-team";
 import { longDate } from "../lib/format";
@@ -56,7 +56,7 @@ interface Props {
   // memasang ClientRouter.
   router?: boolean;
 }
-const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable = false, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true } = Astro.props;
+const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 // Better Auth cutover: shell identity is the resolved viewer
@@ -68,6 +68,9 @@ const shellUser = viewerUser(Astro.locals);
 const personId = shellUser?.id ?? null;
 const effectiveRole = shellUser?.role ?? role;
 const isPrivate = community.visibility === "private";
+// Phase H1: indexable default per tab (seo.ts owns the list);
+// explicit page prop wins, private visibility always closes.
+const effectiveIndexable = indexable ?? indexableForTab(activeTab);
 const defer = makeDefer(Astro.locals);
 // Kontrak B viewer bundle + gate context: computed once by the
 // page ritual (communityPageContext) and passed in — the layout
@@ -136,6 +139,14 @@ const viewerTier = viewerGate.tier;
 // (About landing + Plans), never six tabs that redirect without a word.
 const canInside = canReadInside(community, shellUser, viewer?.status ?? null);
 const joinPrice = typeof railJoinPrice === "string" ? railJoinPrice : "";
+// Phase H1 capture: visitor CTA says what sign-in does — joining.
+// Honest price: "Join free" only when joining is actually free.
+// Header persona stays "Sign in" for returning members: one door,
+// two labels by intent (LT-05 reconciled, not reversed).
+const joinLabel = !joinPrice || joinPrice === "Free" ? "Join free" : `Join · ${joinPrice}`;
+// Private community, non-member: rail is name + CTA only — cover,
+// tagline, links, counts and avatars must not leak (phase H1).
+const railPrivate = isPrivate && !canInside;
 const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
 const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
 // P1-10 truthful UI: a signed-in account that left (or was banned) is
@@ -159,7 +170,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={isPrivate ? community.cover_url || null : image || community.cover_url || null} robots={robotsFor(community.visibility, indexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
+<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={isPrivate ? null : image || community.cover_url || null} robots={robotsFor(community.visibility, effectiveIndexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
   <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={community.accent_color ? `--color-brand:${community.accent_color};--color-accent:${community.accent_color}` : undefined} data-tab={activeTab} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
@@ -247,30 +258,30 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
-            {community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" />}
+            {!railPrivate && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" />}
             <div class="cm__card-body">
             <p class="cm__card-name">{community.name}</p>
             <p class="cm__card-url">{siteConfig.domain}{base}</p>
-            <p class="cm__card-desc">{community.tagline || community.description}</p>
-            {parseCommunityLinks(community.links_json).length > 0 && (
+            {!railPrivate && <p class="cm__card-desc">{community.tagline || community.description}</p>}
+            {!railPrivate && parseCommunityLinks(community.links_json).length > 0 && (
               <p class="cm__links">
                 {parseCommunityLinks(community.links_json).map((link) => (
                   <a href={link.url} target="_blank" rel="noopener noreferrer">{link.label}</a>
                 ))}
               </p>
             )}
-            <p class="cm__stats-row">
+            {!railPrivate && <p class="cm__stats-row">
               <a href={`${base}/members`}><strong>{memberCount ?? railInfo.members}</strong> Members</a>
               <span aria-hidden="true">|</span>
               <a href={`${base}/members?t=team`}><strong>{railInfo.team}</strong> Team</a>
-            </p>
-            {railInfo.avatars.length > 0 && (
+            </p>}
+            {!railPrivate && railInfo.avatars.length > 0 && (
               <a class="cm__avatars" href={`${base}/members`} aria-label="See members">
                 {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </a>
             )}
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" ? true : undefined}>{upgradeLabel}</a>}
-            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : !shellUser ? "Sign in" : joinPrice ? `Join · ${joinPrice}` : "Join"}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
             </div>
@@ -293,7 +304,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {showJoinBar && (
     <div class="cm__join-bar">
       {shellUser && joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
-      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : shellUser ? "Join" : "Sign in"}</a>
+      <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>
     </div>
     )}
     {isMember && (
