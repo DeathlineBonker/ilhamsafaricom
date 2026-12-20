@@ -11,23 +11,27 @@ if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
-// Load older is cumulative: ?page=N shows the first N pages of rows
-// (30 per page, capped at 1,000 inside listNotifications), so rows
-// already read stay on screen and "Showing X of Y" stays honest.
-const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
+// Load older is cursor append (pagination phase 2): the first load
+// is the newest 30; each click fetches the next older slice via
+// ?cursor= and appends it — rows on screen are never re-fetched,
+// and new arrivals cannot shift the slice into duplicates/skips.
+// The href stays a real link: without JS it opens that older slice
+// as its own page. Paging stops at the 1,000-row retention cap,
+// explained below instead of silently vanishing.
+const cursor = Astro.url.searchParams.get("cursor");
 const filter = Astro.url.searchParams.get("filter") === "unread" ? "unread" : "all";
 // Kontrak B: one parallel wave instead of 4 sequential round trips.
 const [member, notif] = await Promise.all([
   isMember(community.id, user.id),
-  listNotifications(user.id, page, { unreadOnly: filter === "unread", limit: page * 30 }),
+  listNotifications(user.id, 1, { unreadOnly: filter === "unread", cursor }),
 ]);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
-const { items, total, limit } = notif;
-const showing = items.length;
-const hasOlder = showing < total && limit < 1000;
+const { items, total, hasMore, nextCursor, capReached, shownBefore } = notif;
+const showing = shownBefore + items.length;
 const basePath = `/community/${community.slug}/notifications`;
-const olderHref =
-  `${basePath}?${filter === "unread" ? "filter=unread&" : ""}page=${page + 1}`;
+const olderHref = nextCursor
+  ? `${basePath}?${filter === "unread" ? "filter=unread&" : ""}cursor=${encodeURIComponent(nextCursor)}`
+  : "";
 ---
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
   <h1 class="sr-only">Notifications</h1>
@@ -40,14 +44,23 @@ const olderHref =
     fallbackHref={`/community/${community.slug}`}
   />
   {total > 0 && (
-    <div class="nt-more">
-      <p class="nt-more__count" aria-live="polite">Showing {showing} of {total}</p>
-      {hasOlder && <a class="nt-more__load" href={olderHref}>Load older</a>}
+    <div class="nt-more" data-nt-more data-total={total} data-showing={showing}
+      data-filter={filter} data-base-path={basePath}>
+      <p class="nt-more__count" data-nt-count aria-live="polite">Showing {showing} of {total}</p>
+      {total >= 1000 && (
+        <p class="nt-more__cap">Showing newest 1,000 kept notifications.</p>
+      )}
+      {hasMore && nextCursor ? (
+        <a class="nt-more__load" href={olderHref} data-load-older
+          data-next-cursor={nextCursor}>Load older</a>
+      ) : (cursor || capReached) && (
+        <p class="nt-more__end">No more notifications</p>
+      )}
     </div>
   )}
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
-    import { api } from "../../../../plugins/community/src/member-api";
+    import { api, apiFetch } from "../../../../plugins/community/src/member-api";
     import { onPageLoad } from "../../../../plugins/community/src/page-init";
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
@@ -78,8 +91,13 @@ const olderHref =
     // Clicking one row marks that row read — every id folded into
     // it (×N) — keepalive so the navigation that follows cannot
     // cancel the requests. Badge drops by the folded unread count.
-    document.querySelectorAll<HTMLElement>(".nlist--page .nlist__row[data-ids]").forEach((row) => {
-      row.querySelector("a")?.addEventListener("click", () => {
+    // Delegation, not per-row binding: rows appended by Load older
+    // mark read exactly like server-rendered ones.
+    document.querySelector(".nlist--page")?.addEventListener("click", (e) => {
+      const row = (e.target as HTMLElement)
+        .closest<HTMLElement>(".nlist__row[data-ids]");
+      if (!row || !(e.target as HTMLElement).closest("a")) return;
+      {
         if (!row.classList.contains("nlist__row--unread")) return;
         const drop = Number(row.dataset.unreadCount ?? 1);
         row.classList.remove("nlist__row--unread");
@@ -90,7 +108,75 @@ const olderHref =
             method: "POST", keepalive: true,
             body: JSON.stringify({ action: "mark-notification-read", id }),
           }).catch(() => null);
-      });
+      }
+    });
+    // Load older: fetch the next cursor slice (same page, server-
+    // rendered), append its day groups/rows, advance the cursor.
+    // The URL is replaceState'd to the slice just loaded so a
+    // refresh/share keeps the position instead of resetting.
+    const ntMore = document.querySelector<HTMLElement>("[data-nt-more]");
+    const loadOlder = ntMore?.querySelector<HTMLAnchorElement>("[data-load-older]");
+    loadOlder?.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (loadOlder.dataset.busy) return;
+      const groupsEl = document.querySelector(".nlist--page .nlist__groups");
+      if (!ntMore || !groupsEl) return;
+      loadOlder.dataset.busy = "1";
+      loadOlder.setAttribute("aria-disabled", "true");
+      const prevText = loadOlder.textContent;
+      loadOlder.textContent = "Loading…";
+      try {
+        const res = await apiFetch(loadOlder.href, {
+          headers: { accept: "text/html" }, credentials: "same-origin",
+        });
+        if (!res.ok) throw new Error(`Load failed (${res.status})`);
+        const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        const fetchedGroups = doc.querySelectorAll(".nlist--page .nlist__group");
+        if (!fetchedGroups.length) throw new Error("No older notifications returned");
+        // Merge into the last day group when the slice continues the
+        // same day, so the day label never repeats mid-list.
+        fetchedGroups.forEach((section) => {
+          const last = groupsEl.querySelector(":scope > .nlist__group:last-child");
+          const sameDay = last
+            && last.getAttribute("aria-label") === section.getAttribute("aria-label");
+          if (sameDay) {
+            const rows = section.querySelector(".nlist__rows");
+            const target = last.querySelector(".nlist__rows");
+            if (rows && target) [...rows.children].forEach((r) =>
+              target.appendChild(document.importNode(r, true)));
+          } else {
+            groupsEl.appendChild(document.importNode(section, true));
+          }
+        });
+        const fetchedMore = doc.querySelector<HTMLElement>("[data-nt-more]");
+        const total = Number(fetchedMore?.dataset.total ?? ntMore.dataset.total ?? 0);
+        const showing = Number(fetchedMore?.dataset.showing ?? ntMore.dataset.showing ?? 0);
+        ntMore.dataset.total = String(total);
+        ntMore.dataset.showing = String(showing);
+        const count = ntMore.querySelector("[data-nt-count]");
+        if (count) count.textContent = `Showing ${showing} of ${total}`;
+        history.replaceState(null, "", loadOlder.href);
+        const next = doc.querySelector<HTMLAnchorElement>("[data-load-older]");
+        if (next?.dataset.nextCursor) {
+          loadOlder.href = next.href;
+          loadOlder.dataset.nextCursor = next.dataset.nextCursor;
+          loadOlder.textContent = prevText;
+          loadOlder.removeAttribute("aria-disabled");
+          delete loadOlder.dataset.busy;
+        } else {
+          // End of the list (or the 1,000-row retention cap): say so.
+          const end = document.createElement("p");
+          end.className = "nt-more__end";
+          end.textContent = "No more notifications";
+          loadOlder.replaceWith(end);
+        }
+      } catch (err) {
+        loadOlder.textContent = prevText;
+        loadOlder.removeAttribute("aria-disabled");
+        delete loadOlder.dataset.busy;
+        actionFeedback(null,
+          err instanceof Error ? err.message : "Could not load older notifications.");
+      }
     });
     document.querySelector("[data-nlist-read-all]")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
@@ -138,5 +224,7 @@ const olderHref =
     .nt-more { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 16px auto 0; max-width: 680px; width: 100%; box-sizing: border-box; }
     .nt-more__count { margin: 0; font-size: 13px; color: var(--color-muted); }
     .nt-more__load { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; box-sizing: border-box; color: inherit; font-weight: 650; font-size: 14px; }
+    .nt-more__load[aria-disabled="true"] { opacity: .55; pointer-events: none; }
+    .nt-more__cap, .nt-more__end { margin: 0; font-size: 13px; color: var(--color-muted); }
   </style>
 </CommunityLayout>

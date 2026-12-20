@@ -1,5 +1,6 @@
 // Classroom data door (Slice 5).
 import { COMMUNITY_ID } from "./constants";
+import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { canRoleNumber } from "./capability";
 import {
   gateForResource, gateLabel, isSafeUrl, normalizeGateInput, postGate,
@@ -89,11 +90,13 @@ export async function searchCourses(
      WHERE ${matchClause}c.community_id = ? AND c.status = 'published'${clause}`,
   ).bind(...(match ? [match] : []), ...binds).first<{ n: number }>();
   const total = totalRow?.n ?? 0;
-  const { page: current, pages } = clampPage(total, page, perPage);
-  if (opts.countOnly) return { courses: [], total, page: 1, pages: Math.max(1, Math.ceil(total / perPage)) };
+  // Pagination phase 2: page clamped by the one helper; order ends
+  // in c.id so equal rank/sort/timestamp never swaps between pages.
+  const meta = pageMeta(total, page, clampLimit(perPage, { default: 20, max: 100 }));
+  if (opts.countOnly) return { courses: [], total, page: 1, pages: meta.pages };
   const order = match
-    ? "bm25(community_courses_fts, 0, 4.0, 1.0) ASC, c.sort_order, c.created_at"
-    : "c.sort_order, c.created_at";
+    ? "bm25(community_courses_fts, 0, 4.0, 1.0) ASC, c.sort_order, c.created_at, c.id"
+    : "c.sort_order, c.created_at, c.id";
   const rows = await db.prepare(
     `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
             (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
@@ -103,9 +106,9 @@ export async function searchCourses(
      FROM ${courseFrom}
      WHERE ${matchClause}c.community_id = ? AND c.status = 'published'${clause}
      ORDER BY ${order} LIMIT ? OFFSET ?`,
-  ).bind(userId ?? "", ...(match ? [match] : []), ...binds, perPage, (current - 1) * perPage)
+  ).bind(userId ?? "", ...(match ? [match] : []), ...binds, meta.perPage, meta.offset)
     .all<CourseRow>();
-  return { courses: rows.results ?? [], total, page: current, pages };
+  return { courses: rows.results ?? [], total, page: meta.page, pages: meta.pages };
 }
 
 /** Search-cache hydration: published-only re-check in D1, order kept. */
@@ -271,10 +274,13 @@ export function courseAdminWhere(q: CourseAdminQuery): { where: string; binds: u
   return { where: clauses.join(" AND "), binds };
 }
 
-// Pure: clamp a requested page into [1, pages]. Unit-tested.
+// Pure: clamp a requested page into [1, pages]. Thin wrapper over
+// the one pagination helper (phase 2); kept exported only because
+// classroom-admin.test.ts still imports it — deleting it is phase 3
+// scope, when that test moves to helper behavior.
 export function clampPage(total: number, page: number, pageSize: number): { page: number; pages: number } {
-  const pages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
-  return { page: Math.min(Math.max(1, Math.floor(page) || 1), pages), pages };
+  const { page: current, pages } = pageMeta(total, page, pageSize);
+  return { page: current, pages };
 }
 
 const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
@@ -288,16 +294,16 @@ const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.c
 export async function listCoursesAdminPage(q: CourseAdminQuery = {}): Promise<CourseAdminPage> {
   const db = await getDb();
   const { where, binds } = courseAdminWhere(q);
-  const pageSize = Math.min(100, Math.max(1, q.page_size ?? 25));
+  const pageSize = clampLimit(q.page_size, { default: 25, max: 100 });
   const totalRow = await db
     .prepare(`SELECT COUNT(*) AS n FROM community_courses c WHERE ${where}`)
     .bind(...binds)
     .first<{ n: number }>();
   const total = totalRow?.n ?? 0;
-  const { page, pages } = clampPage(total, q.page ?? 1, pageSize);
+  const { page, pages, offset } = pageMeta(total, q.page ?? 1, pageSize);
   const rows = await db
     .prepare(`${ADMIN_SELECT} WHERE ${where} ORDER BY c.sort_order, c.created_at, c.id LIMIT ? OFFSET ?`)
-    .bind(...binds, pageSize, (page - 1) * pageSize)
+    .bind(...binds, pageSize, offset)
     .all<CourseRow>();
   return { courses: rows.results ?? [], total, page, pages, page_size: pageSize };
 }

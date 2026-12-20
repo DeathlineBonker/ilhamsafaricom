@@ -30,7 +30,9 @@ import { assertPlanCanWrite, gateContext } from "./tiers";
 import { emailForUser, notifyEvent } from "./email";
 import { sharedCached } from "./shared-cache";
 import { mentionNamesRecord } from "./member-mentions";
-import { clampLimit, pageMeta } from "../../../src/lib/pagination";
+import {
+  clampLimit, cursorAfterDesc, decodeCursor, encodeCursor, pageMeta,
+} from "../../../src/lib/pagination";
 
 const now = () => new Date().toISOString();
 
@@ -202,8 +204,9 @@ export type LeaderboardPeriod = "7d" | "30d" | "all";
 // shared cache TTL 300s (Kontrak B) with single-flight, replacing
 // the per-isolate 60s map every isolate re-warmed from D1.
 export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promise<LeaderboardRow[]> {
-  return sharedCached(`board:${period}:${limit}`,
-    () => loadLeaderboard(period, limit));
+  const size = clampLimit(limit, { default: 10, max: 50 });
+  return sharedCached(`board:${period}:${size}`,
+    () => loadLeaderboard(period, size));
 }
 async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<LeaderboardRow[]> {
   const db = await getDb();
@@ -217,7 +220,7 @@ async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<L
        FROM community_memberships m
        LEFT JOIN community_profiles pr ON pr.user_id = m.user_id
        WHERE m.community_id = ? AND m.status = 'active'
-       ORDER BY m.points_total DESC, m.joined_at ASC LIMIT ?`,
+       ORDER BY m.points_total DESC, m.joined_at ASC, m.user_id ASC LIMIT ?`,
     ).bind(COMMUNITY_ID, limit).all<LeaderboardRow>();
     return rows.results ?? [];
   }
@@ -234,9 +237,69 @@ async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<L
                 WHERE community_id = ? AND created_at >= ? GROUP BY user_id) pe
        ON pe.user_id = m.user_id
      WHERE m.community_id = ? AND m.status = 'active'
-     ORDER BY points DESC, total_points DESC, m.joined_at ASC LIMIT ?`,
+     ORDER BY points DESC, total_points DESC, m.joined_at ASC, m.user_id ASC LIMIT ?`,
   ).bind(COMMUNITY_ID, since, COMMUNITY_ID, limit).all<LeaderboardRow>();
   return rows.results ?? [];
+}
+
+/** The viewer's own honest rank (pagination phase 2): 1 + the count
+ *  of active members strictly ahead under the exact board ordering
+ *  (all: points_total, joined, user_id; 7/30d: period points,
+ *  points_total, joined, user_id). Null when the user is not an
+ *  active member — never an invented rank. Not shared-cached: it is
+ *  per-viewer and must agree with the member's own points. */
+export async function leaderboardRank(
+  period: LeaderboardPeriod, userId: string,
+): Promise<{ rank: number; points: number; total: number } | null> {
+  const db = await getDb();
+  const since = new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
+  const me = await db.prepare(
+    `SELECT m.points_total, m.joined_at,
+            (SELECT COALESCE(SUM(points), 0) FROM community_point_events
+              WHERE community_id = ? AND user_id = m.user_id AND created_at >= ?)
+              AS period_points
+     FROM community_memberships m
+     WHERE m.community_id = ? AND m.status = 'active' AND m.user_id = ?`,
+  ).bind(COMMUNITY_ID, since, COMMUNITY_ID, userId)
+    .first<{ points_total: number; joined_at: string; period_points: number }>();
+  if (!me) return null;
+  const totalRow = db.prepare(
+    `SELECT COUNT(*) AS n FROM community_memberships
+      WHERE community_id = ? AND status = 'active'`,
+  ).bind(COMMUNITY_ID).first<{ n: number }>();
+  const aheadRow = period === "all"
+    ? db.prepare(
+        `SELECT COUNT(*) AS n FROM community_memberships m
+          WHERE m.community_id = ? AND m.status = 'active' AND m.user_id <> ?
+            AND (m.points_total > ?
+              OR (m.points_total = ? AND m.joined_at < ?)
+              OR (m.points_total = ? AND m.joined_at = ? AND m.user_id < ?))`,
+      ).bind(COMMUNITY_ID, userId,
+        me.points_total, me.points_total, me.joined_at,
+        me.points_total, me.joined_at, userId).first<{ n: number }>()
+    : db.prepare(
+        `SELECT COUNT(*) AS n FROM community_memberships m
+          LEFT JOIN (SELECT user_id, SUM(points) AS points FROM community_point_events
+                     WHERE community_id = ? AND created_at >= ? GROUP BY user_id) pe
+            ON pe.user_id = m.user_id
+          WHERE m.community_id = ? AND m.status = 'active' AND m.user_id <> ?
+            AND (COALESCE(pe.points, 0) > ?
+              OR (COALESCE(pe.points, 0) = ? AND m.points_total > ?)
+              OR (COALESCE(pe.points, 0) = ? AND m.points_total = ? AND m.joined_at < ?)
+              OR (COALESCE(pe.points, 0) = ? AND m.points_total = ?
+                  AND m.joined_at = ? AND m.user_id < ?))`,
+      ).bind(COMMUNITY_ID, since, COMMUNITY_ID, userId,
+        me.period_points,
+        me.period_points, me.points_total,
+        me.period_points, me.points_total, me.joined_at,
+        me.period_points, me.points_total, me.joined_at, userId)
+        .first<{ n: number }>();
+  const [total, ahead] = await Promise.all([totalRow, aheadRow]);
+  return {
+    rank: (ahead?.n ?? 0) + 1,
+    points: period === "all" ? me.points_total : me.period_points,
+    total: total?.n ?? 0,
+  };
 }
 
 // ---------- Quests ----------
@@ -259,13 +322,49 @@ const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.p
     WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1) AS my_link_url
   FROM community_quests q`;
 
-export async function listQuests(userId: string | null): Promise<QuestRow[]> {
+/** Member quests, cursor-paged (pagination phase 2): stable
+ *  (created_at, id) DESC keyset, exact total, one extra row fetched
+ *  so hasMore/nextCursor are honest. A broken cursor = first page. */
+export async function listQuestsPage(
+  userId: string | null, cursor?: string | null, limit = 20,
+): Promise<{ quests: QuestRow[]; total: number; hasMore: boolean; nextCursor: string | null }> {
   const db = await getDb();
-  const rows = await db.prepare(
-    `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
-     ORDER BY q.created_at DESC, q.id DESC LIMIT 100`,
-  ).bind(userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", userId ?? "", COMMUNITY_ID).all<QuestRow>();
-  return rows.results ?? [];
+  const size = clampLimit(limit, { default: 20, max: 100 });
+  const cur = decodeCursor(cursor);
+  const frag = cursorAfterDesc(["q.created_at", "q.id"],
+    typeof cur?.t === "string" && typeof cur?.id === "string"
+      ? [cur.t, cur.id] : [undefined, undefined]);
+  const uid = userId ?? "";
+  const [countRow, rows] = await Promise.all([
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM community_quests
+        WHERE community_id = ? AND status = 'published'`,
+    ).bind(COMMUNITY_ID).first<{ n: number }>(),
+    db.prepare(
+      `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
+       ${frag.sql ? `AND ${frag.sql}` : ""}
+       ORDER BY q.created_at DESC, q.id DESC LIMIT ?`,
+    ).bind(uid, uid, uid, uid, uid, uid, COMMUNITY_ID, ...frag.binds, size + 1)
+      .all<QuestRow>(),
+  ]);
+  const fetched = rows.results ?? [];
+  const hasMore = fetched.length > size;
+  const quests = hasMore ? fetched.slice(0, size) : fetched;
+  const last = quests[quests.length - 1];
+  return {
+    quests,
+    total: countRow?.n ?? 0,
+    hasMore,
+    nextCursor: hasMore && last
+      ? encodeCursor({ t: last.created_at, id: last.id }) : null,
+  };
+}
+
+/** Array shape kept for the MCP list_quests caller: first 100
+ *  published quests, same ordering. The member Quests page pages
+ *  with listQuestsPage instead, so quest 101+ stays reachable. */
+export async function listQuests(userId: string | null): Promise<QuestRow[]> {
+  return (await listQuestsPage(userId, null, 100)).quests;
 }
 
 /** Manage quests, honestly paged (pagination phase 1). */

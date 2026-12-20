@@ -74,12 +74,11 @@ describe("U1 shell + feed", () => {
     expect(postCard).toContain("padding: var(--card-pad,20px)");
   });
 
-  test("pager phone: Next full-width, numbers hidden, range kept", () => {
-    expect(index).toContain('class="pager__next"');
-    expect(index).toContain(".pager__num,.pager__gap,.pager__cur{display:none}");
-    expect(index).toContain(
-      ".pager__next{order:1;width:100%;min-height:var(--control-h,48px)",
-    );
+  test("Load more phone: full-width 48px, no numbered pager (pagination phase 2)", () => {
+    expect(index).not.toContain('class="pager"');
+    expect(index).toMatch(/data-load-more/);
+    expect(index).toMatch(/\.feed-more__btn\{[^}]*min-height:var\(--control-h,48px\)/);
+    expect(index).toMatch(/\.feed-more__btn\{width:100%\}/);
     expect(index).toContain(".composer-gate{min-height:52px;margin-bottom:12px}");
   });
 });

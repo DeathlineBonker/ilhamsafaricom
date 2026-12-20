@@ -25,6 +25,8 @@ if (q) {
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
 const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
+// listDirectory clamps the page via pageMeta (pagination phase 1/2):
+// ?page=999 lands on the last real page, directory.page is the truth.
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
 const members = directory.members;
@@ -70,6 +72,9 @@ const levelConfig = parseLevelConfig(community.level_config);
     
     {q && <a class="clear" href={pillHref(filter === "admins" ? "admin" : "members")}>Clear</a>}
   </form>
+  {q && members.length > 0 && (
+    <p class="result-count" role="status">{directory.total} {directory.total === 1 ? "result" : "results"} for "{q}"</p>
+  )}
   {members.length === 0 ? (
     <p class="cm-empty">{q
       ? <>No members match "{q}". <a href={pillHref(filter === "admins" ? "admin" : "members")}>Clear search</a></>
@@ -98,11 +103,15 @@ const levelConfig = parseLevelConfig(community.level_config);
       })}
     </div>
   )}
-  {directory.page > 1 && <p class="showing">Page {directory.page}</p>}
-  {(directory.page > 1 || directory.hasMore) && (
+  {directory.total > 0 && (
     <nav class="pager" aria-label="Member pages">
-      {directory.page > 1 && <a href={pillHref(filterKey, directory.page - 1)} aria-label="Previous page">‹</a>}
-      {directory.hasMore && <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">›</a>}
+      {directory.page > 1
+        ? <a href={pillHref(filterKey, directory.page - 1)} aria-label="Previous page">‹ Prev</a>
+        : <span class="pager__off" aria-hidden="true">‹ Prev</span>}
+      <span class="pager__meta">Page {directory.page} of {directory.pages} · {directory.total} {filter === "admins" ? "admins" : "members"}</span>
+      {directory.hasMore
+        ? <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">Next ›</a>
+        : <span class="pager__off" aria-hidden="true">Next ›</span>}
     </nav>
   )}
   {members.map((m) => {
@@ -251,9 +260,11 @@ const levelConfig = parseLevelConfig(community.level_config);
   .role { color: var(--color-points); font-size: 13px; font-weight: 600; }
   .row__bio { font-size: 14px; opacity: 0.82; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row__main small { opacity: 0.62; font-size: 12.5px; text-wrap: pretty; }
-  .pager { display: flex; justify-content: center; gap: 18px; margin-top: 12px; font-size: 14px; font-weight: 650; }
+  .pager { display: flex; justify-content: center; align-items: center; gap: 18px; margin-top: 12px; font-size: 14px; font-weight: 650; flex-wrap: wrap; }
   .pager a { color: var(--color-link); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; }
-  .showing { text-align: center; color:var(--color-muted); font-size: 13px; margin: 16px 0 0; }
+  .pager__meta { color: var(--color-muted); font-weight: 500; font-size: 13px; }
+  .pager__off { color: var(--color-muted); opacity: 0.45; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; }
+  .result-count { color: var(--color-muted); font-size: 13px; margin: 0 0 12px; }
   .profile__avatar { display: flex; justify-content: center; }
   /* .profile dialog base: CommunityLayout (C6 dedupe) */
   .profile .role { margin: 0; }
