@@ -93,11 +93,28 @@ the workflow to the target D1 before deploy.
 ## 5. Manual setup — the complete list, in order
 
 Everything not listed here is automatic (see "Automatic" below).
-Manual means: a human with the copy owner's accounts does it once
-per copy (per environment where stated). Secret **values** are
-never committed, never in chat; they live only in the GitHub
-Environments. Order matters: domain first, because OAuth and
-Turnstile bind to the final hostname.
+Manual means only: not done by the GitHub Actions workflow. It
+does **not** mean the owner clicks through it. The operator is
+Muse, working through the owner's Chrome extension (accounts
+already logged in there) and connected connectors, after the
+owner approves the setup. Muse executes this checklist in
+order, once per copy (per environment where stated), and
+verifies each step with screenshot or data before calling it
+done. The human owner is needed only for what is theirs alone:
+account and domain ownership, billing/payment, login and
+verification (password, 2FA, passkey, consent screens), and
+business decisions (step 12, branding). If an account is not
+logged in or access is missing, Muse stops and asks the owner
+to log in or approve — never invents a workaround or dashboard
+configuration outside this checklist. Secret **values** are
+generated and entered directly into the GitHub Environment form;
+they are never committed and never appear in chat, logs, files
+or screenshots — only secret names are reported. Production is
+separate: deploying it needs the owner's approval for that
+deploy, never inferred from a staging approval; Muse may click
+**Deploy Production** only after that approval. Order matters:
+domain first, because OAuth and Turnstile bind to the final
+hostname.
 
 1. **Accounts + repo**: a GitHub repo for the copy (clone/template
    of this codebase) and a Cloudflare account owned by the copy.
