@@ -2,7 +2,8 @@
 import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
 import { canRoleNumber } from "../../plugins/community/src/capability";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
-import { makeDefer } from "../../plugins/community/src/store";
+import { getCommunityBySlug, makeDefer } from "../../plugins/community/src/store";
+import { COMMUNITY_SLUG } from "../../plugins/community/src/constants";
 import { Icon } from "astro-iconset/components";
 import {
 	getHreflangAlternates,
@@ -123,7 +124,9 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 );
 
 const isId=currentLocale==="id";
-const ui=isId?{site:"Situs",community:"Komunitas",door:siteConfig.community.name,account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi",skip:"Lewati ke konten",menu:"Menu",theme:"Tema",toDark:"Mode gelap"}:{site:"Site",community:"Community",door:siteConfig.community.name,account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy",skip:"Skip to content",menu:"Menu",theme:"Theme",toDark:"Switch to dark mode"};
+let communityName = siteConfig.community.name;
+if (chrome) { try { communityName = (await getCommunityBySlug(COMMUNITY_SLUG))?.name || communityName; } catch {} }
+const ui=isId?{site:"Situs",community:"Komunitas",door:communityName,account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi",skip:"Lewati ke konten",menu:"Menu",theme:"Tema",toDark:"Mode gelap"}:{site:"Site",community:"Community",door:communityName,account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy",skip:"Skip to content",menu:"Menu",theme:"Theme",toDark:"Switch to dark mode"};
 // Footer order: Site first, then Services/Support, Community last (below).
 const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
 	.map((result) => ({
@@ -421,7 +424,7 @@ const wordmarkLength = [...siteTitle].length;
 								)
 							}
 						</a>
-						{siteTagline && <p class="footer__tagline">{isId ? siteConfig.tagline.id : siteTagline}</p>}
+						{siteTagline && <p class="footer__tagline">{siteTagline}</p>}
 					</div>
 					{
 						footerColumns.map((column) => (

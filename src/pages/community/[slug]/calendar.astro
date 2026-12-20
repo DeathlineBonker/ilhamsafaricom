@@ -107,7 +107,7 @@ const modalData = events.map((e, i) => ({
   going: e.going_count, spots: spotsLabel(e), capacity: e.capacity,
   myRsvp: e.my_rsvp,
   joinUrl: unlocked[i] ? e.join_url : "",
-  links: unlocked[i] ? addToCalendarLinks(e) : null,
+  links: unlocked[i] ? addToCalendarLinks({ ...e, communityName: community.name }) : null,
 }));
 ---
 

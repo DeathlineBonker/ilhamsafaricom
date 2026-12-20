@@ -66,6 +66,7 @@ export const ORPHAN_REFERENCE_QUERIES: string[] = [
   mediaLike("community_quests", "description"),
   mediaLike("community_quests", "description_pt"),
   "SELECT cover_url AS u FROM community WHERE cover_url != ''",
+  "SELECT logo_url AS u FROM community WHERE logo_url != ''",
   mediaLike("community", "description"),
   mediaLike("community", "description_pt"),
 ];

@@ -45,7 +45,7 @@ const priceLine = joinPricePromise(tiers, offers);
   role={user?.role ?? 0}
   activeTab="about"
   indexable={community.visibility === "public"}
-  jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
+  jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.tagline || community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, logo: community.logo_url || community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
 >
   <div class="cm-card about-card">
     <div class="about-body">

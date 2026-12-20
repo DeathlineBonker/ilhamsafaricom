@@ -125,13 +125,16 @@ export async function resolveOrigin(origin?: string): Promise<string> {
 
 /** Brand name for email: the Manage-edited DB community name wins;
  *  site.config is the default when the row is missing/blank. */
-export async function communityBrandName(): Promise<string> {
+export async function communityBrand(): Promise<{ name: string; logo: string; accent: string }> {
   try {
     const db = await getDb();
-    const row = await db.prepare("SELECT name FROM community WHERE id = ?")
-      .bind(COMMUNITY_ID).first<{ name: string }>().catch(() => null);
-    return row?.name?.trim() || COMMUNITY_NAME;
-  } catch { return COMMUNITY_NAME; }
+    const row = await db.prepare("SELECT name, logo_url, cover_url, accent_color FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first<{ name: string; logo_url: string; cover_url: string; accent_color: string }>().catch(() => null);
+    return { name: row?.name?.trim() || COMMUNITY_NAME, logo: row?.logo_url || row?.cover_url || "", accent: row?.accent_color || "" };
+  } catch { return { name: COMMUNITY_NAME, logo: "", accent: "" }; }
+}
+export async function communityBrandName(): Promise<string> {
+  return (await communityBrand()).name;
 }
 
 interface PrefsRow {
@@ -224,7 +227,7 @@ export interface EmailContent {
   bodyPt?: string;
 }
 
-export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null, brand: string = COMMUNITY_NAME) {
+export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null, brand: string = COMMUNITY_NAME, brandLogo = "", accentColor = "") {
   const cta = `${origin}${content.ctaPath}`;
   const paragraphs = content.body.split(/\n{2,}/).filter(Boolean);
   const pt = content.bodyPt ? parsePortableText(content.bodyPt) : null;
@@ -232,7 +235,7 @@ export function renderEmail(content: EmailContent, origin: string, unsubscribeUr
     ? renderPortableEmailHtml(truncatePortable(pt, 2000), origin)
     : "";
   const html = renderEmailTemplate({
-    brand,
+    brand, brandLogo: brandLogo || undefined, accentColor: accentColor || undefined,
     heading: content.heading,
     bodyHtml: richHtml || paragraphs
       .map((p) => `<p style="font-size:16px;line-height:1.6">${escapeHtml(p)}</p>`).join(""),
@@ -307,7 +310,7 @@ export async function enqueueEmails(opts: {
   dedupePrefix: string; brand?: string;
 }): Promise<number> {
   try {
-    const brand = opts.brand ?? await communityBrandName();
+    const brandInfo = await communityBrand(); const brand = opts.brand ?? brandInfo.name;
     const origin = await resolveOrigin(opts.origin);
     const db = await getDb();
     // Credit brakes for non-mandatory mail only: stopped addresses
@@ -327,7 +330,7 @@ export async function enqueueEmails(opts: {
       if (!prefsAllow(prefs, opts.category, opts.transactional)) continue;
       const unsub = opts.transactional ? null
         : `${origin}${COMMUNITY_PATH}/unsubscribe?token=${token}&category=${opts.category}`;
-      const rendered = renderEmail(opts.content, origin, unsub, brand);
+      const rendered = renderEmail(opts.content, origin, unsub, brand, brandInfo.logo, brandInfo.accent);
       const queuedRow = await enqueueOutboxRow(db, communityOutbox(), {
         dedupeKey: `${opts.dedupePrefix}:${r.user_id}`,
         priority: emailPriority(opts.category, opts.kind),
@@ -421,10 +424,11 @@ export async function enqueueManageEmail(opts: {
   if (!opts.to.includes("@")) return 0;
   const origin = await resolveOrigin(opts.origin);
   const db = await getDb();
+  const brandInfo = await communityBrand();
   const rendered = renderEmail({
     subject: opts.subject, heading: opts.heading, body: opts.body,
     ctaLabel: opts.ctaLabel, ctaPath: opts.ctaPath,
-  }, origin, null, await communityBrandName());
+  }, origin, null, brandInfo.name, brandInfo.logo, brandInfo.accent);
   const queued = await enqueueOutboxRow(db, communityOutbox(), {
     dedupeKey: opts.dedupeKey,
     priority: 0,

@@ -539,6 +539,8 @@ async function enqueueCashier(
         || kind === "proof-rejected"))
       guestToken = await issueGuestToken(db, order).catch(() => undefined);
     let payUrl = await cashierPayUrl(order, guestToken);
+    const brandRow = await db.prepare("SELECT name, logo_url, cover_url, accent_color FROM community LIMIT 1").first().catch(() => null) as any;
+    const brand = brandRow ? { brand: brandRow.name || undefined, brandLogo: brandRow.logo_url || brandRow.cover_url || undefined, accentColor: brandRow.accent_color || undefined } : {};
     if (opts.toAlerts) {
       // Alert CTA goes to the seller desk, never the buyer /pay page.
       const deskPath = resolveSellerAlertPath(order.source_plugin);
@@ -548,11 +550,11 @@ async function enqueueCashier(
         payUrl = origin ? `${origin.replace(/\/$/, "")}${deskPath}` : deskPath;
       }
       for (const recipient of await alertRecipients(order.source_plugin, order.email ?? ""))
-        await enqueueCashierEmail(db, { kind, order, recipient, payUrl, dedupeSuffix: opts.dedupeSuffix });
+        await enqueueCashierEmail(db, { kind, order, recipient, payUrl, dedupeSuffix: opts.dedupeSuffix, ...brand });
     } else if (order.email) {
       await enqueueCashierEmail(db, {
         kind, order, recipient: order.email, payUrl, dedupeSuffix: opts.dedupeSuffix,
-        outcomeLine: opts.outcomeLine,
+        outcomeLine: opts.outcomeLine, ...brand,
       });
     }
   } catch { /* email must never block a money transition */ }

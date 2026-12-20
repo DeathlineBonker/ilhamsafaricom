@@ -24,6 +24,10 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
   <section class="auth">
     <div class="auth__card">
       {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" />}
+      <div style="display:flex;align-items:center;gap:12px;padding:20px 24px 0">
+        {(community.logo_url || community.cover_url) && <img src={community.logo_url || community.cover_url} alt="" width="48" height="48" style="border-radius:10px;object-fit:cover" />}
+        <div><p style="margin:0;font-weight:700">{community.name}</p>{community.tagline && <p style="margin:2px 0 0;opacity:.75">{community.tagline}</p>}</div>
+      </div>
       <div class="auth__body">
         <h1 class="auth__heading">{heading}</h1>
         {notice && <p class="auth__notice">{notice}</p>}<slot />{!notice && (<>

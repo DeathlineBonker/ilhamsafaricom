@@ -131,12 +131,13 @@ const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: 
 
 export function renderCashierEmail(
   kind: CashierEmailKind, order: CashierOrderInfo,
-  opts: { payUrl: string },
+  opts: { payUrl: string; brand?: string; brandLogo?: string; accentColor?: string },
 ): { subject: string; html: string; text: string } {
   const title = order.product_title?.trim() || "Purchase";
   const c = COPY[kind];
   const body = c.body(order);
   const html = renderEmailTemplate({
+    brand: opts.brand, brandLogo: opts.brandLogo, accentColor: opts.accentColor,
     heading: c.heading,
     bodyHtml: `<p style="font-size:16px;line-height:1.6">${escapeHtml(body)}</p>`,
     ctaLabel: c.cta,
@@ -192,13 +193,14 @@ export async function enqueueCashierEmail(db: any, input: {
   dedupeSuffix?: string;
   /** Seller outcome line, loaded into the paid receipt body. */
   outcomeLine?: string;
+  brand?: string; brandLogo?: string; accentColor?: string;
 }): Promise<boolean> {
   const recipient = (input.recipient ?? "").trim();
   if (!recipient || !recipient.includes("@")) return false;
   await ensureCashierEmailTable(db);
   const rendered = renderCashierEmail(input.kind,
     input.outcomeLine ? { ...input.order, outcome_line: input.outcomeLine } : input.order,
-    { payUrl: input.payUrl });
+    { payUrl: input.payUrl, brand: input.brand, brandLogo: input.brandLogo, accentColor: input.accentColor });
   const dedupe = `${input.kind}:${input.order.id}:${recipient.toLowerCase()}`
     + (input.dedupeSuffix ? `:${input.dedupeSuffix}` : "");
   return enqueueOutboxRow(db, cashierOutbox, {
