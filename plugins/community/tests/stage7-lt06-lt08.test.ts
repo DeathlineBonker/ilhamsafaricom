@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 
 // Stage 7 slice A (LT-06/07/08, Henry live findings 2026-12-18):
 // Calendar rail same as feed in both views/login states; signed-out
-// rail label is plain "Sign in" (never JOIN GROUP / price); header
+// rail label was plain "Sign in"; phase H1 (Henry 2026-12-20)
+// capture CTA became "Join free" (honest price when paid), header
 // signed-out door shows a visible "Sign in" label, not icon-only.
 // One system: CommunityLayout owns rail + header; Calendar only
 // stops opting out of the rail.
@@ -24,15 +25,14 @@ describe("Stage 7 LT-06 calendar rail", () => {
 });
 
 describe("Stage 7 LT-07 signed-out rail label", () => {
-  test("anon rail CTA is plain Sign in; price/JOIN only signed-in", () => {
-    expect(layout).toContain('!shellUser ? "Sign in"');
+  test("rail/join-bar CTA is Join free, honest price when paid", () => {
+    expect(layout).toContain(
+      'const joinLabel = !joinPrice || joinPrice === "Free" ? "Join free" : `Join · ${joinPrice}`',
+    );
     expect(layout).not.toContain("Sign in · ${joinPrice}");
-    expect(layout).toContain("Join · ${joinPrice}");
+    expect(layout).toContain('hasLeft ? "Rejoin" : joinLabel');
     // Mobile join bar: price text only for a signed-in non-member.
     expect(layout).toContain("{shellUser && joinPrice &&");
-    expect(layout).toContain(
-      'hasLeft ? "Rejoin" : shellUser ? "Join" : "Sign in"',
-    );
   });
 });
 

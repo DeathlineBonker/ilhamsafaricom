@@ -1,5 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { embedSrc, recognizeEmbed } from "../src/media/registry";
 
 describe("lesson video via media registry (R4, videoEmbedUrl dead)", () => {
@@ -86,5 +87,22 @@ describe("Bloom framework (phase B, never a gate)", () => {
       { action: "update-course", course_id: "c1", title: "C", bloom: null }).bloom).toBeNull();
     expect(classroomInputSchema.parse(
       { action: "update-course", course_id: "c1", title: "C" }).bloom).toBeUndefined();
+  });
+});
+
+describe("phase H1 visitor preview through the one gate", () => {
+  const classroomSrc = readFileSync("plugins/community/src/classroom.ts", "utf8");
+  const catalog = readFileSync("src/pages/community/[slug]/classroom/index.astro", "utf8");
+  test("no second preview system; cards are links, not modal doors", () => {
+    // The cancelled parallel preview column stays dead everywhere.
+    expect(classroomSrc).not.toContain("preview" + "_mode");
+    expect(catalog).not.toContain("GateModal");
+    expect(catalog).not.toContain("cover--locked");
+  });
+  test("first-lesson Free default + has_preview derivation live in SQL", () => {
+    // Behaviour is the gate itself (resolveGate tests above); these
+    // two locks pin the SQL derivation that feeds the badge.
+    expect(classroomSrc).toContain("AS has_preview");
+    expect(classroomSrc).toContain("THEN 'custom' ELSE 'inherit' END");
   });
 });

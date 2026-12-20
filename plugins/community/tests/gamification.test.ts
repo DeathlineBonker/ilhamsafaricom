@@ -1,5 +1,6 @@
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   actionLevelAllowed, directoryRoleLabel, levelForPoints,
   levelGateMessage, levelProgress, levelTitle, normalizeMinLevel,
@@ -99,7 +100,7 @@ describe("Gate Stage 3 level gates", () => {
   });
 });
 
-import { questCursorAfter, QUEST_ORDER } from "../src/gamification";
+import { normalizeQuestStatusFilter, questCursorAfter, QUEST_ORDER } from "../src/gamification";
 describe("quest taxonomy + curated order (phase B)", () => {
   test("input accepts sort/related/bloom/topics, rejects bad bloom", () => {
     const ok = questInputSchema.parse({
@@ -119,5 +120,19 @@ describe("quest taxonomy + curated order (phase B)", () => {
     // Pre-phase-B cursor has no sort key: restart, never skip rows.
     expect(questCursorAfter({ t: "2026-12-20T00:00:00Z", id: "q9" }))
       .toEqual({ sql: "", binds: [] });
+  });
+});
+
+describe("phase H1 quest filters", () => {
+  test("status filter normalizes garbage to all", () => {
+    expect(normalizeQuestStatusFilter("todo")).toBe("todo");
+    expect(normalizeQuestStatusFilter("approved")).toBe("approved");
+    expect(normalizeQuestStatusFilter("draft")).toBe("all");
+    expect(normalizeQuestStatusFilter(null)).toBe("all");
+    expect(normalizeQuestStatusFilter(undefined)).toBe("all");
+  });
+  test("draft related course title cannot leak (published-only join)", () => {
+    const srcText = readFileSync("plugins/community/src/gamification.ts", "utf8");
+    expect(srcText).not.toContain("c.id = q.related_course_id) AS related_course_title");
   });
 });

@@ -306,6 +306,8 @@ export async function leaderboardRank(
 
 const QUEST_SELECT = `SELECT q.id, q.title, q.description, q.description_pt, q.points, q.gate_tier, q.gate_level,
   q.sort_order, q.related_course_id, q.bloom, q.status, q.created_at,
+  (SELECT c.title FROM community_courses c
+    WHERE c.id = q.related_course_id AND c.status = 'published') AS related_course_title,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id) AS submission_count,
   (SELECT COUNT(*) FROM community_quest_submissions s WHERE s.quest_id = q.id AND s.status = 'approved') AS approved_count,
   (SELECT s.status FROM community_quest_submissions s
@@ -339,7 +341,7 @@ export function questCursorAfter(
   };
 }
 
-async function attachQuestTopics(rows: QuestRow[]): Promise<QuestRow[]> {
+async function attachQuestTopics<T extends QuestRow>(rows: T[]): Promise<T[]> {
   if (!rows.length) return rows;
   const db = await getDb();
   const ids = rows.map((r) => r.id);
@@ -379,27 +381,57 @@ async function setQuestTopics(questId: string, categoryIds: string[] | undefined
     ).bind(COMMUNITY_ID, categoryId, questId).run();
 }
 
+/** Member quest row: related course title derived in the same
+ *  select (published only — a draft course title never leaks). */
+export type MemberQuest = QuestRow & { related_course_title: string | null };
+export type QuestStatusFilter = "all" | "todo" | "pending" | "approved" | "rejected";
+const QUEST_STATUS_FILTERS: QuestStatusFilter[] = ["all", "todo", "pending", "approved", "rejected"];
+export function normalizeQuestStatusFilter(raw: string | null | undefined): QuestStatusFilter {
+  return QUEST_STATUS_FILTERS.includes(raw as QuestStatusFilter)
+    ? raw as QuestStatusFilter : "all";
+}
+
 /** Member quests, cursor-paged (pagination phase 2): stable
- *  (created_at, id) DESC keyset, exact total, one extra row fetched
- *  so hasMore/nextCursor are honest. A broken cursor = first page. */
+ *  curated keyset, exact total, one extra row fetched so
+ *  hasMore/nextCursor are honest. A broken cursor = first page.
+ *  Phase H1: topic filter (one taxonomy, kind='quest') + my-status
+ *  filter; both narrow count and rows identically. */
 export async function listQuestsPage(
   userId: string | null, cursor?: string | null, limit = 20,
-): Promise<{ quests: QuestRow[]; total: number; hasMore: boolean; nextCursor: string | null }> {
+  opts: { topicSlug?: string | null; status?: string | null } = {},
+): Promise<{ quests: MemberQuest[]; total: number; hasMore: boolean; nextCursor: string | null }> {
   const db = await getDb();
   const size = clampLimit(limit, { default: 20, max: 100 });
   const frag = questCursorAfter(decodeCursor(cursor));
   const uid = userId ?? "";
+  const status = normalizeQuestStatusFilter(opts.status);
+  const filters: string[] = [];
+  const filterBinds: unknown[] = [];
+  if (opts.topicSlug) {
+    filters.push(`EXISTS (SELECT 1 FROM community_category_assignments a
+       JOIN community_categories cat ON cat.id = a.category_id AND cat.kind = 'quest'
+      WHERE a.community_id = q.community_id AND a.target_kind = 'quest'
+        AND a.target_id = q.id AND cat.slug = ?)`);
+    filterBinds.push(opts.topicSlug);
+  }
+  if (status !== "all") {
+    const latest = `(SELECT s.status FROM community_quest_submissions s
+        WHERE s.quest_id = q.id AND s.user_id = ? ORDER BY s.created_at DESC LIMIT 1)`;
+    filters.push(status === "todo" ? `${latest} IS NULL` : `${latest} = ?`);
+    filterBinds.push(uid, ...(status === "todo" ? [] : [status]));
+  }
+  const filterSql = filters.length ? ` AND ${filters.join(" AND ")}` : "";
   const [countRow, rows] = await Promise.all([
     db.prepare(
-      `SELECT COUNT(*) AS n FROM community_quests
-        WHERE community_id = ? AND status = 'published'`,
-    ).bind(COMMUNITY_ID).first<{ n: number }>(),
+      `SELECT COUNT(*) AS n FROM community_quests q
+        WHERE q.community_id = ? AND q.status = 'published'${filterSql}`,
+    ).bind(COMMUNITY_ID, ...filterBinds).first<{ n: number }>(),
     db.prepare(
-      `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'
+      `${QUEST_SELECT} WHERE q.community_id = ? AND q.status = 'published'${filterSql}
        ${frag.sql ? `AND ${frag.sql}` : ""}
        ORDER BY ${QUEST_ORDER} LIMIT ?`,
-    ).bind(uid, uid, uid, uid, uid, uid, COMMUNITY_ID, ...frag.binds, size + 1)
-      .all<QuestRow>(),
+    ).bind(uid, uid, uid, uid, uid, uid, COMMUNITY_ID, ...filterBinds, ...frag.binds, size + 1)
+      .all<MemberQuest>(),
   ]);
   const fetched = rows.results ?? [];
   const hasMore = fetched.length > size;
@@ -412,6 +444,22 @@ export async function listQuestsPage(
     nextCursor: hasMore && last
       ? encodeCursor({ s: last.sort_order ?? 0, t: last.created_at, id: last.id }) : null,
   };
+}
+
+/** Quest topics that actually label a published quest. */
+export async function listQuestTopics(): Promise<(TopicRef & { quest_count: number })[]> {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT cat.id, cat.slug, cat.label, COUNT(DISTINCT q.id) AS quest_count
+       FROM community_categories cat
+       JOIN community_category_assignments a
+         ON a.category_id = cat.id AND a.target_kind = 'quest'
+       JOIN community_quests q ON q.id = a.target_id AND q.status = 'published'
+      WHERE cat.community_id = ? AND cat.kind = 'quest'
+      GROUP BY cat.id, cat.slug, cat.label, cat.sort_order
+      ORDER BY cat.sort_order, cat.label, cat.id`,
+  ).bind(COMMUNITY_ID).all<TopicRef & { quest_count: number }>();
+  return rows.results ?? [];
 }
 
 /** Array shape kept for the MCP list_quests caller: first 100

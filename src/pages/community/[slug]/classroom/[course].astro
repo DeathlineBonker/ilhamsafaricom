@@ -5,8 +5,8 @@ import { communityNotFound } from "../../../../../plugins/community/src/notfound
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
-import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
-import { gateLabel, parseLevelConfig, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
+import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons, relatedCourses } from "../../../../../plugins/community/src/classroom";
+import { bloomBand, gateLabel, parseLevelConfig, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../../../../../plugins/community/src/portable";
 import CourseBanner from "../../../../components/community/CourseBanner.astro";
 import { countMembers } from "../../../../../plugins/community/src/store";
+import { breadcrumbJsonLd, courseJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { course: courseId } = Astro.params;
 if (!courseId) return communityNotFound();
@@ -104,7 +105,7 @@ let lessonHtml = "";
   }
 }
 const deny = currentGate.denyReason;
-const cta = deny === "login" ? { label: "Sign in", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
+const cta = deny === "login" ? { label: "Join free", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
   : deny === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
   : deny === "tier:premium" ? { label: "Upgrade to Premium", href: checkoutPath("premium") }
   : deny === "tier:vip" ? { label: "Upgrade to VIP", href: checkoutPath("vip") }
@@ -143,12 +144,49 @@ const groups = [
   done: g.all.filter((l) => l.done).length,
   total: g.all.length,
 })).filter((g) => g.items.length > 0);
+// Phase H1: related derived from shared topics; prerequisite title
+// only when that course is published (getCourse is published-only).
+const [related, prerequisite] = await Promise.all([
+  relatedCourses(course, user?.id ?? null),
+  course.prerequisite_course_id
+    ? getCourse(course.prerequisite_course_id, user?.id ?? null) : Promise.resolve(null),
+]);
+const courseUrl = `${Astro.url.origin}${COMMUNITY_PATH}/classroom/${course.id}`;
+const jsonLd = course.status === "published" ? {
+  "@context": "https://schema.org",
+  "@graph": [
+    courseJsonLd({
+      name: course.title,
+      description: course.outcome || bodyExcerpt(course.description, course.description_pt, 300),
+      url: courseUrl,
+      providerName: community.name,
+      providerUrl: `${Astro.url.origin}${COMMUNITY_PATH}/about`,
+      image: course.cover_url || null,
+      outcome: course.outcome || null,
+      educationalLevel: bloomBand(course.bloom),
+      topics: (course.topics ?? []).map((t) => t.label),
+      modules: modules.map((m) => m.title),
+      hasFreePreview: course.has_preview === 1,
+    }),
+    breadcrumbJsonLd([
+      { name: community.name, url: `${Astro.url.origin}${COMMUNITY_PATH}` },
+      { name: "Classroom", url: `${Astro.url.origin}${COMMUNITY_PATH}/classroom` },
+      { name: course.title, url: courseUrl },
+    ]),
+  ],
+} : null;
+// Visitor preview CTA: after a free lesson, joining continues to
+// the next lesson (returnTo), not a generic landing.
+const previewCta = !user && currentGate.allowed && course.has_preview === 1
+  ? { label: "Join free to continue",
+      href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(nav.next ? lessonPath(course.id, nav.next.id) : `${COMMUNITY_PATH}/classroom/${course.id}`)}` }
+  : null;
 ---
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} title={course.title} community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={bodyExcerpt(course.description, course.description_pt, 160)} image={course.cover_url}>
+  isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus indexable={course.status === "published"} jsonLd={jsonLd} description={course.outcome || bodyExcerpt(course.description, course.description_pt, 160)} image={course.cover_url}>
   <div class="course" data-course>
-    <h1 class="sr-only">{course.title}</h1>
+    
     {/* Desktop collapse preference applies before the layout below is
         parsed, so a collapsed sidebar never flashes open. Drawer state
         (<=1024px) is pure CSS: closed by default, no script involved. */}
@@ -186,6 +224,20 @@ const groups = [
     gateLabel={gateLabel(courseGate.gate)}
     description={course.description} descriptionPt={course.description_pt}
     showDescription={!courseGate.allowed || lessons.length === 0} />
+  <div class="course-intro">
+    <h1>{course.title}</h1>
+    {course.outcome && <p class="course-intro__outcome">{course.outcome}</p>}
+    {(bloomBand(course.bloom) || (course.topics?.length ?? 0) > 0 || course.has_preview === 1) && (
+      <p class="badges">
+        {course.has_preview === 1 && !courseGate.allowed && <span class="badge badge--preview">Free preview</span>}
+        {bloomBand(course.bloom) && <span class="badge">{bloomBand(course.bloom)}</span>}
+        {(course.topics ?? []).map((t) => <a class="badge badge--link" href={`${COMMUNITY_PATH}/classroom?topic=${encodeURIComponent(t.slug)}`}>{t.label}</a>)}
+      </p>
+    )}
+    {prerequisite && prerequisite.id !== course.id && (
+      <p class="course-intro__prereq">Start with <a href={`${COMMUNITY_PATH}/classroom/${prerequisite.id}`}>{prerequisite.title}</a> first.</p>
+    )}
+  </div>
   {showLocked && (
     <div class="locked">
       <p class="locked__label"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGate.gate)}</p>
@@ -217,7 +269,7 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", "side__row--nested", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done && <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> </>}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done && <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> </>}</span>{lesson.title}</span>{gateFor(lesson).gate.tier === "free" && <small class="side__free">Free</small>}{!gateFor(lesson).allowed && <small class="side__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
               </div>
             ))}
@@ -228,7 +280,7 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done && <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> </>}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done && <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> </>}</span>{lesson.title}</span>{gateFor(lesson).gate.tier === "free" && <small class="side__free">Free</small>}{!gateFor(lesson).allowed && <small class="side__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
               </div>
             ))}
@@ -297,6 +349,25 @@ const groups = [
         ) : <p class="cm-empty">No lessons yet. <a href={`${COMMUNITY_PATH}/classroom`}>Back to Classroom</a></p>}
       </section>
     </div>
+  )}
+  {previewCta && (
+    <div class="preview-cta">
+      <p>Enjoying the preview? Join free to keep learning in {community.name}.</p>
+      <a href={previewCta.href} data-astro-reload>{previewCta.label}</a>
+    </div>
+  )}
+  {related.length > 0 && (
+    <section class="related" aria-label="Related courses">
+      <h2>Related courses</h2>
+      <div class="related__row">
+        {related.map((c) => (
+          <a class="related__card" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
+            <strong>{c.title}</strong>
+            {(c.outcome || c.lesson_count > 0) && <small>{c.outcome || `${c.lesson_count} ${c.lesson_count === 1 ? "lesson" : "lessons"}`}</small>}
+          </a>
+        ))}
+      </div>
+    </section>
   )}
   </div>
 </CommunityLayout>
@@ -589,4 +660,21 @@ const groups = [
 .side__lesson{min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;box-sizing:border-box}
 .side__lesson-title{overflow-wrap:anywhere}
 .lesson__head h3{font-size:20px;overflow-wrap:anywhere}.body{overflow-wrap:anywhere}}
+  .course-intro { margin: 18px 0 20px; }
+  .course-intro h1 { margin: 0 0 6px; font-size: 28px; overflow-wrap: anywhere; }
+  .course-intro__outcome { margin: 0; font-size: 16px; line-height: 1.55; max-width: 68ch; }
+  .course-intro__prereq { margin: 10px 0 0; font-size: 14px; color: var(--color-muted); }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 0; }
+  .badge { display: inline-flex; align-items: center; min-height: 28px; box-sizing: border-box; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; text-decoration: none; }
+  a.badge--link { min-height: 44px; padding-inline: 14px; }
+  .badge--preview { background: var(--color-brand); color: var(--color-on-brand); }
+  .side__free { display: block; font-size: 11.5px; font-weight: 700; color: var(--color-brand); margin-top: 2px; }
+  .preview-cta { text-align: center; margin-top: 24px; padding: 20px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; }
+  .preview-cta p { margin: 0 0 12px; }
+  .preview-cta a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 12px 26px; border-radius: 8px; background: var(--color-highlight); color: var(--color-on-highlight); font-weight: 750; font-size: 14px; text-decoration: none; }
+  .related { margin-top: 28px; } .related h2 { font-size: 18px; margin: 0 0 12px; }
+  .related__row { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+  @media (max-width: 1024px) { .related__row { grid-template-columns: minmax(0,1fr); } }
+  .related__card { display: flex; flex-direction: column; gap: 4px; min-height: 44px; box-sizing: border-box; padding: 14px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; color: inherit; text-decoration: none; }
+  .related__card small { color: var(--color-muted); line-height: 1.45; }
 </style>

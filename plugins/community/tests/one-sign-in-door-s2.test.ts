@@ -4,8 +4,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 // S2 sweep guard: one Sign in door for anon everywhere. LT-05
-// (Henry 2026-12-18): anon CTA labels say Sign in too (sign-in IS
-// joining); JOIN GROUP remains only the signed-in /join step. Anon lands
+// (Henry 2026-12-18) reconciled phase H1 (Henry 2026-12-20):
+// header persona stays "Sign in" for returning members; capture
+// CTAs (rail, join bar, locked course) say "Join free" because
+// sign-in IS joining. One door, two labels by intent. Anon lands
 // on /sign-in (sign-in auto-joins); /join auto-processes signed-in,
 // referral/invite links, and the SEO JoinAction. S1 core files
 // (AuthCard, sign-in, join, middleware, checkout anon intent) are
@@ -57,11 +59,10 @@ describe("S2 one sign-in door sweep", () => {
     // LT-08: header door carries a visible Sign in label, not icon-only.
     expect(layout).toContain("<span>Sign in</span>");
     expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
-    // LT-05/LT-07 labels: rail + join-bar anon = plain Sign in
-    // (no JOIN GROUP, no price suffix), REJOIN kept.
-    expect(layout).toContain('!shellUser ? "Sign in"');
+    // H1 labels: rail + join-bar = joinLabel (Join free only when
+    // joining is actually free, else honest price), REJOIN kept.
+    expect(layout).toContain('hasLeft ? "Rejoin" : joinLabel');
     expect(layout).not.toContain("Sign in · ${joinPrice}");
-    expect(layout).toContain('hasLeft ? "Rejoin" : shellUser ? "Join" : "Sign in"');
     // About anon label (absence form, guard I): anon must never be
     // offered JOIN GROUP (LT-05 regression), in either ternary shape.
     const about = src("src/pages/community/[slug]/about.astro");
@@ -86,17 +87,16 @@ describe("S2 one sign-in door sweep", () => {
   });
 
   test("classroom, quests, about, leaderboard, plans route anon to sign-in", () => {
-    for (const path of [
-      "src/pages/community/[slug]/classroom/index.astro",
-      "src/pages/community/[slug]/classroom/[course].astro",
-    ]) {
-      const text = src(path);
-      expect(text, path).toContain('=== "login"');
-      expect(text, path).toContain('label: "Sign in"');
-      expect(text, path).toContain("/sign-in?returnTo=");
-      // Signed-in non-member (private/invite/left) routes via /join.
-      expect(text, path).toContain('label: "Join community", href: `${COMMUNITY_PATH}/join`');
-    }
+    const course = src("src/pages/community/[slug]/classroom/[course].astro");
+    expect(course).toContain('=== "login"');
+    expect(course).toContain('label: "Join free"');
+    expect(course).toContain("/sign-in?returnTo=");
+    // Signed-in non-member (private/invite/left) routes via /join.
+    expect(course).toContain('label: "Join community", href: `${COMMUNITY_PATH}/join`');
+    // H1: catalog cards always link into the course (locked or
+    // not) — the gate modal is no longer the only door.
+    const catalog = src("src/pages/community/[slug]/classroom/index.astro");
+    expect(catalog).not.toContain("GateModal");
     expect(src("src/pages/community/[slug]/quests.astro"))
       .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}");
     expect(src("src/pages/community/[slug]/about.astro"))

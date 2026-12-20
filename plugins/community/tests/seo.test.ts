@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS } from "../src/seo";
+import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd } from "../src/seo";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -13,9 +13,14 @@ describe("seo visibility", () => {
   test("public non-indexable noindex", () => {
     expect(robotsFor("public", false)).toContain("noindex");
   });
-  test("robots.txt private disallows community, public does not", () => {
-    expect(robotsTxt("https://x.com", "private")).toContain("Disallow: /community/");
-    expect(robotsTxt("https://x.com", "public")).not.toContain("Disallow: /community/");
+  test("robots.txt private disallows community; public only closes auth/money paths", () => {
+    expect(robotsTxt("https://x.com", "private")).toContain("Disallow: /community/\n");
+    const pub = robotsTxt("https://x.com", "public");
+    expect(pub).not.toContain("Disallow: /community/\n");
+    for (const path of ["/api/", "/pay/", "/community/*/sign-in", "/community/*/join",
+      "/community/*/manage", "/community/*/checkout"]) {
+      expect(pub).toContain(`Disallow: ${path}`);
+    }
     expect(robotsTxt("https://x.com", "public")).toContain("Sitemap: https://x.com/sitemap.xml");
   });
   test("json-ld aggregate rating only with reviews", () => {
@@ -41,9 +46,9 @@ describe("AEO/GEO discovery", () => {
   test("robots explicitly allows AI crawlers when public, disallows community when private", () => {
     const pub = robotsTxt("https://x.com", "public");
     for (const bot of AI_CRAWLERS) expect(pub).toContain(`User-agent: ${bot}`);
-    expect(pub).not.toContain("Disallow: /community/");
+    expect(pub).not.toContain("Disallow: /community/\n");
     const priv = robotsTxt("https://x.com", "private");
-    expect(priv.split("Disallow: /community/").length).toBe(AI_CRAWLERS.length + 2);
+    expect(priv.split("Disallow: /community/\n").length).toBe(AI_CRAWLERS.length + 2);
   });
   test("discovery cache never serves stale", () => {
     expect(DISCOVERY_CACHE_CONTROL).toContain("s-maxage=60");
@@ -105,5 +110,62 @@ describe("Kontrak B cache variant: auth cookie only splits", () => {
       expect(cfg).toContain(`"/community/[slug]/${p}": { maxAge: 30, swr: 60`);
     for (const p of ["profile", "notifications", "checkout", "manage", "sign-in"])
       expect(cfg).not.toContain(`"/community/[slug]/${p}"`);
+  });
+});
+
+describe("phase H1 indexable default + JSON-LD builders", () => {
+  test("public tabs indexable by default; members/personal never", () => {
+    for (const tab of ["community", "classroom", "calendar", "quests", "leaderboard", "about", "plans"]) {
+      expect(indexableForTab(tab), tab).toBe(true);
+    }
+    for (const tab of ["members", "manage", "none", ""]) {
+      expect(indexableForTab(tab), tab).toBe(false);
+    }
+    // Private visibility still wins over any indexable tab.
+    expect(robotsFor("private", indexableForTab("classroom"))).toContain("noindex");
+  });
+  test("course JSON-LD carries only supplied visible data", () => {
+    const ld = courseJsonLd({
+      name: "Foundations", description: "d", url: "https://x.com/c/1",
+      providerName: "SDQ", providerUrl: "https://x.com/about",
+      outcome: "Ship a site", educationalLevel: "Praktik",
+      topics: ["Web"], modules: ["Start"], hasFreePreview: true,
+    });
+    expect(ld["@type"]).toBe("Course");
+    expect(ld.isAccessibleForFree).toBe(true);
+    expect(ld.teaches).toBe("Ship a site");
+    expect(ld.educationalLevel).toBe("Praktik");
+    const bare = courseJsonLd({
+      name: "C", description: "", url: "https://x.com/c/2",
+      providerName: "SDQ", providerUrl: "https://x.com/about",
+    });
+    expect(bare.isAccessibleForFree).toBeUndefined();
+    expect(bare.image).toBeUndefined();
+    expect(bare.hasPart).toBeUndefined();
+  });
+  test("breadcrumb + item list positions are 1-based and honest", () => {
+    const crumbs = breadcrumbJsonLd([
+      { name: "SDQ", url: "https://x.com/community/sdq" },
+      { name: "Classroom", url: "https://x.com/community/sdq/classroom" },
+    ]) as { itemListElement: { position: number; name: string }[] };
+    expect(crumbs.itemListElement.map((i) => i.position)).toEqual([1, 2]);
+    const list = itemListJsonLd({
+      name: "Courses", url: "https://x.com/classroom",
+      items: [{ name: "A", url: "https://x.com/c/a" }],
+    }) as { numberOfItems: number };
+    expect(list.numberOfItems).toBe(1);
+  });
+  test("llms.txt lists indexable surfaces and courses when public", () => {
+    const c = { name: "SDQ", description: "Quest", visibility: "public", path: "/community/sdq" };
+    const pub = llmsTxt("https://x.com", c, [],
+      [{ title: "Foundations", url: "https://x.com/community/sdq/classroom/c1" }]);
+    for (const surface of ["/classroom", "/quests", "/calendar", "/plans", "/about"]) {
+      expect(pub).toContain(`/community/sdq${surface}`);
+    }
+    expect(pub).toContain("Foundations");
+    const priv = llmsTxt("https://x.com", { ...c, visibility: "private" }, [],
+      [{ title: "Foundations", url: "https://x.com/community/sdq/classroom/c1" }]);
+    expect(priv).not.toContain("Foundations");
+    expect(priv).not.toContain("/community/");
   });
 });
