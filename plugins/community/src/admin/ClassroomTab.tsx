@@ -16,7 +16,7 @@ import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
-import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
+import type { BloomLevel, Category, CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
 import { DropdownMenuItem } from "../../../../src/components/ui/dropdown-menu";
@@ -26,7 +26,7 @@ import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "../../../../src/components/ui/toggle-group";
 import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row,
+  Badge, BloomSelect, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row, TopicPicker,
   SectionHeader, Skeleton, TreeAddRow, TreeGroup, WindowTabs, bulkBarClass,
   checkInputClass,
   checkLabelClass, footNoteClass, formGridClass, formatNumber,
@@ -37,9 +37,12 @@ import {
 interface CourseForm {
   id: string; title: string; description: string; description_pt?: string;
   gate_tier: string; cover_url: string; status: string;
+  outcome: string; prerequisite_course_id: string;
+  bloom: BloomLevel | null; category_ids: string[];
 }
 const emptyCourse: CourseForm = {
   id: "", title: "", description: "", description_pt: "", gate_tier: "premium", cover_url: "", status: "draft",
+  outcome: "", prerequisite_course_id: "", bloom: null, category_ids: [],
 };
 // Lesson rich text is stored as Portable Text only (D6); the editor
 // speaks TipTap JSON, so convert at this boundary both ways.
@@ -190,6 +193,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [search, setSearch] = useState(initial.get("q") ?? "");
   const [statusFilter, setStatusFilter] = useState(initial.get("status") ?? "");
   const [tierFilter, setTierFilter] = useState(initial.get("tier") ?? "");
+  const [topicFilter, setTopicFilter] = useState(initial.get("topic") ?? "");
+  const [courseTopics, setCourseTopics] = useState<Category[]>([]);
+  useEffect(() => {
+    void call<Category[]>("categories", { action: "list", kind: "course" })
+      .then(setCourseTopics).catch(() => undefined);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [selectedCourse, setSelectedCourse] = useState<CourseRow | null>(null);
@@ -229,6 +238,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [lessonTitle, setLessonTitle] = useState("");
   const [lessonVideo, setLessonVideo] = useState("");
   const [lessonModule, setLessonModule] = useState("");
+  const [lessonBloom, setLessonBloom] = useState<BloomLevel | null>(null);
   const [lessonJson, setLessonJson] = useState("");
   const [lessonSaved, setLessonSaved] = useState("");
   const [error, setError] = useState("");
@@ -244,15 +254,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     if (search) p.set("q", search);
     if (statusFilter) p.set("status", statusFilter);
     if (tierFilter) p.set("tier", tierFilter);
+    if (topicFilter) p.set("topic", topicFilter);
     if (page > 1) p.set("page", String(page));
     const qs = p.toString();
     const base = `#classroom${selection ? `/${selection}` : ""}`;
     window.history.replaceState(null, "", qs ? `${base}?${qs}` : base);
-  }, [search, statusFilter, tierFilter, page, selection]);
+  }, [search, statusFilter, tierFilter, topicFilter, page, selection]);
 
   const formDirty = !!form && JSON.stringify(form) !== formSaved;
   const lessonDirty = !!editingLesson &&
-    JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson]) !== lessonSaved;
+    JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson, lessonBloom]) !== lessonSaved;
   const dirty = formDirty || lessonDirty;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -395,8 +406,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const openCourseForm = async (c: CourseRow | null) => {
     if (!(await guardDirty())) return;
-    const next = c
-      ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url, status: c.status }
+    const next: CourseForm = c
+      ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url, status: c.status,
+          outcome: c.outcome ?? "", prerequisite_course_id: c.prerequisite_course_id ?? "",
+          bloom: c.bloom ?? null, category_ids: (c.topics ?? []).map((t) => t.id) }
       : { ...emptyCourse, gate_tier: isOwner ? emptyCourse.gate_tier : "member" };
     setForm(next);
     setFormSaved(JSON.stringify(next));
@@ -410,10 +423,11 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     try {
       const next = publish ? { ...form, status: "published" } : form;
       const wasNew = !form.id;
+      const payload = { ...next, prerequisite_course_id: next.prerequisite_course_id || null };
       const result = await act(
         form.id
-          ? { action: "update-course", course_id: form.id, ...next }
-          : { action: "create-course", ...next },
+          ? { action: "update-course", course_id: form.id, ...payload }
+          : { action: "create-course", ...payload },
         silent ? undefined : publish ? "Course published." : "Course saved.",
       );
       if (!result) return;
@@ -439,7 +453,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       ? ["", "", modules[0]?.id ?? "", ""]
       : [lesson.title, lesson.video_url, lesson.module_id ?? "", lessonInitialJson(lesson.body_pt)];
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
-    setLessonSaved(JSON.stringify(vals));
+    const bloom = lesson === "new" ? null : lesson.bloom ?? null;
+    setLessonBloom(bloom);
+    setLessonSaved(JSON.stringify([...vals, bloom]));
   };
 
   const guardLesson = async (): Promise<boolean> => {
@@ -470,7 +486,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     openLessonState(lesson);
     if (lesson === "new" && moduleId) {
       setLessonModule(moduleId);
-      setLessonSaved(JSON.stringify(["", "", moduleId, ""]));
+      setLessonSaved(JSON.stringify(["", "", moduleId, "", null]));
     }
     onSelect(`${selected}/${lesson === "new" ? "new" : lesson.id}`);
   };
@@ -517,8 +533,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       return;
     }
     const body = existingId
-      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl }
-      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl };
+      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl, bloom: lessonBloom }
+      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl, bloom: lessonBloom };
     const ok = await act(body, keepOpen ? undefined : "Lesson saved.");
     if (!ok) return;
     // Clear the draft LessonEditor actually wrote (account-bound
@@ -534,7 +550,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       }));
       localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`);
     } catch { /* ignore */ }
-    setLessonSaved(JSON.stringify([lessonTitle, videoUrl, lessonModule, lessonJson]));
+    setLessonSaved(JSON.stringify([lessonTitle, videoUrl, lessonModule, lessonJson, lessonBloom]));
     if (keepOpen) {
       // Remember the created id without remounting the editor mid-typing.
       if (editingLesson === "new" && ok.id) lessonCreatedId.current = ok.id;
@@ -548,7 +564,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     const timer = setTimeout(() => void saveLesson(true), 1500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lessonTitle, lessonVideo, lessonModule, lessonJson, lessonDirty]);
+  }, [lessonTitle, lessonVideo, lessonModule, lessonJson, lessonBloom, lessonDirty]);
 
   const move = (target: string, targetId: string, direction: string) =>
     void act({ action: "reorder", target, target_id: targetId, direction, course_id: selected || undefined });
@@ -654,6 +670,14 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           <option value="">All tiers</option>
           {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
         </NativeSelect>
+        {courseTopics.length > 0 && (<>
+          <Label htmlFor="classroom-topic-filter">Topic</Label>
+          <NativeSelect id="classroom-topic-filter" value={topicFilter} className="w-auto"
+            onChange={(e) => { setTopicFilter(e.target.value); setPage(1); }}>
+            <option value="">All topics</option>
+            {courseTopics.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </NativeSelect>
+        </>)}
         {arrangeToggle}
       </div>
       {checked.size > 0 && (
@@ -674,9 +698,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       )}
       {loading && courses.length === 0 && !error && <Skeleton label="Loading courses…" />}
       {!loading && courses.length === 0 && !error && (
-        <EmptyState>{search || statusFilter || tierFilter ? "No courses match." : "No courses yet."}</EmptyState>
+        <EmptyState>{search || statusFilter || tierFilter || topicFilter ? "No courses match." : "No courses yet."}</EmptyState>
       )}
-      {courses.map((c) => (
+      {topicFilter && courses.length > 0
+        && !courses.some((c) => (c.topics ?? []).some((t) => t.id === topicFilter)) && (
+        <EmptyState>No courses with this topic on this page.</EmptyState>
+      )}
+      {courses
+        .filter((c) => !topicFilter || (c.topics ?? []).some((t) => t.id === topicFilter))
+        .map((c) => (
         <Row
           key={c.id}
           selected={c.id === selected}
@@ -689,7 +719,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               onChange={() => toggleChecked(c.id)} />
             {c.title}
           </>}
-          badges={<Badge variant={statusVariant(c.status)}>{c.status}</Badge>}
+          badges={<>
+            <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
+            {(c.topics ?? []).map((t) => <Badge key={t.id} variant="muted">{t.label}</Badge>)}
+          </>}
           meta={<>{formatNumber(c.lesson_count)} lessons · {formatNumber(c.completions)} completions</>}
           actions={<span onClick={(e) => e.stopPropagation()}>
             {arrange ? arrangeArrows("course", c.id, c.title) : null}
@@ -748,6 +781,32 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       <MediaPicker label="Cover image" value={form.cover_url} bannerPreview
         guidance="1600×900. Keep title/logo centered — banner crops top/bottom."
         onChange={(url) => setForm({ ...form, cover_url: url })} />
+      <Field label="Outcome (optional)" htmlFor="classroom-course-outcome">
+        <Input id="classroom-course-outcome" value={form.outcome} maxLength={300}
+          placeholder="What members can do after this course"
+          onChange={(e) => setForm({ ...form, outcome: e.target.value })} />
+      </Field>
+      <div className={formGridClass}>
+        <BloomSelect id="classroom-course-bloom" label="Bloom level (optional)"
+          value={form.bloom} onChange={(bloom) => setForm({ ...form, bloom })} />
+        <Field label="Prerequisite course (optional)" htmlFor="classroom-course-prerequisite">
+          <NativeSelect id="classroom-course-prerequisite" value={form.prerequisite_course_id}
+            onChange={(e) => setForm({ ...form, prerequisite_course_id: e.target.value })}>
+            <option value="">None</option>
+            {courses.filter((c) => c.id !== form.id).map((c) => (
+              <option key={c.id} value={c.id}>{c.title}</option>
+            ))}
+            {form.prerequisite_course_id
+              && !courses.some((c) => c.id === form.prerequisite_course_id) && (
+              <option value={form.prerequisite_course_id}>Current prerequisite</option>
+            )}
+          </NativeSelect>
+        </Field>
+      </div>
+      <TopicPicker label="Topics (optional)" topics={courseTopics}
+        selected={form.category_ids}
+        onChange={(category_ids) => setForm({ ...form, category_ids })}
+        emptyHint="No course topics yet — add them in Settings → Categories." />
       <p className={mutedClass}>Gate: Modules &amp; lessons tab. Autosaves.</p>
     </div>
   );
@@ -1022,7 +1081,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             {modules.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
           </NativeSelect>
         </Field>
+        <BloomSelect id="classroom-lesson-bloom" label="Bloom level (optional)"
+          value={lessonBloom} onChange={setLessonBloom}
+          emptyLabel="Inherit from course" />
       </div>
+      {/* Video header decision (phase C, §12.3): kept as the lesson's
+          main video (Skool page-video pattern); body media blocks stay
+          for everything else. One header field, not a second player. */}
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center font-medium">Header video (optional)</summary>
         <Field label="Video URL (YouTube, Vimeo or Loom)" htmlFor="classroom-lesson-video">
@@ -1084,7 +1149,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       {form.status === "published"
         ? <Button type="button" variant="ghost" size="sm" disabled={!!busy} onClick={() => {
             const next = { ...form, status: "draft" }; setForm(next);
-            void act({ action: "update-course", course_id: form.id, ...next }, "Course unpublished.")
+            void act({ action: "update-course", course_id: form.id, ...next, prerequisite_course_id: next.prerequisite_course_id || null }, "Course unpublished.")
               .then((ok) => { if (ok) setFormSaved(JSON.stringify(next)); });
           }}>Unpublish</Button>
         : null}

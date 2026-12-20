@@ -33,6 +33,8 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuTrigger,
 } from "../../../../src/components/ui/dropdown-menu";
 import { Label } from "../../../../src/components/ui/label";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { BLOOM_LEVELS, bloomBand, type BloomLevel, type TopicRef } from "../rules";
 import { Skeleton as FoundationSkeleton } from "../../../../src/components/ui/skeleton";
 import {
   Sheet, SheetContent, SheetDescription, SheetTitle,
@@ -124,6 +126,60 @@ export function Field({ label, htmlFor, wide = false, children }: {
 }
 
 /** Error state: role=alert (Alert), never confused with empty. */
+/** Phase C taxonomy controls, one owner for Classroom + Quests:
+ * topics are rows of the ONE categories table (kind course/quest);
+ * Bloom is the framework enum from rules.ts, never a gate. */
+export function TopicPicker({ label, topics, selected, onChange, emptyHint }: {
+  label: string;
+  topics: TopicRef[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  emptyHint: string;
+}) {
+  const toggle = (id: string) =>
+    onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  return (
+    <div className={fieldWideClass} role="group" aria-label={label}>
+      <Label>{label}</Label>
+      {topics.length === 0
+        ? <p className={mutedClass}>{emptyHint}</p>
+        : (
+          <div className="flex flex-wrap gap-2">
+            {topics.map((t) => (
+              <label key={t.id} className={pickRowClass(selected.includes(t.id))}>
+                <input type="checkbox" className={checkInputClass}
+                  checked={selected.includes(t.id)} onChange={() => toggle(t.id)} />
+                {t.label}
+              </label>
+            ))}
+          </div>
+        )}
+    </div>
+  );
+}
+
+export function BloomSelect({ id, label, value, onChange, emptyLabel = "Not set" }: {
+  id: string;
+  label: string;
+  value: BloomLevel | null;
+  onChange: (next: BloomLevel | null) => void;
+  emptyLabel?: string;
+}) {
+  return (
+    <Field label={label} htmlFor={id}>
+      <NativeSelect id={id} value={value ?? ""}
+        onChange={(e) => onChange((e.target.value || null) as BloomLevel | null)}>
+        <option value="">{emptyLabel}</option>
+        {BLOOM_LEVELS.map((level) => (
+          <option key={level} value={level}>
+            {level[0].toUpperCase() + level.slice(1)} — {bloomBand(level)}
+          </option>
+        ))}
+      </NativeSelect>
+    </Field>
+  );
+}
+
 export function ErrorAlert({ children, className }: {
   children: ReactNode;
   className?: string;

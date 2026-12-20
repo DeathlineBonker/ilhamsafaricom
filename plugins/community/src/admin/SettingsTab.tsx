@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
-import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type Category, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
+import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type Category, type CategoryKind, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -61,6 +61,12 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   // Stage 8 slice 2: owner level names/thresholds, explicit save.
   const [levels, setLevels] = useState<LevelConfig>(() => parseLevelConfig(null));
   const [categories, setCategories] = useState<Category[]>([]);
+  // One taxonomy manager, three kinds (phase C): feed categories keep
+  // gate/slowmode; course/quest topics are labels only.
+  const [catKind, setCatKind] = useState<CategoryKind>("feed");
+  const loadCategories = (kind: CategoryKind) =>
+    void call<Category[]>("categories", { action: "list", kind }).then(setCategories)
+      .catch(() => setError("Could not load categories."));
   const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -167,7 +173,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     if (shellSummary) apply(shellSummary);
     else void call<CommunitySummary>("summary", {}).then(apply)
       .catch(() => setError("Could not load settings."));
-    void call<Category[]>("categories", { action: "list" }).then(setCategories).catch(() => undefined);
+    void call<Category[]>("categories", { action: "list", kind: "feed" }).then(setCategories).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -498,29 +504,35 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       {subtab === "categories" && (<>
 
       <Card className="mt-5 p-5">
-        <SectionHeader title={<>Feed categories<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
-        <p className={mutedClass}>Audience/level/read-only: Access tab.</p>
+        <SectionHeader title={<>{catKind === "feed" ? "Feed categories" : catKind === "course" ? "Course topics" : "Quest topics"}<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
+        <WindowTabs
+          tabs={[["feed", "Feed categories"], ["course", "Course topics"], ["quest", "Quest topics"]]}
+          active={catKind}
+          onChange={(id) => { setCatKind(id as CategoryKind); setCatSearch(""); setRenaming(""); loadCategories(id as CategoryKind); }} />
+        <p className={mutedClass}>{catKind === "feed"
+          ? "Audience/level/read-only: Access tab."
+          : "Labels for organizing courses and quests. Topics never gate access."}</p>
         <div className={filtersClass}>
           <Label htmlFor="settings-cat-search">Search categories</Label>
           <Input id="settings-cat-search" placeholder="Search categories" value={catSearch} className="min-w-48 flex-1"
             onChange={(e) => setCatSearch(e.target.value)} />
-          <Label htmlFor="settings-cat-new">New category</Label>
-          <Input id="settings-cat-new" placeholder="New category" value={newCategory} maxLength={60} className="min-w-48 flex-1"
+          <Label htmlFor="settings-cat-new">{catKind === "feed" ? "New category" : "New topic"}</Label>
+          <Input id="settings-cat-new" placeholder={catKind === "feed" ? "New category" : "New topic"} value={newCategory} maxLength={60} className="min-w-48 flex-1"
             onChange={(e) => setNewCategory(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && newCategory.trim()) {
-                void call<Category[]>("categories", { action: "create", label: newCategory })
-                  .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
+                void call<Category[]>("categories", { action: "create", label: newCategory, kind: catKind })
+                  .then((rows) => { setCategories(rows); setNewCategory(""); notify(catKind === "feed" ? "Category added." : "Topic added."); })
                   .catch(() => setError("Could not add category."));
               }
             }} />
           <Button type="button" variant="outline" size="sm" disabled={!newCategory.trim()} onClick={() => {
-            void call<Category[]>("categories", { action: "create", label: newCategory })
-              .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
+            void call<Category[]>("categories", { action: "create", label: newCategory, kind: catKind })
+              .then((rows) => { setCategories(rows); setNewCategory(""); notify(catKind === "feed" ? "Category added." : "Topic added."); })
               .catch(() => setError("Could not add category."));
-          }}>Add category</Button>
+          }}>{catKind === "feed" ? "Add category" : "Add topic"}</Button>
         </div>
-        {categories.length === 0 && <EmptyState>No categories yet.</EmptyState>}
+        {categories.length === 0 && <EmptyState>{catKind === "feed" ? "No categories yet." : "No topics yet."}</EmptyState>}
         {categories
           .filter((c) => c.label.toLowerCase().includes(catSearch.trim().toLowerCase()))
           .map((c) => {
@@ -545,8 +557,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                   </span>
                 ) : c.label}
                 badges={<>
-                  <Badge variant="muted">{formatNumber(c.post_count ?? 0)} posts</Badge>
-                  <Badge variant="neutral">{c.gate_tier === "free" || !c.gate_tier ? "Free" : c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}{(c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}` : ""}{c.gate_read_only ? " · Read-only" : ""}</Badge>
+                  <Badge variant="muted">{formatNumber(c.post_count ?? 0)} {catKind === "feed" ? "posts" : catKind === "course" ? "courses" : "quests"}</Badge>
+                  {catKind === "feed" && (
+                    <Badge variant="neutral">{c.gate_tier === "free" || !c.gate_tier ? "Free" : c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}{(c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}` : ""}{c.gate_read_only ? " · Read-only" : ""}</Badge>
+                  )}
                 </>}
                 meta={<>/{c.slug}</>}
                 actions={<>
@@ -555,6 +569,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                   <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
                     onClick={() => move("down")}>↓</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</Button>
+                  {catKind === "feed" && (
                   <NativeSelect aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
                     onChange={(e) => void call<Category[]>("categories", { action: "slowmode", id: c.id, slowmode_seconds: Number(e.target.value) })
                       .then((rows) => { setCategories(rows); notify("Slowmode saved."); })
@@ -565,9 +580,10 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                     <option value="900">Slowmode 15m</option>
                     <option value="3600">Slowmode 1h</option>
                   </NativeSelect>
+                  )}
                   <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={deletingCat === c.id} onClick={async () => {
                     const n = c.post_count ?? 0;
-                    if (!(await ask({ title: `Delete category "${c.label}"?`, body: n > 0 ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized. This cannot be undone.` : "This cannot be undone.", confirmLabel: "Delete category", danger: true }))) return;
+                    if (!(await ask({ title: `Delete ${catKind === "feed" ? "category" : "topic"} "${c.label}"?`, body: n > 0 ? (catKind === "feed" ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized.` : `${n} ${catKind}${n === 1 ? "" : "s"} lose this topic.`) + " This cannot be undone." : "This cannot be undone.", confirmLabel: catKind === "feed" ? "Delete category" : "Delete topic", danger: true }))) return;
                     setDeletingCat(c.id);
                     try {
                       setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
