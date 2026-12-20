@@ -70,7 +70,7 @@ export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   }).strict(),
   list_members: z.object({
     q: z.string().trim().max(80).optional(),
-    type: z.enum(["members", "admin"]).optional(),
+    type: z.enum(["members", "team", "admin"]).optional(),
     page,
   }).strict(),
   get_member_profile: z.object({ user_id: id }).strict(),
@@ -120,9 +120,9 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_leaderboard:
     "Read the points leaderboard for period 7d, 30d (default), or all; limit default 10, max 50. Includes the level distribution.",
   list_members:
-    "List active members, 50 per page, ordered by points, with exact total/pages/has_next. Optional name search q and type members (default) or admin. Email is never returned.",
+    "List active members, 50 per page, ordered by points, with exact total/pages/has_next. Optional name search q and type members (default) or team. Email is never returned.",
   get_member_profile:
-    "Read one active member's public profile: name, bio, tier, level, points, joined date, counts, and Owner/Admin label. Email is never returned.",
+    "Read one active member's public profile: name, bio, tier, level, points, joined date, counts, and Owner/Editor/Moderator label. Email is never returned.",
   list_plans:
     "List membership plans (standard, premium, vip) with price, benefits, active flag, member count, and the signed-in user's current tier.",
   list_notifications:

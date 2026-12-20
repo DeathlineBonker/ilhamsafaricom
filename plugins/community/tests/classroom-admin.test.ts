@@ -102,7 +102,7 @@ describe("gate.set permission + schema", () => {
     expect(canViewGates(actor(10))).toBe(false);
     expect(canViewGates(actor(20))).toBe(true);
     expect(capabilitiesFor(actor(20))).toEqual(
-      { canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false, canBroadcast: true, canBanPermanent: true });
+      { canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canManageQuests: false, canReviewQuests: true, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false, canBroadcast: false, canBanPermanent: true });
     // §9.2/§9.3: an assigned moderator neither broadcasts nor bans
     // permanently (7-day category ban only).
     const mod = { userId: "u", role: 10, isOwner: false, moderatorCategories: ["cat1"] };

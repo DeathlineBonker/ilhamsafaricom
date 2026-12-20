@@ -71,7 +71,7 @@ async function annotateLiveRoles(db: Awaited<ReturnType<typeof getDb>>, rows: Me
   const roles = await membershipStaffRoles(db).catch(() => new Map<string, number>());
   for (const m of rows) {
     m.live_role = roles.get(m.user_id) ?? 0;
-    m.is_admin = m.is_owner || canRoleNumber(m.live_role, "member.exportPii") ? 1 : 0;
+    m.is_admin = m.is_owner || canRoleNumber(m.live_role, "classroom.manage") ? 1 : 0;
   }
 }
 
@@ -268,7 +268,7 @@ async function notifyMemberStatus(
 //   cannot rejoin (join door refuses a banned email, Stage 9 slice 1) until unbanned.
 // - removed: membership + overrides deleted; the person may join again later
 //   as a fresh Standard member. Posts/comments/progress history are kept.
-/** Owner sets a member's community role (Skool: admin is a role
+/** Owner sets a member's community role (team role is a role
  *  inside the group, granted by the owner). Owner row itself is
  *  never demoted here; transfer-owner moves ownership. */
 export async function setMemberRole(
@@ -320,7 +320,7 @@ export async function setStatus(actor: string, userId: string, status: string, o
     const actor = opts.actorContext;
     if (!isStaffActor(actor)) {
       if (!isModeratorActor(actor)) throw new Error("Only moderators can ban members.");
-      if (status === "removed") throw new Error("Moderators cannot remove members; ask an admin.");
+      if (status === "removed") throw new Error("Moderators cannot remove members; ask an editor or the owner.");
       if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
     }
     await assertMemberActionAllowed(actor, userId, status === "removed" ? "remove" : "ban");
@@ -452,7 +452,7 @@ export async function bulkMembers(
     // Moderator limits (no remove, reason, <=7d, <=50) still throw.
     const actor = opts.actorContext;
     if (!isStaffActor(actor)) {
-      if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an admin.");
+      if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an editor or the owner.");
       if (!isModeratorActor(actor)) throw new Error("Only moderators can ban members.");
       if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
       banLimitDays(actor, opts.banDays);

@@ -188,11 +188,11 @@ describe("stage5 community-token door caller", () => {
     expect(callerCan(plain, "classroom.manage")).toBe(false);
     expect(callerCan(plain, "broadcast")).toBe(false);
     // Staff stamped on the membership: staff gate, no classroom.
-    member("person-staff", "active", "staff");
+    member("person-staff", "active", "moderator");
     const staff = await resolveTokenCaller("person-staff", db, deps);
     expect(staff.role).toBe(20);
     expect(staff.staff).toBe(true);
-    expect(callerCan(staff, "broadcast")).toBe(true);
+    expect(callerCan(staff, "broadcast")).toBe(false); // moderator cannot broadcast
     expect(callerCan(staff, "classroom.manage")).toBe(false);
     expect(callerCan(staff, "business.decide")).toBe(false);
     // Editor stamped on the membership: classroom yes, business
@@ -208,9 +208,9 @@ describe("stage5 community-token door caller", () => {
     expect(callerCan(editor, "business.decide")).toBe(false);
     expect(callerCan(editor, "gate.free")).toBe(false);
     // Admin stamped on the membership is still not the owner.
-    member("person-admin", "active", "admin");
+    member("person-admin", "active", "editor");
     const admin = await resolveTokenCaller("person-admin", db, deps);
-    expect(admin.role).toBe(50);
+    expect(admin.role).toBe(40);
     expect(admin.staff).toBe(true);
     expect(callerCan(admin, "business.decide")).toBe(false);
     expect(await isOwnerCaller(admin, db)).toBe(false);

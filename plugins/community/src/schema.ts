@@ -299,7 +299,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 50;
+export const SCHEMA_VERSION = 51;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1693,6 +1693,15 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "DROP INDEX IF EXISTS idx_courses_search",
       "DROP INDEX IF EXISTS idx_community_lessons_course",
     ]) await db.prepare(statement).run();
+    // v51 (four-role model, Henry 2026-12-20): admin -> editor,
+    // staff -> moderator. One-way rename of membership role values;
+    // owner stays community.owner_user_id. Idempotent.
+    await db.prepare(
+      "UPDATE community_memberships SET role = 'editor' WHERE role = 'admin'",
+    ).run();
+    await db.prepare(
+      "UPDATE community_memberships SET role = 'moderator' WHERE role = 'staff'",
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

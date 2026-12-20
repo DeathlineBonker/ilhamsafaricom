@@ -24,7 +24,7 @@ if (q) {
   const rl = await checkRateLimits(await getEnv(), "search", { userId: user?.id, ip: clientIp(Astro.request) });
   if (!rl.success) return tooManyRequests(rl.retryAfter);
 }
-const filter: DirectoryFilter = Astro.url.searchParams.get("t") === "admin" ? "admins" : "members";
+const filter: DirectoryFilter = ["team","admin"].includes(Astro.url.searchParams.get("t") ?? "") ? "team" : "members";
 // listDirectory clamps the page via pageMeta (pagination phase 1/2):
 // ?page=999 lands on the last real page, directory.page is the truth.
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
@@ -33,13 +33,13 @@ const members = directory.members;
 const joined = longDate;
 const pillHref = (t: string, page = 1) => {
   const p = new URLSearchParams();
-  if (t === "admin") p.set("t", "admin");
+  if (t === "team") p.set("t", "team");
   if (q) p.set("q", q);
   if (page > 1) p.set("page", String(page));
   const s = p.toString();
   return `${COMMUNITY_PATH}/members${s ? `?${s}` : ""}`;
 };
-const filterKey = filter === "admins" ? "admin" : "members";
+const filterKey = filter;
 const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
 const levelConfig = parseLevelConfig(community.level_config);
 ---
@@ -52,8 +52,8 @@ const levelConfig = parseLevelConfig(community.level_config);
       <a class:list={["pill", { "pill--active": filter === "members" }]} href={pillHref("members")} aria-current={filter === "members" ? "page" : undefined}>
         Members <span>{counts.members}</span>
       </a>
-      <a class:list={["pill", { "pill--active": filter === "admins" }]} href={pillHref("admin")} aria-current={filter === "admins" ? "page" : undefined}>
-        Admins <span>{counts.admins}</span>
+      <a class:list={["pill", { "pill--active": filter === "team" }]} href={pillHref("team")} aria-current={filter === "team" ? "page" : undefined}>
+        Team <span>{counts.team}</span>
       </a>
     </nav>
     {isActiveMember
@@ -67,17 +67,17 @@ const levelConfig = parseLevelConfig(community.level_config);
     )}
   </div>
   <form class="search" method="get">
-    {filter === "admins" && <input type="hidden" name="t" value="admin" />}
+    {filter === "team" && <input type="hidden" name="t" value="team" />}
     <input class="cm-input" type="search" name="q" value={q} placeholder="Search members" aria-label="Search members" />
     
-    {q && <a class="clear" href={pillHref(filter === "admins" ? "admin" : "members")}>Clear</a>}
+    {q && <a class="clear" href={pillHref(filter)}>Clear</a>}
   </form>
   {q && members.length > 0 && (
     <p class="result-count" role="status">{directory.total} {directory.total === 1 ? "result" : "results"} for "{q}"</p>
   )}
   {members.length === 0 ? (
     <p class="cm-empty">{q
-      ? <>No members match "{q}". <a href={pillHref(filter === "admins" ? "admin" : "members")}>Clear search</a></>
+      ? <>No members match "{q}". <a href={pillHref(filter)}>Clear search</a></>
       : <>No members yet. <a href={`${COMMUNITY_PATH}/about`}>About this community</a></>}</p>
   ) : (
     <div class="cm-card">
@@ -108,7 +108,7 @@ const levelConfig = parseLevelConfig(community.level_config);
       {directory.page > 1
         ? <a href={pillHref(filterKey, directory.page - 1)} aria-label="Previous page">‹ Prev</a>
         : <span class="pager__off" aria-hidden="true">‹ Prev</span>}
-      <span class="pager__meta">Page {directory.page} of {directory.pages} · {directory.total} {filter === "admins" ? "admins" : "members"}</span>
+      <span class="pager__meta">Page {directory.page} of {directory.pages} · {directory.total} {filter === "team" ? "team" : "members"}</span>
       {directory.hasMore
         ? <a href={pillHref(filterKey, directory.page + 1)} aria-label="Next page">Next ›</a>
         : <span class="pager__off" aria-hidden="true">Next ›</span>}

@@ -40,16 +40,19 @@ export const postPath = (slugOrId: string) =>
 export const lessonPath = (courseId: string, lessonId: string) =>
   `${coursePath(courseId)}?lesson=${encodeURIComponent(lessonId)}`;
 export const SUBSCRIBER_ROLE = 10;
-export const STAFF_ROLE = 20;
-/** EmDash Editor (40): manage/publish ALL content. Henry decision
- *  2026-12-17: the classroom manager threshold is Editor, not the
- *  generic staff floor (Contributor 20 / Author 30 keep their other
- *  staff capabilities but cannot manage the classroom). */
+/** Community Moderator (global, membership role) threshold. */
+export const MODERATOR_ROLE = 20;
+/** Community Editor (40): classroom + quest + calendar + content
+ *  (Henry 2026-12-20 four-role model). Moderators cannot manage
+ *  classroom/quest creation. */
 export const EDITOR_ROLE = 40;
+/** EmDash CMS Admin threshold ONLY (separate door); also the
+ *  internal numeric value for the community Owner. There is no
+ *  community Admin role. */
 export const ADMIN_ROLE = 50;
 /** SQL fragments at the staff/admin thresholds, ONLY for the live
  *  EmDash users.role column. Surfaces ask can()/canRoleNumber(). */
-export const staffRoleSql = (expr: string): string => `${expr} >= ${STAFF_ROLE}`;
+export const staffRoleSql = (expr: string): string => `${expr} >= ${MODERATOR_ROLE}`;
 export const adminRoleSql = (expr: string): string => `${expr} >= ${ADMIN_ROLE}`;
 // Tier slots + rank: ONE source (C2/C3). Order IS
 // the rank: standard 0 < premium 1 < vip 2; unknown/free = 0.

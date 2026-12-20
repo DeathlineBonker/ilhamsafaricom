@@ -71,7 +71,7 @@ const statusLabel: Record<string, string> = {
       ))}
     </section>
   )}
-  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : <> <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>}
+  {quests.length === 0 && <p class="cm-empty">No quests yet.{canRoleNumber(user?.role, "quest.manage", { isOwner: isOwner }) ? <> <a href={`${COMMUNITY_PATH}/manage#quests`} data-astro-reload>Create the first quest</a></> : <> <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>}
   {questPage.total > 0 && (
     <p class="quest-count" role="status" data-quest-count>Showing {quests.length} of {questPage.total} {questPage.total === 1 ? "quest" : "quests"}</p>
   )}

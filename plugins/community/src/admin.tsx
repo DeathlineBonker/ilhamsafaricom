@@ -168,7 +168,7 @@ export function CommunityAdmin(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary, canClassroom, canPaymentDesk]);
   const groups = visibleManageGroups((id) =>
-    id === "classroom" && canClassroom === false ? false
+    (id === "classroom" || id === "events") && canClassroom === false ? false
     : id === "payment" && canPaymentDesk === false ? false
     : assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
   const badgeFor = (id: string) =>
@@ -279,7 +279,7 @@ export function CommunityAdmin(props: {
       )}
       {visited.has("quests") && (
         <div hidden={route.tab !== "quests"}>
-          <QuestsTab {...tabProps} isOwner={isOwner}
+          <QuestsTab {...tabProps} isOwner={isOwner} canManageQuests={summary?.capabilities?.canManageQuests !== false}
             selection={tabState.current.quests?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}

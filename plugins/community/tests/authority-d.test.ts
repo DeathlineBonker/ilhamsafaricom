@@ -7,22 +7,24 @@ import {
 } from "../src/capability";
 import { banLimitDays, type ActorContext } from "../src/admin-team";
 
-const ROLES: Role[] = ["owner", "admin", "editor", "staff", "moderator", "member", "visitor"];
+const ROLES: Role[] = ["owner", "editor", "moderator", "member", "visitor"];
 
 // Henry 2026-12-18 §9: gate.free owner-only; broadcast staff+ (never
 // moderator); ban/mute staff+moderator; classroom Editor+ (not staff);
 // exportPii owner/admin; refund owner; markPaid staff+.
 const SECTION9: Partial<Record<Capability, Role[]>> = {
   "gate.free": ["owner"],
-  "broadcast": ["owner", "admin", "editor", "staff"],
-  "member.ban": ["owner", "admin", "editor", "staff", "moderator"],
-  "member.mute": ["owner", "admin", "editor", "staff", "moderator"],
-  "classroom.manage": ["owner", "admin", "editor"],
-  "member.exportPii": ["owner", "admin"],
+  "broadcast": ["owner", "editor"],
+  "member.ban": ["owner", "editor", "moderator"],
+  "member.mute": ["owner", "editor", "moderator"],
+  "classroom.manage": ["owner", "editor"],
+  "quest.manage": ["owner", "editor"],
+  "quest.review": ["owner", "editor", "moderator"],
+  "member.exportPii": ["owner"],
   "payment.refund": ["owner"],
-  "payment.markPaid": ["owner", "admin", "editor", "staff"],
-  "gate.view": ["owner", "admin", "editor", "staff"],
-  "moderation.queue": ["owner", "admin", "editor", "staff", "moderator"],
+  "payment.markPaid": ["owner", "editor", "moderator"],
+  "gate.view": ["owner", "editor", "moderator"],
+  "moderation.queue": ["owner", "editor", "moderator"],
 };
 
 describe("Kontrak D §9 capability x role matrix", () => {
@@ -45,15 +47,18 @@ describe("canRoleNumber parity with the old numeric predicates", () => {
   // Old answers: isStaffRole = role>=20, isEditorRole = role>=40,
   // isAdminRole = role>=50. Their capability rows must not drift.
   const NUMBERS = [0, 10, 19, 20, 30, 39, 40, 49, 50, 60];
-  test("gate.view/broadcast/payment.markPaid == old isStaffRole", () => {
-    for (const cap of ["gate.view", "broadcast", "payment.markPaid"] as Capability[])
+  test("gate.view/payment.markPaid == Moderator floor; broadcast == Editor floor", () => {
+    for (const cap of ["gate.view", "payment.markPaid"] as Capability[])
       for (const n of NUMBERS) expect(canRoleNumber(n, cap), `${cap} ${n}`).toBe(n >= 20);
+    for (const n of NUMBERS) expect(canRoleNumber(n, "broadcast"), `broadcast ${n}`).toBe(n >= 40);
   });
-  test("classroom.manage == old isEditorRole; member.exportPii == old isAdminRole", () => {
+  test("classroom/quest manage == Editor floor; exportPii owner-only", () => {
     for (const n of NUMBERS) {
       expect(canRoleNumber(n, "classroom.manage")).toBe(n >= 40);
-      expect(canRoleNumber(n, "member.exportPii")).toBe(n >= 50);
+      expect(canRoleNumber(n, "quest.manage")).toBe(n >= 40);
+      expect(canRoleNumber(n, "member.exportPii")).toBe(false);
     }
+    expect(canRoleNumber(0, "member.exportPii", { isOwner: true })).toBe(true);
   });
   test("null/undefined role is a visitor; owner flag wins at any number", () => {
     expect(canRoleNumber(null, "gate.view")).toBe(false);
@@ -74,7 +79,7 @@ const STAFF_CAPS = Object.keys(SECTION9) as Capability[];
 
 describe("downgrade + stale mirror give no authority", () => {
   test("role 30 -> 10 immediately loses every staff capability", () => {
-    for (const cap of STAFF_CAPS.filter((c) => c !== "gate.free" && c !== "payment.refund" && c !== "member.exportPii" && c !== "classroom.manage"))
+    for (const cap of STAFF_CAPS.filter((c) => !["gate.free","payment.refund","member.exportPii","classroom.manage","quest.manage","broadcast"].includes(c)))
       expect(canRoleNumber(30, cap), `30 ${cap}`).toBe(true);
     for (const cap of STAFF_CAPS)
       expect(canRoleNumber(10, cap), `10 ${cap}`).toBe(false);

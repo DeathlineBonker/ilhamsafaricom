@@ -28,12 +28,13 @@ const blank = (): Draft => {
     gate_tier: "member", gate_level: 0, status: "draft" };
 };
 
-export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false }: {
+export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false, canManageQuests = true }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   selection: string;
   onSelect: (selection: string) => void;
   isOwner?: boolean;
+  canManageQuests?: boolean;
 }) {
   const [quests, setQuests] = useState<QuestRow[] | null>(null);
   const [queue, setQueue] = useState<SubmissionRow[]>([]);
@@ -145,9 +146,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
 
   return (
     <Card className="mt-5 p-5">
-      <SectionHeader title="Quests" action={
-        <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
-      } />
+      <SectionHeader title="Quests" action={canManageQuests
+        ? <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
+        : undefined} />
       {error && !draft && !reviewingId && <ErrorAlert>{error}</ErrorAlert>}
       {quests === null && !error && <Skeleton label="Loading quests…" />}
       {quests?.length === 0 && <EmptyState>No quests yet. Create the first challenge.</EmptyState>}

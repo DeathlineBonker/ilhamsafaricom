@@ -32,10 +32,10 @@ describe("one member-status formula, six states agree", () => {
 
 describe("membership role is the community role", () => {
   test("role names map to role numbers; junk falls back to member", () => {
-    expect(ROLE_NUMBER).toEqual({ member: 10, staff: 20, editor: 40, admin: 50 });
-    expect(membershipRoleOf("admin")).toBe("admin");
+    expect(ROLE_NUMBER).toEqual({ member: 10, moderator: 20, editor: 40 });
+    expect(membershipRoleOf("admin")).toBe("member"); // migrated to editor in DB v51
     expect(membershipRoleOf("editor")).toBe("editor");
-    expect(membershipRoleOf("staff")).toBe("staff");
+    expect(membershipRoleOf("moderator")).toBe("moderator");
     expect(membershipRoleOf("member")).toBe("member");
     expect(membershipRoleOf("owner")).toBe("member"); // owner is owner_user_id, not a role
     expect(membershipRoleOf(null)).toBe("member");

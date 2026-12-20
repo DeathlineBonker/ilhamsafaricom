@@ -19,7 +19,7 @@ describe("Contract 3 admin team & audit", () => {
 
   test("role ladder: owner > admin(50) > staff(20) > assigned moderator > member", () => {
     expect(isAdminActor(actor({ isOwner: true }))).toBe(true);
-    expect(isAdminActor(actor({ role: 50 }))).toBe(true);
+    expect(isAdminActor(actor({ role: 50 }))).toBe(false); // editor, not owner
     expect(isAdminActor(actor({ role: 20 }))).toBe(false);
     expect(isStaffActor(actor({ role: 20 }))).toBe(true);
     expect(isModeratorActor(actor({ moderatorCategories: ["cat1"] }))).toBe(true);
@@ -28,7 +28,7 @@ describe("Contract 3 admin team & audit", () => {
 
   test("export PII is owner/admin only, never staff or moderator", () => {
     expect(canExportPii(actor({ isOwner: true }))).toBe(true);
-    expect(canExportPii(actor({ role: 50 }))).toBe(true);
+    expect(canExportPii(actor({ role: 50 }))).toBe(false); // editor cannot export PII
     expect(canExportPii(actor({ role: 20 }))).toBe(false);
     expect(canExportPii(actor({ moderatorCategories: [""] }))).toBe(false);
   });

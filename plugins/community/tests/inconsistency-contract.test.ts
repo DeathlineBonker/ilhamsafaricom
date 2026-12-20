@@ -104,7 +104,7 @@ describe("inconsistency contract (C2/C3)", () => {
     ].map((a) => [isAdminActor(a), isStaffActor(a), isModeratorActor(a), canSetGate(a)]);
     expect(matrix).toEqual([
       [true, true, true, true],
-      [true, true, true, false],
+      [false, true, true, false],
       [false, true, true, false],
       [false, false, true, false],
       [false, false, true, false],
@@ -191,7 +191,7 @@ describe("inconsistency contract (C2/C3)", () => {
     expect(canViewGates(actor(20))).toBe(true);
     expect(canViewGates(actor(10))).toBe(false);
     expect(capabilitiesFor(actor(50, true)))
-      .toEqual({ canSetGate: true, canViewGates: true, canExportPii: true, canManageClassroom: true, canPaymentDesk: true, canPaymentRefund: true, canCashierSettings: true, canBroadcast: true, canBanPermanent: true });
+      .toEqual({ canSetGate: true, canViewGates: true, canExportPii: true, canManageClassroom: true, canManageQuests: true, canReviewQuests: true, canPaymentDesk: true, canPaymentRefund: true, canCashierSettings: true, canBroadcast: true, canBanPermanent: true });
   });
 
   test("one isSafeUrl: weakest validators now reject protocol-relative/credentials", () => {

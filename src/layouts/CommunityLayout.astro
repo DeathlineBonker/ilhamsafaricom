@@ -262,7 +262,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             <p class="cm__stats-row">
               <a href={`${base}/members`}><strong>{memberCount ?? railInfo.members}</strong> Members</a>
               <span aria-hidden="true">|</span>
-              <a href={`${base}/members`}><strong>{railInfo.admins}</strong> Admins</a>
+              <a href={`${base}/members?t=team`}><strong>{railInfo.team}</strong> Team</a>
             </p>
             {railInfo.avatars.length > 0 && (
               <a class="cm__avatars" href={`${base}/members`} aria-label="See members">

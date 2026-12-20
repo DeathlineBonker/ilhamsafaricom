@@ -22,13 +22,13 @@ describe("mcp role: capability table is the permission", () => {
   test("owner-only rows: gate, grant, price; staff rows: ban, broadcast", () => {
     for (const cap of ["business.decide", "gate.free", "tier.grant"] as const) {
       expect(can("owner", cap)).toBe(true);
-      for (const role of ["admin", "editor", "staff", "moderator", "member"] as const)
+      for (const role of ["editor", "moderator", "member"] as const)
         expect(can(role, cap), `${role} ${cap}`).toBe(false);
     }
     // Staff act directly in their role; moderators ban/mute but
     // never broadcast; members get none of these.
-    expect(can("staff", "member.ban")).toBe(true);
-    expect(can("staff", "broadcast")).toBe(true);
+    expect(can("moderator", "member.ban")).toBe(true);
+    expect(can("editor", "broadcast")).toBe(true);
     expect(can("moderator", "member.ban")).toBe(true);
     expect(can("moderator", "member.mute")).toBe(true);
     expect(can("moderator", "broadcast")).toBe(false);
@@ -37,7 +37,7 @@ describe("mcp role: capability table is the permission", () => {
     // Numeric bridge agrees; role alone never makes an owner.
     expect(canRoleNumber(50, "business.decide")).toBe(false);
     expect(canRoleNumber(50, "business.decide", { isOwner: true })).toBe(true);
-    expect(canRoleNumber(20, "broadcast")).toBe(true);
+    expect(canRoleNumber(20, "broadcast")).toBe(false); // moderator cannot broadcast
   });
 
   test("approval system is gone: file, polling tools, Manage route", async () => {

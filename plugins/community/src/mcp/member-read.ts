@@ -399,7 +399,7 @@ export const memberReadHandlers = {
 
   async list_members(c: Caller, input: any) {
     assertCanReadInside(c);
-    const type = input.type === "admin" ? "admins" : "members";
+    const type = input.type === "team" || input.type === "admin" ? "team" : "members";
     const [result, levelConfig] = await Promise.all([
       listDirectory(input.q ?? "", type, input.page ?? 1, 50), getLevelConfig()]);
     return {

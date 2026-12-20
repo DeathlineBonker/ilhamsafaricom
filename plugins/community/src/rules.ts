@@ -125,7 +125,7 @@ export interface MemberRow {
   pending_starts_at?: string | null;
   /** Membership role number for the Admin label. */
   live_role?: number;
-  /** Membership role: member|staff|editor|admin. */
+  /** Membership role: member|moderator|editor. */
   role?: string;
   is_owner?: number;
   /** Membership admin or owner, computed server-side. */
@@ -195,7 +195,7 @@ export interface CommunitySummary {
   moderator_categories?: string[];
   can_export?: boolean;
   decisions?: { is_owner: boolean; is_admin: boolean; is_moderator: boolean; assigned_moderator: boolean; can_export: boolean };
-  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean; canPaymentDesk?: boolean; canPaymentRefund?: boolean; canCashierSettings?: boolean; canBroadcast?: boolean; canBanPermanent?: boolean };
+  capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean; canManageQuests?: boolean; canReviewQuests?: boolean; canPaymentDesk?: boolean; canPaymentRefund?: boolean; canCashierSettings?: boolean; canBroadcast?: boolean; canBanPermanent?: boolean };
 }
 
 export const summaryInputSchema = z.object({}).passthrough();
@@ -1754,11 +1754,11 @@ export interface DirectoryMember {
   /** Label only: live EmDash role, set by gamification. */
   live_role: number;
 }
-// Skool Members: owner first, then staff as Admin. Display only;
-// liveRole grants nothing by itself (Kontrak D).
+// Directory label from live membership role. Display only.
 export function directoryRoleLabel(isOwner: number, liveRole: number): string | null {
   if (isOwner === 1) return "(Owner)";
-  if (canRoleNumber(liveRole, "gate.view")) return "(Admin)";
+  if (canRoleNumber(liveRole, "classroom.manage")) return "(Editor)";
+  if (canRoleNumber(liveRole, "gate.view")) return "(Moderator)";
   return null;
 }
 export interface LeaderboardRow {

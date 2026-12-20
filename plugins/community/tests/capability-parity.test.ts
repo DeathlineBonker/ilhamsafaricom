@@ -10,7 +10,7 @@ import {
   isStaffActor, type ActorContext,
 } from "../src/admin-team";
 
-const ROLES: Role[] = ["owner", "admin", "editor", "staff", "moderator", "member", "visitor"];
+const ROLES: Role[] = ["owner", "editor", "moderator", "member", "visitor"];
 
 // Expected matrix: parity except classroom.manage — Henry decision
 // 2026-12-17: classroom manager = EmDash Editor (40)+, generic staff
@@ -19,17 +19,19 @@ const EXPECTED: Record<Capability, Role[]> = {
   "business.decide": ["owner"],
   "tier.grant": ["owner"],
   "payment.refund": ["owner"],
-  "payment.markPaid": ["owner", "admin", "editor", "staff"],
-  "classroom.manage": ["owner", "admin", "editor"],
+  "payment.markPaid": ["owner", "editor", "moderator"],
+  "classroom.manage": ["owner", "editor"],
+  "quest.manage": ["owner", "editor"],
+  "quest.review": ["owner", "editor", "moderator"],
   "gate.free": ["owner"],
-  "gate.view": ["owner", "admin", "editor", "staff"],
-  "moderation.queue": ["owner", "admin", "editor", "staff", "moderator"],
-  "member.ban": ["owner", "admin", "editor", "staff", "moderator"],
-  "member.mute": ["owner", "admin", "editor", "staff", "moderator"],
-  "broadcast": ["owner", "admin", "editor", "staff"],
-  "member.manage": ["owner", "admin", "editor", "staff", "moderator"],
-  "member.exportPii": ["owner", "admin"],
-  "content.participate": ["owner", "admin", "editor", "staff", "moderator", "member"],
+  "gate.view": ["owner", "editor", "moderator"],
+  "moderation.queue": ["owner", "editor", "moderator"],
+  "member.ban": ["owner", "editor", "moderator"],
+  "member.mute": ["owner", "editor", "moderator"],
+  "broadcast": ["owner", "editor"],
+  "member.manage": ["owner", "editor", "moderator"],
+  "member.exportPii": ["owner"],
+  "content.participate": ["owner", "editor", "moderator", "member"],
 };
 
 describe("capability table parity", () => {
@@ -81,10 +83,10 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
 
   test("numeric role ladder maps to the one Role vocabulary", () => {
     expect(capabilityActorFromLegacy(actor({ isOwner: true })).role).toBe("owner");
-    expect(capabilityActorFromLegacy(actor({ role: 50 })).role).toBe("admin");
+    expect(capabilityActorFromLegacy(actor({ role: 50 })).role).toBe("editor");
     expect(capabilityActorFromLegacy(actor({ role: 40 })).role).toBe("editor");
-    expect(capabilityActorFromLegacy(actor({ role: 30 })).role).toBe("staff");
-    expect(capabilityActorFromLegacy(actor({ role: 20 })).role).toBe("staff");
+    expect(capabilityActorFromLegacy(actor({ role: 30 })).role).toBe("moderator");
+    expect(capabilityActorFromLegacy(actor({ role: 20 })).role).toBe("moderator");
     expect(capabilityActorFromLegacy(actor({ moderatorCategories: ["c1"] })).role).toBe("moderator");
     expect(capabilityActorFromLegacy(actor({ moderatorCategories: [""] })).role).toBe("moderator");
     expect(capabilityActorFromLegacy(actor()).role).toBe("member");
@@ -92,7 +94,8 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
     // Owner flag wins over a low numeric role; staff role wins over
     // a moderator assignment (staff are global).
     expect(capabilityActorFromLegacy(actor({ isOwner: true, role: 0 })).role).toBe("owner");
-    expect(capabilityActorFromLegacy(actor({ role: 20, moderatorCategories: ["c1"] })).role).toBe("staff");
+    expect(capabilityActorFromLegacy(actor({ role: 20, moderatorCategories: ["c1"] })).role).toBe("moderator");
+    expect(capabilityActorFromLegacy(actor({ role: 20, moderatorCategories: ["c1"] })).categoryScopes).toContain("");
   });
 
   test("predicates keep pre-refactor answers", () => {
@@ -103,7 +106,7 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
     const member = actor();
 
     expect([owner, admin, staff, mod, member].map(isAdminActor))
-      .toEqual([true, true, false, false, false]);
+      .toEqual([true, false, false, false, false]);
     expect([owner, admin, staff, mod, member].map(isStaffActor))
       .toEqual([true, true, true, false, false]);
     expect([owner, admin, staff, mod, member].map(isModeratorActor))
@@ -113,13 +116,13 @@ describe("legacy actor conversion + admin-team predicate parity", () => {
     expect([owner, admin, staff, mod, member].map(canViewGates))
       .toEqual([true, true, true, false, false]);
     expect([owner, admin, staff, mod, member].map(canExportPii))
-      .toEqual([true, true, false, false, false]);
+      .toEqual([true, false, false, false, false]);
     expect(capabilitiesFor(staff))
-      .toEqual({ canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false, canBroadcast: true, canBanPermanent: true });
+      .toEqual({ canSetGate: false, canViewGates: true, canExportPii: false, canManageClassroom: false, canManageQuests: false, canReviewQuests: true, canPaymentDesk: true, canPaymentRefund: false, canCashierSettings: false, canBroadcast: false, canBanPermanent: true });
     // Kontrak D §9.2/§9.3 additions: broadcast + permanent ban are
     // staff+ only; moderator/member get neither, owner gets both.
     expect([owner, admin, staff, mod, member].map((a) => capabilitiesFor(a).canBroadcast))
-      .toEqual([true, true, true, false, false]);
+      .toEqual([true, true, false, false, false]);
     expect([owner, admin, staff, mod, member].map((a) => capabilitiesFor(a).canBanPermanent))
       .toEqual([true, true, true, false, false]);
     // Editor 40 manages classroom; Author 30 / Contributor 20 do not.
