@@ -135,8 +135,7 @@ const boards = [
   {user && ownRank && (
     <div class="own-rank card cm-card">
       <p class="own-rank__text">
-        Your rank ({boards.find((b) => b.key === rankPeriod)?.label}):
-        <strong>#{ownRank.rank}</strong> of {ownRank.total}
+        Your rank ({boards.find((b) => b.key === rankPeriod)?.label}): <strong>#{ownRank.rank}</strong> of {ownRank.total}
         · {rankPeriod !== "all" && ownRank.points > 0 ? `+${ownRank.points}` : ownRank.points} points
       </p>
       <nav class="own-rank__periods" aria-label="Your rank period">

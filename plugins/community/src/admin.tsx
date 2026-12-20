@@ -10,7 +10,12 @@ import { call } from "./admin/api";
 // owner pulled every Radix primitive into the first-load shell
 // chunk (+23KB gzip). Tabs still compose through window.tsx.
 import { Badge } from "../../../src/components/ui/badge";
+import { Separator } from "../../../src/components/ui/separator";
 import { Skeleton } from "../../../src/components/ui/skeleton";
+import {
+  CalendarDays, CreditCard, GraduationCap, KeyRound, LayoutDashboard,
+  Settings, Target, Ticket, Users, type LucideIcon,
+} from "lucide-react";
 import { formatNumber } from "../../../src/lib/format";
 import { confirmDialog } from "./confirm-dialog";
 // Lazy tabs: Overview no longer pays for Classroom+Tiptap bundle upfront;
@@ -28,6 +33,24 @@ import type { CommunitySummary } from "./rules";
 import { COMMUNITY_PATH } from "./constants";
 import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
 import { showToast } from "./toast";
+
+// Sidebar pattern (shadcn SidebarGroupLabel/SidebarMenuButton shape,
+// composed from the existing foundation — no sidebar primitive in
+// src/components/ui, and never admin/window.tsx per bundle note
+// above): group label = small muted non-button heading, item =
+// icon + label button with a tegas active state. Icon keys are
+// pure data from manage-nav; this map is the one key->component door.
+const MANAGE_ICONS: Record<string, LucideIcon> = {
+  "layout-dashboard": LayoutDashboard,
+  users: Users,
+  "graduation-cap": GraduationCap,
+  "calendar-days": CalendarDays,
+  target: Target,
+  ticket: Ticket,
+  "credit-card": CreditCard,
+  "key-round": KeyRound,
+  settings: Settings,
+};
 
 function parseHash(): { tab: string; selection: string; params: string } {
   const [path, params = ""] = window.location.hash.replace("#", "").split("?");
@@ -175,26 +198,39 @@ export function CommunityAdmin(props: {
         aria-label="Manage"
         className="flex gap-4 overflow-x-auto pb-1 md:sticky md:top-[calc(env(safe-area-inset-top)+16px)] md:max-h-[calc(100dvh-env(safe-area-inset-top)-32px)] md:flex-col md:overflow-x-visible md:overflow-y-auto md:pb-0"
       >
-        {groups.map((group) => (
+        {groups.map((group, groupIndex) => (
           <div className="flex shrink-0 flex-col gap-1" key={group.items[0].id}>
+            {groupIndex > 0 && (
+              <Separator aria-hidden="true" className="mx-3 my-2 hidden w-auto md:block" />
+            )}
             {group.label && (
-              <p className="hidden px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground md:block">
+              <p aria-hidden="true" className="hidden select-none px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground/70 md:block">
                 {group.label}
               </p>
             )}
             <div className="flex gap-1 md:flex-col" role="tablist" aria-label={group.label || "Manage"}>
-              {group.items.map(({ id, label }) => (
+              {group.items.map(({ id, label, icon }) => {
+                const Icon = MANAGE_ICONS[icon];
+                const active = route.tab === id;
+                return (
                 <button
                   key={id}
                   type="button"
                   role="tab"
-                  aria-selected={route.tab === id}
-                  className={`flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:w-full ${
-                    route.tab === id ? "bg-secondary text-secondary-foreground" : "text-muted-foreground"
+                  aria-selected={active}
+                  data-active={active}
+                  className={`relative flex min-h-11 shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:w-full ${
+                    active
+                      ? "bg-accent font-semibold text-accent-foreground"
+                      : "font-medium text-muted-foreground"
                   }`}
                   onClick={() => void setTab(id)}
                 >
-                  <span>{label}</span>
+                  {active && (
+                    <span aria-hidden="true" className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-primary" />
+                  )}
+                  {Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
+                  <span className="flex-1">{label}</span>
                   {badgeFor(id) > 0 && (
                     <Badge variant="outline" aria-label={`${formatNumber(badgeFor(id))} waiting`}
                       className="border-transparent bg-[var(--color-highlight)] font-medium text-[var(--color-on-highlight)]">
@@ -202,7 +238,8 @@ export function CommunityAdmin(props: {
                     </Badge>
                   )}
                 </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         ))}

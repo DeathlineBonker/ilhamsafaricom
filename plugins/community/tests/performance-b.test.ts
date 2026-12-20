@@ -1,6 +1,6 @@
 // Kontrak B behavior: viewer bundle = 1 statement agreeing with the
 // snapshot fields, identity resolve = 1 joined query, ensureSchema
-// steady state writes nothing, planBenefits aggregate counts equal
+// steady state writes nothing, planBenefits per-kind counts equal
 // the Manage matrix derivation, level distribution buckets in SQL,
 // buyer payment settings = 5 keys.
 // @ts-ignore - bun:test types are supplied by Bun.
@@ -135,7 +135,18 @@ describe("ensureSchema steady state writes nothing", () => {
   });
 });
 
-describe("planBenefits aggregate equals matrix derivation", () => {
+describe("planBenefits per-kind queries equal matrix derivation", () => {
+  test("no compound SELECT: D1 rejects the old 7-branch form live", () => {
+    // Proven 2026-12-20: D1 staging rejects the former single
+    // compound benefits statement ("too many terms in compound
+    // SELECT") while local SQLite accepts it, so the equality test
+    // below cannot catch a regression to that shape. Guard the
+    // source: benefits stay per-kind small queries, no compound
+    // branches anywhere in the resources door.
+    const src = readFileSync(new URL("../src/resources.ts", import.meta.url), "utf8");
+    expect(src).not.toContain("UNION ALL");
+    expect(src).not.toContain("WITH buckets");
+  });
   test("counts + levelGated agree across kinds/gates", async () => {
     const { raw, db } = await freshDb();
     const ins = (sql: string, ...binds: unknown[]) => raw.query(sql).run(...binds);
@@ -164,13 +175,13 @@ describe("planBenefits aggregate equals matrix derivation", () => {
                 ('p2','sdq','a1','cat2','Inherit post','published',?,?,NULL,0),
                 ('p3','sdq','a1','cat1','Premium post','published',?,?,'premium',0)`,
       now(), now(), now(), now(), now(), now());
-    const [aggregate, matrix] = await Promise.all([
+    const [benefits, matrix] = await Promise.all([
       planBenefits(db), listResources(db).then((r) => r.benefits),
     ]);
     for (const slot of ["standard", "premium", "vip"] as const) {
-      expect(aggregate[slot].counts).toEqual(matrix[slot].counts);
-      expect(aggregate[slot].levelGated).toEqual(matrix[slot].levelGated);
-      expect(aggregate[slot].experience).toEqual(matrix[slot].experience);
+      expect(benefits[slot].counts).toEqual(matrix[slot].counts);
+      expect(benefits[slot].levelGated).toEqual(matrix[slot].levelGated);
+      expect(benefits[slot].experience).toEqual(matrix[slot].experience);
     }
   });
 });
