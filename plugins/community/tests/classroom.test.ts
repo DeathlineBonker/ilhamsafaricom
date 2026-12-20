@@ -99,10 +99,14 @@ describe("phase H1 visitor preview through the one gate", () => {
     expect(catalog).not.toContain("GateModal");
     expect(catalog).not.toContain("cover--locked");
   });
-  test("first-lesson Free default + has_preview derivation live in SQL", () => {
-    // Behaviour is the gate itself (resolveGate tests above); these
-    // two locks pin the SQL derivation that feeds the badge.
+  test("new lessons inherit the course gate; has_preview derives from actual gate", () => {
+    // Phase H2: no automatic first-lesson Free preview. createLesson
+    // inserts gate_mode 'inherit' unconditionally (team sets
+    // Free/Members/Premium/VIP in the gate editor); the badge still
+    // derives from the effective gate via has_preview SQL.
     expect(classroomSrc).toContain("AS has_preview");
-    expect(classroomSrc).toContain("THEN 'custom' ELSE 'inherit' END");
+    expect(classroomSrc).toContain("NULL, 0, 'inherit'");
+    expect(classroomSrc).not.toContain("THEN 'free' ELSE NULL END");
+    expect(classroomSrc).not.toContain("THEN 'custom' ELSE 'inherit' END");
   });
 });

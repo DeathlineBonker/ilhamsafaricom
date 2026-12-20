@@ -9,8 +9,11 @@ import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { communityOwner, countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviewsCursor, type ReviewSort } from "../../../../plugins/community/src/reviews";
-import { communityJsonLd } from "../../../../plugins/community/src/seo";
+import { communityJsonLd, videoObjectJsonLd } from "../../../../plugins/community/src/seo";
 import { joinPricePromise, parseCommunityLinks } from "../../../../plugins/community/src/rules";
+import { bodyExcerpt, parsePortableText } from "../../../../plugins/community/src/portable";
+import { legacyToMedia } from "../../../../plugins/community/src/media/model";
+import { embedCategory, embedSrc, embedThumbnail, isSafeMediaSrc } from "../../../../plugins/community/src/media/registry";
 import RichBody from "../../../components/community/RichBody.astro";
 
 // Sign-in IS joining: landing on About first still auto-joins a
@@ -33,6 +36,52 @@ const stars = (n: number) =>
 const priceLine = joinPricePromise(tiers, offers);
 const communityLinks = parseCommunityLinks(community.links_json);
 const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
+// Phase H2: CTA mirrors the rail promise (Join free / Join · price)
+// from the same joinPricePromise. "Paid" carries no number, so the
+// label stays plain "Join" rather than inventing one; a private
+// gate never shows the price at all.
+const joinLabel = privateGate ? "Join"
+  : priceLine === "Free" ? "Join free"
+  : priceLine === "Paid" ? "Join" : `Join · ${priceLine}`;
+// Phase H2: VideoObject from the first video block the owner put in
+// the visible description (uploaded video or video embed; slides/
+// canva presentations are not videos). Nothing is invented: name is
+// the block caption or the community name, thumbnail the poster/
+// embed thumb/cover already on the page. Private gate: no JSON-LD.
+const absUrl = (u: string) => u.startsWith("/") ? `${Astro.url.origin}${u}` : u;
+const firstVideo = privateGate ? null
+  : (parsePortableText(community.description_pt) ?? [])
+      .map((b) => legacyToMedia(b))
+      .find((m) => m && ((m.kind === "video" && !!m.src && isSafeMediaSrc(m.src))
+        || (m.kind === "embed" && !!m.provider && !!m.providerId
+          && embedCategory(m.provider) === "video"))) ?? null;
+const aboutJsonLd = privateGate ? null : {
+  "@context": "https://schema.org",
+  "@graph": [
+    communityJsonLd({
+      name: community.name,
+      description: community.tagline || community.description,
+      url: `${Astro.url.origin}${COMMUNITY_PATH}/about`,
+      image: community.cover_url,
+      logo: community.logo_url || community.cover_url,
+      memberCount,
+      sameAs: communityLinks.map((l) => l.url),
+      founderName: owner?.display_name ?? null,
+      rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null,
+      reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })),
+    }),
+    ...(firstVideo ? [videoObjectJsonLd({
+      name: firstVideo.caption?.trim() || community.name,
+      description: community.tagline
+        || bodyExcerpt(community.description, community.description_pt, 300),
+      contentUrl: firstVideo.kind === "video" && firstVideo.src
+        ? absUrl(firstVideo.src) : null,
+      embedUrl: firstVideo.kind === "embed" ? embedSrc(firstVideo) : null,
+      thumbnailUrl: absUrl(firstVideo.poster || embedThumbnail(firstVideo)
+        || community.cover_url || community.logo_url || "") || null,
+    })] : []),
+  ],
+};
 ---
 
 <CommunityLayout
@@ -47,7 +96,7 @@ const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
   role={user?.role ?? 0}
   activeTab="about"
   indexable={community.visibility === "public"}
-  jsonLd={privateGate ? null : communityJsonLd({ name: community.name, description: community.tagline || community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}/about`, image: community.cover_url, logo: community.logo_url || community.cover_url, memberCount, rating: reviewData.count ? { average: reviewData.average, count: reviewData.count } : null, reviews: reviewData.reviews.filter((r) => r.status === 'visible').map((r) => ({ author: r.author_name, rating: r.rating, body: r.body, datePublished: r.created_at })) })}
+  jsonLd={aboutJsonLd}
 >
   <div class="cm-card about-card">
     <div class="about-body">
@@ -57,7 +106,7 @@ const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
     )}
     {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
     <p class="about-meta">
-      {community.visibility === "private" ? "Private" : "Public"} · {memberCount} member{memberCount === 1 ? "" : "s"}{!privateGate && ` · ${priceLine}`}
+      {community.visibility === "private" ? "Private" : "Public"}{!privateGate && ` · ${memberCount} member${memberCount === 1 ? "" : "s"} · ${priceLine}`}
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span></p>}
     {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
@@ -81,7 +130,7 @@ const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
     {memberStatus === "banned" ? (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
     ) : !isActiveMember && (
-      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`} data-astro-reload>{memberStatus === "left" ? "REJOIN GROUP" : !user ? "Sign in" : "JOIN GROUP"}</a>
+      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`} data-astro-reload>{memberStatus === "left" ? "Rejoin group" : joinLabel}</a>
     )}
     </div>
   </div>

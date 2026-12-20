@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd } from "../src/seo";
+import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -167,5 +167,110 @@ describe("phase H1 indexable default + JSON-LD builders", () => {
       [{ title: "Foundations", url: "https://x.com/community/sdq/classroom/c1" }]);
     expect(priv).not.toContain("Foundations");
     expect(priv).not.toContain("/community/");
+  });
+});
+
+describe("phase H2 indexable paths + JSON-LD builders", () => {
+  test("indexable paths derive from the same tabs robots allows", () => {
+    const paths = indexableCommunityPaths("/community/sdq");
+    expect(paths).toEqual([
+      "/community/sdq", "/community/sdq/classroom",
+      "/community/sdq/calendar", "/community/sdq/quests",
+      "/community/sdq/leaderboard", "/community/sdq/about",
+      "/community/sdq/plans",
+    ]);
+    // Every path's tab is indexable and no personal surface appears.
+    for (const p of paths) {
+      const tab = p === "/community/sdq" ? "community" : p.split("/").pop()!;
+      expect(indexableForTab(tab), p).toBe(true);
+    }
+    expect(indexableCommunityPaths("/community/sdq/")).toEqual(paths);
+  });
+  test("llms.txt lists leaderboard and every indexable path when public", () => {
+    const c = { name: "SDQ", description: "Quest", visibility: "public", path: "/community/sdq" };
+    const pub = llmsTxt("https://x.com", c);
+    expect(pub).toContain("[Leaderboard](https://x.com/community/sdq/leaderboard)");
+    for (const p of indexableCommunityPaths("/community/sdq").slice(1)) {
+      expect(pub).toContain(`https://x.com${p}`);
+    }
+    const priv = llmsTxt("https://x.com", { ...c, visibility: "private" });
+    expect(priv).not.toContain("leaderboard");
+  });
+  test("community JSON-LD sameAs/founder only from supplied visible data", () => {
+    const base = { name: "SDQ", description: "d", url: "https://x.com/community/sdq/about", memberCount: 2 };
+    const bare = communityJsonLd(base);
+    expect(bare.sameAs).toBeUndefined();
+    expect(bare.founder).toBeUndefined();
+    const full = communityJsonLd({
+      ...base,
+      sameAs: ["https://youtube.com/@sdq", "https://youtube.com/@sdq",
+        "http://insecure.example", "javascript:alert(1)", ""],
+      founderName: "  Henry  ",
+    });
+    expect(full.sameAs).toEqual(["https://youtube.com/@sdq"]);
+    expect(full.founder).toEqual({ "@type": "Person", name: "Henry" });
+    expect(communityJsonLd({ ...base, founderName: " " }).founder).toBeUndefined();
+  });
+  test("event JSON-LD carries only supplied fields, location typed by shape", () => {
+    const ld = eventJsonLd({
+      name: "Live session", description: "  Weekly   practice ",
+      url: "https://x.com/community/sdq/calendar",
+      startDate: "2026-12-21T12:00:00.000Z", endDate: "2026-12-21T13:00:00.000Z",
+      location: "Online", organizerName: "SDQ",
+      organizerUrl: "https://x.com/community/sdq/about",
+      isAccessibleForFree: true,
+    });
+    expect(ld["@type"]).toBe("Event");
+    expect(ld.description).toBe("Weekly practice");
+    expect(ld.location).toEqual({ "@type": "Place", name: "Online" });
+    expect(ld.isAccessibleForFree).toBe(true);
+    expect(ld.image).toBeUndefined();
+    const virtual = eventJsonLd({
+      name: "E", url: "https://x.com/c", startDate: "s", endDate: "e",
+      location: "https://meet.example/room",
+      organizerName: "SDQ", organizerUrl: "https://x.com/about",
+    });
+    expect(virtual.location).toEqual(
+      { "@type": "VirtualLocation", url: "https://meet.example/room" });
+    expect(virtual.description).toBeUndefined();
+    expect(virtual.isAccessibleForFree).toBeUndefined();
+  });
+  test("plans JSON-LD offers are exactly the supplied sold set, IDR priced", () => {
+    const ld = plansJsonLd({
+      name: "SDQ membership plans", url: "https://x.com/community/sdq/plans",
+      description: "Standard is free to join. Premium costs Rp100.000/month.",
+      offers: [
+        { name: "Standard membership", priceIdr: 0, durationDays: null, url: "https://x.com/community/sdq/plans" },
+        { name: "Premium membership — Monthly", priceIdr: 100000, durationDays: 30, url: "https://x.com/community/sdq/plans" },
+        { name: "Premium membership — Lifetime", priceIdr: 1500000, durationDays: null, url: "https://x.com/community/sdq/plans" },
+      ],
+    }) as { numberOfItems: number; itemListElement: { position: number; item: Record<string, unknown> }[] };
+    expect(ld.numberOfItems).toBe(3);
+    expect(ld.itemListElement.map((i) => i.position)).toEqual([1, 2, 3]);
+    const premium = ld.itemListElement[1].item;
+    expect(premium["@type"]).toBe("Offer");
+    expect(premium.price).toBe(100000);
+    expect(premium.priceCurrency).toBe("IDR");
+    expect(premium.eligibleDuration).toBe("P30D");
+    // Lifetime/free carry no invented duration.
+    expect(ld.itemListElement[0].item.eligibleDuration).toBeUndefined();
+    expect(ld.itemListElement[2].item.eligibleDuration).toBeUndefined();
+  });
+  test("video object JSON-LD omits every unsupplied field", () => {
+    const embed = videoObjectJsonLd({
+      name: "SDQ", description: "About the community",
+      embedUrl: "https://www.youtube-nocookie.com/embed/abc12345678?rel=0",
+      thumbnailUrl: "https://i.ytimg.com/vi/abc12345678/hqdefault.jpg",
+    });
+    expect(embed["@type"]).toBe("VideoObject");
+    expect(embed.embedUrl).toContain("youtube-nocookie");
+    expect(embed.contentUrl).toBeUndefined();
+    const upload = videoObjectJsonLd({
+      name: "Intro", contentUrl: "https://x.com/api/community/media/community/v1.mp4",
+    });
+    expect(upload.contentUrl).toContain(".mp4");
+    expect(upload.embedUrl).toBeUndefined();
+    expect(upload.thumbnailUrl).toBeUndefined();
+    expect(upload.description).toBeUndefined();
   });
 });

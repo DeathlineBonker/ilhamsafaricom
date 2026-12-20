@@ -23,15 +23,30 @@ const INDEXABLE_TABS = new Set([
 export function indexableForTab(tab: string): boolean {
   return INDEXABLE_TABS.has(tab);
 }
+// Phase H2: the indexable surface paths, derived from the same tab
+// set indexableForTab reads, so sitemap/llms.txt enumerate exactly
+// the surfaces that may be indexed and cannot drift from the robots
+// decision. The feed tab is the community base path itself.
+export function indexableCommunityPaths(basePath: string): string[] {
+  const base = basePath.replace(/\/+$/, "");
+  return [...INDEXABLE_TABS].map((tab) =>
+    tab === "community" ? base : `${base}/${tab}`);
+}
 export function cleanText(s: string, max = 500): string {
   return s.replace(/\s+/g, " ").trim().slice(0, max);
 }
 export function communityJsonLd(o: {
   name: string; description: string; url: string; image?: string | null; logo?: string | null;
   memberCount: number;
+  // Phase H2: the owner's own links (personalization) and the
+  // visible owner name — only ever passed when they are on the page.
+  sameAs?: string[];
+  founderName?: string | null;
   rating?: { average: number; count: number } | null;
   reviews?: { author: string; rating: number; body: string; datePublished: string }[];
 }) {
+  const sameAs = [...new Set((o.sameAs ?? [])
+    .map((u) => u.trim()).filter((u) => u.startsWith("https://")))];
   const ld: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Organization",
@@ -41,6 +56,9 @@ export function communityJsonLd(o: {
     mainEntityOfPage: o.url,
     ...(o.image ? { image: o.image } : {}),
     ...((o.logo || o.image) ? { logo: o.logo || o.image } : {}),
+    ...(sameAs.length ? { sameAs } : {}),
+    ...(o.founderName?.trim()
+      ? { founder: { "@type": "Person", name: o.founderName.trim() } } : {}),
     interactionStatistic: {
       "@type": "InteractionCounter",
       interactionType: "https://schema.org/JoinAction",
@@ -129,6 +147,76 @@ export function courseJsonLd(o: {
       })),
     } : {}),
     ...(o.hasFreePreview ? { isAccessibleForFree: true } : {}),
+  };
+}
+// Phase H2 builders. Same rule as H1: every value comes from data
+// visible on the page; a field with no visible source is omitted,
+// never filled with a plausible invention.
+export function eventJsonLd(o: {
+  name: string; description?: string | null; url: string;
+  startDate: string; endDate: string;
+  location?: string | null; image?: string | null;
+  organizerName: string; organizerUrl: string;
+  isAccessibleForFree?: boolean;
+}) {
+  const location = o.location?.trim();
+  return {
+    "@context": "https://schema.org", "@type": "Event",
+    name: o.name,
+    ...(o.description?.trim()
+      ? { description: cleanText(o.description, 300) } : {}),
+    url: o.url, startDate: o.startDate, endDate: o.endDate,
+    ...(location ? {
+      location: /^https?:\/\//.test(location)
+        ? { "@type": "VirtualLocation", url: location }
+        : { "@type": "Place", name: location },
+    } : {}),
+    ...(o.image ? { image: o.image } : {}),
+    organizer: {
+      "@type": "Organization", name: o.organizerName, url: o.organizerUrl,
+    },
+    ...(o.isAccessibleForFree ? { isAccessibleForFree: true } : {}),
+  };
+}
+export function plansJsonLd(o: {
+  name: string; url: string; description?: string | null;
+  // Actually-sold offers only: the caller filters retired/
+  // grandfathered slots out; this builder never widens the set.
+  offers: {
+    name: string; priceIdr: number; durationDays: number | null; url: string;
+  }[];
+}) {
+  return {
+    "@context": "https://schema.org", "@type": "ItemList",
+    name: o.name, url: o.url,
+    ...(o.description?.trim()
+      ? { description: cleanText(o.description, 300) } : {}),
+    numberOfItems: o.offers.length,
+    itemListElement: o.offers.map((offer, i) => ({
+      "@type": "ListItem", position: i + 1,
+      item: {
+        "@type": "Offer", name: offer.name, url: offer.url,
+        price: offer.priceIdr, priceCurrency: "IDR",
+        availability: "https://schema.org/InStock",
+        ...(offer.durationDays
+          ? { eligibleDuration: `P${offer.durationDays}D` } : {}),
+      },
+    })),
+  };
+}
+export function videoObjectJsonLd(o: {
+  name: string; description?: string | null;
+  contentUrl?: string | null; embedUrl?: string | null;
+  thumbnailUrl?: string | null;
+}) {
+  return {
+    "@context": "https://schema.org", "@type": "VideoObject",
+    name: o.name,
+    ...(o.description?.trim()
+      ? { description: cleanText(o.description, 300) } : {}),
+    ...(o.thumbnailUrl ? { thumbnailUrl: o.thumbnailUrl } : {}),
+    ...(o.contentUrl ? { contentUrl: o.contentUrl } : {}),
+    ...(o.embedUrl ? { embedUrl: o.embedUrl } : {}),
   };
 }
 // P1: HTTP cache for public pages. Only anonymous public renders are
@@ -273,10 +361,11 @@ export function llmsTxt(
       "",
       `- [Community feed](${origin}${community.path}): public member discussions`,
       `- [Classroom](${origin}${community.path}/classroom): courses, free previews where offered`,
-      `- [Quests](${origin}${community.path}/quests): practice quests with mentor review`,
       `- [Calendar](${origin}${community.path}/calendar): upcoming events`,
-      `- [Plans](${origin}${community.path}/plans): membership plans and prices`,
+      `- [Quests](${origin}${community.path}/quests): practice quests with mentor review`,
+      `- [Leaderboard](${origin}${community.path}/leaderboard): member rankings`,
       `- [About ${community.name}](${origin}${community.path}/about): membership, reviews, joining`,
+      `- [Plans](${origin}${community.path}/plans): membership plans and prices`,
       "",
     );
     if (courses.length > 0) {

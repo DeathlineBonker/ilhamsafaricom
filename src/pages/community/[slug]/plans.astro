@@ -10,6 +10,7 @@ import { countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { planBenefits } from "../../../../plugins/community/src/resources";
 import { checkoutDecision, previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
+import { plansJsonLd } from "../../../../plugins/community/src/seo";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -92,6 +93,47 @@ if (user && isActiveMember && plan) {
         directOffers.add(o.id);
     }));
 }
+// Phase H2 answer-first + Offer JSON-LD, viewer-independent and
+// from actually-sold slots only: a retired slot a grandfathered
+// member still sees on their card is never advertised here, and
+// Standard counts as free only while its tier row is active (the
+// same rule joinPricePromise uses). Prices are the real offers.
+const periodLabel = (days: number | null) =>
+  PLAN_PERIODS.find((p) => p.days === days)?.label ?? `${days} days`;
+const soldOffers = soldSlots.flatMap((slot) =>
+  tierOffers(slot)
+    .filter((o) => o.active === 1)
+    .sort((a, b) => (a.duration_days ?? Infinity) - (b.duration_days ?? Infinity))
+    .map((o) => ({ slot, offer: o })));
+const standardFree = tiers.find((t) => t.slot === "standard")?.active === 1;
+const answerParts = [
+  ...(standardFree ? ["Standard is free to join."] : []),
+  ...soldSlots.map((slot) => {
+    const priced = soldOffers.filter((x) => x.slot === slot);
+    return priced.length
+      ? `${TIER_LABELS[slot]} costs ${priced.map((x) => priceWithPeriod(x.offer.price_idr, x.offer.duration_days)).join(", ")}.`
+      : `${TIER_LABELS[slot]} pricing is not set yet.`;
+  }),
+  ...(soldOffers.length ? ["Paid plans are prepaid — pay once, no auto-renew."] : []),
+];
+const plansAnswer = answerParts.join(" ");
+const plansLdOffers = [
+  ...(standardFree ? [{
+    name: "Standard membership", priceIdr: 0, durationDays: null,
+    url: `${Astro.url.origin}${COMMUNITY_PATH}/plans`,
+  }] : []),
+  ...soldOffers.map(({ slot, offer }) => ({
+    name: `${TIER_LABELS[slot]} membership — ${periodLabel(offer.duration_days)}`,
+    priceIdr: offer.price_idr, durationDays: offer.duration_days,
+    url: `${Astro.url.origin}${COMMUNITY_PATH}/plans`,
+  })),
+];
+const plansLd = plansLdOffers.length ? plansJsonLd({
+  name: `${community.name} membership plans`,
+  url: `${Astro.url.origin}${COMMUNITY_PATH}/plans`,
+  description: plansAnswer,
+  offers: plansLdOffers,
+}) : null;
 ---
 
 <CommunityLayout
@@ -106,11 +148,14 @@ if (user && isActiveMember && plan) {
   role={user?.role ?? 0}
   activeTab="plans"
   rail={false}
+  jsonLd={plansLd}
+  description={plansAnswer || undefined}
 >
   <div class="plans-head">
     <h1 class="plans-title">Plans</h1>
     {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`} data-astro-reload>Edit plans</a>}
   </div>
+  {plansAnswer && <p class="plans-answer">{plansAnswer}</p>}
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
       <button type="button" class="billing-toggle__btn" data-period-btn={period.key} aria-pressed={i === 0 ? "true" : "false"}>
@@ -347,6 +392,7 @@ if (user && isActiveMember && plan) {
   .staff-btn { padding: 6px 2px; color: inherit; opacity:.75; text-decoration: none; font-size: 14px; font-weight: 650; } .staff-btn:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
 
   .plans-title { max-width: 1080px; margin: 0 auto 20px; box-sizing: border-box; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .plans-answer { max-width: 1080px; margin: -8px auto 20px; box-sizing: border-box; font-size: 15px; line-height: 1.6; opacity: 0.85; }
   .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px,100%), 1fr)); gap: 16px; }
   /* Explicit columns (no auto-fit 2+1 orphan); fewer sold slots
      get exactly as many columns as cards. */

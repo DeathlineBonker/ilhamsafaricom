@@ -1,13 +1,29 @@
 ---
-import { DEFAULT_LEVEL_CONFIG, levelForPoints, postDisplay, type LevelConfig, type PostRow } from "../../../plugins/community/src/rules";
+import { DEFAULT_LEVEL_CONFIG, gateLabel, levelForPoints, postDisplay, postGate, type LevelConfig } from "../../../plugins/community/src/rules";
+import type { FeedPostRow } from "../../../plugins/community/src/feed";
+import { checkoutPath } from "../../../plugins/community/src/intent";
 import RichBody from "./RichBody.astro";
 import { displayDate, fullDateTime } from "../../lib/format";
 import Avatar from "./Avatar.astro";
 import { firstMediaPreview } from "../../../plugins/community/src/portable";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
 
-interface Props { post: PostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; viewerIsOwner?: boolean; mentionNames?: Record<string, string | null>; levelConfig?: LevelConfig }
-const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner = false, mentionNames, levelConfig = DEFAULT_LEVEL_CONFIG } = Astro.props;
+interface Props { post: FeedPostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; viewerIsOwner?: boolean; viewerIsMember?: boolean; joinHref?: string; mentionNames?: Record<string, string | null>; levelConfig?: LevelConfig }
+const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner = false, viewerIsMember = false, joinHref, mentionNames, levelConfig = DEFAULT_LEVEL_CONFIG } = Astro.props;
+// H2 locked teaser: feed.ts already redacted the row server-side
+// (excerpt-only body, no rich body/media/bio/commenters). The card
+// only renders that state — title, excerpt, gate label, join or
+// upgrade CTA (same wording/doors as the PostModal locked state).
+const teaser = post.locked_teaser === true;
+const teaserGate = teaser ? postGate(post) : null;
+const teaserCta = !teaserGate ? null
+  : (teaserGate.tier === "premium" || teaserGate.tier === "vip") && viewerIsMember
+    ? { href: checkoutPath(teaserGate.tier), label: `Upgrade to ${teaserGate.tier === "vip" ? "VIP" : "Premium"}` }
+  : (teaserGate.tier === "premium" || teaserGate.tier === "vip") && !viewerId
+    ? { href: `${base}/sign-in?plan=${teaserGate.tier}`, label: `Upgrade to ${teaserGate.tier === "vip" ? "VIP" : "Premium"}` }
+  : viewerIsMember
+    ? { href: `${base}/plans`, label: "Upgrade" }
+    : { href: joinHref ?? `${base}/sign-in?returnTo=${encodeURIComponent(`${base}/feed/${post.slug ?? post.id}`)}`, label: "Join free" };
 const isAuthor = !!viewerId && viewerId === post.author_id;
 const canDelete = isAuthor || canRoleNumber(viewerRole, "gate.view", { isOwner: viewerIsOwner });
 const href = `${base}/feed/${post.slug ?? post.id}`;
@@ -21,11 +37,12 @@ const commenters = commenterNames
 const ago = displayDate;
 // display.body, not post.body: a legacy title that is itself a media
 // path/YouTube line is folded back into the body by postDisplay.
-const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
+const preview = teaser ? null : firstMediaPreview(post.body_pt, post.image_url, display.body);
 ---
 
-<article class:list={["post", { "post--pinned": post.pinned === 1 }]} data-post-href={href}>
+<article class:list={["post", { "post--pinned": post.pinned === 1, "post--locked": teaser }]} data-post-href={href} data-locked-teaser={teaser ? "1" : undefined}>
   {viewerId && (
+  teaser ? null : (
   <span class="post__menu">
       <button type="button" class="post__menu-btn" aria-label="Post actions" data-tooltip="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
@@ -38,6 +55,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
         {canDelete && <button type="button" role="menuitem" class="post__menu-danger" data-delete-post={post.id}>Delete post</button>}
       </span>
     </span>
+  )
   )}
   {post.pinned === 1 && <span class="post__pin"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
   <header class="post__head">
@@ -54,7 +72,9 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
   <div class="post__main">
     <div class="post__text">
       <a class="post__title" href={href}>{display.title}</a>
-      <RichBody class="post__body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} excerpt={280} mentionNames={mentionNames} />
+      {teaser
+        ? display.body && <p class="post__body">{display.body}</p>
+        : <RichBody class="post__body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} excerpt={280} mentionNames={mentionNames} />}
     </div>
     {preview && (
       <a class="post__thumb" href={href} aria-label={display.title}>
@@ -63,6 +83,12 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
       </a>
     )}
   </div>
+  {teaser && teaserGate && teaserCta ? (
+  <footer class="post__foot post__lock">
+    <span class="post__lock-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(teaserGate)} only</span>
+    <a class="post__lock-cta" href={teaserCta.href} data-astro-reload>{teaserCta.label}</a>
+  </footer>
+  ) : (
   <footer class="post__foot">
     <button type="button" class:list={["post__count", "post__like", { "is-liked": post.liked_by_me === 1 }]} data-like-post={post.id} data-tooltip={post.liked_by_me === 1 ? "Unlike" : "Like"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`} aria-pressed={post.liked_by_me === 1 ? "true" : "false"}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
@@ -81,6 +107,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
       <a class="post__new" data-card-last-comment href={href}>{Date.now() - new Date(post.last_comment_at).getTime() < 86400000 ? "New" : "Last"} comment <time datetime={post.last_comment_at} title={fullDateTime(post.last_comment_at)}>{ago(post.last_comment_at)}</time></a>
     )}
   </footer>
+  )}
 </article>
 
 <style>
@@ -135,6 +162,10 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
     .post__new { margin-left: 0; flex: 1; min-width: 0; justify-content: flex-end; white-space: nowrap; overflow: hidden; }
   }
   .post__new { margin-left: auto; font-size: 13px;  color:var(--color-muted);; text-decoration: none; } .post__new:hover{opacity:1;text-decoration:underline}
+  /* H2 locked teaser: gate label left, one join/upgrade CTA right. */
+  .post__lock { justify-content: space-between; }
+  .post__lock-label { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; font-weight: 650; color: var(--color-muted); }
+  .post__lock-cta { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 18px; border-radius: 999px; background: var(--color-brand); color: var(--color-on-brand); font-size: 14px; font-weight: 700; text-decoration: none; box-sizing: border-box; }
 
   /* Responsive pass: 44px menu/avatar targets at every width; the head
      reserves room so menu + Pinned never crowd author/crown. */

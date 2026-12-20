@@ -122,6 +122,50 @@ describe("YouTube embed id (share/mobile/post)", () => {
   });
 });
 
+import { redactLockedTeaser, TEASER_EXCERPT_CHARS } from "../src/feed";
+import type { PostRow } from "../src/rules";
+describe("H2 locked teaser redaction (feed opt-in only)", () => {
+  const secretTail = "SECRET-TAIL ".repeat(40);
+  const locked: PostRow = {
+    id: "p1", slug: "locked-post", author_id: "a1", author_name: "Ann",
+    author_avatar_url: "", category_slug: "wins", category_label: "Wins",
+    title: "Premium playbook",
+    body: `${"Opening words that may tease. ".repeat(10)}${secretTail}`,
+    body_pt: JSON.stringify([{ _type: "image", src: "/api/community/media/community/secret.png" },
+      { _type: "block", children: [{ _type: "span",
+        text: `${"Opening words that may tease. ".repeat(10)}${secretTail}` }] }]),
+    status: "published", pinned: 0,
+    image_url: "/api/community/media/community/secret.png",
+    like_count: 7, comment_count: 3, created_at: "2026-12-20T00:00:00Z",
+    last_comment_at: null, commenter_names: "Bob|Cid",
+    commenter_avatars: "b.png|c.png", author_bio: "private bio",
+    gate_tier: "premium", gate_level: 0, liked_by_me: 1,
+  };
+  test("excerpt capped ~160, tail/media/bio/commenters never ship", () => {
+    const teaser = redactLockedTeaser(locked);
+    expect(teaser.locked_teaser).toBe(true);
+    expect(teaser.title).toBe("Premium playbook");
+    expect(teaser.body.length).toBeLessThanOrEqual(TEASER_EXCERPT_CHARS + 1);
+    expect(teaser.body).toContain("Opening words");
+    expect(JSON.stringify(teaser)).not.toContain("SECRET-TAIL");
+    expect(JSON.stringify(teaser)).not.toContain("secret.png");
+    expect(teaser.body_pt).toBe("");
+    expect(teaser.image_url).toBe("");
+    expect(teaser.author_bio).toBe("");
+    expect(teaser.commenter_names).toBeNull();
+    expect(teaser.commenter_avatars).toBeNull();
+    expect(teaser.liked_by_me).toBe(0);
+  });
+  test("original row untouched; legacy media title cannot leak media", () => {
+    const media = "/api/community/media/community/abc-123.png";
+    const teaser = redactLockedTeaser({ ...locked, title: media, body: "Real title\nBody text here" });
+    expect(teaser.title).toBe("Real title");
+    expect(JSON.stringify(teaser)).not.toContain(media);
+    expect(locked.body).toContain("SECRET-TAIL");
+    expect((locked as { locked_teaser?: boolean }).locked_teaser).toBeUndefined();
+  });
+});
+
 import { categoryInputSchema } from "../src/rules";
 describe("taxonomy kinds (phase B): topics never leak into feed", () => {
   test("category input kind defaults feed, accepts course/quest only", () => {
