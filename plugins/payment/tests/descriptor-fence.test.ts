@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): plugin descriptor fence — no parallel registration surface; retained lock pins the fence.
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";

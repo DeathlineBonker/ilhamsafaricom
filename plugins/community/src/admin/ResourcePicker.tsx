@@ -1,6 +1,10 @@
 // Gate Stage 5: search & select a community resource to mention in a lesson.
 import { useEffect, useRef, useState } from "react";
+import { Button } from "../../../../src/components/ui/button";
+import { Input } from "../../../../src/components/ui/input";
+import { Label } from "../../../../src/components/ui/label";
 import { call } from "./api";
+import { ErrorAlert, mutedClass } from "./window";
 import type { MentionAttrs } from "../mention";
 import { pushEscape } from "../escape-stack";
 
@@ -13,9 +17,12 @@ export function ResourcePicker({ onPick, onClose }: {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  // Kontrak G: Escape via the one stack (topmost layer only).
+  // Kontrak G: Escape via the one stack (topmost layer only). The
+  // window guard sees [data-resource-picker] and does not also close.
   useEffect(() => pushEscape(() => onClose()), [onClose]);
 
   useEffect(() => {
@@ -23,31 +30,68 @@ export function ResourcePicker({ onPick, onClose }: {
     timer.current = setTimeout(() => {
       setBusy(true);
       call<Hit[]>("classroom", { action: "resource-search", search: q })
-        .then(setHits).catch(() => setHits([])).finally(() => setBusy(false));
+        .then((rows) => { setHits(rows); setError(""); })
+        .catch((e) => {
+          setHits([]);
+          setError(e instanceof Error ? e.message : "Resource search failed.");
+        })
+        .finally(() => setBusy(false));
     }, 200);
     return () => { if (timer.current) clearTimeout(timer.current); };
   }, [q]);
 
+  // Keyboard: ArrowDown from the search box into the results,
+  // ArrowUp/Down between results; Enter/Space pick via onClick.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>(
+      "[data-resource-hit]") ?? [])];
+    if (!items.length) return;
+    e.preventDefault();
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === "ArrowDown"
+      ? items[Math.min(items.length - 1, index + 1)]
+      : items[Math.max(0, index - 1)];
+    next?.focus();
+  };
+
   return (
-    <div className="cm-toolbar" style={{ flexDirection: "column", alignItems: "stretch", gap: 6, padding: 10 }}>
-      <div style={{ display: "flex", gap: 8 }}>
-        <input autoFocus value={q} placeholder="Search course, lesson, post, event, quest…"
-          style={{ flex: 1, minHeight: 44 }} aria-label="Search resources to mention"
-          onChange={(e) => setQ(e.target.value)} />
-        <button type="button" className="cm-tool" onMouseDown={(e) => { e.preventDefault(); onClose(); }}>Close</button>
+    <div
+      ref={rootRef}
+      data-resource-picker
+      onKeyDown={onKeyDown}
+      className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3"
+    >
+      <div className="flex items-center gap-2">
+        <Label htmlFor="resource-picker-search">Mention resource</Label>
+        <Input
+          id="resource-picker-search"
+          autoFocus value={q}
+          placeholder="Search course, lesson, post, event, quest…"
+          className="min-h-11 flex-1"
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+          Close
+        </Button>
       </div>
-      {busy && <p className="cm-muted" style={{ margin: 0 }}>Searching…</p>}
-      {!busy && hits.length === 0 && <p className="cm-muted" style={{ margin: 0 }}>No resources found.</p>}
+      {busy && <p className={mutedClass} role="status">Searching…</p>}
+      {!busy && error && <ErrorAlert>{error}</ErrorAlert>}
+      {!busy && !error && hits.length === 0 && (
+        <p className={mutedClass}>No resources found.</p>
+      )}
       {hits.map((h) => (
-        <button key={`${h.kind}:${h.id}`} type="button" className="cm-tool"
-          style={{ textAlign: "left", minHeight: 44, display: "flex", justifyContent: "space-between", gap: 10 }}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            onPick({ kind: h.kind as MentionAttrs["kind"], id: h.id, title: h.title, href: h.href });
-          }}>
-          <span>{h.title}</span>
-          <small className="cm-muted">{h.kind} · {h.gate}</small>
-        </button>
+        <Button
+          key={`${h.kind}:${h.id}`}
+          type="button" variant="ghost" data-resource-hit
+          className="min-h-11 justify-between gap-3 text-left"
+          onClick={() => onPick({
+            kind: h.kind as MentionAttrs["kind"], id: h.id, title: h.title, href: h.href,
+          })}
+        >
+          <span className="min-w-0 truncate">{h.title}</span>
+          <small className="shrink-0 text-muted-foreground">{h.kind} · {h.gate}</small>
+        </Button>
       ))}
     </div>
   );

@@ -3,22 +3,25 @@ import Base from "../layouts/Base.astro";
 import { localizePath } from "../utils/locale";
 
 const currentLocale = Astro.currentLocale ?? "en";
+const t = currentLocale === "id"
+	? { title: "Halaman tidak ditemukan", lead: "Halaman ini tidak ada atau sudah pindah.", home: "Ke beranda", contact: "Hubungi kami" }
+	: { title: "Page not found", lead: "This page doesn’t exist or has moved.", home: "Go home", contact: "Contact us" };
 ---
 
-<Base title="Page not found">
+<Base title={t.title}>
 	<section class="container empty-state">
 		<p class="display not-found__code">404</p>
-		<h1 class="display empty-state__title">Page not found</h1>
+		<h1 class="display empty-state__title">{t.title}</h1>
 		<p class="lead">
-			This room is empty. The page you’re looking for doesn’t exist or has moved.
+			{t.lead}
 		</p>
 		<div class="actions">
-			<a href={localizePath("/", currentLocale)} class="btn btn-lg">Go home</a>
+			<a href={localizePath("/", currentLocale)} class="btn btn-lg">{t.home}</a>
 			<a
 				href={localizePath("/contact", currentLocale)}
 				class="btn btn-lg btn-secondary"
 			>
-				Contact us
+				{t.contact}
 			</a>
 		</div>
 	</section>

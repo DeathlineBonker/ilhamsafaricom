@@ -5,7 +5,7 @@
 // authorization is enforced server-side in payment's desk door.
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Eye, MoreHorizontal } from "lucide-react";
-import { formatIdr } from "./format";
+import { formatIdr } from "../../../src/lib/format";
 import { Badge } from "../../../src/components/ui/badge";
 import { Button } from "../../../src/components/ui/button";
 import {
@@ -139,23 +139,23 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
       "mark-paid": {
         title: "Mark paid?",
         body: order.method === "unselected"
-          ? `The buyer never chose a payment method. Only confirm if you verified a transfer of ${money(order)} in the bank account yourself. This fulfills the product and emails the buyer a receipt.`
-          : `Confirm payment received for ${money(order)}${order.proof_url ? " and proof checked" : ""}? This fulfills the product and emails the buyer a receipt.`,
+          ? `No method chosen. Confirm only if you verified ${money(order)} in the bank yourself.`
+          : `Received ${money(order)}${order.proof_url ? ", proof checked" : ""}? Fulfills + emails receipt.`,
         confirmLabel: "Mark paid",
       },
       "reject-proof": {
         title: "Reject proof?",
-        body: "The buyer is emailed and can upload a new proof. The order stays open.",
+        body: "Buyer emailed; can upload new proof.",
         confirmLabel: "Reject proof", danger: true,
       },
       "cancel": {
         title: "Cancel order?",
-        body: "Cancel this pending order? The buyer will need a new order to pay.",
+        body: "Buyer will need a new order.",
         confirmLabel: "Cancel order", danger: true,
       },
       "refund": {
-        title: "Refund order (owner only)?",
-        body: "Access granted by this order is revoked and the buyer emailed. The money is NOT returned automatically — you must send it back to the buyer manually yourself.",
+        title: "Refund order?",
+        body: "Access revoked, buyer emailed. Money NOT auto-returned — send it back manually.",
         confirmLabel: "Refund + revoke", danger: true,
       },
     };
@@ -225,15 +225,15 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
     label: string, key: keyof CashierSettings, placeholder = "",
   ) => settings && (
     <div className="space-y-1.5">
-      <label className="text-sm font-medium">{label}</label>
-      <Input value={String(settings[key] ?? "")} placeholder={placeholder}
+      <label className="text-sm font-medium" htmlFor={`cashier-${key}`}>{label}</label>
+      <Input id={`cashier-${key}`} value={String(settings[key] ?? "")} placeholder={placeholder}
         onChange={(e) => patchSettings({ [key]: e.target.value } as Partial<CashierSettings>)} />
     </div>
   );
   const secretField = (label: string, key: "apiToken" | "webhookSecret") => settings && (
     <div className="space-y-1.5">
-      <label className="text-sm font-medium">{label}{settings.secretsSet[key] ? " (saved — leave blank to keep)" : ""}</label>
-      <Input type="password" autoComplete="off" value={secrets[key]}
+      <label className="text-sm font-medium" htmlFor={`cashier-${key}`}>{label}{settings.secretsSet[key] ? " (saved)" : ""}</label>
+      <Input id={`cashier-${key}`} type="password" autoComplete="off" value={secrets[key]}
         placeholder={settings.secretsSet[key] ? "••••••••" : ""}
         onChange={(e) => { setSecrets({ ...secrets, [key]: e.target.value }); setSettingsDirty(true); }} />
     </div>
@@ -456,7 +456,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                                 )
                                 : (
                                   <DropdownMenuItem disabled>
-                                    Refund: owner only
+                                    Refund <Badge variant="outline">Owner only</Badge>
                                   </DropdownMenuItem>
                                 ))}
                               <DropdownMenuSeparator />
@@ -497,18 +497,17 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
       {settings && (
         <div className="space-y-4 rounded-lg border p-4">
           <div>
-            <h3 className="text-base font-semibold">Cashier settings</h3>
+            <h3 className="text-base font-semibold">Cashier settings <Badge variant="outline">Owner only</Badge></h3>
             <p className="text-sm text-muted-foreground">
-              Owner-only. Bank account{" "}
-              {settings.bankConfigured ? "configured" : "not configured — checkout refuses new orders until it is"}.
-              {" "}Moota {settings.mootaConfigured
-                ? "connected (automatic confirmation)"
+              Bank: {settings.bankConfigured ? "configured" : "not configured — checkout blocked"}.
+              {" "}Moota: {settings.mootaConfigured
+                ? "connected"
                 : settings.secretsSet.apiToken
-                  ? "token saved but webhook secret missing — polling check works, webhook will be refused until the secret is saved"
+                  ? "webhook secret missing"
                   : settings.secretsSet.webhookSecret
-                    ? "webhook secret saved but access token missing — webhook can confirm, polling check cannot"
-                    : "not connected (proof upload + Mark paid still work)"}.
-              Credentials are write-only and never shown back.
+                    ? "access token missing"
+                    : "not connected"}.
+              Credentials write-only.
             </p>
           </div>
           <label className="flex w-fit cursor-pointer items-center gap-2 text-sm font-medium">
@@ -521,17 +520,16 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
             {field("Bank name", "bankName", "BCA")}
             {field("Account number", "bankAccountNumber")}
             {field("Account holder name", "bankAccountName")}
-            {field("Cashier alert emails (comma separated)", "alertEmails", "owner@example.com, team@example.com")}
-            {field("Site origin for payment email links", "siteOrigin", "https://ilhamsafari.com")}
-            {field("Moota API base URL", "apiBase", "https://app.moota.co/api/v2")}
+            {field("Alert emails (comma separated)", "alertEmails", "owner@example.com, team@example.com")}
+            {field("Site origin (email links)", "siteOrigin", "https://ilhamsafari.com")}
+            {field("Moota API URL", "apiBase", "https://app.moota.co/api/v2")}
             {secretField("Moota access token", "apiToken")}
             {secretField("Moota webhook secret", "webhookSecret")}
           </div>
           <p className="text-sm text-muted-foreground">
-            Webhook URL to paste into Moota:{" "}
+            Moota webhook:{" "}
             <code>{typeof window !== "undefined" ? window.location.origin : ""}/api/payment</code>{" "}
-            (POST, Signature header verified against the webhook secret
-            above — the same secret must be set in Moota).
+            (POST, signature verified; same secret in Moota).
           </p>
           <Separator />
           <div className="flex flex-wrap gap-2">
@@ -543,7 +541,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
               disabled={!!busy || settingsDirty
                 || !!secrets.apiToken.trim() || !!secrets.webhookSecret.trim()}
               title={settingsDirty || secrets.apiToken.trim() || secrets.webhookSecret.trim()
-                ? "Save cashier settings first — the test checks the saved token, not unsaved edits"
+                ? "Save first — test uses saved token"
                 : undefined}
               onClick={() => void deskCall("test-connection")}>
               {busy === "test-connection" ? "Testing…"
@@ -556,7 +554,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
       )}
       {permissions && !permissions.canEditSettings && (
         <p className="text-sm text-muted-foreground">
-          Cashier settings (bank account, Moota, alert emails) are owner-only.
+          Cashier settings <Badge variant="outline">Owner only</Badge>
         </p>
       )}
 

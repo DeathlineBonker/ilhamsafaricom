@@ -1,8 +1,10 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
+import { SCHEMA_VERSION } from "../src/schema";
 import {
-  DEFAULT_PREFS, backoffMinutes, escapeHtml, prefsAllow, renderEmail,
+  DEFAULT_PREFS, backoffMinutes, prefsAllow, renderEmail,
 } from "../src/email";
+import { escapeHtml } from "../../../src/lib/format";
 
 describe("prefsAllow", () => {
   test("defaults allow every category", () => {
@@ -59,9 +61,11 @@ describe("renderEmail", () => {
 import { Database } from "bun:sqlite";
 import {
   classifyEmailError, communityOutboxStatus, drainOutbox, emailPriority,
-  extractMessageId, requeueCommunityOutbox, DRAIN_BATCH,
-  DRAIN_BUDGET_MS, SEND_TIMEOUT_MS,
+  extractMessageId, requeueCommunityOutbox,
 } from "../src/email";
+import {
+  OUTBOX_DRAIN_BATCH, OUTBOX_DRAIN_BUDGET_MS, OUTBOX_SEND_TIMEOUT_MS,
+} from "../../../src/lib/email-outbox";
 import { readFileSync } from "node:fs";
 import { COMMUNITY_ID } from "../src/constants";
 
@@ -133,12 +137,12 @@ describe("slice B classify/extract", () => {
   });
   test("kapasitas drain: >=30/menit total, timeout di atas mailer, muat cron", () => {
     // Dua outbox x batch ini per menit cron (lantai kontrak 30).
-    expect(DRAIN_BATCH * 2).toBeGreaterThanOrEqual(30);
+    expect(OUTBOX_DRAIN_BATCH * 2).toBeGreaterThanOrEqual(30);
     // Di atas abort fetch mailer 10s: kiriman lambat yang berhasil
     // tercatat, bukan di-retry jadi duplikat.
-    expect(SEND_TIMEOUT_MS).toBeGreaterThan(10_000);
+    expect(OUTBOX_SEND_TIMEOUT_MS).toBeGreaterThan(10_000);
     // Start terakhir + satu kiriman terburuk muat di hook cron 50s.
-    expect(DRAIN_BUDGET_MS + SEND_TIMEOUT_MS).toBeLessThanOrEqual(50_000);
+    expect(OUTBOX_DRAIN_BUDGET_MS + OUTBOX_SEND_TIMEOUT_MS).toBeLessThanOrEqual(50_000);
   });
 });
 
@@ -283,7 +287,7 @@ describe("Batch 1: satu mesin bersama", () => {
       expect(src).not.toContain("ensureCommunityOutboxColumns");
     }
     const schema = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(schema).toContain("SCHEMA_VERSION = 45");
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45); // floor; exact owner schema.test.ts
     expect(schema).toContain("community_email_drain_log");
   });
 });

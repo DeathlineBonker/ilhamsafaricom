@@ -2,13 +2,23 @@
 // moderation queue (paginated), recent admin actions. No zero-flash:
 // values render only after load.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { longDate, dateTime } from "../dates";
+import { longDate, dateTime } from "../../../../src/lib/format";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS } from "../rules";
 import { postPath } from "../constants";
 import { renderBodyHtml, renderExcerptHtml } from "../portable";
 import type { AdminLogEntry, OverviewStats } from "../rules";
-import { Badge, Disclosure, Row, SectionHeader, SidePanel, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { Input } from "../../../../src/components/ui/input";
+import { Label } from "../../../../src/components/ui/label";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { confirmDialog } from "../confirm-dialog";
+import {
+  Badge, Disclosure, EmptyState, ErrorAlert, Row, SectionHeader, SidePanel,
+  Skeleton, actionsClass, bulkBarClass, checkInputClass, checkLabelClass,
+  footNoteClass, formatNumber, mutedClass, pagerClass, tierVariant,
+} from "./window";
 
 interface QueueItem {
   kind: "post" | "comment";
@@ -97,20 +107,19 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
     } finally { setBusy(false); }
   };
   if (!status) return (
-    <div className="cm-card">
+    <Card className="mt-5 p-5">
       <SectionHeader title="Email outbox health" />
-      <p className="cm-muted">
-        {loadError || "Loading email health…"}{" "}
-        {loadError && (
-          <button type="button" className="cm-secondary"
-            onClick={() => void load()}>Retry</button>
-        )}
-      </p>
-    </div>
+      {loadError
+        ? <ErrorAlert>{loadError}{" "}
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => void load()}>Retry</Button>
+          </ErrorAlert>
+        : <Skeleton label="Loading email health…" />}
+    </Card>
   );
   const block = (label: string, scope: string, s: OutboxStatusView | null) => (
     <div key={scope}>
-      <p className="cm-muted">
+      <p className={mutedClass}>
         <strong>{label}</strong>: pending {s?.counts.pending ?? "—"} · sending{" "}
         {s?.counts.sending ?? "—"} · sent {s?.counts.sent ?? "—"} · failed{" "}
         {s?.counts.failed ?? "—"} · stale {s?.counts.stale ?? "—"}
@@ -120,15 +129,9 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
           ? ` · last drain ${dateTime(s.lastDrain.started_at)} (sent ${s.lastDrain.sent}, failed ${s.lastDrain.failed}, retried ${s.lastDrain.retried}, stale ${s.lastDrain.stale})`
           : " · no drain recorded yet"}
       </p>
-      {(s?.sentLast7Days?.length ?? 0) > 0 && (
-        <p className="cm-muted">
-          Last 7 days email credit estimate (≈{s!.sentLast7Days!.reduce((a, r) => a + r.n, 0)} credits):{" "}
-          {s!.sentLast7Days!.map((r) => `${r.kind} ${r.n}`).join(" · ")}
-        </p>
-      )}
       {(s?.relevantOld.length ?? 0) > 0 && (
-        <p className="cm-muted">
-          Still relevant, will send on next drain:{" "}
+        <p className={mutedClass}>
+          Will send next drain:{" "}
           {s!.relevantOld.map((r) => `${r.kind} → ${r.email} (${dateTime(r.created_at)})`).join("; ")}
         </p>
       )}
@@ -137,15 +140,15 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
           title={`${r.status} · ${r.kind} → ${r.email}`}
           meta={`${dateTime(r.created_at)} · attempts ${r.attempts}${r.last_error ? ` · ${r.last_error}` : ""}`}
           actions={
-            <button type="button" className="cm-secondary" disabled={busy}
-              onClick={() => void requeue(scope, r.id)}>Requeue</button>
+            <Button type="button" variant="outline" size="sm" disabled={busy}
+              onClick={() => void requeue(scope, r.id)}>Requeue</Button>
           } />
       ))}
       {((s?.counts.failed ?? 0) + (s?.counts.stale ?? 0)) > 0 && (
-        <button type="button" className="cm-secondary" disabled={busy}
+        <Button type="button" variant="outline" size="sm" disabled={busy}
           onClick={() => void requeue(scope)}>
           Requeue all failed/stale ({label})
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -163,30 +166,28 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   const credit7 = (s: OutboxStatusView | null) =>
     (s?.sentLast7Days ?? []).reduce((a, r) => a + r.n, 0);
   return (
-    <div className="cm-card">
+    <Card className="mt-5 p-5">
       <SectionHeader title="Email outbox health" />
-      <p className="cm-muted">
+      <p className={mutedClass}>
         Cron email-outbox-drain: {cronText("email-outbox-drain")} ·
-        {" "}payment-cashier: {cronText("payment-cashier")}. Non-transactional
-        mail older than 48h is held as stale, never sent blindly; payment
-        and transactional mail stays relevant.
+        {" "}payment-cashier: {cronText("payment-cashier")}.
+        Stale non-transactional mail (&gt;48h) is held.
       </p>
-      <p className="cm-muted">
-        Email credit estimate, last 7 days: ≈{credit7(status.community) + credit7(status.payment)} credits
-        (1 sent email = 1 credit; bounces cost extra)
+      <p className={mutedClass}>
+        Email credits (7d): ≈{formatNumber(credit7(status.community) + credit7(status.payment))}
       </p>
       {block("Community", "community", status.community)}
       {status.payment
         ? block("Payment", "payment", status.payment)
         : (
-          <p className="cm-muted">
+          <p className={mutedClass}>
             <strong>Payment</strong>: could not be read
             {status.paymentError ? ` — ${status.paymentError}` : ""}{" "}
-            <button type="button" className="cm-secondary"
-              onClick={() => void load()}>Retry</button>
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => void load()}>Retry</Button>
           </p>
         )}
-    </div>
+    </Card>
   );
 }
 
@@ -201,7 +202,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [focusIdx, setFocusIdx] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [confirmDialog, askConfirm] = useConfirm();
+  const askConfirm = confirmDialog;
   const [log, setLog] = useState<{ entries: AdminLogEntry[]; total: number; page: number; pages: number } | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [reviewing, setReviewing] = useState<QueueItem | null>(null);
@@ -295,39 +296,42 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     }
   };
 
-  if (!stats && !moderatorOnly) return <div>{error ? <p className="cm-error">{error}</p> : <Skeleton label="Loading overview…" />}</div>;
+  if (!stats && !moderatorOnly) return <div>{error ? <ErrorAlert>{error}</ErrorAlert> : <Skeleton label="Loading overview…" />}</div>;
   const stat = (value: number, label: string, tab: string) => (
-    <button type="button" className="cm-stat" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}>
-      <strong>{value}</strong><span>{label}</span>
+    <button type="button" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}
+      className="flex min-h-11 flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <strong className="text-xl font-semibold">{formatNumber(value)}</strong>
+      <span className="text-xs text-muted-foreground">{label}</span>
     </button>
   );
 
   return (
     <>
-      {confirmDialog}
-      {error && <p className="cm-error">{error}</p>}
-      <div className="cm-card">
-        <SectionHeader title={<>Moderation queue{queue ? <span className="cm-muted"> ({queue.total})</span> : ""}</>} />
-        {queue && queue.total === 0 && <p className="cm-empty cm-empty--compact">Nothing waiting.</p>}
+      {error && !reviewing && <ErrorAlert>{error}</ErrorAlert>}
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Moderation queue{queue ? <span className={mutedClass}> ({formatNumber(queue.total)})</span> : ""}</>} />
+        {!queue && <Skeleton label="Loading moderation queue…" />}
+        {queue && queue.total === 0 && <EmptyState compact>Nothing waiting.</EmptyState>}
         {queue && queue.items.length > 0 && (
           <>
-            <div className="cm-bulkbar">
-              <label className="cm-check-inline">
-                <input type="checkbox" className="cm-row-check" aria-label="Select page"
+            <div className={bulkBarClass}>
+              <label className={checkLabelClass}>
+                <input type="checkbox" className={checkInputClass} aria-label="Select page"
                   checked={queue.items.every((i) => checked.has(`${i.kind}:${i.id}`))}
                   onChange={(e) => setChecked(e.target.checked
                     ? new Set(queue.items.map((i) => `${i.kind}:${i.id}`))
                     : new Set())} />{" "}
                 Select page
               </label>
-              <strong>{checked.size} selected</strong>
-              <button type="button" className="cm-secondary" disabled={busy || !checked.size}
-                onClick={() => void bulkModerate("bulk-approve")}>Approve selected</button>
-              <button type="button" className="cm-secondary" disabled={busy || !checked.size}
-                onClick={() => void bulkModerate("bulk-hide")}>Hide selected</button>
-              <input aria-label="Moderation reason (audit log)" placeholder="Reason (audit log)"
+              <strong>{formatNumber(checked.size)} selected</strong>
+              <Button type="button" variant="outline" size="sm" disabled={busy || !checked.size}
+                onClick={() => void bulkModerate("bulk-approve")}>Approve selected</Button>
+              <Button type="button" variant="outline" size="sm" disabled={busy || !checked.size}
+                onClick={() => void bulkModerate("bulk-hide")}>Hide selected</Button>
+              <Input aria-label="Moderation reason (audit log)" placeholder="Reason (audit log)"
+                className="w-56 max-w-full"
                 value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
-              <span className="cm-muted">Keys: j/k move · a approve · h hide</span>
+              <span className={mutedClass}>j/k · a approve · h hide</span>
             </div>
             <div ref={queueRef} tabIndex={0} onKeyDown={onQueueKey} aria-label="Moderation queue, keyboard shortcuts j k a h">
               {queue.items.map((item, idx) => (
@@ -336,7 +340,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                   selected={idx === focusIdx}
                   onClick={() => { setFocusIdx(idx); setReviewing(item); }}
                   title={<>
-                    <input type="checkbox" className="cm-row-check" aria-label={`Select ${item.title}`}
+                    <input type="checkbox" className={checkInputClass} aria-label={`Select ${item.title}`}
                       checked={checked.has(`${item.kind}:${item.id}`)}
                       onClick={(e) => e.stopPropagation()}
                       onChange={() => setChecked((prev) => {
@@ -359,18 +363,18 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                     {item.kind === "comment" && <> on “{item.post_title}”</>}
                   </>}
                   actions={<>
-                    <button type="button" className="cm-ghost" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); setFocusIdx(idx); setReviewing(item); }}>Review</button>
-                    <button type="button" className="cm-ghost" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>{item.status === "published" ? "Keep" : "Approve"}</button>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); setFocusIdx(idx); setReviewing(item); }}>Review</Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); void moderate("approve", item.kind, item.id); }}>{item.status === "published" ? "Keep" : "Approve"}</Button>
                     {item.report_count > 0 && item.status === "published" && (
-                      <button type="button" className="cm-ghost" disabled={busy}
-                        onClick={(e) => { e.stopPropagation(); void moderate("dismiss", item.kind, item.id); }}>Dismiss reports</button>
+                      <Button type="button" variant="ghost" size="sm" disabled={busy}
+                        onClick={(e) => { e.stopPropagation(); void moderate("dismiss", item.kind, item.id); }}>Dismiss reports</Button>
                     )}
-                    <button type="button" className="cm-ghost" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); void moderate("hide", item.kind, item.id); }}>Hide</button>
-                    <button type="button" className="cm-ghost" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); void moderate("trust", "member", item.author_id); }}>Trust author</button>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); void moderate("hide", item.kind, item.id); }}>Hide</Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy}
+                      onClick={(e) => { e.stopPropagation(); void moderate("trust", "member", item.author_id); }}>Trust author</Button>
                   </>}
                 />
               ))}
@@ -378,141 +382,138 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
           </>
         )}
         {queue && queue.total > 20 && (
-          <p className="cm-pager">
-            <button type="button" className="cm-ghost" disabled={queue.page <= 1}
-              onClick={() => void load(queue.page - 1)} aria-label="Previous page">‹</button>
+          <p className={pagerClass}>
+            <Button type="button" variant="ghost" size="sm" disabled={queue.page <= 1}
+              onClick={() => void load(queue.page - 1)} aria-label="Previous page">‹</Button>
             <span> Page {queue.page} of {queue.pages} </span>
-            <button type="button" className="cm-ghost" disabled={queue.page >= queue.pages}
-              onClick={() => void load(queue.page + 1)} aria-label="Next page">›</button>
+            <Button type="button" variant="ghost" size="sm" disabled={queue.page >= queue.pages}
+              onClick={() => void load(queue.page + 1)} aria-label="Next page">›</Button>
           </p>
         )}
-      </div>
+      </Card>
 
       {/* M4: moderation queue first; stats are secondary on mobile (and desktop). */}
-      {stats && <div className="cm-card">
-        <div className="cm-stats">
+      {stats && <Card className="mt-5 p-5">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
           {stat(stats.member_count, "Members", "members")}
           {stat(stats.joined_30d, "Joined (30d)", "members")}
           {stat(stats.waiting, "Moderation", "overview")}
           {stat(stats.courses, `Courses · ${stats.courses_published} published`, "classroom")}
           {stat(stats.active_invites, "Active invites", "plans")}
         </div>
-        <div className="cm-actions">
+        <div className={actionsClass}>
           {TIER_SLOTS.map((slot) => (
             <Badge key={slot} variant={tierVariant(slot)}>
-              {TIER_LABELS[slot]} · {stats.tier_counts[slot] ?? 0}
+              {TIER_LABELS[slot]} · {formatNumber(stats.tier_counts[slot] ?? 0)}
             </Badge>
           ))}
         </div>
-        <p className="cm-muted" style={{ marginTop: 14 }}>
+        <p className={mutedClass} style={{ marginTop: 14 }}>
           Visibility: <strong>{stats.visibility === "private" ? "Private" : "Public"}</strong>
-          {" — "}{stats.visibility === "private"
-            ? "only active members can see inside."
-            : "anyone can read the feed and About."}{" "}
-          <button type="button" className="cm-ghost" onClick={() => onNavigate?.("settings")}>Settings</button>
+{" "}
+          <Button type="button" variant="ghost" size="sm" onClick={() => onNavigate?.("settings")}>Settings</Button>
         </p>
-      </div>}
+      </Card>}
 
       {(queue?.signals?.length ?? 0) > 0 && (
-        <div className="cm-card">
-          <SectionHeader title={<>Identity review<span className="cm-muted"> ({queue!.signals!.length})</span></>} />
-          <p className="cm-muted">Ban-evasion signals — these members are not banned, but their content holds until you dismiss.</p>
-          <Disclosure title="How it works">
-            <p className="cm-muted">Signals come from hashed email/IP matches and join velocity. Ban from Members if the evidence convinces you.</p>
-          </Disclosure>
+        <Card className="mt-5 p-5">
+          <SectionHeader title={<>Identity review<span className={mutedClass}> ({formatNumber(queue!.signals!.length)})</span></>} />
+          <p className={mutedClass}>Not banned — content holds until dismissed. Ban from Members.</p>
           {queue!.signals!.map((sig) => (
             <Row key={sig.id}
               title={sig.author_name || "Member"}
               badges={<Badge variant="muted">{sig.signal_type.replace(/_/g, " ")}</Badge>}
               meta={<>{sig.detail} · {dateTime(sig.created_at)}</>}
               actions={<>
-                <button type="button" className="cm-ghost" disabled={busy}
-                  onClick={() => onNavigate?.("members", sig.user_id)}>View member</button>
-                <button type="button" className="cm-secondary" disabled={busy}
+                <Button type="button" variant="ghost" size="sm" disabled={busy}
+                  onClick={() => onNavigate?.("members", sig.user_id)}>View member</Button>
+                <Button type="button" variant="outline" size="sm" disabled={busy}
                   onClick={async () => {
                     setBusy(true);
                     try {
                       await call("moderate", { action: "signal-dismiss", target_id: sig.id, reason: reason || undefined });
-                      notify("Signal dismissed — member's content publishes normally again.");
+                      notify("Signal dismissed.");
                       await load(queue?.page ?? 1);
                     } catch (e) { setError(e instanceof Error ? e.message : "Dismiss failed."); }
                     finally { setBusy(false); }
-                  }}>Dismiss — member is fine</button>
+                  }}>Dismiss — member is fine</Button>
               </>} />
           ))}
-        </div>
+        </Card>
       )}
 
-      <div className="cm-card">
-        <SectionHeader title={<>Hidden content{hidden ? <span className="cm-muted"> ({hidden.total})</span> : ""}</>} />
-        {hidden && hidden.total === 0 && <p className="cm-empty cm-empty--compact">Nothing hidden.</p>}
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Hidden content{hidden ? <span className={mutedClass}> ({formatNumber(hidden.total)})</span> : ""}</>} />
+        {!hidden && <Skeleton label="Loading hidden content…" />}
+        {hidden && hidden.total === 0 && <EmptyState compact>Nothing hidden.</EmptyState>}
         {(hiddenShowAll ? hidden?.items : hidden?.items.slice(0, 5))?.map((item) => (
           <Row key={`${item.kind}:${item.id}`} title={item.title || "(untitled)"}
             badges={<><Badge variant="muted">{item.kind}</Badge>
               {item.category_label && <Badge variant="neutral">{item.category_label}</Badge>}
               {item.hold_reason && <Badge variant="muted">{item.hold_reason}</Badge>}</>}
             meta={<>{item.author_name || "Member"} · {dateTime(item.created_at)}{item.excerpt && item.excerpt !== item.title ? <> — <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderExcerptHtml(item.excerpt, item.excerpt_pt, 240, { mentionNames: item.mention_names }) }} /></> : null}</>}
-            actions={<button type="button" className="cm-ghost" disabled={busy}
-              onClick={() => void moderate("restore", item.kind, item.id)}>Restore</button>} />
+            actions={<Button type="button" variant="ghost" size="sm" disabled={busy}
+              onClick={() => void moderate("restore", item.kind, item.id)}>Restore</Button>} />
         ))}
         {hidden && !hiddenShowAll && hidden.items.length > 5 && (
-          <p className="cm-pager">
-            <button type="button" className="cm-ghost" onClick={() => setHiddenShowAll(true)}>
-              Show all ({hidden.total})
-            </button>
+          <p className={pagerClass}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setHiddenShowAll(true)}>
+              Show all ({formatNumber(hidden.total)})
+            </Button>
           </p>
         )}
         {hidden && hiddenShowAll && hidden.pages > 1 && (
-          <p className="cm-pager">
-            <button type="button" className="cm-ghost" disabled={hidden.page <= 1}
-              onClick={() => void loadHidden(hidden.page - 1)} aria-label="Previous page">‹</button>
+          <p className={pagerClass}>
+            <Button type="button" variant="ghost" size="sm" disabled={hidden.page <= 1}
+              onClick={() => void loadHidden(hidden.page - 1)} aria-label="Previous page">‹</Button>
             <span> Page {hidden.page} of {hidden.pages} </span>
-            <button type="button" className="cm-ghost" disabled={hidden.page >= hidden.pages}
-              onClick={() => void loadHidden(hidden.page + 1)} aria-label="Next page">›</button>
+            <Button type="button" variant="ghost" size="sm" disabled={hidden.page >= hidden.pages}
+              onClick={() => void loadHidden(hidden.page + 1)} aria-label="Next page">›</Button>
           </p>
         )}
-      </div>
+      </Card>
 
       {reviewing && (
         <SidePanel
           title={reviewing.kind === "post" ? "Review post" : "Review comment"}
           onClose={() => setReviewing(null)}
           footer={<>
-            <span className="cm-foot-note">
+            <span className={footNoteClass}>
               {reviewing.author_name || "Member"} · {dateTime(reviewing.created_at)}
             </span>
-            <button type="button" className="cm-ghost" disabled={busy}
+            <Button type="button" variant="ghost" size="sm" disabled={busy}
               onClick={() => void moderate("trust", "member", reviewing.author_id)}>
               Trust author
-            </button>
-            <button type="button" className="cm-secondary" disabled={busy}
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={busy}
               onClick={() => void moderate("hide", reviewing.kind, reviewing.id)}>
               Hide
-            </button>
+            </Button>
             {reviewing.report_count > 0 && reviewing.status === "published" && (
-              <button type="button" className="cm-ghost" disabled={busy}
+              <Button type="button" variant="ghost" size="sm" disabled={busy}
                 onClick={() => void moderate("dismiss", reviewing.kind, reviewing.id)}>
                 Dismiss reports
-              </button>
+              </Button>
             )}
-            <button type="button" disabled={busy}
+            <Button type="button" size="sm" disabled={busy}
               onClick={() => void moderate("approve", reviewing.kind, reviewing.id)}>
               {reviewing.status === "published" ? "Keep" : "Approve"}
-            </button>
+            </Button>
           </>}
         >
-          <p>
+          {error && <ErrorAlert>{error}</ErrorAlert>}
+          <p className="flex flex-wrap gap-2">
             <Badge variant="muted">{reviewing.kind === "post" ? "Post" : "Comment"}</Badge>{" "}
             {reviewing.category_label && <Badge variant="neutral">{reviewing.category_label}</Badge>}
           </p>
           <h3 style={{ margin: "12px 0 8px", fontSize: 18 }}>{reviewing.title}</h3>
           {reviewing.kind === "comment" && (
-            <p className="cm-muted">On “{reviewing.post_title}”</p>
+            <p className={mutedClass}>On “{reviewing.post_title}”</p>
           )}
-          {reviewing.hold_reason && <p className="cm-muted">Held: {reviewing.hold_reason}</p>}
-          {reviewing.author_history && <p className="cm-muted">Author history: joined {reviewing.author_history.joined_at ? longDate(reviewing.author_history.joined_at) : "—"} · {reviewing.author_history.posts_published} published posts · {reviewing.author_history.comments_published} comments · {reviewing.author_history.posts_hidden + reviewing.author_history.comments_hidden} hidden · {reviewing.author_history.reports_received} reports received · {reviewing.author_history.sanctions} sanctions ({reviewing.author_history.warnings} warnings) · {reviewing.author_history.trusted ? "trusted" : `${reviewing.author_history.approved_count}/3 approvals`}</p>}
+          {reviewing.hold_reason && <p className={mutedClass}>Held: {reviewing.hold_reason}</p>}
+          {reviewing.author_history && <p className={mutedClass}>Author history: joined {reviewing.author_history.joined_at ? longDate(reviewing.author_history.joined_at) : "—"} · {reviewing.author_history.posts_published} posts · {reviewing.author_history.comments_published} comments · {reviewing.author_history.posts_hidden + reviewing.author_history.comments_hidden} hidden · {reviewing.author_history.reports_received} reports · {reviewing.author_history.sanctions} sanctions ({reviewing.author_history.warnings} warnings) · {reviewing.author_history.trusted ? "trusted" : `${reviewing.author_history.approved_count}/3 approvals`}</p>}
           {reviewing.reports.length > 0 && (
-            <p className="cm-muted">Reports ({reviewing.report_count}, weight {reviewing.report_weight}):{" "}
+            <p className={mutedClass}>Reports ({reviewing.report_count}, weight {reviewing.report_weight}):{" "}
               {reviewing.reports.map((r) => `${r.reason} by ${r.reporter_name || "member"}`).join(" · ")}</p>
           )}
           {reviewing.excerpt && reviewing.excerpt !== reviewing.title && (
@@ -526,9 +527,9 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         </SidePanel>
       )}
 
-      {stats && <div className="cm-card">
+      {stats && <Card className="mt-5 p-5">
         <SectionHeader title="Recent members" />
-        {stats.recent_members.length === 0 && <p className="cm-empty cm-empty--compact">No members yet.</p>}
+        {stats.recent_members.length === 0 && <EmptyState compact>No members yet.</EmptyState>}
         {stats.recent_members.map((m) => (
           <Row
             key={m.user_id}
@@ -538,33 +539,33 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             meta={<>{m.email} · Joined {longDate(m.joined_at)} · click to manage</>}
           />
         ))}
-      </div>}
+      </Card>}
 
       {!moderatorOnly && (
-        <Disclosure title="System" hint="Email health, reviews, storage, admin actions">
+        <Disclosure title="System">
           <EmailHealthPanel notify={notify} />
       {!moderatorOnly && (
-        <div className="cm-card">
-          <SectionHeader title={<>Member reviews{reviews.length > 0 && <span className="cm-muted"> ({reviews.length})</span>}</>} />
-          {reviews.length === 0 && <p className="cm-empty cm-empty--compact">No reviews yet.</p>}
+        <Card className="mt-5 p-5">
+          <SectionHeader title={<>Member reviews{reviews.length > 0 && <span className={mutedClass}> ({formatNumber(reviews.length)})</span>}</>} />
+          {reviews.length === 0 && <EmptyState compact>No reviews yet.</EmptyState>}
           {reviews.map((r) => (
             <Row key={r.id}
               title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
               meta={r.body ? <span className="rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(r.body, r.body_pt, { mentionNames: (r as { mention_names?: Record<string, string | null> }).mention_names }) }} /> : "—"}
-              actions={<button type="button" className="cm-ghost" disabled={busy}
+              actions={<Button type="button" variant="ghost" size="sm" disabled={busy}
                 onClick={async () => { setBusy(true); try { await call("overview", { action: "review-status", id: r.id, status: r.status === "hidden" ? "visible" : "hidden" }); await loadReviews(); notify("Review updated."); } catch (e) { setError(e instanceof Error ? e.message : "Could not update review."); } finally { setBusy(false); } }}>
-                {r.status === "hidden" ? "Show" : "Hide"}</button>}
+                {r.status === "hidden" ? "Show" : "Hide"}</Button>}
             />
           ))}
-        </div>
+        </Card>
       )}
 
       {!moderatorOnly && (
-        <div className="cm-card">
+        <Card className="mt-5 p-5">
           <SectionHeader title="Storage" />
-          <p className="cm-muted">Delete uploaded images older than 7 days that no post, course, event, or lesson references.</p>
-          <button type="button" className="cm-secondary" disabled={busy}
+          <p className={mutedClass}>Unused uploads older than 7 days.</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy}
             onClick={async () => {
               setBusy(true);
               try {
@@ -572,7 +573,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
                 if (dry.orphans === 0) { notify(`Scanned ${dry.scanned} uploads — no orphans to delete.`); return; }
                 const ok = await askConfirm({
                   title: `Delete ${dry.orphans} orphan upload${dry.orphans === 1 ? "" : "s"}?`,
-                  body: `Scanned ${dry.scanned} uploads. ${dry.orphans} file(s) older than 7 days are not referenced by any post, course, event, or lesson. Deleting is permanent.`,
+                  body: `${dry.orphans} unused file(s), older than 7 days. Permanent.`,
                   confirmLabel: "Delete orphans", danger: true,
                 });
                 if (!ok) return;
@@ -581,15 +582,16 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               } catch { notify("Cleanup failed."); } finally { setBusy(false); }
             }}>
             Clean orphan uploads
-          </button>
-        </div>
+          </Button>
+        </Card>
       )}
 
       {!moderatorOnly && (
-        <div className="cm-card">
-          <SectionHeader title={<>Admin actions{log ? <span className="cm-muted"> ({log.total})</span> : ""}</>} />
-          <div className="cm-filters">
-            <select aria-label="Filter by action" value={logFilter}
+        <Card className="mt-5 p-5">
+          <SectionHeader title={<>Admin actions{log ? <span className={mutedClass}> ({formatNumber(log.total)})</span> : ""}</>} />
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Label htmlFor="overview-log-filter">Filter by action</Label>
+            <NativeSelect id="overview-log-filter" value={logFilter}
               onChange={(e) => { setLogFilter(e.target.value); void loadLog(1, e.target.value); }}>
               <option value="">All actions</option>
               <option value="member.">Member actions</option>
@@ -600,9 +602,9 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               <option value="settings.">Settings</option>
               <option value="members.export">Exports (PII)</option>
               <option value="moderator.">Moderator assignments</option>
-            </select>
+            </NativeSelect>
           </div>
-          {log && log.entries.length === 0 && <p className="cm-empty cm-empty--compact">No admin actions recorded.</p>}
+          {log && log.entries.length === 0 && <EmptyState compact>No admin actions recorded.</EmptyState>}
           {log?.entries.map((entry, i) => (
             <Row
               key={i}
@@ -611,15 +613,15 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
             />
           ))}
           {log && log.total > 20 && (
-            <p className="cm-pager">
-              <button type="button" className="cm-ghost" disabled={log.page <= 1}
-                onClick={() => void loadLog(log.page - 1)} aria-label="Previous page">‹</button>
+            <p className={pagerClass}>
+              <Button type="button" variant="ghost" size="sm" disabled={log.page <= 1}
+                onClick={() => void loadLog(log.page - 1)} aria-label="Previous page">‹</Button>
               <span> Page {log.page} of {log.pages} </span>
-              <button type="button" className="cm-ghost" disabled={log.page >= log.pages}
-                onClick={() => void loadLog(log.page + 1)} aria-label="Next page">›</button>
+              <Button type="button" variant="ghost" size="sm" disabled={log.page >= log.pages}
+                onClick={() => void loadLog(log.page + 1)} aria-label="Next page">›</Button>
             </p>
           )}
-        </div>
+        </Card>
       )}
         </Disclosure>
       )}

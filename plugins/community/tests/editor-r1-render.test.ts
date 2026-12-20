@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): Portable Text is the one render source; retained locks pin render ownership.
 // Editor refine R1 (ED-13/22/26/27/28/29/30/31): PT is the render
 // source on every surface, excerpts are clean visible text, orphan
 // cleanup scans every PT column.

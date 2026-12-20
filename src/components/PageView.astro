@@ -36,10 +36,10 @@ const hasHero = blocks.some((block) => block._type === "marketing_hero");
 			<h1 class="display empty-state__title">{title}</h1>
 			{Astro.locals.user && (
 				<>
-					<p class="lead">This page has no blocks yet. Add some in the editor, then publish.</p>
+					<p class="lead">{Astro.currentLocale === "id" ? "Belum ada blok. Tambah di editor, lalu terbitkan." : "No blocks yet. Add some in the editor, then publish."}</p>
 					<div class="actions">
 						<a href={`/_emdash/admin/content/pages/${page.data.id}`} class="btn btn-lg">
-							Edit page
+							{Astro.currentLocale === "id" ? "Edit halaman" : "Edit page"}
 						</a>
 					</div>
 				</>

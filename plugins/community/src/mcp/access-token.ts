@@ -31,6 +31,7 @@ import type { Community } from "../rules";
 import { gateContext } from "../tiers";
 import { membershipRoleNumber } from "../identity";
 import { fail, moderatorCategoriesFor, type Caller } from "./guard";
+import { sha256 } from "../../../../src/lib/format";
 
 export type McpTokenScope = "read" | "write";
 export const MCP_TOKEN_PREFIX = "sdq_mcp_";
@@ -49,12 +50,6 @@ export interface McpTokenRow {
   created_at: string;
 }
 
-const sha256 = async (text: string) => {
-  const digest = await crypto.subtle.digest(
-    "SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0")).join("");
-};
 
 async function dbOr(db?: D1DatabaseLike): Promise<D1DatabaseLike> {
   return db ?? (await getDb());

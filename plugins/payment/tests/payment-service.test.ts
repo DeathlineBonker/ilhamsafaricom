@@ -10,7 +10,7 @@ import {
   retryFulfillmentQueue, type ConfirmedOrder,
 } from "../src/public";
 import { canMarkPaid, canRefundPaymentOrder, namespacedDedupeKey } from "../src/api";
-import { formatIdr } from "../src/format";
+import { formatIdr } from "../../../src/lib/format";
 import { proofKeyFromUrl, proofUrlForKey, proofUrlForOrder, validateProofUpload } from "../src/proof";
 import { getOrder, listOrderCashierEmails, verifyGuestToken } from "../src/orders";
 // Admin transitions are internal since Tahap 4 §3.3 (desk door is the
@@ -151,8 +151,9 @@ describe("P1 public contract primitives", () => {
     const win = { created_at: "2026-12-16T09:00:00.000Z", expires_at: "2026-12-17T09:00:00.000Z" };
     expect(matchMutations([{ id: "h", total: 50000, method: "xendit", ...win }], muts)).toEqual([]);
     expect(matchMutations([{ id: "b", total: 50000, method: "bank-transfer", ...win }], muts).length).toBe(1);
-    expect(matchMutations([{ id: "l", total: 50000, method: "manual-bank", ...win }], muts).length).toBe(1);
-    expect(matchMutations([{ id: "l2", total: 50000, method: "moota", ...win }], muts).length).toBe(1);
+    // Legacy alias rows never match (mega D3): only bank-transfer.
+    expect(matchMutations([{ id: "l", total: 50000, method: "manual-bank", ...win }], muts)).toEqual([]);
+    expect(matchMutations([{ id: "l2", total: 50000, method: "moota", ...win }], muts)).toEqual([]);
     expect(matchMutations([{ id: "u", total: 50000, method: "unselected", ...win }], muts)).toEqual([]);
   });
 });
@@ -167,9 +168,9 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
       returnUrl: "/thanks?order={order_id}",
       metadata: { seat: "A1" },
       dedupeKey: "guest@example.com:event-1",
-      preselectMethod: "manual-bank",
+      preselectMethod: "bank-transfer",
     });
-    expect(created.method).toBe("bank-transfer"); // legacy manual-bank alias normalized
+    expect(created.method).toBe("bank-transfer");
     expect(created.total).toBeGreaterThan(200000);
     expect(created.total - 200000).toBeLessThanOrEqual(999);
     expect(created.orderId).toBeTruthy();
@@ -299,7 +300,7 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     const created = await createOrder({
       seller: "ticket-shop",
       product: { ref: "event-2", title: "Ticket 2", amount: 50000 },
-      buyer: { email: "g2@example.com" }, preselectMethod: "manual-bank",
+      buyer: { email: "g2@example.com" }, preselectMethod: "bank-transfer",
     });
     await handlePaymentRequest(new Request("https://shop.example/api/payment", {
       method: "POST",
@@ -323,7 +324,7 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     // because this isolate never registered the seller.
     const orphan = await createOrder({
       seller: "handlerless", product: { ref: "y", title: "Y", amount: 10000 },
-      buyer: { email: "g3@example.com" }, preselectMethod: "manual-bank",
+      buyer: { email: "g3@example.com" }, preselectMethod: "bank-transfer",
     });
     await expect(adminMarkPaid(orphan.orderId, "team-1", { id: "team-1", canMarkPaid: true }))
       .rejects.toThrow(/mark-paid blocked/);
@@ -349,7 +350,7 @@ describe("P2/P5 lifecycle guards", () => {
     });
     const created = await createOrder({
       seller: "flaky-shop", product: { ref: "z", title: "Z", amount: 30000 },
-      buyer: { email: "g4@example.com" }, preselectMethod: "manual-bank",
+      buyer: { email: "g4@example.com" }, preselectMethod: "bank-transfer",
     });
     await adminMarkPaid(created.orderId, "team-1", { id: "team-1", canMarkPaid: true });
     let row = await getOrder(created.orderId);
@@ -388,7 +389,14 @@ describe("P2/P5 lifecycle guards", () => {
     expect((await getOrder(hosted.orderId))?.status).toBe("pending");
   });
 
-  test("select-method: legacy alias selects bank-transfer, dormant rejected", async () => {
+  test("preselect legacy alias rejected at createOrder (mega D3)", async () => {
+    await expect(createOrder({
+      seller: "ticket-shop", product: { ref: "leg", title: "Leg", amount: 1000 },
+      buyer: { email: "leg@example.com" }, preselectMethod: "manual-bank" as never,
+    })).rejects.toThrow(/not available/);
+  });
+
+  test("select-method: legacy alias + dormant rejected, bank-transfer selects", async () => {
     const created = await createOrder({
       seller: "ticket-shop", product: { ref: "sel", title: "Sel", amount: 61000 },
       buyer: { email: "sel@example.com" },
@@ -400,10 +408,16 @@ describe("P2/P5 lifecycle guards", () => {
         guest_token: created.guestToken, method: "stripe" }),
     }));
     expect(dormant.status).toBe(400);
-    const ok = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+    const legacy = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
       method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
       body: JSON.stringify({ action: "select-method", order_id: created.orderId,
         guest_token: created.guestToken, method: "manual-bank" }),
+    }));
+    expect(legacy.status).toBe(400); // legacy alias dead (mega D3)
+    const ok = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+      body: JSON.stringify({ action: "select-method", order_id: created.orderId,
+        guest_token: created.guestToken, method: "bank-transfer" }),
     }));
     expect(ok.status).toBe(200);
     const body = await ok.json() as any;
@@ -422,9 +436,9 @@ describe("P2/P5 lifecycle guards", () => {
   test("webhook signature verified inside plugin (moota)", async () => {
     const created = await createOrder({
       seller: "ticket-shop", product: { ref: "w", title: "W", amount: 123000 },
-      buyer: { email: "g6@example.com" }, preselectMethod: "moota",
+      buyer: { email: "g6@example.com" }, preselectMethod: "bank-transfer",
     });
-    expect(created.method).toBe("bank-transfer"); // legacy moota alias
+    expect(created.method).toBe("bank-transfer");
     expect((await getOrder(created.orderId))?.provider).toBe("moota");
     const body = JSON.stringify([{
       amount: created.total, type: "CR", mutation_id: "mut-webhook",
@@ -771,16 +785,6 @@ describe("P6 legacy schema migration", () => {
          unique_code, total, source_plugin, created_at, expires_at)
        VALUES ('legacy-1', 'sdq', 'u1', 'premium', 1000, 1, 1001, 'community', ?, ?)`,
     ).run(new Date().toISOString(), new Date(Date.now() + 3600_000).toISOString());
-    // GW0 legacy bank rows present before first boot: migration must
-    // rewrite them to bank-transfer/manual|moota, totals untouched.
-    const now0 = new Date().toISOString();
-    const exp0 = new Date(Date.now() + 3600_000).toISOString();
-    legacy.raw.prepare(
-      `INSERT INTO payment_orders (id, user_id, amount_idr, unique_code, total,
-         source_plugin, method, provider, created_at, expires_at)
-       VALUES ('legacy-manual', 'u1', 5000, 7, 5007, 'community', 'manual-bank', 'manual-bank', ?, ?),
-              ('legacy-moota', 'u1', 6000, 8, 6008, 'community', 'moota', 'moota', ?, ?)`,
-    ).run(now0, exp0, now0, exp0);
     configurePaymentCore({ db: legacy });
     const row = await getOrder("legacy-1");
     expect(row?.id).toBe("legacy-1");
@@ -789,15 +793,8 @@ describe("P6 legacy schema migration", () => {
     for (const legacyCol of ["community_id", "tier", "offer_id", "duration_days"])
       expect(cols).not.toContain(legacyCol);
     expect(cols).toContain("guest_token_hash");
-    const lm = await getOrder("legacy-manual");
-    expect(lm?.method).toBe("bank-transfer"); expect(lm?.provider).toBe("manual");
-    expect(lm?.total).toBe(5007);
-    const lmo = await getOrder("legacy-moota");
-    expect(lmo?.method).toBe("bank-transfer"); expect(lmo?.provider).toBe("moota");
-    const rawRows = legacy.raw.prepare(
-      "SELECT id, method, provider FROM payment_orders WHERE id LIKE 'legacy-%' ORDER BY id").all();
-    expect(rawRows).toContainEqual({ id: "legacy-manual", method: "bank-transfer", provider: "manual" });
-    expect(rawRows).toContainEqual({ id: "legacy-moota", method: "bank-transfer", provider: "moota" });
+    // Mega D3: no legacy-alias rewrite migration remains (G0 proved
+    // zero such rows in staging+production before removal).
     // Restore main test db for any later tests.
     configurePaymentCore({ db, media });
   });
@@ -817,7 +814,7 @@ describe("Stage 3 kabari owner (LT-11)", () => {
       seller: "stage3-shop",
       product: { ref: "p1", title: "Stage3", amount: 10000 },
       buyer: { email: "buyer@stage3.example", name: "Buyer" },
-      dedupeKey: "stage3-1", preselectMethod: "manual-bank",
+      dedupeKey: "stage3-1", preselectMethod: "bank-transfer",
     } as any);
     const up = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
       method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
@@ -879,7 +876,7 @@ describe("alert buyer exclusion + order email final total", () => {
       seller: "staff-buyer-shop",
       product: { ref: "p9", title: "StaffBuy", amount: 50000 },
       buyer: { email: "staffbuyer@example.com", name: "Staff Buyer" },
-      dedupeKey: "staffbuyer-1", preselectMethod: "manual-bank",
+      dedupeKey: "staffbuyer-1", preselectMethod: "bank-transfer",
     } as any);
     const up = await handlePaymentRequest(new Request("https://shop.example/api/payment", {
       method: "POST", headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },

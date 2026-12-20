@@ -7,11 +7,14 @@ import { describe, expect, test } from "bun:test";
 // @ts-ignore bun:sqlite is supplied by Bun.
 import { Database } from "bun:sqlite";
 import {
-  cashierOutboxStatus, classifyCashierError, drainCashierEmails,
-  cashierEmailPriority, enqueueCashierEmail, extractCashierMessageId,
-  requeueCashierOutbox, CASHIER_DRAIN_BATCH, CASHIER_DRAIN_BUDGET_MS,
-  CASHIER_SEND_TIMEOUT_MS,
+  cashierOutboxStatus, drainCashierEmails,
+  cashierEmailPriority, enqueueCashierEmail,
+  requeueCashierOutbox,
 } from "../src/email";
+import {
+  OUTBOX_DRAIN_BATCH, OUTBOX_DRAIN_BUDGET_MS, OUTBOX_SEND_TIMEOUT_MS,
+  classifyEmailError, extractMessageId,
+} from "../../../src/lib/email-outbox";
 
 function d1Shim() {
   const raw = new Database(":memory:");
@@ -44,19 +47,19 @@ const enqueue = (db: any, recipient = "buyer@example.com") =>
 
 describe("slice B cashier classify/extract", () => {
   test("permanent vs transient", () => {
-    expect(classifyCashierError(new Error("HTTP 403 Forbidden"))).toBe("permanent");
-    expect(classifyCashierError(new Error("Mailketing API token is required."))).toBe("permanent");
-    expect(classifyCashierError(new Error("HTTP 500"))).toBe("transient");
-    expect(classifyCashierError(new Error("network down"))).toBe("transient");
+    expect(classifyEmailError(new Error("HTTP 403 Forbidden"))).toBe("permanent");
+    expect(classifyEmailError(new Error("Mailketing API token is required."))).toBe("permanent");
+    expect(classifyEmailError(new Error("HTTP 500"))).toBe("transient");
+    expect(classifyEmailError(new Error("network down"))).toBe("transient");
   });
   test("messageId apa adanya", () => {
-    expect(extractCashierMessageId({ messageId: "mk-1" })).toBe("mk-1");
-    expect(extractCashierMessageId(undefined)).toBeNull();
+    expect(extractMessageId({ messageId: "mk-1" })).toBe("mk-1");
+    expect(extractMessageId(undefined)).toBeNull();
   });
   test("kapasitas: >=30/menit total, timeout di atas mailer, muat cron", () => {
-    expect(CASHIER_DRAIN_BATCH * 2).toBeGreaterThanOrEqual(30);
-    expect(CASHIER_SEND_TIMEOUT_MS).toBeGreaterThan(10_000);
-    expect(CASHIER_DRAIN_BUDGET_MS + CASHIER_SEND_TIMEOUT_MS).toBeLessThanOrEqual(50_000);
+    expect(OUTBOX_DRAIN_BATCH * 2).toBeGreaterThanOrEqual(30);
+    expect(OUTBOX_SEND_TIMEOUT_MS).toBeGreaterThan(10_000);
+    expect(OUTBOX_DRAIN_BUDGET_MS + OUTBOX_SEND_TIMEOUT_MS).toBeLessThanOrEqual(50_000);
   });
   test("prioritas: alert staf sebelum receipt buyer", () => {
     expect(cashierEmailPriority("proof-alert")).toBeLessThan(cashierEmailPriority("paid"));

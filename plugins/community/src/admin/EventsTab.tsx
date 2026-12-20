@@ -5,7 +5,17 @@ import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { MediaPicker } from "./MediaPicker";
-import { Badge, Disclosure, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { DropdownMenuItem } from "../../../../src/components/ui/dropdown-menu";
+import { Input } from "../../../../src/components/ui/input";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { confirmDialog } from "../confirm-dialog";
+import {
+  Badge, Disclosure, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu,
+  Row, SectionHeader, Skeleton, actionsClass, formGridClass, formatNumber,
+  mutedClass, statusVariant, tierVariant,
+} from "./window";
 import { TIER_LABELS, tierSlotForGate, type EventRow } from "../rules";
 
 const TIMEZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Kuala_Lumpur", "Asia/Makassar", "Asia/Jayapura", "UTC", "Asia/Tokyo", "Europe/London", "America/New_York", "America/Los_Angeles"];
@@ -67,7 +77,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
 
   const load = () => call<EventRow[]>("events", { action: "list" }).then(setEvents).catch((e) => setError(String(e.message ?? e)));
   useEffect(() => { void load(); }, []);
@@ -134,13 +144,12 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   };
 
   return (
-    <div className="cm-card">
-      {dialog}
+    <Card className="mt-5 p-5">
       <SectionHeader title="Events" action={
-        <button type="button" onClick={() => onSelect("new")}>New event</button>
+        <Button type="button" size="sm" onClick={() => onSelect("new")}>New event</Button>
       } />
-      {error && !draft && <p className="cm-error">{error}</p>}
-      {events === null && <Skeleton label="Loading events…" />}
+      {error && !draft && <ErrorAlert>{error}</ErrorAlert>}
+      {events === null && !error && <Skeleton label="Loading events…" />}
       {events?.length === 0 && <EmptyState>No events yet. Create the first live session.</EmptyState>}
       {events?.map((event) => (
         <Row key={event.id} onClick={() => onSelect(event.id)}
@@ -149,11 +158,11 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <Badge variant={tierVariant(tierSlotForGate(event.gate_tier))}>{TIER_LABELS[tierSlotForGate(event.gate_tier)]}</Badge>
             <Badge variant={statusVariant(event.status)}>{event.status}</Badge>
           </>}
-          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${event.going_count} going${event.capacity ? ` / ${event.capacity} seats${event.going_count >= event.capacity ? " · Full" : ""}` : ""}${event.location ? ` · ${event.location}` : ""}`}
+          meta={`${fmt(event.starts_at, event.timezone)} (${event.timezone}) · ${formatNumber(event.going_count)} going${event.capacity ? ` / ${formatNumber(event.capacity)} seats${event.going_count >= event.capacity ? " · Full" : ""}` : ""}${event.location ? ` · ${event.location}` : ""}`}
           actions={
             <OverflowMenu>
-              <button type="button" className="cm-ghost" onClick={() => onSelect(event.id)}>Edit event</button>
-              <button type="button" className="cm-ghost cm-danger" onClick={() => void remove(event)}>Delete event</button>
+              <DropdownMenuItem onSelect={() => onSelect(event.id)}>Edit event</DropdownMenuItem>
+              <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => void remove(event)}>Delete event</DropdownMenuItem>
             </OverflowMenu>
           } />
       ))}
@@ -161,102 +170,92 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         <EditorWindow title={draft.id ? draft.title || "Edit event" : "New event"}
           onClose={() => void close()}
           footer={<>
-            <span className="cm-muted">{dirty ? "Unsaved changes" : "Saved"}</span>
-            <span className="cm-actions">
-              <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
+            <span className={mutedClass}>{dirty ? "Unsaved changes" : "Saved"}</span>
+            <span className={actionsClass}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void close()}>Cancel</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
                 {draft.status === "published" ? "Save changes" : "Save draft"}
-              </button>
-              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
+              </Button>
+              <Button type="button" size="sm" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
                 {busy ? "Saving…" : "Publish"}
-              </button>
+              </Button>
             </span>
           </>}>
-          <div className="cm-form-grid">
-            <div className="cm-field cm-field--wide">
-              <label>Title</label>
-              <input value={draft.title} maxLength={200} autoFocus
+          <div className={formGridClass}>
+            <Field label="Title" htmlFor="events-title" wide>
+              <Input id="events-title" value={draft.title} maxLength={200} autoFocus
                 onChange={(e) => edit({ title: e.target.value })} placeholder="Weekly live session" />
-            </div>
-            <div className="cm-field cm-field--wide">
-              <label>Description</label>
-              <WysiwygField surface="event-description" label="Event description" placeholder="What is this event about? Type / for commands"
+            </Field>
+            <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+              <WysiwygField surface="event-description" label="Event description" placeholder="What is this event about? / for commands"
                 value={draft.description} valuePt={draft.description_pt}
                 onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
-            <div className="cm-field">
-              <label>Starts</label>
-              <input type="datetime-local" value={draft.starts}
+            <Field label="Starts" htmlFor="events-starts">
+              <Input id="events-starts" type="datetime-local" value={draft.starts}
                 onChange={(e) => {
                   const dur = Date.parse(draft.ends) - Date.parse(draft.starts);
                   const ends = new Date(Date.parse(e.target.value) + (dur > 0 ? dur : 3600000));
                   edit({ starts: e.target.value,
                     ends: Number.isNaN(ends.getTime()) ? draft.ends : toLocalInput(ends.toISOString(), draft.timezone) });
                 }} />
-            </div>
-            <div className="cm-field">
-              <label>Ends</label>
-              <input type="datetime-local" value={draft.ends}
+            </Field>
+            <Field label="Ends" htmlFor="events-ends">
+              <Input id="events-ends" type="datetime-local" value={draft.ends}
                 onChange={(e) => edit({ ends: e.target.value })} />
-            </div>
-            <div className="cm-field cm-field--wide">
+            </Field>
+            <div className="min-w-0 sm:col-span-2">
               <Disclosure key={draft.id ?? "new"} title="More options"
                 defaultOpen={draft.timezone !== "Asia/Makassar" || draft.gate_tier !== "member"
                   || draft.gate_level > 0 || draft.capacity > 0
                   || !!draft.location.trim() || !!draft.join_url.trim()}>
-                <div className="cm-form-grid">
-                  <div className="cm-field">
-                    <label>Timezone</label>
-                    <select value={draft.timezone} onChange={(e) => edit({ timezone: e.target.value })}>
+                <div className={formGridClass}>
+                  <Field label="Timezone" htmlFor="events-timezone">
+                    <NativeSelect id="events-timezone" value={draft.timezone} onChange={(e) => edit({ timezone: e.target.value })}>
                       {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
-                    </select>
-                  </div>
-                  <div className="cm-field">
-                    <label>Audience</label>
-                    <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                    </NativeSelect>
+                  </Field>
+                  <Field label={<>Audience{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="events-audience">
+                    <NativeSelect id="events-audience" value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                       onChange={(e) => edit({ gate_tier: e.target.value })}>
                       <option value="free">Free (visitor)</option>
                       <option value="member">Members (Standard+)</option>
                       <option value="premium">Premium</option>
                       <option value="vip">VIP</option>
-                    </select>
-                  </div>
-                  <div className="cm-field">
-                    <label>Minimum level</label>
-                    <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+                    </NativeSelect>
+                  </Field>
+                  <Field label="Minimum level" htmlFor="events-level">
+                    <NativeSelect id="events-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                       onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
                       {Array.from({ length: 10 }, (_, i) => (
                         <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                       ))}
-                    </select>
-                  </div>
-                  <div className="cm-field">
-                    <label>Participant quota (0 = unlimited)</label>
-                    <input type="number" min={0} max={100000} step={1} inputMode="numeric" value={draft.capacity}
+                    </NativeSelect>
+                  </Field>
+                  <Field label="Participant quota" htmlFor="events-capacity">
+                    <Input id="events-capacity" type="number" min={0} max={100000} step={1} inputMode="numeric" value={draft.capacity}
                       onChange={(e) => edit({ capacity: Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))) })}
-                      placeholder="0 = unlimited seats" />
-                  </div>
-                  <div className="cm-field">
-                    <label>Location</label>
-                    <input value={draft.location} maxLength={300}
+                      placeholder="0 = unlimited" />
+                  </Field>
+                  <Field label="Location" htmlFor="events-location">
+                    <Input id="events-location" value={draft.location} maxLength={300}
                       onChange={(e) => edit({ location: e.target.value })} placeholder="Online / place" />
-                  </div>
-                  <div className="cm-field">
-                    <label>Join link</label>
-                    <input value={draft.join_url} maxLength={500} inputMode="url"
+                  </Field>
+                  <Field label="Join link" htmlFor="events-join-url">
+                    <Input id="events-join-url" value={draft.join_url} maxLength={500} inputMode="url"
                       onChange={(e) => edit({ join_url: e.target.value })} placeholder="https://…" />
-                  </div>
+                  </Field>
                 </div>
               </Disclosure>
             </div>
-            <div className="cm-field cm-field--wide">
+            <div className="min-w-0 sm:col-span-2">
               <MediaPicker label="Cover image" value={draft.cover_url}
                 onChange={(url) => edit({ cover_url: url })} />
             </div>
           </div>
-          {error && <p className="cm-error">{error}</p>}
+          {error && <ErrorAlert>{error}</ErrorAlert>}
         </EditorWindow>
       )}
-    </div>
+    </Card>
   );
 }

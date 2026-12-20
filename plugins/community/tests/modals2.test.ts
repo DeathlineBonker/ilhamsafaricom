@@ -1,3 +1,4 @@
+// Geometry reason (mega P2): dialog inset/margin geometry, one owner; retained locks pin dialog CSS structure.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

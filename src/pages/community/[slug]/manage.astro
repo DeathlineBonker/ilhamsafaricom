@@ -8,6 +8,7 @@
 // Identity: Better Auth viewer only; role from membership.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import "../../../styles/manage.css";
+import richBodyCss from "../../../styles/rich-body.css?raw";
 import { CommunityAdmin } from "../../../../plugins/community/src/admin";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
@@ -45,6 +46,11 @@ const [pending, scopedQueue, categories] = await Promise.all([
 const categoryLabels = categories
   .filter((c) => actor.moderatorCategories.includes(c.id))
   .map((c) => c.label);
+// Rich-body CSS owner moved here from the deleted admin/styles.ts
+// (M7), scoped to .manage-root. Dialog-sheet CSS is NOT injected
+// here: CommunityLayout already injects DIALOG_SHEET_CSS once for
+// every community page (C15 removed the duplicate injection).
+const manageRichCss = richBodyCss.replaceAll(".rich-body", ".manage-root .rich-body");
 const roleLabel = manageRoleLabel({
   isOwner: actor.isOwner, role: actor.role,
   moderatorCategories: actor.moderatorCategories, categoryLabels,
@@ -53,6 +59,7 @@ const roleLabel = manageRoleLabel({
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Manage" community={community} isMember={true}
   role={user.role ?? 0} activeTab="manage" rail={false} focus={true} router={false}>
+  <style is:global set:html={manageRichCss}></style>
   <div class="manage-root">
   <CommunityAdmin client:only="react" communityName={community.name} roleLabel={roleLabel}
     pendingModeration={pending?.moderation ?? scopedQueue?.total ?? 0}

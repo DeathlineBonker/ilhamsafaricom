@@ -7,6 +7,7 @@ import {
   type InboxStats,
 } from "../../plugins/email-inbox/src/rules";
 import { parseIncomingEmail } from "../../plugins/email-inbox/src/mime";
+import { sha256 } from "./format";
 
 const MAX_ATTACHMENT_TOOL_BYTES = 2 * 1024 * 1024;
 
@@ -91,7 +92,7 @@ export async function ingestEmail(message: IncomingEmailMessage, eventEnv?: { DB
   if (!isMailbox(recipient) || (sender && !isMailbox(sender))) throw new Error("Email envelope contains an invalid address");
   const now = Date.now();
   const receivedAt = validDate(parsed.date) ?? new Date(now).toISOString();
-  const contentDigest = await sha256Hex(rawBytes);
+  const contentDigest = await sha256(rawBytes);
   const canonicalMessageId = parsed.messageId.slice(0, 998) || `sha256:${contentDigest}`;
   // Message-ID alone is sender-controlled. Include the exact content digest so only exact
   // retransmissions deduplicate; a reused Message-ID with different content is retained.
@@ -152,14 +153,8 @@ function validDate(value: string): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 async function stableId(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  return (await sha256(value)).slice(0, 32);
 }
 
 async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array> {

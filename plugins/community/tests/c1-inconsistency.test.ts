@@ -115,31 +115,27 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     expect(toast).toContain('document.querySelectorAll("dialog[open]")');
     expect(src("plugins/community/src/postcard-actions.ts")).toContain("showToast(fallback)");
   });
-  test("Manage window/confirm are native dialogs, no backdrop divs (D3)", () => {
-    const css = src("plugins/community/src/admin/styles.ts");
-    const ui = src("plugins/community/src/admin/ui.tsx");
-    expect(css).toContain("dialog.cm-window::backdrop");
-    expect(css).toContain("dialog.cm-dialog::backdrop");
-    expect(css).not.toContain(".cm-window-backdrop");
-    expect(css).not.toContain(".cm-dialog-backdrop"); // remove-member native (stage 7)
-    // Kontrak F slice 1: showModal lives only in dialog.ts; Manage
-    // opens through openDialog, confirm is the shared confirmDialog.
-    expect(ui).toContain("openDialog(dlg");
-    expect(ui).toContain("confirmDialog(r)");
-    expect(ui).not.toContain("showModal");
-    expect(ui).not.toContain('role="dialog"');
+  test("Manage window is Radix Dialog/Sheet, confirm stays native (mega M1-M7)", () => {
+    // Architecture changed by the approved mega contract: Manage
+    // windows are non-modal Radix Dialog/Sheet composed by the one
+    // owner admin/window.tsx (modal focus-trapping would steal
+    // focus from the native confirm and editor top-layer panels).
+    // Confirm stays the ONE native confirm-dialog.ts above them.
+    const win = src("plugins/community/src/admin/window.tsx");
+    expect(win).toContain("modal={false}");
+    expect(win).toContain("onEscapeKeyDown={guardEscape}");
+    // Layer guard: confirm/editor/picker above the window own Escape.
+    expect(win).toContain("dialog[open]");
+    expect(win).not.toContain("showModal");
+    expect(win).not.toContain("useConfirm");
+    const confirm = src("plugins/community/src/confirm-dialog.ts");
+    expect(confirm).toContain("export function confirmDialog");
     // Manage toast is the shared toast.ts implementation (stage 7):
     // popover top layer, else it hides under an open native dialog.
-    expect(css).not.toContain(".cm-toast{");
     const admin = src("plugins/community/src/admin.tsx");
     expect(admin).toContain('import { showToast } from "./toast"');
     expect(admin).not.toContain("toastRef");
-    // One centering system: margin:auto on a Manage dialog splits
-    // the negative leftover of a 92dvh window (UA right/bottom:0)
-    // and clips it above the viewport on top of the translate.
-    expect(css).not.toContain("dialog.cm-window{padding:0;margin:auto}");
-    expect(css).not.toContain("dialog.cm-dialog{margin:auto}");
-    expect(css).toContain("dialog.cm-window{padding:0;position:fixed;left:50%;top:50%;right:auto;bottom:auto;translate:-50% -50%;margin:0}");
+    expect(admin).not.toContain("useConfirm");
   });
   test("Escape closes PostModal/share menu only, not the dialog", () => {
     // O1: both menus are declarative overlay popovers (top layer,

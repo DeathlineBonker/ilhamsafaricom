@@ -12,9 +12,8 @@
 //    same change). Raising CEILING is a contract change, not a fix
 //    for a red guard. Never delete a real protection to hit a number:
 //    convert it to behaviour or absence instead.
-// 4. The [b0-auth] diagnostic lock (login-loop.test.ts) is retained
-//    until 5b per Kontrak I §9; it is counted inside the ceiling, and
-//    removing it after 5b lowers the ceiling then.
+// 4. The [b0-auth] diagnostic lock was removed with the diagnostic
+//    itself in mega D1 (login-loop.test.ts now asserts absence).
 //
 // Counting method (textual, deterministic): scan every
 // plugins/*/tests/*.test.ts except this file (its synthetic fixtures
@@ -41,7 +40,15 @@ import { join } from "node:path";
 // had pushed the count to 1106; 18 were converted to behaviour /
 // absence / import binding (manage-viewer-gate, identity-link,
 // boundary, entitlement, stage45611) instead of raising this.
-const CEILING = 1088;
+// Mega C4 (P1+P2, 2026-12-20): count had risen to 1,241 (C1 +4);
+// exact-sentence/schema pins converted to behaviour/role/parsed-
+// structure assertions, geometry/architecture/security locks kept
+// with written reasons. Ratcheted down to the final actual below.
+// Mega C5-C7 (D1+D2+D3, 2026-12-20): B0 lock + legacy pins removed,
+// ratcheted 959 -> 950 (the new actual).
+// Mega C8-C14 (M1-M7+S2, 2026-12-20): legacy Manage locks converted
+// to absence/parsed-structure, ratcheted 950 -> 948 (the new actual).
+const CEILING = 948;
 
 const word = (name: string) => new RegExp(`\\b${name}\\b`);
 const call = (name: string) => new RegExp(`\\b${name}\\s*\\(`);

@@ -60,7 +60,8 @@ async function freshDb() {
 describe("identity cleanup: two doors separate", () => {
   test("schema v45, link table gone", async () => {
     const { raw } = await freshDb();
-    expect(SCHEMA_VERSION).toBe(45);
+    // Floor only: exact version is owned by schema.test.ts (mega P1).
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45);
     const row = raw.query(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='community_identity_links'",
     ).get();
@@ -219,7 +220,7 @@ describe("v42 migration: three starting points, prove before drop", () => {
     const { raw } = await freshDb();
     const stamp = raw.query(
       "SELECT value FROM community_schema_meta WHERE key = 'schema_version'").get() as any;
-    expect(stamp.value).toBe("45");
+    expect(stamp.value).toBe(String(SCHEMA_VERSION));
     const owner = raw.query("SELECT owner_user_id FROM community WHERE id = 'sdq'").get() as any;
     expect(owner.owner_user_id).toBeNull();
     const cols = raw.query("PRAGMA table_info(community_memberships)").all() as any[];
@@ -239,7 +240,7 @@ describe("v42 migration: three starting points, prove before drop", () => {
     f.member("legacy-member", "member@example.com");
     f.setOwner("legacy-owner");
     await f.rerun();
-    expect(f.stamp()).toBe("45");
+    expect(f.stamp()).toBe(String(SCHEMA_VERSION));
     expect(f.hasLinksTable()).toBe(false);
     expect(f.membership("legacy-owner").status).toBe("active");
     expect(f.membership("legacy-owner").role).toBe("member");
@@ -275,7 +276,7 @@ describe("v42 migration: three starting points, prove before drop", () => {
     // Orphan: BA link, no membership at all.
     f.link("p-orphan", "better-auth", "ba-orphan", "orphan@example.com");
     await f.rerun();
-    expect(f.stamp()).toBe("45");
+    expect(f.stamp()).toBe(String(SCHEMA_VERSION));
     expect(f.hasLinksTable()).toBe(false);
     expect(f.membership("p-owner").role).toBe("admin");
     expect(f.membership("p-owner").ba_user_id).toBe("ba-owner");
@@ -305,7 +306,7 @@ describe("v42 migration: three starting points, prove before drop", () => {
     // BA email matches neither membership nor EmDash email.
     f.link("p-danger", "better-auth", "ba-danger", "stranger@example.com");
     await f.rerun();
-    expect(f.stamp()).toBe("45");
+    expect(f.stamp()).toBe(String(SCHEMA_VERSION));
     expect(f.hasLinksTable()).toBe(false);
     expect(f.membership("p-danger").role).toBe("member");
     expect(f.membership("p-danger").ba_user_id).toBe("ba-danger");
@@ -327,7 +328,7 @@ describe("v42 migration: three starting points, prove before drop", () => {
     // Fix the data, retry from the same state: migration completes.
     f.member("ghost-owner", "ghost@example.com");
     await f.rerun();
-    expect(f.stamp()).toBe("45");
+    expect(f.stamp()).toBe(String(SCHEMA_VERSION));
     expect(f.hasLinksTable()).toBe(false);
     expect(f.membership("p-member").ba_user_id).toBe("ba-member");
   });
@@ -354,7 +355,7 @@ describe("v42 migration: three starting points, prove before drop", () => {
     f.raw.query(
       "UPDATE community_memberships SET ba_user_id = NULL WHERE user_id = 'p-merged'").run();
     await f.rerun();
-    expect(f.stamp()).toBe("45");
+    expect(f.stamp()).toBe(String(SCHEMA_VERSION));
     expect(f.hasLinksTable()).toBe(false);
   });
 

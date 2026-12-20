@@ -3,15 +3,22 @@
 // in bounded batches, instead of accumulating forever. Ledgers are never
 // touched: point events, entitlement grants, orders, payment audit.
 // Numbers approved by Henry: sent outbox 90d, read notifications 180d,
-// admin log + identity signals 1y.
+// unread notifications 365d + newest-1,000-per-user cap (mega contract
+// 2026-12-20 §1.6), admin log + identity signals 1y.
 import { getDb } from "./store";
 
 export const RETENTION_DAYS = {
   sentOutbox: 90,
   readNotifications: 180,
+  unreadNotifications: 365,
   adminLog: 365,
   identitySignals: 365,
 } as const;
+
+/** Newest notifications kept per user (mega §1.6). Above this the
+ *  oldest rows go first, read or unread — the stated consequence of
+ *  the cap Henry approved; the inbox can never grow past it. */
+export const NOTIFICATION_CAP_PER_USER = 1000;
 
 /** Max rows deleted per table per sweep: one cron tick must never hold
  *  the single D1 thread hostage catching up years of backlog. */
@@ -30,6 +37,34 @@ async function prune(db: Db, table: string, where: string, cutoff: string): Prom
   return Number(res?.meta?.changes ?? 0);
 }
 
+/** Notification retention, one owner: read rows past 180d, unread
+ *  rows past 365d, then the newest-1,000-per-user cap. Every delete
+ *  is bounded by RETENTION_BATCH, so one sweep tick deletes at most
+ *  3 x 500 notification rows and the next tick continues the catch-up.
+ *  Takes the db door as a parameter so behaviour is testable against
+ *  a real SQLite database, not source text. */
+export async function pruneNotifications(
+  db: Db, now = new Date(),
+): Promise<{ read: number; unread: number; capped: number; total: number }> {
+  const read = await prune(db, "community_notifications",
+    "read_at IS NOT NULL AND read_at < ?",
+    retentionCutoff(now, RETENTION_DAYS.readNotifications));
+  const unread = await prune(db, "community_notifications",
+    "read_at IS NULL AND created_at < ?",
+    retentionCutoff(now, RETENTION_DAYS.unreadNotifications));
+  const capRes = await db.prepare(
+    `DELETE FROM community_notifications WHERE id IN (
+       SELECT id FROM (
+         SELECT id, ROW_NUMBER() OVER (
+           PARTITION BY community_id, user_id
+           ORDER BY created_at DESC, id DESC) AS rn
+         FROM community_notifications)
+       WHERE rn > ? LIMIT ?)`,
+  ).bind(NOTIFICATION_CAP_PER_USER, RETENTION_BATCH).run();
+  const capped = Number(capRes?.meta?.changes ?? 0);
+  return { read, unread, capped, total: read + unread + capped };
+}
+
 export async function sweepRetention(now = new Date()): Promise<Record<string, number>> {
   const db = (await getDb()) as unknown as Db;
   const out: Record<string, number> = {};
@@ -43,10 +78,9 @@ export async function sweepRetention(now = new Date()): Promise<Record<string, n
   out.email_drain_log = await prune(db, "community_email_drain_log",
     "started_at < ?", retentionCutoff(now, RETENTION_DAYS.sentOutbox))
     .catch(() => 0);
-  // Read notifications only: unread is still the member's inbox.
-  out.notifications = await prune(db, "community_notifications",
-    "read_at IS NOT NULL AND read_at < ?",
-    retentionCutoff(now, RETENTION_DAYS.readNotifications));
+  // Notifications: read 180d + unread 365d + 1,000/user cap, one
+  // owner (pruneNotifications above), same cron as everything else.
+  out.notifications = (await pruneNotifications(db, now)).total;
   out.admin_log = await prune(db, "community_admin_log",
     "created_at < ?", retentionCutoff(now, RETENTION_DAYS.adminLog));
   out.identity_signals = await prune(db, "community_identity_signals",

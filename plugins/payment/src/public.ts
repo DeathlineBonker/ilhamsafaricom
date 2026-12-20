@@ -12,7 +12,7 @@
 // tables. Provider secrets are never exported from this door.
 import {
   canRefundPaymentOrder, isPaymentTeam, normalizeMethodInput,
-  normalizeStoredMethodProvider, parseMetadata, parseSnapshot,
+  parseMetadata, parseSnapshot,
   payPath as basePayPath, publicOrderView, registerSeller, safePaymentError,
   type ConfirmedOrder, type OrderMethod, type OrderStatus, type PaymentActor,
   type PaymentMethodInput, type ProductSnapshot, type SellerHandlers,
@@ -39,7 +39,7 @@ import type { EmailTransport } from "./email";
 
 export { registerSeller };
 export type {
-  BankProviderId, ConfirmedOrder, DormantGatewayId, LegacyBankMethodId,
+  BankProviderId, ConfirmedOrder, DormantGatewayId,
   OrderMethod, OrderStatus, PaymentActor, PaymentMethodId, PaymentMethodInput,
   ProductSnapshot, SellerHandlers,
 } from "./api";
@@ -94,7 +94,7 @@ export function sellerOrderView(order: Order): SellerOrderView {
     amount: order.amount_idr,
     total: order.total,
     currency: order.currency,
-    method: normalizeStoredMethodProvider(order.method, order.provider).method,
+    method: order.method,
     status: order.status,
     fulfillmentStatus: order.fulfillment_status,
     fulfillmentError: order.fulfillment_error,
@@ -132,9 +132,8 @@ export interface CreateOrderPublicInput {
   metadata?: Record<string, unknown>;
   /** Namespaced per seller automatically inside the cashier. */
   dedupeKey?: string | null;
-  /** "bank-transfer" (legacy manual-bank/moota alias to it; dormant
-   *  gateway ids are rejected as not available). Omit to let the
-   *  buyer choose on /pay. */
+  /** "bank-transfer" (dormant gateway ids are rejected as not
+   *  available). Omit to let the buyer choose on /pay. */
   preselectMethod?: PaymentMethodInput;
 }
 export interface CreateOrderResult {
@@ -387,7 +386,7 @@ export interface CashierSettingsPatch {
 async function cashierSettingsView(): Promise<CashierSettingsView> {
   const s = await paymentSettings();
   const disabled = s.disabledMethods.split(",").map((x) => x.trim())
-    .some((x) => ["bank-transfer", "manual-bank", "moota"].includes(x));
+    .includes("bank-transfer");
   return {
     bankName: s.bankName, bankAccountNumber: s.bankAccountNumber,
     bankAccountName: s.bankAccountName, apiBase: s.apiBase,
@@ -665,8 +664,7 @@ export async function handlePaymentRequest(
   try {
     const rl = await limited("buyer"); if (rl) return rl;
     if (body.action === "select-method" && body.order_id) {
-      // bank-transfer + legacy aliases select the one door; dormant
-      // gateway ids are not available in GW0.
+      // Dormant gateway ids are not available in GW0.
       if (!normalizeMethodInput(body.method ?? ""))
         return fail("That payment method is not available yet. Pick another method.", 400);
       const { order, redirect } = await selectOrderMethod(

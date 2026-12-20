@@ -15,10 +15,10 @@ export interface BentoService {
   ctaUrl?: string;
 }
 
-function Demo({ kind }: { kind: number }) {
+function Demo({ kind, id }: { kind: number; id: boolean }) {
   if (kind % 5 === 0) return (
     <div className="h21-demo" aria-hidden="true">
-      <div className="h21-demo__bar"><i /><i /><i /><span className="h21-demo__url">yourbusiness.com</span></div>
+      <div className="h21-demo__bar"><i /><i /><i /><span className="h21-demo__url">{id ? "bisnismu.com" : "yourbusiness.com"}</span></div>
       <div className="h21-line h21-line--accent" /><div className="h21-line h21-line--w70" /><div className="h21-line h21-line--w50" />
     </div>);
   if (kind % 5 === 1) return (
@@ -26,13 +26,13 @@ function Demo({ kind }: { kind: number }) {
       <span className="h21-node">Form</span><span className="h21-arrow">→</span>
       <span className="h21-node">Sheet</span><span className="h21-arrow">→</span>
       <span className="h21-node">WhatsApp</span><span className="h21-arrow">→</span>
-      <span className="h21-node">Invoice</span>
+      <span className="h21-node">{id ? "Faktur" : "Invoice"}</span>
     </div><div className="h21-line h21-line--w50" /></div>);
   if (kind % 5 === 2) return (
     <div className="h21-demo" aria-hidden="true">
-      <div className="h21-check"><b>✓</b> MVP live</div>
-      <div className="h21-check"><b>✓</b> First users</div>
-      <div className="h21-check"><b>✓</b> Feedback loop</div>
+      <div className="h21-check"><b>✓</b> {id ? "MVP tayang" : "MVP live"}</div>
+      <div className="h21-check"><b>✓</b> {id ? "Pengguna pertama" : "First users"}</div>
+      <div className="h21-check"><b>✓</b> {id ? "Umpan balik" : "Feedback loop"}</div>
     </div>);
   if (kind % 5 === 3) return (
     <div className="h21-demo" aria-hidden="true"><div className="h21-bars">
@@ -40,17 +40,17 @@ function Demo({ kind }: { kind: number }) {
     </div></div>);
   return (
     <div className="h21-demo" aria-hidden="true"><div className="h21-chat">
-      <span className="h21-bubble">Draft this week's report?</span>
-      <span className="h21-bubble h21-bubble--me">Done — sent to your sheet ✓</span>
+      <span className="h21-bubble">{id ? "Buatkan laporan minggu ini?" : "Draft this week's report?"}</span>
+      <span className="h21-bubble h21-bubble--me">{id ? "Selesai — terkirim ke sheet ✓" : "Done — sent to your sheet ✓"}</span>
     </div></div>);
 }
 
-export default function BentoServices({ services }: { services: BentoService[] }) {
+export default function BentoServices({ services, locale }: { services: BentoService[]; locale?: string }) {
   return (
     <div className="h21-bento">
       {services.map((s, i) => (
         <article key={s.headline} className={`h21-tile${i === 0 ? " h21-tile--wide" : ""}${i === services.length - 1 && services.length > 2 ? " h21-tile--night" : ""}`}>
-          <Demo kind={i} />
+          <Demo kind={i} id={locale === "id"} />
           {s.eyebrow && <p className="eyebrow">{s.eyebrow}</p>}
           <h3>{s.headline}</h3>
           {s.body && <p>{s.body}</p>}

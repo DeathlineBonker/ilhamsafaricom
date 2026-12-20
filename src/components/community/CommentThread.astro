@@ -1,7 +1,7 @@
 ---
 import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
-import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import { displayDate, fullDateTime } from "../../lib/format";
 import type { CommentRow } from "../../../plugins/community/src/rules";
 import RichBody from "./RichBody.astro";
 import { uploadAccept } from "../../../plugins/community/src/media/registry";
@@ -89,7 +89,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
               <p class="comment__head">
                 <strong class="comment__name">{nameOf(c)}</strong>
                 <time class="comment__time" datetime={c.created_at} title={fullDateTime(c.created_at)}>{displayDate(c.created_at)}</time>
-                {c.pinned === 1 && <span class="comment__pinned">📌 Pinned</span>}
+                {c.pinned === 1 && <span class="comment__pinned"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-1px"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned</span>}
               </p>
               {c.deleted_at
                 ? <p class="comment__deleted">This comment was deleted.</p>
@@ -742,7 +742,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
             section.querySelectorAll<HTMLButtonElement>('[data-menu-action="pin"]')
               .forEach((b) => { if (b !== menuItem) { b.dataset.pinned = "0"; b.textContent = "Pin"; } });
             const badge = document.createElement("span");
-            badge.className = "comment__pinned"; badge.textContent = "📌 Pinned";
+            badge.className = "comment__pinned"; badge.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-1px"><path d="M12 17v5M9 3h6l1 7 3 3H5l3-3 1-7Z"/></svg> Pinned`;
             stampCid(badge, section);
             li.querySelector(".comment__time")?.insertAdjacentElement("afterend", badge);
             if (list && list.firstElementChild !== li) {

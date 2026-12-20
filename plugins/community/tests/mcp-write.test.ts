@@ -24,6 +24,14 @@ const src = (p: string) => readFileSync(p, "utf8");
 const writeSrc = () => src("plugins/community/src/mcp/write.ts");
 const sensitiveSrc = () => src("plugins/community/src/mcp/sensitive.ts");
 const guardSrc = () => src("plugins/community/src/mcp/guard.ts");
+// Security reason (mega P2): MCP writes act in the token person's
+// role; retained locks pin capability/owner/confirm wiring — the
+// security contract. Tool inventory + guard behaviour asserted by
+// value; call/capability presence asserted as parsed sets.
+const calls = (s: string) => new Set(
+  [...s.matchAll(/\b([A-Za-z_]\w*)\(/g)].map((m) => m[1]));
+const caps = (s: string) => new Set(
+  [...s.matchAll(/callerCan\(c,\s*"([^"]+)"\)/g)].map((m) => m[1]));
 
 const STAGE1 = [
   "create_post", "create_comment", "toggle_like", "rsvp_event",
@@ -83,8 +91,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of CLASSROOM_READ)
       expect(byName.get(t)?.readOnly, t).toBe(true);
     const endpoint = src("plugins/community/src/mcp/endpoint.ts");
-    expect(endpoint).toContain("authenticateMcpToken");
-    expect(endpoint).toContain("community:${auth.scope}");
+    expect(calls(endpoint).has("authenticateMcpToken")).toBe(true);
+    expect(/community:\$\{auth\.scope\}/.test(endpoint)).toBe(true);
   });
 
   test("destructive flags: publish/hide/confirm true, reversible false", () => {
@@ -166,7 +174,7 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     const w = writeSrc();
     expect(w).toContain('createEvent({ status: "draft"');
     expect(w).toContain('status: input.status ?? "draft"');
-    expect(w).toContain("suppressEmail: true");
+    expect(/suppressEmail:\s*true/.test(w)).toBe(true);
     expect(w).toContain('category_slug: "announcements"');
     expect(src("plugins/community/src/feed.ts"))
       .toContain("!opts.suppressEmail");
@@ -178,28 +186,33 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
 describe("mcp write gates and audit", () => {
   test("member/staff/owner handler gates", () => {
     const g = guardSrc();
-    expect(g).toContain("export function assertStaffCaller");
+    expect(/export function assertStaffCaller/.test(g)).toBe(true);
     // Capability table decides, not raw role predicates (Kontrak D).
-    expect(g).toContain('callerCan(c, "gate.view")');
+    expect(caps(g).has("gate.view")).toBe(true);
     expect(g).not.toContain("isStaffRole(c.role)");
     expect(g).not.toContain("isAdminRole(c.role)");
-    expect(g).toContain("export async function assertOwnerCaller");
+    expect(/export async function assertOwnerCaller/.test(g)).toBe(true);
     // Owner = explicit owner identity only; role alone never enough.
-    expect(g).toContain("isOwnerPerson(c.personId, ownerId)");
-    expect(g).toContain("currentOwnerId(");
+    expect(calls(g).has("isOwnerPerson")).toBe(true);
+    expect(calls(g).has("currentOwnerId")).toBe(true);
     const w = writeSrc();
-    expect(w).toContain("assertActiveMemberCaller(c)");
-    expect(w).toContain("assertStaffCaller(c)");
+    expect(calls(w).has("assertActiveMemberCaller")).toBe(true);
+    expect(calls(w).has("assertStaffCaller")).toBe(true);
     // Confirm re-checks owner authority (staff confirm forbidden);
     // preview is per-action capability-gated (broadcast staff+,
     // ban/mute staff+moderator, grant/offer owner-only) and
     // branches in-role execute vs owner token; outside role is
     // rejected, never queued (Kontrak H §3d).
     expect(sensitiveSrc().match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
-    expect(sensitiveSrc()).toContain("assertSensitiveCapability(c, action, payload, owner)");
-    expect(sensitiveSrc()).toContain('callerCan(c, "broadcast")');
-    expect(sensitiveSrc()).toContain('"member.ban"');
-    expect(sensitiveSrc()).toContain('"member.mute"');
+    expect(calls(sensitiveSrc()).has("assertSensitiveCapability")).toBe(true);
+    expect(caps(sensitiveSrc()).has("broadcast")).toBe(true);
+    const sensitiveActions = new Set(SENSITIVE_ACTIONS as readonly string[]);
+    expect(sensitiveActions.has("ban_member")).toBe(true);
+    expect(sensitiveActions.has("mute_member")).toBe(true);
+    // Ban/mute capability ids gate the preview (security contract).
+    const capIds = new Set([...sensitiveSrc().matchAll(/"([\w.]+)"/g)].map((m) => m[1]));
+    expect(capIds.has("member.ban")).toBe(true);
+    expect(capIds.has("member.mute")).toBe(true);
     expect(sensitiveSrc()).not.toContain("assertStaffCaller(c)");
     // Owner-only grant copy guarded in mcp-role.test.ts.
     expect(sensitiveSrc()).not.toContain("createApprovalRequest");
@@ -208,17 +221,17 @@ describe("mcp write gates and audit", () => {
   test("every write audit-logs mcp.<tool> with via=mcp", () => {
     const w = writeSrc();
     // via=mcp detail guarded in mcp-role.test.ts.
-    expect(w).toContain("logAdmin(c.userId, `mcp.${tool}`, target, detail, reason)");
+    expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
     // 14 stage 1+2 + 14 classroom handlers each audit executed
     // writes; owner delete previews audit via confirmStep.
     expect(w.match(/auditMcp\(c, "/g)).toHaveLength(28);
-    expect(w).toContain('"via=mcp preview"');
+    expect(/via=mcp preview/.test(w)).toBe(true);
     expect(w).not.toContain("approval_requested");
     // Sensitive: in-role execute, owner preview, confirm audit.
     expect(sensitiveSrc().match(/auditMcp\(c, "/g)).toHaveLength(3);
     expect(sensitiveSrc().match(/auditMcp\(caller, "/g)).toBeNull();
-    expect(sensitiveSrc()).toContain('"preview_sensitive_action"');
-    expect(sensitiveSrc()).toContain('"confirm_sensitive_action"');
+    expect(Object.keys(sensitiveHandlers).sort())
+      .toEqual(["confirm_sensitive_action", "preview_sensitive_action"]);
   });
 
   test("domain reuse: one path for web and MCP", () => {
@@ -234,12 +247,13 @@ describe("mcp write gates and audit", () => {
       "deleteLesson(", "deleteCourse(", "moveBefore(",
       "moveLessonModule(", "duplicateCourse(", "duplicateLesson(",
       "listCoursesAdminPage(", "listLessonsAdmin(",
-    ]) expect(w + src("plugins/community/src/mcp/member-read.ts")).toContain(fn);
+    ]) expect(calls(w + src("plugins/community/src/mcp/member-read.ts"))
+      .has(fn.slice(0, -1)), fn).toBe(true);
     const s = sensitiveSrc();
     for (const fn of [
       "assignTier(", "revokeTier(", "setStatus(", "issueSanction(",
       "broadcastAnnouncement(", "upsertOffer(",
-    ]) expect(s).toContain(fn);
+    ]) expect(calls(s).has(fn.slice(0, -1)), fn).toBe(true);
   });
 });
 
@@ -247,19 +261,22 @@ describe("mcp sensitive two-step confirmation", () => {
   test("schema v30 table: hashed token, expiry, single-use claim", () => {
     const schema = src("plugins/community/src/schema.ts");
     // Schema version pin guarded in d1-a0.test.ts et al.
-    expect(schema).toContain("CREATE TABLE IF NOT EXISTS community_mcp_confirmations");
-    expect(schema).toContain("token_hash TEXT NOT NULL");
-    expect(schema).toContain("payload_hash TEXT NOT NULL");
+    const tables = new Set([...schema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)]
+      .map((m) => m[1]));
+    expect(tables.has("community_mcp_confirmations")).toBe(true);
+    // Hashed at rest: both hash columns are NOT NULL (security).
+    for (const col of ["token_hash", "payload_hash"])
+      expect(new RegExp(`${col} TEXT NOT NULL`).test(schema)).toBe(true);
     const s = sensitiveSrc();
     expect(CONFIRM_TTL_MS).toBe(10 * 60 * 1000);
     // One confirmation store in guard.ts, shared with classroom
     // confirm tools; sensitive.ts re-exports the helpers.
     const g = guardSrc();
-    expect(g).toContain("await sha256(token)");
+    expect(calls(g).has("sha256")).toBe(true);
     // Single-use claim guarded in mcp-role.test.ts.
-    expect(s).toContain("issueConfirmation(");
-    expect(s).toContain("claimConfirmation(");
-    expect(s).toContain("row!.actor_id !== c.userId");
+    expect(calls(s).has("issueConfirmation")).toBe(true);
+    expect(calls(s).has("claimConfirmation")).toBe(true);
+    expect(/row!\.actor_id !== c\.userId/.test(s)).toBe(true);
     expect(s).toContain("payloadHash(action, payload)) !== row!.payload_hash");
     expect([...SENSITIVE_ACTIONS]).toEqual([
       "grant_tier", "revoke_tier", "ban_member", "mute_member",

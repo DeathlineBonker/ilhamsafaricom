@@ -9,15 +9,13 @@ import { localizePath } from "../utils/locale";
 const id = Astro.currentLocale === "id";
 const t = id
 	? {
-			eyebrow: "Blog",
 			headline: "Terbaru dari blog",
-			lead: "Ide praktis untuk membangun sistem, menghemat waktu, dan mengembangkan diri — yang bisa langsung kamu terapkan minggu ini.",
+			lead: "Ide praktis untuk diterapkan minggu ini.",
 			all: "Lihat semua tulisan",
 		}
 	: {
-			eyebrow: "Blog",
 			headline: "Latest from the blog",
-			lead: "Practical ideas for building systems, saving time, and developing yourself — things you can apply this week.",
+			lead: "Practical ideas to apply this week.",
 			all: "View all posts",
 		};
 
@@ -39,7 +37,6 @@ try {
 			<div class="container">
 				<header class="section-header home-blog__header">
 					<div>
-						<p class="eyebrow">{t.eyebrow}</p>
 						<h2 class="section-headline">{t.headline}</h2>
 						<p class="lead home-blog__lead">{t.lead}</p>
 					</div>

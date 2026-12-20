@@ -37,6 +37,7 @@ const pct = (c: (typeof courses)[number]) =>
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Classroom" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
+  <h1 class="sr-only">Classroom</h1>
   <div class="grid">
     {courses.map((course, i) => (
       <article class="course">
@@ -71,7 +72,13 @@ const pct = (c: (typeof courses)[number]) =>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
       </article>
     ))}
-    {courses.length === 0 && <p class="cm-empty">No courses yet.</p>}
+    {courses.length === 0 && (
+      <p class="cm-empty">No courses yet.
+        {canRoleNumber(user?.role, "gate.view", { isOwner })
+          ? <> <a href={`${COMMUNITY_PATH}/manage#classroom`} data-astro-reload>Create the first course</a></>
+          : <> <a href={`${COMMUNITY_PATH}/quests`}>See quests</a></>}
+      </p>
+    )}
   </div>
 </CommunityLayout>
 

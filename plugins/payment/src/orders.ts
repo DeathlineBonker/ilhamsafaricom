@@ -3,6 +3,7 @@
 // (createOrderForProduct) and fulfill paid orders through the confirmation
 // handler they registered in api.ts. Payment never grants anything itself.
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
+import { sha256 } from "../../../src/lib/format";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
   cashierOutboxStatus, drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, requeueCashierOutbox, sweepCashierEmailRetention,
@@ -16,7 +17,7 @@ import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
   availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
   canMarkPaid, canRefundPaymentOrder, canRejectProof, hasSellerHandler,
-  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchProofSubmitted, dispatchRefund, resolveSellerAlertEmails, resolveSellerAlertPath, isBankTransferMethod, isHostedMethod,
+  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchProofSubmitted, dispatchRefund, resolveSellerAlertEmails, resolveSellerAlertPath, isHostedMethod,
   namespacedDedupeKey, normalizeCreateOrderInput, normalizeMethodInput, normalizeStoredMethodProvider, nullableId, orderDescription,
   uniqueCodeFor, payPath, type CreateOrderInput, type DormantGatewayId, type FulfillmentStatus,
   type OrderMethod, type OrderStatus, type PaymentActor, type PaymentMethodInput,
@@ -70,9 +71,7 @@ function rowToOrder(row: any): Order {
   if (!row) return row;
   return {
     ...row,
-    // GW0: legacy manual-bank/moota rows read as bank-transfer with
-    // provider manual/moota (DB migration in getDb rewrites them too;
-    // this keeps any row that slipped past it correct on read).
+    // Bank-transfer pins its confirmation provider on read.
     ...normalizeStoredMethodProvider(row.method, row.provider),
     community_id: nullableId(row.community_id),
     user_id: nullableId(row.user_id),
@@ -229,37 +228,20 @@ const getDb = async () => {
     "CREATE INDEX IF NOT EXISTS idx_payment_audit_order ON payment_audit_log (order_id, created_at)",
   ).run();
   await ensureCashierEmailTable(db);
-  // GW0 migration: manual + Moota were two buyer methods for the same
-  // transfer; they are now one method (bank-transfer) with the
-  // confirmation provider on the provider column. Rewrite legacy rows
-  // in place (totals/codes untouched, so in-flight transfers still
-  // match); rowToOrder also normalizes on read as a belt.
-  await db.prepare(
-    "UPDATE payment_orders SET provider = 'manual', method = 'bank-transfer' WHERE method = 'manual-bank'",
-  ).run().catch(() => {});
-  await db.prepare(
-    "UPDATE payment_orders SET provider = 'moota', method = 'bank-transfer' WHERE method = 'moota'",
-  ).run().catch(() => {});
-  await db.prepare(
-    `UPDATE payment_orders SET provider = 'manual'
-      WHERE method = 'bank-transfer' AND provider NOT IN ('manual', 'moota')`,
-  ).run().catch(() => {});
   // Bank-transfer totals are the matching key: enforce uniqueness for
   // pending bank orders in the DB, not only by the clash-check loop.
-  // The predicate covers bank-transfer + legacy ids (a legacy row
-  // inserted by an old isolate mid-deploy still cannot clash).
-  // Guarded: a legacy DB with duplicate pending totals must not brick
+  // Guarded: a DB with duplicate pending totals must not brick
   // payment boot — the loop still protects new creates there. An old
-  // index with the pre-GW0 predicate is replaced, not kept.
+  // index whose predicate still names pre-GW0 method ids is replaced.
   const idx = await db.prepare(
     "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_payment_orders_pending_bank_total'",
   ).first().catch(() => null);
-  if (idx && !String(idx.sql ?? "").includes("bank-transfer"))
+  if (idx && !String(idx.sql ?? "").includes("method = 'bank-transfer'"))
     await db.prepare("DROP INDEX IF EXISTS idx_payment_orders_pending_bank_total").run().catch(() => {});
   await db.prepare(
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_orders_pending_bank_total
        ON payment_orders (total)
-       WHERE status = 'pending' AND method IN ('bank-transfer', 'manual-bank', 'moota')`,
+       WHERE status = 'pending' AND method = 'bank-transfer'`,
   ).run().catch(() => {});
   })().catch((e) => { paymentReady = null; throw e; });
   await paymentReady;
@@ -457,8 +439,7 @@ export async function writeCashierSettings(
 // Email-token guest checkout: plain token only in the buyer's email link
 // (/pay/<id>?t=<token>) and the createOrder return; DB stores its hash.
 export async function hashGuestToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256(token);
 }
 function randomToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -490,13 +471,6 @@ export async function verifyGuestToken(
     diff |= given.charCodeAt(i) ^ order.guest_token_hash.charCodeAt(i);
   return diff === 0;
 }
-export async function revokeGuestToken(orderId: string): Promise<void> {
-  const db = await getDb();
-  await db.prepare(
-    "UPDATE payment_orders SET guest_token_hash = NULL, guest_token_expires_at = NULL WHERE id = ?",
-  ).bind(orderId).run();
-}
-
 // --- Cashier email hooks ----------------------------------------------------
 // Enqueue only on money paths (never blocks); cron drains via ctx.email.
 async function cashierPayUrl(order: Order, guestToken?: string): Promise<string> {
@@ -690,7 +664,7 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
         snapshot.title, JSON.stringify(snapshot), existingRow.id).run();
       // Confirmation provider follows current config (Moota connected
       // since creation -> auto-verify + check-now; removed -> proof).
-      if (isBankTransferMethod(existingRow.method))
+      if (existingRow.method === "bank-transfer")
         await db.prepare("UPDATE payment_orders SET provider = ? WHERE id = ? AND status = 'pending'")
           .bind(bankProviderFor(settings.configured), existingRow.id).run().catch(() => {});
       const reused = rowToOrder(await db.prepare("SELECT * FROM payment_orders WHERE id = ?")
@@ -788,15 +762,14 @@ export async function getOrderForBuyer(
 }
 
 /** Buyer picks the payment method on /pay/<id> (GW0: the one
- *  bank-transfer door; legacy ids alias to it). Allocates the unique
+ *  bank-transfer door). Allocates the unique
  *  code now. Switching after a proof was submitted is refused — the
  *  admin is already checking that transfer. */
 export async function selectOrderMethod(
   id: string, userId: string | null, methodInput: PaymentMethodInput, origin: string, buyerName = "",
   auth: BuyerAuth = {},
 ): Promise<{ order: Order; redirect: string | null }> {
-  // Legacy manual-bank/moota select the same bank-transfer door;
-  // dormant gateway ids are not available in GW0, configured or not.
+  // Dormant gateway ids are not available in GW0, configured or not.
   const method = normalizeMethodInput(methodInput);
   if (!method) throw new Error("That payment method is not available yet. Pick another method.");
   const db = await getDb();
@@ -1051,7 +1024,7 @@ export async function submitPaymentProof(
   if (!order || !(await buyerOwnsOrder(order, { userId, guestToken: auth.guestToken })))
     throw new Error("Order not found");
   if (!["pending", "expired"].includes(order.status)) throw new Error("This order is not awaiting payment.");
-  if (!isBankTransferMethod(order.method)) throw new Error("Proof upload is for bank transfer orders.");
+  if (order.method !== "bank-transfer") throw new Error("Proof upload is for bank transfer orders.");
   const media = await getProofMedia();
   if (media && !(await proofExists(media, key)))
     throw new Error("Proof image not found. Upload it again.");
@@ -1089,7 +1062,7 @@ export async function uploadProofForOrder(
   const order = await getOrder(id);
   if (!order || !(await buyerOwnsOrder(order, auth))) throw new Error("Order not found");
   if (!["pending", "expired"].includes(order.status)) throw new Error("This order is not awaiting payment.");
-  if (!isBankTransferMethod(order.method)) throw new Error("Proof upload is for bank transfer orders.");
+  if (order.method !== "bank-transfer") throw new Error("Proof upload is for bank transfer orders.");
   const media = await getProofMedia();
   if (!media) throw new Error("Proof storage is unavailable. Contact the admin.");
   const stored = await storeProof(media, bytes, declaredType);
@@ -1275,7 +1248,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
   const graceCutoff = new Date(Date.now() - LATE_PAYMENT_GRACE_HOURS * 3600_000).toISOString();
   const rows = await db.prepare(
     `SELECT * FROM payment_orders
-      WHERE method IN ('bank-transfer', 'manual-bank', 'moota')
+      WHERE method = 'bank-transfer'
         AND (status = 'pending' OR (status = 'expired' AND expires_at > ?))
       ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at ASC LIMIT 500`,
   ).bind(graceCutoff).all();

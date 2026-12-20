@@ -13,6 +13,7 @@ import type { D1DatabaseLike } from "../schema";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
+import { sha256 } from "../../../../src/lib/format";
 
 export class McpToolError extends Error {
   code: string;
@@ -213,10 +214,6 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-const sha256 = async (text: string) => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-};
 
 export const payloadHash = (action: string, payload: unknown) =>
   sha256(canonicalJson({ action, payload }));

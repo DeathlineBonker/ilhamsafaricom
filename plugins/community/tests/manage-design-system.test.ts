@@ -1,6 +1,7 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { formatNumber } from "../../../src/lib/format";
 
 // Contract Manage design system publik (pilot Payment): shadcn/ui
 // copy-in + Radix + Tailwind v4, Manage only. These guards keep the
@@ -13,7 +14,6 @@ const manageCss = read("../../../src/styles/manage.css");
 const desk = read("../../payment/src/PaymentDesk.tsx");
 const managePage = read("../../../src/pages/community/[slug]/manage.astro");
 const astroConfig = read("../../../astro.config.mjs");
-const adminStyles = read("../src/admin/styles.ts");
 const pkg = JSON.parse(read("../../../package.json"));
 
 describe("Manage design system pilot", () => {
@@ -24,6 +24,15 @@ describe("Manage design system pilot", () => {
     expect(manageCss).toContain('@import "tailwindcss/utilities.css"');
     expect(manageCss).toContain('@source "../components/ui"');
     expect(manageCss).toContain("PaymentDesk.tsx");
+    // M7: every Manage surface scans the one foundation.
+    const sources = [...manageCss.matchAll(/@source "([^"]+)"/g)].map((m) => m[1]);
+    expect(sources).toEqual([
+      "../components/ui",
+      "../../plugins/payment/src/PaymentDesk.tsx",
+      "../../plugins/community/src/admin",
+      "../../plugins/community/src/admin.tsx",
+      "../../plugins/community/src/LessonEditor.tsx",
+    ]);
     expect(manageCss).toContain(".manage-root");
   });
 
@@ -81,11 +90,36 @@ describe("Manage design system pilot", () => {
     expect(desk).toContain("\n                              Mark paid\n");
     expect(desk).toContain("`proof ${shortTime(o.claimed_at)}`");
     expect(desk).not.toContain("`proof submitted ${shortTime(o.claimed_at)}`");
-    for (const sel of [
-      ".cm-root table:not([data-manage-ds] *)",
-      ".cm-root th:not([data-manage-ds] *)",
-      ".cm-root td:not([data-manage-ds] *)",
-    ]) expect(adminStyles).toContain(sel);
+    // The legacy table CSS that beat p-2 died with admin/styles.ts;
+    // density now comes from the foundation alone.
+    expect(existsSync(new URL("../src/admin/styles.ts", import.meta.url))).toBe(false);
+  });
+
+  test("legacy Manage system is gone: cm- = 0 on every finished tab", () => {
+    // Mega contract endpoint (M1-M7): no hand-made cm- classes in
+    // the admin directory, the shell, or the lesson editor, and the
+    // old ui/styles owners are deleted, not bypassed.
+    const adminDir = new URL("../src/admin/", import.meta.url);
+    for (const f of readdirSync(adminDir))
+      if (/\.tsx?$/.test(f)) expect(read(`../src/admin/${f}`)).not.toContain("cm-");
+    expect(read("../src/admin.tsx")).not.toContain("cm-");
+    expect(read("../src/LessonEditor.tsx")).not.toContain("cm-");
+    expect(existsSync(new URL("../src/admin/ui.tsx", import.meta.url))).toBe(false);
+    expect(existsSync(new URL("../src/admin/styles.ts", import.meta.url))).toBe(false);
+    // One window composition owner over the foundation.
+    const win = read("../src/admin/window.tsx");
+    const exports = new Set([...win.matchAll(/export function (\w+)/g)].map((m) => m[1]));
+    for (const name of ["EditorWindow", "SidePanel", "DecisionDialog"])
+      expect(exports.has(name)).toBe(true);
+    // C15 bundle: formatNumber lives in lib/format (one helper
+    // owner); window re-exports it for tabs, and the shell must
+    // never import the window owner (Radix into first load).
+    expect(formatNumber(1234567)).toBe("1,234,567");
+    expect(read("../src/admin.tsx")).not.toContain("./admin/window");
+    // Copy-in set completed by the mega contract.
+    for (const ui of ["card", "skeleton", "collapsible", "sheet", "alert",
+      "label", "native-select", "textarea", "tabs", "toggle-group"])
+      expect(existsSync(new URL(`../../../src/components/ui/${ui}.tsx`, import.meta.url))).toBe(true);
   });
 
   test("pilot dependencies are the approved set", () => {

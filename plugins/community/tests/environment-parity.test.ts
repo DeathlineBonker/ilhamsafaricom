@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 /**
  * Environment parity guard (docs/environment-manifest.md): staging and
@@ -105,21 +105,40 @@ describe("environment parity (manifest)", () => {
 		["production", ".github/workflows/deploy-production.yml", "production"],
 	] as const) {
 		test(`${name} workflow: required secrets, ba migration, verify, no silent skip`, () => {
+			// Parsed structure, not substring pins (mega P2): workflow
+			// text IS the behaviour here, so assert its step/secret/
+			// command structure. Reason kept in writing per contract.
 			const wf = readFileSync(`${ROOT}${file}`, "utf8");
-			for (const secret of REQUIRED_SECRETS) {
-				expect(wf.includes(`secrets.${secret}`)).toBe(true);
+			const secretRefs = new Set(
+				[...wf.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]));
+			for (const secret of REQUIRED_SECRETS)
+				expect(secretRefs.has(secret)).toBe(true);
+			const steps = [...wf.matchAll(/^\s*- name:\s*(.+)$/gm)]
+				.map((m) => m[1].trim());
+			// Empty required secret must fail, never be skipped silently:
+			// a validate step exists and no conditional-skip pattern.
+			expect(steps.some((s) => /validate.*secret/i.test(s))).toBe(true);
+			expect(/if \(process\.env\[k\]\)/.test(wf)).toBe(false);
+			expect(/missing required secret/.test(wf)).toBe(true);
+			// ba_* + bootstrap migrations applied to the target D1, and
+			// the referenced files really exist in the repo.
+			const migrationRefs = new Set(
+				[...wf.matchAll(/(migrations\/[\w.]+\.sql)/g)].map((m) => m[1]));
+			for (const mig of ["migrations/0001_member_auth_ba_tables.sql",
+				"migrations/0002_bootstrap_system_data.sql"]) {
+				expect(migrationRefs.has(mig)).toBe(true);
+				expect(existsSync(`${ROOT}${mig}`)).toBe(true);
 			}
-			// Empty required secret must fail, never be skipped silently.
-			expect(wf.includes("if (process.env[k])")).toBe(false);
-			expect(wf.includes("missing required secret")).toBe(true);
-			// ba_* + bootstrap migrations applied to the target D1.
-			expect(wf.includes("migrations/0001_member_auth_ba_tables.sql")).toBe(true);
-			expect(wf.includes("migrations/0002_bootstrap_system_data.sql")).toBe(true);
-			expect(wf.includes(`--env ${envName}`)).toBe(true);
-			// Test suite gates the deploy.
-			expect(wf.includes("bun test")).toBe(true);
-			// Post-deploy machine verification exists.
-			expect(wf.includes("Verify deployed system")).toBe(true);
+			const envArgs = new Set(
+				[...wf.matchAll(/--env\s+(\w+)/g)].map((m) => m[1]));
+			expect(envArgs).toEqual(new Set([envName]));
+			// Test suite gates the deploy; verify step runs after deploy.
+			const runLines = [...wf.matchAll(/^\s*run:\s*(.+)$/gm)]
+				.map((m) => m[1]);
+			expect(runLines.some((r) => /^bun test\b/.test(r.trim()))).toBe(true);
+			const verifyAt = steps.findIndex((s) => /verify/i.test(s));
+			const deployAt = steps.findIndex((s) => /deploy/i.test(s));
+			expect(verifyAt).toBeGreaterThan(deployAt);
 		});
 	}
 
@@ -128,8 +147,9 @@ describe("environment parity (manifest)", () => {
 			`${ROOT}docs/environment-manifest.md`,
 			"utf8",
 		);
-		for (const secret of REQUIRED_SECRETS) {
-			expect(manifest.includes(secret)).toBe(true);
-		}
+		const declared = new Set(
+			[...manifest.matchAll(/\b[A-Z][A-Z_]{5,}\b/g)].map((m) => m[0]));
+		for (const secret of REQUIRED_SECRETS)
+			expect(declared.has(secret)).toBe(true);
 	});
 });

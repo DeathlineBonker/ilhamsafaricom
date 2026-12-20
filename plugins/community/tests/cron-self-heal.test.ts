@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): cron registration self-heal; DB behaviour asserted, retained locks pin cron wiring.
 // @ts-ignore - bun:test types are not available under npm; this test runs with bun (bun test).
 import { describe, expect, it } from "bun:test";
 // @ts-ignore - bun:sqlite is a Bun builtin.

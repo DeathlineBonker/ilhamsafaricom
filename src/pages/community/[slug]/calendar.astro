@@ -13,7 +13,7 @@ import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
-import { calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone } from "../../../../plugins/community/src/dates";
+import { calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone } from "../../../lib/format";
 
 import { uploadAccept } from "../../../../plugins/community/src/media/registry";
 // Cover picker accept comes from the media registry (R4), staff row.
@@ -85,6 +85,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
 
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="calendar">
+  <h1 class="sr-only">Calendar</h1>
   <div class="cal-card">
     <div class="cal-head">
       <span class="cal-head__left">
@@ -102,10 +103,10 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
         <small class="cal-tz" data-tz-line></small>
       </span>
       <span class="cal-toggle" role="group" aria-label="Calendar view">
-        <a href={viewHref("list")} class:list={[{ "is-on": view === "list" }]} aria-label="List view" title="List">
+        <a href={viewHref("list")} class:list={[{ "is-on": view === "list" }]} aria-label="List view" title="List" aria-current={view === "list" ? "page" : undefined}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
         </a>
-        <a href={viewHref("grid")} class:list={[{ "is-on": view === "grid" }]} aria-label="Grid view" title="Calendar">
+        <a href={viewHref("grid")} class:list={[{ "is-on": view === "grid" }]} aria-label="Grid view" title="Calendar" aria-current={view === "grid" ? "page" : undefined}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
         </a>
       </span>
@@ -133,16 +134,16 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
           list view shows the event cards. */}
       <section class="cal-agenda" aria-label={`Events in ${monthLabel}`}>
         <h3>Agenda</h3>
-        {monthEvents.length === 0 ? <p class="cm-empty">No events.</p> : monthEvents.map(({ e, i }) => (
+        {monthEvents.length === 0 ? <p class="cm-empty">No events this month. <a href={`${COMMUNITY_PATH}/calendar`}>Go to today</a></p> : monthEvents.map(({ e, i }) => (
           <button type="button" class="cal-agenda__item" data-event={e.id}>
             <span class="cal-agenda__when">{fmtDay(e.starts_at, e.timezone)} · {fmtTime(e.starts_at, e.timezone)}</span>
-            <span class="cal-agenda__title">{e.title}{!unlocked[i] && <> 🔒</>}</span>
+            <span class="cal-agenda__title">{e.title}{!unlocked[i] && <> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="sr-only">Locked</span></>}</span>
           </button>
         ))}
       </section>
       </>
     ) : monthEvents.length === 0 ? (
-      <p class="cm-empty">No events</p>
+      <p class="cm-empty">No events this month. <a href={`${COMMUNITY_PATH}/calendar`}>Go to today</a></p>
     ) : (
       <div class="up-list">
         {monthEvents.map(({ e, i }) => (
@@ -178,11 +179,11 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
     const links = addToCalendarLinks(e);
     return (
     <dialog class="event-modal cm-work" id={`event-${e.id}`} aria-label={e.title}>
-      <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
+      <form method="dialog"><button class="event-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
       {coverOf(e) && (
         <div class="event-modal__cover-wrap">
           <img class:list={["event-modal__cover", { "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
-          {!unlocked[i] && <span class="locked-chip locked-chip--corner">🔒 {gateLabel(gateOf(e))}</span>}
+          {!unlocked[i] && <span class="locked-chip locked-chip--corner"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateOf(e))}</span>}
         </div>
       )}
       <h2>{e.title}</h2>
@@ -233,7 +234,7 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
 
   {isStaff && (
     <dialog class="event-editor cm-work" id="event-editor" aria-label="Event editor">
-      <form method="dialog"><button class="event-modal__close" aria-label="Close">✕</button></form>
+      <form method="dialog"><button class="event-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
       <h2 data-editor-title>New event</h2>
       <form data-editor-form>
         <input type="hidden" name="id" />
@@ -543,7 +544,12 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
               el.textContent = newTitle;
             } else if (el.classList.contains("cal-agenda__item")) {
               const t = el.querySelector(".cal-agenda__title");
-              if (t) t.textContent = newTitle + (t.textContent?.includes("🔒") ? " 🔒" : "");
+              if (t) {
+                const locked = !!t.querySelector("svg");
+                t.textContent = newTitle;
+                if (locked) t.insertAdjacentHTML("beforeend",
+                  ` <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="sr-only">Locked</span>`);
+              }
             } else if (el.classList.contains("event__thumb")) {
               el.setAttribute("aria-label", newTitle);
             }

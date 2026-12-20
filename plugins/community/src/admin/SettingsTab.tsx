@@ -6,7 +6,19 @@ import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { POSTING_GATES, parseLevelConfig, validateLevelConfig, type Category, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
-import { Badge, Disclosure, EmptyState, Row, SectionHeader, StickySaveBar, WindowTabs, useConfirm } from "./ui";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { Input } from "../../../../src/components/ui/input";
+import { Label } from "../../../../src/components/ui/label";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { Textarea } from "../../../../src/components/ui/textarea";
+import { confirmDialog } from "../confirm-dialog";
+import {
+  Badge, Disclosure, EmptyState, ErrorAlert, Field, Row, SectionHeader,
+  StickySaveBar, WindowTabs, actionsClass, checkInputClass, checkLabelClass,
+  fieldClass, filtersClass, formGridClass, formatNumber, inlineEditClass,
+  mutedClass,
+} from "./window";
 
 export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   notify: (msg: string) => void;
@@ -51,9 +63,25 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;is_admin?:number;is_owner?:number}[]>([]);
   // Transfer candidates: community admins by membership role
   // (server's LIVE is_admin field); no mirror decides this list.
-  useEffect(()=>{ void call<any>("members",{action:"list",page_size:100}).then(r=>setAdmins((r.members??[]).filter((m:any)=>m.is_admin===1))).catch(()=>{}); },[]);
+  // Transfer candidates must be complete: page through the whole
+  // member list (the members route has no admin-only list action;
+  // list-admin is the classroom course list), never just page one.
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const found: typeof admins = [];
+      for (let page = 1; ; page++) {
+        const r = await call<any>("members", { action: "list", page, page_size: 100 });
+        found.push(...(r.members ?? []).filter((m: any) => m.is_admin === 1));
+        if (page * (r.page_size ?? 100) >= (r.total ?? 0)) break;
+      }
+      if (live) setAdmins(found);
+    })().catch(() => { if (live) setError("Could not load transfer candidates."); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [renameLabel, setRenameLabel] = useState("");
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
   // One group at a time; switching never drops unsaved edits (state
   // lives here, the sticky save bar stays visible across subtabs).
   const [subtab, setSubtab] = useState("general");
@@ -148,7 +176,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const save = async () => {
     if (levelsDirty && !levelsCheck.ok) { setError(levelsCheck.error); setSubtab("levels"); return; }
     if (summary && visibility === "private" && summary.community.visibility !== "private") {
-      if (!(await ask({ title: "Make the community private?", body: `Visitors will no longer read the feed; only the ${summary.member_count} members see inside. Search engines will drop the pages.`, confirmLabel: "Make private", danger: true }))) return;
+      if (!(await ask({ title: "Make the community private?", body: `Visitors will no longer read the feed; only the ${formatNumber(summary.member_count)} members see inside. Search engines will drop the pages.`, confirmLabel: "Make private", danger: true }))) return;
     }
     if (summary && joinMode === "invite" && summary.community.join_mode !== "invite") {
       if (!(await ask({ title: "Switch to invite-only joining?", body: "New people can no longer join free; they will need an invite link from Plans & Invites.", confirmLabel: "Invite only", danger: true }))) return;
@@ -193,145 +221,133 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
   return (
     <>
-      {dialog}
-      <WindowTabs className="cm-settings-subtabs"
+      <WindowTabs
         tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"], ["categories", "Categories"]]}
         active={subtab} onChange={setSubtab} />
-      {error && <p className="cm-error">{error}</p>}
+      {error && <ErrorAlert>{error}</ErrorAlert>}
       {subtab === "general" && (<>
-      <div className="cm-card">
-        <SectionHeader title={<>Community settings{dirty && <> <Badge variant="gold">Unsaved</Badge></>}</>} />
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Community settings{dirty && <> <Badge variant="gold">Unsaved</Badge></>}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        {!summary && !error && <p className={mutedClass} role="status">Loading settings…</p>}
         {summary && (
-          <p className="cm-muted">/community/{summary.community.slug} · slug locked at setup · {summary.member_count} members</p>
+          <p className={mutedClass}>/community/{summary.community.slug} · slug locked at setup · {formatNumber(summary.member_count)} members</p>
         )}
-        <label htmlFor="cm-name">Community name</label>
-        <input id="cm-name" disabled={!isOwner} value={name} maxLength={80}
-          onChange={(e) => setName(e.target.value)} />
-        <label>Description</label>
+        <Field label="Community name" htmlFor="settings-name">
+          <Input id="settings-name" disabled={!isOwner} value={name} maxLength={80}
+            onChange={(e) => setName(e.target.value)} />
+        </Field>
         {summary && (
-          <WysiwygField surface="community-description" label="Description"
-            placeholder="What is this community for? Type / for commands"
+          <WysiwygField surface="community-description" label="Description" disabled={!isOwner}
+            placeholder="What is this community for? / for commands"
             value={description} valuePt={descriptionPt}
             onChange={(text, pt) => { setDescription(text); setDescriptionPt(pt); }} />
         )}
-        <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} />
-        <div className="cm-form-grid">
-          <div className="cm-field">
-            <label>Visibility</label>
-            <select value={visibility} disabled={!isOwner} onChange={(e) => setVisibility(e.target.value)}>
-              <option value="public">Public — anyone can read the feed</option>
-              <option value="private">Private — only members see inside</option>
-            </select>
-          </div>
-          <div className="cm-field">
-            <label>Joining</label>
-            <select value={joinMode} disabled={!isOwner} onChange={(e) => setJoinMode(e.target.value)}>
-              <option value="open">Open — anyone can join free</option>
+        <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} disabled={!isOwner} />
+        <div className={formGridClass}>
+          <Field label="Visibility" htmlFor="settings-visibility">
+            <NativeSelect id="settings-visibility" value={visibility} disabled={!isOwner} onChange={(e) => setVisibility(e.target.value)}>
+              <option value="public">Public</option>
+              <option value="private">Private — members only</option>
+            </NativeSelect>
+          </Field>
+          <Field label="Joining" htmlFor="settings-joining">
+            <NativeSelect id="settings-joining" value={joinMode} disabled={!isOwner} onChange={(e) => setJoinMode(e.target.value)}>
+              <option value="open">Open</option>
               <option value="invite">Invite only</option>
-            </select>
-          </div>
+            </NativeSelect>
+          </Field>
         </div>
-        {!isOwner
-          ? <p className="cm-muted">Business settings are owner-only; staff can change raid mode, watched words, and AutoMod.</p>
-          : <p className="cm-muted">Changing visibility or joining sends a confirmation email; it applies only after you confirm.</p>}
-      </div>
+        {isOwner && <p className={mutedClass}>Visibility/joining apply after email confirmation.</p>}
+      </Card>
 
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader title="Broadcast email" />
-        <div className="cm-form-grid">
-          <div className="cm-field"><label>Broadcast email interval</label>
-            <select value={broadcastHours} disabled={!isOwner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
-              <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></select></div>
+        <div className={formGridClass}>
+          <Field label="Broadcast email interval" htmlFor="settings-broadcast">
+            <NativeSelect id="settings-broadcast" value={broadcastHours} disabled={!isOwner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
+              <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></NativeSelect></Field>
         </div>
-      </div>
+      </Card>
 
-      <div className="cm-card">
-        <SectionHeader title="Daily post quota" />
-        <p className="cm-muted">Max new posts per member per day, per plan — 0 = unlimited.</p>
-        <Disclosure title="How it works">
-          <p className="cm-muted">Owner only. Counted per Asia/Makassar day; staff are exempt and comments are not counted. Premium and VIP held content is also reviewed first in the moderation queue.</p>
-        </Disclosure>
-        <div className="cm-form-grid">
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Daily post quota{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        <p className={mutedClass}>Posts/day per plan (Asia/Makassar). 0 = unlimited. Staff exempt; comments not counted.</p>
+        <div className={formGridClass}>
           {([["standard", "Standard posts / day"], ["premium", "Premium posts / day"], ["vip", "VIP posts / day"]] as const).map(([key, label]) => (
-            <div className="cm-field" key={key}><label>{label} (0 = unlimited)</label>
-              <input type="number" min={0} max={1000} step={1} inputMode="numeric"
+            <Field label={label} htmlFor={`settings-quota-${key}`} key={key}>
+              <Input id={`settings-quota-${key}`} type="number" min={0} max={1000} step={1} inputMode="numeric"
                 value={quotas[key]} disabled={!isOwner}
-                onChange={(e) => setQuotas((q) => ({ ...q, [key]: Math.max(0, Math.min(1000, Math.floor(Number(e.target.value) || 0))) }))} /></div>
+                onChange={(e) => setQuotas((q) => ({ ...q, [key]: Math.max(0, Math.min(1000, Math.floor(Number(e.target.value) || 0))) }))} /></Field>
           ))}
         </div>
-        {!isOwner && <p className="cm-muted">Only the community owner can change the daily post quota.</p>}
-      </div>
+      </Card>
 
-      <div className="cm-card">
-        <SectionHeader title="Referral reward" />
-        <p className="cm-muted">When a referred member first pays, the referrer gets free days of the same plan.</p>
-        <Disclosure title="How it works">
-          <p className="cm-muted">Owner only. Members share their invite link; when a new member who joined through it first pays for Premium or VIP, the member who shared gets this many days of the same plan, added to their expiry. No payout. One person counts once; self-referral never counts.</p>
-        </Disclosure>
-        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-          <input type="checkbox" checked={referralEnabled} disabled={!isOwner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Referral reward{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        <p className={mutedClass}>Referrer gets free days when a referred member first pays. No payout; self-referral excluded.</p>
+        <label className={checkLabelClass}>
+          <input type="checkbox" className={checkInputClass} checked={referralEnabled} disabled={!isOwner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
           <span><strong>Referral rewards on</strong></span>
         </label>
-        <div className="cm-field"><label>Reward days per paying referral</label>
-          <input type="number" min={1} max={365} step={1} inputMode="numeric" value={referralDays}
+        <Field label="Reward days per paying referral" htmlFor="settings-referral-days">
+          <Input id="settings-referral-days" type="number" min={1} max={365} step={1} inputMode="numeric" value={referralDays}
             disabled={!isOwner||!referralEnabled}
-            onChange={(e)=>setReferralDays(Math.max(1,Math.min(365,Math.floor(Number(e.target.value)||30))))} /></div>
-        {!isOwner && <p className="cm-muted">Only the community owner can change referral rewards.</p>}
-      </div>
+            onChange={(e)=>setReferralDays(Math.max(1,Math.min(365,Math.floor(Number(e.target.value)||30))))} /></Field>
+      </Card>
       {isOwner && (
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader title="Ownership" />
-        <p className="cm-muted">You are the community owner. Transfer ownership to a community admin; you stay an admin afterwards.</p>
+        <p className={mutedClass}>Transfer to an admin; you stay admin.</p>
         {admins.filter(a=>!a.is_owner).map(a=>(
           <p key={a.user_id}>{a.display_name || a.email} ({a.email})
-            <button type="button" className="cm-danger" onClick={async()=>{
+            <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={async()=>{
               if(!(await ask({title:"Transfer ownership?",body:`${a.email} becomes owner. This cannot be undone by you.`,confirmLabel:"Transfer ownership",danger:true})))return;
               try{ await call("members",{action:"transfer-owner",user_id:a.user_id}); notify("Ownership transferred."); }
               catch(e){ setError(e instanceof Error?e.message:"Transfer failed."); }
-            }}>Make owner</button></p>
+            }}>Make owner</Button></p>
         ))}
-        {admins.filter(a=>!a.is_owner).length===0 && <p className="cm-muted">No community admin to transfer to yet — raise a member to admin in Members first.</p>}
-      </div>)}
+        {admins.filter(a=>!a.is_owner).length===0 && <p className={mutedClass}>No admin yet — promote one in Members.</p>}
+      </Card>)}
       </>)}
       {subtab === "moderation" && (<>
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader title="Watched words" />
-        <label>Watched words (one per line or comma — held for review)</label>
-        <textarea value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
-          onChange={(e)=>setWatchedWords(e.target.value)} />
-      </div>
+        <Field label="Watched words (held for review)" htmlFor="settings-watched-words">
+          <Textarea id="settings-watched-words" value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
+            onChange={(e)=>setWatchedWords(e.target.value)} />
+        </Field>
+      </Card>
 
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader title="AutoMod" />
-        <p className="cm-muted">Holds suspicious posts/comments for review — never deletes or bans.</p>
-        <Disclosure title="How it works">
-          <p className="cm-muted">Blocked domains hold even trusted members; shorteners, mention floods, and duplicates (same text within 24h) spare trusted members. Staff always publish.</p>
-        </Disclosure>
-        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-          <input type="checkbox" checked={automodEnabled} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
+        <p className={mutedClass}>Holds for review — never deletes/bans. Blocked domains hold everyone; other holds spare trusted. Staff publish.</p>
+        <label className={checkLabelClass}>
+          <input type="checkbox" className={checkInputClass} checked={automodEnabled} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
           <span><strong>AutoMod on</strong></span>
         </label>
-        <label>Blocked domains (one per line — subdomains included)</label>
-        <textarea value={blockedDomains} maxLength={4000} rows={3} placeholder={"spam.example\nscam-site.xyz"}
-          disabled={!automodEnabled} onChange={(e)=>setBlockedDomains(e.target.value)} />
-        <div className="cm-form-grid">
-          <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-            <input type="checkbox" checked={holdShorteners} disabled={!automodEnabled}
+        <Field label="Blocked domains (subdomains included)" htmlFor="settings-blocked-domains">
+          <Textarea id="settings-blocked-domains" value={blockedDomains} maxLength={4000} rows={3} placeholder={"spam.example\nscam-site.xyz"}
+            disabled={!automodEnabled} onChange={(e)=>setBlockedDomains(e.target.value)} />
+        </Field>
+        <div className={formGridClass}>
+          <label className={checkLabelClass}>
+            <input type="checkbox" className={checkInputClass} checked={holdShorteners} disabled={!automodEnabled}
               onChange={(e)=>setHoldShorteners(e.target.checked)} />
             <span>Hold link shorteners (bit.ly, t.co, …)</span>
           </label>
-          <div className="cm-field"><label>Mention limit per item (0 = off)</label>
-            <select value={mentionLimit} disabled={!automodEnabled} onChange={(e)=>setMentionLimit(Number(e.target.value))}>
+          <Field label="Mention limit per item (0 = off)" htmlFor="settings-mention-limit">
+            <NativeSelect id="settings-mention-limit" value={mentionLimit} disabled={!automodEnabled} onChange={(e)=>setMentionLimit(Number(e.target.value))}>
               <option value={0}>Off</option><option value={3}>3</option><option value={5}>5</option>
-              <option value={10}>10</option><option value={20}>20</option></select></div>
+              <option value={10}>10</option><option value={20}>20</option></NativeSelect></Field>
         </div>
-        <Disclosure title="Dry-run preview" hint="Test a sample against the settings above (unsaved included) — nothing is posted">
-        <label>Sample post or comment</label>
-        <textarea value={dryRunText} maxLength={2000} rows={3}
-          placeholder="Paste a sample post, e.g. check bit.ly/xyz @a @b @c @d @e @f"
-          onChange={(e)=>setDryRunText(e.target.value)} />
-        <label style={{display:"flex",gap:10,alignItems:"center",padding:"8px 0",cursor:"pointer"}}>
-          <input type="checkbox" checked={dryRunTrusted} onChange={(e)=>setDryRunTrusted(e.target.checked)} />
+        <Disclosure title="Dry-run preview">
+        <Field label="Sample post or comment" htmlFor="settings-dry-run">
+          <Textarea id="settings-dry-run" value={dryRunText} maxLength={2000} rows={3}
+          placeholder="Sample post…"
+            onChange={(e)=>setDryRunText(e.target.value)} />
+        </Field>
+        <label className={checkLabelClass}>
+          <input type="checkbox" className={checkInputClass} checked={dryRunTrusted} onChange={(e)=>setDryRunTrusted(e.target.checked)} />
           <span>Preview as trusted member</span>
         </label>
         {dryRunText.trim() && (() => {
@@ -339,99 +355,88 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             config: { enabled: automodEnabled, blockedDomains: parseDomainList(blockedDomains),
               holdShorteners, mentionLimit, duplicateWindowHours: 24 } });
           return (
-            <p className="cm-muted" role="status">
+            <p className={mutedClass} role="status">
               {v.hold ? <>Held for review: <strong>{v.reasons.join("; ")}</strong></> : "Would publish (no hold)."}
               {" "}· {v.links} link{v.links === 1 ? "" : "s"} · {v.mentions} mentions
               {v.domains.length ? ` · domains: ${v.domains.join(", ")}` : ""}
-              {" "}· duplicate check needs the live feed, not previewed.
+              {" "}· duplicates not previewed.
             </p>
           );
         })()}
         </Disclosure>
-      </div>
+      </Card>
 
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader title="Who can post" />
-        <p className="cm-muted">Trusted members and staff always publish immediately.</p>
-        <Disclosure title="How it works">
-          <p className="cm-muted">New members can always comment to help others first. Trusted means 3 approved items, or trusted by you. Until trusted or Level 2, members are sandboxed: max 1 link and 2 @mentions per item, excess waits for review.</p>
-        </Disclosure>
+        <p className={mutedClass}>Until trusted (3 approvals) or Level 2: max 1 link, 2 @mentions. Staff/trusted publish immediately.</p>
         {POSTING_GATES.map((g) => (
-          <label key={g.key} style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
-            <input type="radio" name="posting-gate" checked={postingGate === g.key}
+          <label key={g.key} className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
+            <input type="radio" name="posting-gate" className={`${checkInputClass} mt-1`} checked={postingGate === g.key}
               disabled={!isOwner}
-              onChange={() => setPostingGate(g.key)} style={{ marginTop: 3 }} />
-            <span><strong>{g.label}</strong><br /><span className="cm-muted">{g.tradeoff}</span></span>
+              onChange={() => setPostingGate(g.key)} />
+            <span><strong>{g.label}</strong><br /><span className={mutedClass}>{g.tradeoff}</span></span>
           </label>
         ))}
-        <label style={{ display: "flex", gap: 10, justifyContent: "flex-start", alignItems: "flex-start", padding: "10px 0", cursor: "pointer" }}>
-          <input type="checkbox" checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} style={{ marginTop: 3 }} />
-          <span><strong>Raid mode</strong><br /><span className="cm-muted">Emergency brake: hold every non-staff post/comment for approval, and pause new joins.</span></span>
+        <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
+          <input type="checkbox" className={checkInputClass} checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} />
+          <span><strong>Raid mode</strong><br /><span className={mutedClass}>Hold non-staff posts/comments; pause joins.</span></span>
         </label>
-        <Disclosure title="How it works">
-          <p className="cm-muted">Raid mode holds links too. If Turnstile keys are configured (TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY), new joins pass one verification instead of pausing. Turn it off when the raid passes.</p>
-        </Disclosure>
-      </div>
+      </Card>
       </>)}
       {subtab === "levels" && (<>
 
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader title="Level gates" />
-        <p className="cm-muted">Minimum member level (XP) per surface — each tap saves immediately.</p>
-        <Disclosure title="How it works">
-          <p className="cm-muted">Off = every member. Staff always bypass. Owner-only (gate decision).</p>
-        </Disclosure>
+        <p className={mutedClass}>Minimum level per surface. Off = everyone. Staff bypass.{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</p>
         {([
           ["comment", "Who can comment"],
           ["leaderboard", "Who can see leaderboards"],
         ] as const).map(([key, label]) => (
-          <div className="cm-level-gate" key={key}>
-            <span className="cm-level-gate__label">{label}</span>
-            <span className="cm-stepper" role="group" aria-label={label}>
-              <button type="button" disabled={!isOwner || gateBusy === key || levelGates[key] <= 0}
+          <div className="flex flex-wrap items-center justify-between gap-3 py-2" key={key}>
+            <span className="text-sm font-medium">{label}</span>
+            <span className="flex items-center gap-2" role="group" aria-label={label}>
+              <Button type="button" variant="outline" size="icon" disabled={!isOwner || gateBusy === key || levelGates[key] <= 0}
                 aria-label={`Lower ${label} level`}
-                onClick={() => void saveLevelGate(key, levelGates[key] - 1)}>−</button>
+                onClick={() => void saveLevelGate(key, levelGates[key] - 1)}>−</Button>
               <span>{levelGates[key] === 0 ? "Off" : `Level ${levelGates[key]}`}</span>
-              <button type="button" disabled={!isOwner || gateBusy === key || levelGates[key] >= 9}
+              <Button type="button" variant="outline" size="icon" disabled={!isOwner || gateBusy === key || levelGates[key] >= 9}
                 aria-label={`Raise ${label} level`}
-                onClick={() => void saveLevelGate(key, levelGates[key] + 1)}>+</button>
+                onClick={() => void saveLevelGate(key, levelGates[key] + 1)}>+</Button>
             </span>
           </div>
         ))}
-      </div>
+      </Card>
 
-      <div className="cm-card">
-        <SectionHeader title={<>Levels{levelsDirty && <> <Badge variant="gold">Unsaved</Badge></>}</>} />
-        <p className="cm-muted">Name and points needed for each level; saving applies everywhere at once.</p>
-        <Disclosure title="How it works">
-          <p className="cm-muted">Level 1 always starts at 0 and thresholds must rise level by level. Saving applies to leaderboard, gates, and profiles, and members re-level immediately, with no notification spam. Owner-only.</p>
-        </Disclosure>
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Levels{levelsDirty && <> <Badge variant="gold">Unsaved</Badge></>}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        <p className={mutedClass}>Thresholds must rise. Saving re-levels members immediately.</p>
         {levels.titles.map((title, i) => (
-          <div className="cm-form-grid" key={i}>
-            <div className="cm-field"><label>Level {i + 1} name</label>
-              <input value={title} maxLength={40} disabled={!isOwner}
+          <div className={formGridClass} key={i}>
+            <Field label={`Level ${i + 1} name`} htmlFor={`settings-level-${i}-name`}>
+              <Input id={`settings-level-${i}-name`} value={title} maxLength={40} disabled={!isOwner}
                 aria-label={`Level ${i + 1} name`}
-                onChange={(e) => setLevels((cur) => ({ ...cur, titles: cur.titles.map((t, j) => j === i ? e.target.value : t) }))} /></div>
-            <div className="cm-field"><label>Points to reach Level {i + 1}</label>
-              <input type="number" min={0} step={1} inputMode="numeric"
+                onChange={(e) => setLevels((cur) => ({ ...cur, titles: cur.titles.map((t, j) => j === i ? e.target.value : t) }))} /></Field>
+            <Field label={`Points to reach Level ${i + 1}`} htmlFor={`settings-level-${i}-points`}>
+              <Input id={`settings-level-${i}-points`} type="number" min={0} step={1} inputMode="numeric"
                 value={levels.thresholds[i]} disabled={!isOwner || i === 0}
                 aria-label={`Points to reach Level ${i + 1}`}
-                onChange={(e) => setLevels((cur) => ({ ...cur, thresholds: cur.thresholds.map((t, j) => j === i ? Math.floor(Number(e.target.value) || 0) : t) }))} /></div>
+                onChange={(e) => setLevels((cur) => ({ ...cur, thresholds: cur.thresholds.map((t, j) => j === i ? Math.floor(Number(e.target.value) || 0) : t) }))} /></Field>
           </div>
         ))}
-        {!levelsCheck.ok && <p className="cm-error">{levelsCheck.error}</p>}
-        {!isOwner && <p className="cm-muted">Only the community owner can change level names and thresholds.</p>}
-      </div>
+        {!levelsCheck.ok && <ErrorAlert>{levelsCheck.error}</ErrorAlert>}
+      </Card>
       </>)}
       {subtab === "categories" && (<>
 
-      <div className="cm-card">
-        <SectionHeader title={<>Feed categories<span className="cm-muted"> ({categories.length})</span></>} />
-        <p className="cm-muted">Audience, level, and read-only per category live in the Access tab.</p>
-        <div className="cm-filters">
-          <input aria-label="Search categories" placeholder="Search categories" value={catSearch}
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Feed categories<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
+        <p className={mutedClass}>Audience/level/read-only: Access tab.</p>
+        <div className={filtersClass}>
+          <Label htmlFor="settings-cat-search">Search categories</Label>
+          <Input id="settings-cat-search" placeholder="Search categories" value={catSearch} className="min-w-48 flex-1"
             onChange={(e) => setCatSearch(e.target.value)} />
-          <input id="cm-cat" aria-label="New category" placeholder="New category" value={newCategory} maxLength={60}
+          <Label htmlFor="settings-cat-new">New category</Label>
+          <Input id="settings-cat-new" placeholder="New category" value={newCategory} maxLength={60} className="min-w-48 flex-1"
             onChange={(e) => setNewCategory(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && newCategory.trim()) {
@@ -440,13 +445,13 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                   .catch(() => setError("Could not add category."));
               }
             }} />
-          <button type="button" className="cm-secondary" disabled={!newCategory.trim()} onClick={() => {
+          <Button type="button" variant="outline" size="sm" disabled={!newCategory.trim()} onClick={() => {
             void call<Category[]>("categories", { action: "create", label: newCategory })
               .then((rows) => { setCategories(rows); setNewCategory(""); notify("Category added."); })
               .catch(() => setError("Could not add category."));
-          }}>Add category</button>
+          }}>Add category</Button>
         </div>
-        {categories.length === 0 && <EmptyState>No categories yet. Add the first one above.</EmptyState>}
+        {categories.length === 0 && <EmptyState>No categories yet.</EmptyState>}
         {categories
           .filter((c) => c.label.toLowerCase().includes(catSearch.trim().toLowerCase()))
           .map((c) => {
@@ -458,30 +463,30 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
               <Row
                 key={c.id}
                 title={renaming === c.id ? (
-                  <span className="cm-inline-edit">
-                    <input aria-label="Category name" value={renameLabel} maxLength={60} autoFocus
+                  <span className={inlineEditClass}>
+                    <Input aria-label="Category name" value={renameLabel} maxLength={60} autoFocus className="min-w-40 flex-1"
                       onChange={(e) => setRenameLabel(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Escape") setRenaming(""); }} />
-                    <button type="button" className="cm-secondary" disabled={!renameLabel.trim()} onClick={() => {
+                    <Button type="button" variant="outline" size="sm" disabled={!renameLabel.trim()} onClick={() => {
                       void call<Category[]>("categories", { action: "rename", id: c.id, label: renameLabel.trim() })
                         .then((rows) => { setCategories(rows); setRenaming(""); notify("Category renamed."); })
                         .catch((e) => setError(e instanceof Error ? e.message : "Rename failed."));
-                    }}>Save</button>
-                    <button type="button" className="cm-ghost" onClick={() => setRenaming("")}>Cancel</button>
+                    }}>Save</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming("")}>Cancel</Button>
                   </span>
                 ) : c.label}
                 badges={<>
-                  <Badge variant="muted">{c.post_count ?? 0} posts</Badge>
+                  <Badge variant="muted">{formatNumber(c.post_count ?? 0)} posts</Badge>
                   <Badge variant="neutral">{c.gate_tier === "free" || !c.gate_tier ? "Free" : c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}{(c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}` : ""}{c.gate_read_only ? " · Read-only" : ""}</Badge>
                 </>}
                 meta={<>/{c.slug}</>}
                 actions={<>
-                  <button type="button" className="cm-ghost" aria-label={`Move ${c.label} up`} disabled={idx <= 0}
-                    onClick={() => move("up")}>↑</button>
-                  <button type="button" className="cm-ghost" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
-                    onClick={() => move("down")}>↓</button>
-                  <button type="button" className="cm-ghost" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</button>
-                  <select aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
+                  <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} up`} disabled={idx <= 0}
+                    onClick={() => move("up")}>↑</Button>
+                  <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
+                    onClick={() => move("down")}>↓</Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</Button>
+                  <NativeSelect aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
                     onChange={(e) => void call<Category[]>("categories", { action: "slowmode", id: c.id, slowmode_seconds: Number(e.target.value) })
                       .then((rows) => { setCategories(rows); notify("Slowmode saved."); })
                       .catch(() => setError("Could not save slowmode."))}>
@@ -490,8 +495,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                     <option value="300">Slowmode 5m</option>
                     <option value="900">Slowmode 15m</option>
                     <option value="3600">Slowmode 1h</option>
-                  </select>
-                  <button type="button" className="cm-danger" disabled={deletingCat === c.id} onClick={async () => {
+                  </NativeSelect>
+                  <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={deletingCat === c.id} onClick={async () => {
                     const n = c.post_count ?? 0;
                     if (!(await ask({ title: `Delete category "${c.label}"?`, body: n > 0 ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized. This cannot be undone.` : "This cannot be undone.", confirmLabel: "Delete category", danger: true }))) return;
                     setDeletingCat(c.id);
@@ -499,12 +504,12 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
                       setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
                       notify("Category deleted.");
                     } catch { setError("Could not delete category."); } finally { setDeletingCat(""); }
-                  }}>Delete</button>
+                  }}>Delete</Button>
                 </>}
               />
             );
           })}
-      </div>
+      </Card>
       </>)}
       {dirty && (
         <StickySaveBar changes={changes} saving={busy}

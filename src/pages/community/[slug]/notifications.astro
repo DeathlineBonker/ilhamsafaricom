@@ -11,20 +11,26 @@ if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
+// Load older is cumulative: ?page=N shows the first N pages of rows
+// (30 per page, capped at 1,000 inside listNotifications), so rows
+// already read stay on screen and "Showing X of Y" stays honest.
 const page = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
 const filter = Astro.url.searchParams.get("filter") === "unread" ? "unread" : "all";
 // Kontrak B: one parallel wave instead of 4 sequential round trips.
 const [member, notif] = await Promise.all([
   isMember(community.id, user.id),
-  listNotifications(user.id, page, { unreadOnly: filter === "unread" }),
+  listNotifications(user.id, page, { unreadOnly: filter === "unread", limit: page * 30 }),
 ]);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
-const { items, total, pages } = notif;
+const { items, total, limit } = notif;
+const showing = items.length;
+const hasOlder = showing < total && limit < 1000;
 const basePath = `/community/${community.slug}/notifications`;
-const pageHref = (p: number) =>
-  `${basePath}?${filter === "unread" ? "filter=unread&" : ""}page=${p}`;
+const olderHref =
+  `${basePath}?${filter === "unread" ? "filter=unread&" : ""}page=${page + 1}`;
 ---
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Notifications" community={community} isMember={member} role={user.role ?? 0} activeTab="none" rail={false}>
+  <h1 class="sr-only">Notifications</h1>
   <NotificationList
     variant="page"
     groups={buildNotificationGroups(items)}
@@ -33,7 +39,12 @@ const pageHref = (p: number) =>
     basePath={basePath}
     fallbackHref={`/community/${community.slug}`}
   />
-  {pages > 1 && <nav class="nt-pager">{page > 1 && <a href={pageHref(page - 1)} aria-label="Previous page">‹</a>}<span>{page} / {pages} · {total}</span>{page < pages && <a href={pageHref(page + 1)} aria-label="Next page">›</a>}</nav>}
+  {total > 0 && (
+    <div class="nt-more">
+      <p class="nt-more__count" aria-live="polite">Showing {showing} of {total}</p>
+      {hasOlder && <a class="nt-more__load" href={olderHref}>Load older</a>}
+    </div>
+  )}
   <script>
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { api } from "../../../../plugins/community/src/member-api";
@@ -124,7 +135,8 @@ const pageHref = (p: number) =>
     });
   </script>
   <style>
-    .nt-pager { display: flex; align-items: center; gap: 8px; margin-top: 16px; max-width: 640px; }
-    .nt-pager a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; box-sizing: border-box; color: inherit; text-decoration: none; font-weight: 650; }
+    .nt-more { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 16px auto 0; max-width: 680px; width: 100%; box-sizing: border-box; }
+    .nt-more__count { margin: 0; font-size: 13px; color: var(--color-muted); }
+    .nt-more__load { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; box-sizing: border-box; color: inherit; font-weight: 650; font-size: 14px; }
   </style>
 </CommunityLayout>

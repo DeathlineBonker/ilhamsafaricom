@@ -46,13 +46,10 @@ export const ADMIN_ROLE = 50;
  *  EmDash users.role column. Surfaces ask can()/canRoleNumber(). */
 export const staffRoleSql = (expr: string): string => `${expr} >= ${STAFF_ROLE}`;
 export const adminRoleSql = (expr: string): string => `${expr} >= ${ADMIN_ROLE}`;
-// Tier slots + rank: ONE source (C2/C3). rules.ts re-exports these so
-// existing imports keep working; new code imports from here. Order IS
+// Tier slots + rank: ONE source (C2/C3). Order IS
 // the rank: standard 0 < premium 1 < vip 2; unknown/free = 0.
 export const TIER_SLOTS = ["standard", "premium", "vip"] as const;
 export type TierSlot = (typeof TIER_SLOTS)[number];
 export const tierRank = (slot: string): number =>
   Math.max(0, TIER_SLOTS.indexOf(slot as TierSlot));
-// Money label: ONE source (C3). Payment's moota.ts re-exports this.
-export const formatIdr = (amount: number): string =>
-  "Rp" + Math.round(amount).toLocaleString("id-ID");
+// Money label formatIdr: ONE owner src/lib/format.ts (mega D2).

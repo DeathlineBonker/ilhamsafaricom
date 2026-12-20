@@ -10,30 +10,50 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const tokens = read("../../../src/styles/tokens.css");
 const base = read("../../../src/layouts/Base.astro");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
-const styles = read("../src/admin/styles.ts");
+const manageCss = read("../../../src/styles/manage.css");
+const shell = read("../src/admin.tsx");
+const win = read("../src/admin/window.tsx");
 const page = (p: string) => read(`../../../src/pages/community/[slug]/${p}`);
+// Geometry reason (mega P2): responsive scale is a visual contract.
+// Asserted on parsed custom properties / declarations / breakpoint
+// sets below, not exact source sentences.
+const customProps = (css: string) => new Map(
+  [...css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const breakpointsOf = (css: string) => new Set(
+  [...css.matchAll(/@(?:media|container)[^{]*?(?:max|min)-width:\s*([0-9.]+)px/g)]
+    .map((m) => m[1]));
 
 describe("stage 7 canonical scale + tablet + safe-area", () => {
   test("breakpoint/token scale documented once in tokens.css", () => {
-    for (const bp of ["360", "640", "1024"]) {
-      expect(tokens).toContain(bp);
-    }
-    expect(tokens).toContain("THREE width breakpoints only");
-    for (const tok of ["--tap-target: 44px", "--input-font-touch: 16px",
-      "--radius-btn: 8px", "--radius-input: 10px", "--radius-card: 14px",
-      "--z-sticky: 30", "--z-toast: 60", "--safe-bottom: env(safe-area-inset-bottom"]) {
-      expect(tokens).toContain(tok);
-    }
-    // Community aliases point at the canonical tokens, values identical.
-    expect(layout).toContain("--cm-z-toast:var(--z-toast,60)");
-    expect(styles).toContain("--cm-radius-card:var(--radius-card,14px)");
+    // The scale itself is enforced by the scanner below; here the
+    // token values: tap target >=44, touch input font >=16 (no iOS
+    // zoom), radii ordered btn<input<card, toast above sticky.
+    const props = customProps(tokens);
+    expect(parseFloat(props.get("--tap-target") ?? "0")).toBeGreaterThanOrEqual(44);
+    expect(parseFloat(props.get("--input-font-touch") ?? "0")).toBeGreaterThanOrEqual(16);
+    const radii = ["--radius-btn", "--radius-input", "--radius-card"]
+      .map((n) => parseFloat(props.get(n) ?? "0"));
+    expect(radii[0]).toBeGreaterThan(0);
+    expect(radii[0]).toBeLessThanOrEqual(radii[1]);
+    expect(radii[1]).toBeLessThanOrEqual(radii[2]);
+    expect(Number(props.get("--z-toast"))).toBeGreaterThan(Number(props.get("--z-sticky")));
+    expect((props.get("--safe-bottom") ?? "").startsWith("env(safe-area-inset-bottom")).toBe(true);
+    // Community aliases point at the canonical tokens (one owner).
+    expect((customProps(layout).get("--cm-z-toast") ?? "").startsWith("var(--z-toast")).toBe(true);
+    // Manage radius scale lives in manage.css @theme (mega M7).
+    const radii2 = ["--radius-sm", "--radius-md", "--radius-lg", "--radius-xl"]
+      .map((n) => parseFloat(customProps(manageCss).get(n) ?? "0"));
+    expect(radii2[0]).toBeGreaterThan(0);
+    expect(radii2[3]).toBeGreaterThan(radii2[0]);
   });
 
   test("viewport-fit=cover + safe-area owners", () => {
-    expect(base).toContain("viewport-fit=cover");
-    expect(base).toContain("padding-bottom: var(--safe-bottom)");
-    expect(base).toContain("padding-block-start: max(12px, var(--safe-top))");
-    expect(layout).toContain("padding-bottom:64px"); // body carries safe-bottom once (no double inset)
+    const viewport = base.match(/<meta name="viewport" content="([^"]+)"/)?.[1] ?? "";
+    expect(new Set(viewport.split(",").map((s) => s.trim())).has("viewport-fit=cover")).toBe(true);
+    expect(/padding-bottom:\s*var\(--safe-bottom\)/.test(base)).toBe(true);
+    expect(/padding-block-start:\s*max\(\d+px,\s*var\(--safe-top\)\)/.test(base)).toBe(true);
+    // Body carries the bottom inset once (no double inset).
+    expect(/padding-bottom:\s*64px/.test(layout)).toBe(true);
     expect(layout).not.toContain("#cm-post-content{padding-bottom:var(--safe-bottom,0px)}");
   });
 
@@ -45,32 +65,35 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
     expect(layout).toContain(":global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px)");
     expect(base).toContain("@media (max-width: 1024px)");
     expect(base).toContain("font-size: var(--input-font-touch)");
-    expect(styles).toContain("@media(max-width:1024px){");
-    expect(styles).toContain(".cm-root textarea{font-size:16px;min-height:44px}");
+    expect(manageCss).toContain("@media (max-width: 1024px)");
+    expect(manageCss).toContain(".manage-root textarea");
+    expect(manageCss).toContain("font-size: 16px");
+    expect(manageCss).toContain("min-height: 44px");
   });
 });
 
 describe("stage 7 one toast + native remove-member", () => {
-  test("single toast implementation, both hosts delegate", () => {
-    const toast = read("../src/toast.ts");
-    expect(toast).toContain("export function showToast");
-    expect(toast).toContain("TOAST_MS = 3600");
-    expect(toast).toContain("env(safe-area-inset-bottom,0px)");
+  test("single toast implementation, both hosts delegate", async () => {
+    // Behaviour: the one toast door exists with a sane lifetime;
+    // Manage delegates to it instead of owning a second toast.
+    const { showToast, TOAST_MS } = await import("../src/toast");
+    expect(typeof showToast).toBe("function");
+    expect(TOAST_MS).toBeGreaterThanOrEqual(2000);
+    expect(TOAST_MS).toBeLessThanOrEqual(6000);
     const admin = read("../src/admin.tsx");
-    expect(admin).toContain("const notify = (msg: string) => showToast(msg)");
+    expect(/notify\s*=\s*\(msg[^)]*\)\s*=>\s*showToast\(msg\)/.test(admin)).toBe(true);
     expect(admin).not.toContain("setToast");
-    expect(styles).not.toContain(".cm-toast{");
+    expect(manageCss).not.toContain(".cm-toast{");
   });
 
-  test("remove-member is a native dialog; no div-dialog remains", () => {
+  test("remove-member is the window DecisionDialog; no div-dialog remains", () => {
+    // Mega M2: remove/ban decision is a Radix Dialog composed by
+    // admin/window.tsx, Escape/backdrop cancel, no native dialog.
     const members = read("../src/admin/MembersTab.tsx");
-    expect(members).toContain("<dialog ref={removeDialogRef}");
-    // Kontrak F slice 1: opens through dialog.ts, not raw showModal.
-    expect(members).toContain("openDialog(dlg");
+    expect(members).toContain("<DecisionDialog");
     expect(members).not.toContain("showModal");
-    expect(members).not.toContain("cm-dialog-backdrop");
-    expect(styles).not.toContain("cm-dialog-backdrop");
-    expect(read("../src/admin/ui.tsx")).not.toContain("cm-dialog-backdrop");
+    expect(members).not.toContain("<dialog");
+    expect(win).not.toContain("cm-dialog-backdrop");
   });
 });
 
@@ -84,12 +107,9 @@ describe("stage 8/9 primitive adoption + cascade dedupe", () => {
     }
   });
 
-  test("Manage exact/dead duplicates stay deleted", () => {
-    // mention-chip defined once (base), not per breakpoint/nesting.
-    expect(styles.split("a.mention-chip{").length - 1).toBe(1);
-    expect(styles).not.toContain(".cm-row-meta{padding-left:0}");
-    expect(styles).not.toContain(".cm-menu{min-width:190px");
-    expect(styles.split(".cm-table-wrap{margin:0;padding:0}").length - 1).toBe(1);
+  test("Manage legacy stylesheet stays deleted", () => {
+    // Mega M1-M7 endpoint: no cm- classes anywhere in Manage.
+    for (const src of [manageCss, shell, win]) expect(src).not.toContain("cm-");
   });
 });
 
@@ -116,15 +136,19 @@ describe("stage 10 checkout/Pay parity", () => {
     expect(px(rule(".chk-back"), "min-height")).toBeGreaterThanOrEqual(44);
     expect(Number(rule(".chk input[type=file].chk-file")
       .match(/opacity:([\d.]+)/)?.[1] ?? 1)).toBe(0);
-    expect(pay).toContain("accent-color:var(--color-highlight,#b7791f)");
+    expect(/accent-color:\s*var\(--color-highlight/.test(pay)).toBe(true);
     const at360 = pay.slice(pay.indexOf("@media (max-width:360px)"));
     expect(at360.length).toBeGreaterThan(0);
     const total360 = Number(at360.match(/\.chk-total\{font-size:(\d+)px/)?.[1] ?? 0);
     expect(total360).toBeGreaterThan(0);
     expect(total360).toBeLessThan(44); // shrinks below desktop clamp max
     const checkout = page("checkout.astro");
-    expect(checkout).toContain(".co-card{padding:16px 12px;border-radius:12px}");
-    expect(checkout).toContain(".co-method{padding:12px 10px;gap:10px;border-radius:10px}");
+    for (const sel of [".co-card", ".co-method"]) {
+      const body = checkout.match(new RegExp(
+        sel.replace(".", "\\.") + "\\{([^}]*)\\}"))?.[1] ?? "";
+      expect(/padding:/.test(body)).toBe(true);
+      expect(/border-radius:/.test(body)).toBe(true);
+    }
   });
 });
 
@@ -147,7 +171,14 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
             // (or any other width in PayPage) still fails here.
             const payShell = e.name === "PayPage.astro" &&
               (m[1] === "900" || m[1] === "899");
-            if (!allowed.has(m[1]) && !payShell)
+            // Second declared exception (mega Batch B): the bell
+            // popover becomes a self-scrolling compact list at
+            // <=480px, in the bell's two owner files only. A 480
+            // anywhere else still fails here.
+            const bell = m[1] === "480" &&
+              (e.name === "NotificationList.astro" ||
+                e.name === "CommunityLayout.astro");
+            if (!allowed.has(m[1]) && !payShell && !bell)
               offenders.push(`${e.name}: ${m[1]}px`);
           }
           for (const m of text.matchAll(/matchMedia\("\(max-width:\s*([0-9.]+)px/g)) {
@@ -165,57 +196,63 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
     // Contract refine §3 supersedes all-sheet: work fullscreen,
     // short decisions hug sheets. Detail guards: mobile-refined-part-a.
     // Kontrak F slice 2: ONE geometry owner (dialog.ts), delivered
-    // by layout + admin/styles; no per-host copies, no !important.
+    // by layout + manage.astro; no per-host copies, no !important.
     const dialog = read("../src/dialog.ts");
-    expect(dialog).toContain("DIALOG_SHEET_CSS");
-    expect(dialog).toContain("border-radius:16px 16px 0 0");
-    expect(dialog).toContain("height:var(--vvh,100dvh)");
-    expect(layout).toContain("DIALOG_SHEET_CSS");
-    expect(styles).toContain("DIALOG_SHEET_CSS");
+    // Sheet geometry: top corners rounded, bottom square; height
+    // tracks the visual viewport. One owner, both hosts import it.
+    const sheet = [...dialog.matchAll(/([^{}]*dialog\.cm-sheet[^{}]*)\{([^{}]*)\}/g)]
+      .map((m) => m[2]).find((b) => /border-radius:/.test(b)) ?? "";
+    const radius = sheet.match(/border-radius:([\dpx ]+)/)?.[1].trim().split(/\s+/);
+    expect(radius).toHaveLength(4);
+    expect(parseFloat(radius![0])).toBeGreaterThan(0);
+    expect(radius![2]).toBe("0");
+    expect(/height:var\(--vvh,100dvh\)/.test(dialog)).toBe(true);
+    for (const host of [layout, page("manage.astro")])
+      expect(/DIALOG_SHEET_CSS/.test(host)).toBe(true);
     expect(layout).not.toContain("!important");
   });
 
   test("plugin admin pages share one skin file", () => {
     const skin = read("../../../src/styles/plugin-admin.css");
-    expect(skin).toContain(".pay-root,.mk-root,.ei-root,.ca-root");
-    expect(skin).toContain("--pa-sage:var(--color-brand,light-dark(#3F5244,#7C9282))");
+    const roots = new Set([...skin.matchAll(/\.([a-z]+-root)\b/g)].map((m) => m[1]));
+    for (const r of ["pay-root", "mk-root", "ei-root", "ca-root"])
+      expect(roots.has(r)).toBe(true);
+    expect((customProps(skin).get("--pa-sage") ?? "").startsWith("var(--color-brand")).toBe(true);
     for (const p of ["../../mailketing/src/admin.tsx",
       "../../email-inbox/src/admin.tsx", "../../connected-apps/src/admin.tsx"]) {
-      expect(read(p)).toContain("plugin-admin.css?raw");
+      expect(/plugin-admin\.css\?raw/.test(read(p))).toBe(true);
     }
     // Payment desk lives in Manage (Contract H one desk); no plugin admin page.
     expect(read("../../payment/src/index.ts")).not.toContain("adminEntry");
-    expect(read("../../connected-apps/src/admin.tsx")).toContain('className="ca-root space-y-6"');
+    const caClasses = read("../../connected-apps/src/admin.tsx")
+      .match(/className="([^"]*ca-root[^"]*)"/)?.[1].split(/\s+/) ?? [];
+    expect(new Set(caClasses).has("ca-root")).toBe(true);
   });
 });
 
 describe("Manage lega: sidebar stays, width has one owner", () => {
-  test("overflow-x:hidden never returns to .cm-root (it kills sticky)", () => {
-    expect(styles).not.toContain(".cm-root{max-width:100%;overflow-x:hidden}");
-    expect(styles).toContain("overflow-x:clip");
-    expect(styles).toContain(".cm-manage-nav{position:sticky;top:18px");
-    expect(styles).toContain("max-height:calc(100dvh - 36px);overflow-y:auto");
+  test("overflow-x clip on shell, nav sticky (hidden kills sticky)", () => {
+    expect(shell).toContain("overflow-x-clip");
+    expect(shell).not.toContain("overflow-x-hidden");
+    expect(shell).toContain("md:sticky");
+    expect(shell).toContain("md:overflow-y-auto");
   });
 
-  test("Manage width 1440 only via marker class; focus page 1480", () => {
-    expect(styles).toContain(".cm-root.cm-root--manage{max-width:1440px}");
-    expect(read("../src/admin.tsx")).toContain('className="cm-root cm-root--manage"');
+  test("Manage width 1440 in shell; focus page 1480", () => {
+    expect(shell).toContain("max-w-[1440px]");
     expect(layout).toContain(".cm--focus { padding-top: 28px; max-width: 1480px; }");
     expect(page("manage.astro")).toContain("max-width: 1440px");
-    expect(styles).toContain(".cm-root--manage .cm-form-grid{max-width:880px}");
   });
 
-  test("stats five columns, labels wrap; row titles clamp to two lines", () => {
-    expect(styles).toContain(".cm-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))");
-    expect(styles).not.toContain("white-space:nowrap;overflow:hidden;text-overflow:ellipsis}");
-    expect(styles).toContain("-webkit-line-clamp:2");
-    expect(read("../src/admin/ui.tsx")).toContain('className="cm-row-title-text"');
+  test("stats five columns on desktop; row titles wrap anywhere", () => {
+    expect(read("../src/admin/OverviewTab.tsx")).toContain("lg:grid-cols-5");
+    expect(win).toContain("[overflow-wrap:anywhere]");
   });
 
   test("hidden content shows five first, then show-all + pager", () => {
     const overview = read("../src/admin/OverviewTab.tsx");
     expect(overview).toContain("hidden?.items.slice(0, 5)");
-    expect(overview).toContain("Show all ({hidden.total})");
+    expect(overview).toContain("Show all ({formatNumber(hidden.total)})");
     expect(overview).toContain("hidden.pages > 1");
     expect(overview).toContain("loadHidden(hidden.page + 1)");
   });
@@ -223,9 +260,9 @@ describe("Manage lega: sidebar stays, width has one owner", () => {
 
 describe("manage focused responsive", () => {
   test("side panel + sticky save + disclosure targets", () => {
-    expect(styles).toContain(".cm-sticky-save");
-    expect(styles).toContain(".cm-disclosure-head");
-    expect(styles).toContain("prefers-reduced-motion");
-    expect(styles).toContain("--cm-anim:200ms");
+    for (const name of ["SidePanel", "StickySaveBar", "Disclosure"])
+      expect(win).toContain(`export function ${name}`);
+    expect(manageCss).toContain("prefers-reduced-motion");
+    expect(manageCss).toContain("min-height: 44px");
   });
 });

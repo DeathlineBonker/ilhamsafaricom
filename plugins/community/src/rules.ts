@@ -1,7 +1,7 @@
-import { longDate } from "./dates";
-import { TIER_SLOTS, tierRank, formatIdr, type TierSlot } from "./constants";
+import { formatIdr, longDate } from "../../../src/lib/format";
+import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
+export { TIER_SLOTS, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
-export { TIER_SLOTS, tierRank, formatIdr } from "./constants";
 export type { TierSlot } from "./constants";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
 // Testable with `bun test plugins/community/tests`.
@@ -410,8 +410,8 @@ export const TIER_LABELS: Record<TierSlot, string> = {
   premium: "Premium",
   vip: "VIP",
 };
-// TIER_SLOTS / TierSlot / tierRank / formatIdr: single source in
-// constants.ts, re-exported above (C2/C3). Do not re-define here.
+// TIER_SLOTS / TierSlot / tierRank: single source in constants.ts,
+// re-exported above. formatIdr: single owner src/lib/format.ts.
 
 export interface OfferRow { id: string; tier: TierSlot; duration_days: number | null; price_idr: number; active: number; sort_order: number }
 
@@ -1789,9 +1789,8 @@ export function tiptapUrlsSafe(node: unknown): boolean {
   return true;
 }
 
-// Critical settings guard: only the highest role (EmDash Admin 50) may
-// change visibility/joining, and only via emailed confirmation.
-export const CRITICAL_SETTING_MIN_ROLE = 50;
+// Critical settings guard: visibility/joining changes need the
+// emailed confirmation flow (owner-only, enforced by the caller).
 export function criticalChanges(
   current: { visibility: string; join_mode: string },
   update: { visibility?: string; join_mode?: string },

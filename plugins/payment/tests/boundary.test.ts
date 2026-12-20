@@ -14,8 +14,8 @@ describe("payment boundary stage 1+2", () => {
     expect(payPath("o 1")).toBe("/pay/o%201");
     const orders = src("plugins/payment/src/orders.ts");
     // Kontrak I: select-method behaviour is payment-service.test.ts
-    // ("select-method: legacy alias selects bank-transfer, dormant
-    // rejected"); only the proof-resubmit refusal copy stays locked.
+    // ("select-method: legacy alias + dormant rejected, bank-transfer
+    // selects"); only the proof-resubmit refusal copy stays locked.
     expect(orders).toContain("Proof already submitted");
   });
   test("pay page is payment's; community checkout only confirms product", () => {
@@ -46,9 +46,12 @@ describe("payment boundary stage 1+2", () => {
     const v: any = publicOrderView({ id: "o1", metadata: "{}", mutation_id: "m", dedupe_key: "d", total: 5 });
     expect(v).toEqual({ id: "o1", total: 5 });
   });
-  test("GW0 public view: legacy method normalized, provider hidden from buyer", () => {
-    const v: any = publicOrderView({ id: "o1", method: "moota", provider: "moota", total: 5 });
+  test("GW0 public view: bank-transfer as-is, provider hidden from buyer", () => {
+    const v: any = publicOrderView({ id: "o1", method: "bank-transfer", provider: "moota", total: 5 });
     expect(v).toEqual({ id: "o1", method: "bank-transfer", total: 5 });
+    // Legacy alias is no longer normalized (mega D3, G0 gate 0/0).
+    const legacy: any = publicOrderView({ id: "o2", method: "moota", provider: "moota", total: 5 });
+    expect(legacy.method).toBe("moota");
   });
   test("Kontrak H: one desk (Manage Payment tab), plugin admin revoked", () => {
     // Second desk deleted; providers kept intact for GW stages.
@@ -96,8 +99,8 @@ describe("payment boundary stage 1+2", () => {
     const providerSettings = api.slice(api.indexOf("export interface ProviderSettings"),
       api.indexOf("}", api.indexOf("export interface ProviderSettings")));
     expect(providerSettings).not.toContain("Configured?:");
-    // Legacy alias removal criterion is data-based, written down.
-    expect(api).toContain("Removal criterion (data, not guesswork");
+    // Legacy alias removed after the G0 data gate (mega D3).
+    expect(api).not.toContain("LegacyBankMethodId");
   });
   test("GW0 pay page: one bank-transfer door, no gateway names, proof fallback", () => {
     const pay = src("plugins/payment/src/PayPage.astro");
@@ -236,7 +239,7 @@ describe("rebuild copy/layout guard (LT-09, contract §2.2/§3)", () => {
       ['view.status === "paid"', "Continue"],
       ['view.status === "refunded"', "Continue"],
       ['view.status === "cancelled"', "Continue"],
-      ['view.status === "expired"', "Create a new invoice"],
+      ['view.status === "expired"', "Start a new order"],
       ['view.status === "pending" && view.proof_url', "Continue"],
       ["{pendingNoProof && (", "Submit proof"],
     ];
@@ -247,7 +250,7 @@ describe("rebuild copy/layout guard (LT-09, contract §2.2/§3)", () => {
       expect(start).toBeGreaterThanOrEqual(0);
       // Segment ends at the next state branch / status line.
       const rest = tpl.slice(start + marker.length);
-      const endRel = rest.search(/view\.status ===|\{pendingNoProof && \(|chk-status/);
+      const endRel = rest.search(/view\.status ===|\{pendingNoProof && \(|chk-status|<\/section>/);
       const seg = rest.slice(0, endRel === -1 ? undefined : endRel);
       const ctaAt = seg.lastIndexOf(cta);
       expect(ctaAt).toBeGreaterThanOrEqual(0);

@@ -2,7 +2,7 @@
 // Community and payment each keep their own table, kinds, copy and
 // recipients — one door per domain does not change — but enqueue /
 // dedupe / drain claim-retry-reclaim / status / requeue / classify /
-// template / escape / pipeline transport / cron self-heal live here
+// template / pipeline transport / cron self-heal live here
 // exactly once. Domain differences are parameters (scope, stale
 // gate, alert hook, priority), never a copied engine.
 //
@@ -18,6 +18,7 @@
 // ends at 32s + 12s = 44s, inside the 50s cron hook with room for
 // the non-email sweeps. Actual throughput is min(batch, budget /
 // real Mailketing latency); the budget gate, not hope, enforces it.
+import { escapeHtml } from "./format";
 
 export interface OutboxDb {
   prepare: (sql: string) => any;
@@ -92,9 +93,6 @@ export function extractMessageId(result: unknown): string | null {
   return null;
 }
 
-export const escapeHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /** The one warm-paper template wrapper for every queued email.
  *  Callers supply already-escaped bodyHtml/footerHtml; heading,

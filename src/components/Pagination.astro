@@ -7,11 +7,14 @@ interface Props {
 }
 
 const { basePath, cursor, nextCursor } = Astro.props;
+const t = Astro.currentLocale === "id"
+	? { nav: "Navigasi halaman", first: "Halaman pertama", next: "Berikutnya" }
+	: { nav: "Pagination", first: "First page", next: "Next page" };
 ---
 
 {
 	(cursor || nextCursor) && (
-		<nav class="pagination" aria-label="Pagination">
+		<nav class="pagination" aria-label={t.nav}>
 			{cursor && (
 				<a href={basePath} class="btn btn--ghost">
 					<svg
@@ -26,7 +29,7 @@ const { basePath, cursor, nextCursor } = Astro.props;
 						<path d="M19 12H5" />
 						<path d="m12 19-7-7 7-7" />
 					</svg>
-					First page
+					{t.first}
 				</a>
 			)}
 			{nextCursor && (
@@ -34,7 +37,7 @@ const { basePath, cursor, nextCursor } = Astro.props;
 					href={`${basePath}?cursor=${encodeURIComponent(nextCursor)}`}
 					class="btn btn--ghost pagination__next"
 				>
-					Next page
+					{t.next}
 					<svg
 						viewBox="0 0 24 24"
 						fill="none"

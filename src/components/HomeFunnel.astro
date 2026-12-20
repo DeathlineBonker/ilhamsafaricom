@@ -11,18 +11,18 @@ import NumberTicker from "./home21/NumberTicker";
 const id = Astro.currentLocale === "id";
 const t = id ? {
   eyebrow: "Komunitas Self Dev Quest",
-  headline: "Hemat berjam-jam setiap minggu dengan sistem yang benar-benar bisa kamu jalankan.",
-  lead: "Dapatkan lesson classroom, quest mingguan, event live, dan jawaban dari orang yang membangun hal yang sama — berhenti mengerjakan tugas berulang secara manual, mulai menghasilkan. Mulai gratis, upgrade hanya kalau sudah balik modal.",
-  members: "member belajar", courses: "course di classroom", events: "event mendatang",
+  headline: "Hemat berjam-jam tiap minggu dengan sistem yang bisa kamu jalankan.",
+  lead: "Lesson, quest mingguan, event live, jawaban sesama builder. Mulai gratis; upgrade kalau sudah balik modal.",
+  members: "member", courses: "course", events: "event mendatang",
   nextEvent: "Event berikutnya", open: "Buka Self Dev Quest", discuss: "Diskusikan proyekmu",
-  inside: "Di dalam classroom",
+  inside: "Classroom",
 } : {
   eyebrow: "Self Dev Quest community",
-  headline: "Save hours every week with systems you can actually run.",
-  lead: "Get classroom lessons, weekly quests, live events, and answers from people building the same thing — stop doing repetitive work by hand and start shipping. Start free, upgrade only when it is paying for itself.",
-  members: "members learning", courses: "courses in the classroom", events: "upcoming events",
+  headline: "Save hours weekly with systems you can run.",
+  lead: "Lessons, weekly quests, live events, answers from builders. Start free; upgrade when it pays for itself.",
+  members: "members", courses: "courses", events: "upcoming events",
   nextEvent: "Next event", open: "Open Self Dev Quest", discuss: "Discuss your project",
-  inside: "Inside the classroom",
+  inside: "Classroom",
 };
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
 try { proof = await communityProof(); } catch {}

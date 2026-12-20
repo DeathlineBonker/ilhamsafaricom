@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): one escape-stack owner + primitive adoption; draft behaviour asserted by value, retained locks pin single-owner wiring.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -16,7 +17,6 @@ describe("D3 escape stack one owner", () => {
     for (const p of [
       "plugins/community/src/postcard-actions.ts",
       "plugins/community/src/confirm-dialog.ts",
-      "plugins/community/src/admin/ui.tsx",
       "src/components/community/PostModal.astro",
       "src/components/community/ShareButton.astro",
       "src/layouts/CommunityLayout.astro",
@@ -24,8 +24,14 @@ describe("D3 escape stack one owner", () => {
       expect(src(p)).toMatch(/openDialog|attachMenu|installOverlay|registerOverlayLayer/);
       expect(src(p)).not.toContain("pushEscape");
     }
-    expect(src("plugins/community/src/admin/ui.tsx"))
-      .not.toContain(".cm-dialog-backdrop, .cm-menu");
+    // Manage windows (mega M1-M7) are Radix Dialog/Sheet composed
+    // by admin/window.tsx: Escape goes through Radix
+    // onEscapeKeyDown with a layer guard for confirm/editor/picker
+    // above the window, never a hand-rolled keydown listener.
+    const win = src("plugins/community/src/admin/window.tsx");
+    expect(win).toContain("onEscapeKeyDown={guardEscape}");
+    expect(win).not.toContain("pushEscape");
+    expect(win).not.toContain('addEventListener("keydown"');
   });
 });
 

@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { canModerateCategory, canSetGate, canViewGates, capabilitiesFor, isAdminActor, isModeratorActor, isStaffActor } from "../src/admin-team";
-import { adminRoleSql, formatIdr, staffRoleSql, tierRank } from "../src/constants";
+import { adminRoleSql, staffRoleSql, tierRank } from "../src/constants";
+import { formatIdr } from "../../../src/lib/format";
 import { eventInputSchema, isSafeUrl } from "../src/rules";
 
 const SRC = new URL("../src/", import.meta.url).pathname;
@@ -134,17 +135,20 @@ describe("inconsistency contract (C2/C3)", () => {
     // columns gone after ensureSchema, gate/offer values kept).
   });
 
-  test("tier rank + formatIdr defined once (constants), email copy deleted (Kontrak E)", () => {
+  test("tier rank once; formatIdr one owner src/lib/format.ts (mega D2)", () => {
     const rankDefs = files
       .filter((f) => /\bTIER_RANK\b|const RANK =|standard: 0, premium: 1/.test(f.text))
       .map((f) => f.rel);
     // Kontrak E deleted the email.ts TIER_RANK mirror; the gate
     // owner (rules.gateTierRank) is the only gate rank now.
     expect(rankDefs).toEqual([]);
-    const idrDefs = files
-      .filter((f) => /function formatIdr|const formatIdr/.test(f.text))
-      .map((f) => f.rel);
-    expect(idrDefs).toEqual(["constants.ts"]);
+    const idrDefs = [
+      ...files.filter((f) => /function formatIdr|const formatIdr/.test(f.text))
+        .map((f) => f.rel),
+      ...siteFiles.filter((f) => /function formatIdr|const formatIdr/.test(f.text))
+        .map((f) => `src/${f.rel}`),
+    ];
+    expect(idrDefs).toEqual(["src/lib/format.ts"]);
     expect([tierRank("standard"), tierRank("premium"), tierRank("vip"), tierRank("free")])
       .toEqual([0, 1, 2, 0]);
     expect(formatIdr(150123.6)).toBe("Rp150.124");

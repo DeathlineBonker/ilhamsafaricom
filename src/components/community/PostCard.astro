@@ -1,7 +1,7 @@
 ---
 import { DEFAULT_LEVEL_CONFIG, levelForPoints, postDisplay, type LevelConfig, type PostRow } from "../../../plugins/community/src/rules";
 import RichBody from "./RichBody.astro";
-import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import { displayDate, fullDateTime } from "../../lib/format";
 import Avatar from "./Avatar.astro";
 import { firstMediaPreview } from "../../../plugins/community/src/portable";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
@@ -29,7 +29,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
   <span class="post__menu">
       <button type="button" class="post__menu-btn" aria-label="Post actions" data-tooltip="Post actions" aria-haspopup="menu">···</button>
       <span class="post__menu-pop" role="menu" hidden>
-        {isAuthor && <a role="menuitem" href={`${href}?edit=1`}>Edit post</a>}
+        {isAuthor && <button type="button" role="menuitem" data-edit-post={href}>Edit post</button>}
         {canPin && <button type="button" role="menuitem" data-pin-post={post.id} data-pinned={post.pinned === 1 ? "1" : "0"}>
           {post.pinned === 1 ? "Unpin post" : "Pin post"}
         </button>}
@@ -46,8 +46,8 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
       : <span class="post__avatar"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={38} level={levelForPoints(post.author_points ?? 0, levelConfig)} /></span>}
     <span class="post__who">
       {viewerId
-        ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span data-tooltip="Owner"> 👑</span>}</button>
-        : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span data-tooltip="Owner"> 👑</span>}</span>}
+        ? <button type="button" class="post__author" data-author={post.author_id}>{post.author_name || "Member"}{post.author_is_owner === 1 && <span data-tooltip="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</button>
+        : <span class="post__author">{post.author_name || "Member"}{post.author_is_owner === 1 && <span data-tooltip="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</span>}
       <span class="post__meta"><a href={href}><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{rel}</time></a>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${base}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span>
     </span>
   </header>
@@ -58,7 +58,7 @@ const preview = firstMediaPreview(post.body_pt, post.image_url, display.body);
     </div>
     {preview && (
       <a class="post__thumb" href={href} aria-label={display.title}>
-        <img src={preview.src} alt="" width="154" height="144" loading="lazy" decoding="async" />
+        <img src={preview.src} alt={preview.alt ?? ""} width="154" height="144" loading="lazy" decoding="async" />
         {preview.video && <span class="post__play" aria-hidden="true"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>}
       </a>
     )}

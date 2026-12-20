@@ -2,7 +2,17 @@
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
-import { Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, SidePanel, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { DropdownMenuItem } from "../../../../src/components/ui/dropdown-menu";
+import { Input } from "../../../../src/components/ui/input";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { confirmDialog } from "../confirm-dialog";
+import {
+  Badge, SidePanel, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu,
+  Row, SectionHeader, Skeleton, actionsClass, formGridClass, formatNumber,
+  mutedClass, statusVariant, tierVariant,
+} from "./window";
 import { TIER_LABELS, tierSlotForGate, type QuestRow, type SubmissionRow } from "../rules";
 import { renderBodyHtml } from "../portable";
 
@@ -33,7 +43,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
 
   const load = () => call<{ quests: QuestRow[]; submissions: SubmissionRow[] }>("quests", { action: "list" })
     .then((d) => { setQuests(d.quests); setQueue(d.submissions); })
@@ -113,13 +123,12 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   };
 
   return (
-    <div className="cm-card">
-      {dialog}
+    <Card className="mt-5 p-5">
       <SectionHeader title="Quests" action={
-        <button type="button" onClick={() => onSelect("new")}>New quest</button>
+        <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
       } />
-      {error && !draft && <p className="cm-error">{error}</p>}
-      {quests === null && <Skeleton label="Loading quests…" />}
+      {error && !draft && !reviewingId && <ErrorAlert>{error}</ErrorAlert>}
+      {quests === null && !error && <Skeleton label="Loading quests…" />}
       {quests?.length === 0 && <EmptyState>No quests yet. Create the first challenge.</EmptyState>}
       {quests?.map((quest) => (
         <Row key={quest.id} onClick={() => onSelect(quest.id)}
@@ -129,16 +138,16 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <Badge variant={statusVariant(quest.status)}>{quest.status}</Badge>
             <Badge>+{quest.points} pts</Badge>
           </>}
-          meta={`${quest.submission_count} submissions · ${quest.approved_count} approved`}
+          meta={`${formatNumber(quest.submission_count)} submissions · ${formatNumber(quest.approved_count)} approved`}
           actions={
             <OverflowMenu>
-              <button type="button" className="cm-ghost" onClick={() => onSelect(quest.id)}>Edit quest</button>
-              <button type="button" className="cm-ghost cm-danger" onClick={() => void remove(quest)}>Delete quest</button>
+              <DropdownMenuItem onSelect={() => onSelect(quest.id)}>Edit quest</DropdownMenuItem>
+              <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => void remove(quest)}>Delete quest</DropdownMenuItem>
             </OverflowMenu>
           } />
       ))}
 
-      <SectionHeader title={`Review queue (${queue.length})`} />
+      <SectionHeader title={`Review queue (${formatNumber(queue.length)})`} />
       {queue.length === 0 && <EmptyState>Nothing waiting for review.</EmptyState>}
       {queue.map((sub) => (
         <Row key={sub.id} onClick={() => setReviewingId(sub.id)}
@@ -149,10 +158,10 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
           </>}
           meta={sub.display_name || "Member"}
           actions={
-            <button type="button" className="cm-ghost"
+            <Button type="button" variant="ghost" size="sm"
               onClick={(e) => { e.stopPropagation(); setReviewingId(sub.id); }}>
               Review
-            </button>
+            </Button>
           } />
       ))}
 
@@ -163,28 +172,27 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
           <SidePanel key={sub.id} title={sub.quest_title}
             onClose={() => setReviewingId("")}
             footer={<>
-              <button type="button" className="cm-ghost" disabled={busy}
-                onClick={() => void review(sub, "rejected")}>Send back</button>
-              <button type="button" disabled={busy} onClick={() => void review(sub, "approved")}>
+              <Button type="button" variant="ghost" size="sm" disabled={busy}
+                onClick={() => void review(sub, "rejected")}>Send back</Button>
+              <Button type="button" size="sm" disabled={busy} onClick={() => void review(sub, "approved")}>
                 Approve +{sub.quest_points}
-              </button>
+              </Button>
             </>}>
             <p>
               <strong>{sub.display_name || "Member"}</strong>{" "}
               <Badge>+{sub.quest_points} pts</Badge>
             </p>
-            {sub.body && <div className="cm-review-body rich-body" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt, { mentionNames: (sub as { mention_names?: Record<string, string | null> }).mention_names }) }} />}
+            {sub.body && <div className="rich-body my-3 leading-relaxed" dangerouslySetInnerHTML={{ __html: renderBodyHtml(sub.body, sub.body_pt, { mentionNames: (sub as { mention_names?: Record<string, string | null> }).mention_names }) }} />}
             {sub.link_url && (
               <p><a href={sub.link_url} target="_blank" rel="noreferrer">{sub.link_url} ↗</a></p>
             )}
             {!sub.body && !sub.link_url && <EmptyState>No submission content.</EmptyState>}
-            <div className="cm-field">
-              <label>Note to member (optional)</label>
-              <input placeholder="Note to member (optional)" maxLength={500}
+            <Field label="Note to member (optional)" htmlFor="quests-review-note">
+              <Input id="quests-review-note" placeholder="Optional note" maxLength={500}
                 value={notes[sub.id] ?? ""}
                 onChange={(e) => setNotes((n) => ({ ...n, [sub.id]: e.target.value }))} />
-            </div>
-            {error && <p className="cm-error">{error}</p>}
+            </Field>
+            {error && <ErrorAlert>{error}</ErrorAlert>}
           </SidePanel>
         );
       })()}
@@ -193,58 +201,53 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         <EditorWindow title={draft.id ? draft.title || "Edit quest" : "New quest"}
           onClose={() => void close()}
           footer={<>
-            <span className="cm-muted">{dirty ? "Unsaved changes" : "Saved"}</span>
-            <span className="cm-actions">
-              <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" className="cm-ghost" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
+            <span className={mutedClass}>{dirty ? "Unsaved changes" : "Saved"}</span>
+            <span className={actionsClass}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void close()}>Cancel</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={busy || !draft.title.trim()} onClick={() => void save()}>
                 {draft.status === "published" ? "Save changes" : "Save draft"}
-              </button>
-              <button type="button" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
+              </Button>
+              <Button type="button" size="sm" disabled={busy || !draft.title.trim()} onClick={() => void save(true)}>
                 {busy ? "Saving…" : "Publish"}
-              </button>
+              </Button>
             </span>
           </>}>
-          <div className="cm-form-grid">
-            <div className="cm-field cm-field--wide">
-              <label>Title</label>
-              <input value={draft.title} maxLength={200} autoFocus
+          <div className={formGridClass}>
+            <Field label="Title" htmlFor="quests-title" wide>
+              <Input id="quests-title" value={draft.title} maxLength={200} autoFocus
                 onChange={(e) => edit({ title: e.target.value })}
                 placeholder="Ship your first system" />
-            </div>
-            <div className="cm-field cm-field--wide">
-              <label>What must they make? (description)</label>
-              <WysiwygField surface="quest-description" label="Quest description" placeholder="What must they make? Type / for commands"
+            </Field>
+            <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+              <WysiwygField surface="quest-description" label="Quest description" placeholder="What must they make? / for commands"
                 value={draft.description} valuePt={draft.description_pt}
                 onChange={(description, description_pt) => edit({ description, description_pt })} />
             </div>
-            <div className="cm-field">
-              <label>Points on approval</label>
-              <input type="number" min={1} max={1000} value={draft.points}
+            <Field label="Points on approval" htmlFor="quests-points">
+              <Input id="quests-points" type="number" min={1} max={1000} value={draft.points}
                 onChange={(e) => edit({ points: Math.max(1, Number(e.target.value) || 1) })} />
-            </div>
-            <div className="cm-field">
-              <label>Audience</label>
-              <select value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+            </Field>
+            <Field label={<>Audience{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="quests-audience">
+              <NativeSelect id="quests-audience" value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                 onChange={(e) => edit({ gate_tier: e.target.value })}>
                 <option value="free">Free (visitor)</option>
                 <option value="member">Members (Standard+)</option>
                 <option value="premium">Premium</option>
                 <option value="vip">VIP</option>
-              </select>
-            </div>
-            <div className="cm-field">
-              <label>Minimum level</label>
-              <select value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Access gates are owner-only" : undefined}
+              </NativeSelect>
+            </Field>
+            <Field label="Minimum level" htmlFor="quests-level">
+              <NativeSelect id="quests-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                 onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
                 {Array.from({ length: 10 }, (_, i) => (
                   <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                 ))}
-              </select>
-            </div>
+              </NativeSelect>
+            </Field>
           </div>
-          {error && <p className="cm-error">{error}</p>}
+          {error && <ErrorAlert>{error}</ErrorAlert>}
         </EditorWindow>
       )}
-    </div>
+    </Card>
   );
 }

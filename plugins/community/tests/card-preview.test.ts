@@ -1,3 +1,4 @@
+// Geometry reason (mega P2): card media preview structure; preview behaviour asserted by value, retained locks pin card wiring.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

@@ -13,13 +13,13 @@
 // primary CTA). Desktop two columns with a sticky summary; mobile one
 // column, summary first. Nothing navigates below the primary CTA.
 import {
-  availableMethods, isBankTransferMethod, isPaymentTeam, parseMethodPrefs,
+  availableMethods, isPaymentTeam, parseMethodPrefs,
   parseSnapshot, resolveReturnUrl, type PaymentMethod,
 } from "./api";
 import { buyerPaymentSettings, getOrder, selectOrderMethod, type Order } from "./orders";
 import { verifyGuestToken } from "./orders";
 import { PROOF_MAX_BYTES } from "./proof";
-import { formatIdr } from "./format";
+import { deadlineDateTime, formatIdr } from "../../../src/lib/format";
 
 interface Props {
   orderId: string;
@@ -109,7 +109,7 @@ const summaryLines: string[] = [...new Set(
 // a system detail (order.provider), never a buyer choice or label.
 // Hosted ids can only appear on pre-GW0 orders; label them generically.
 const hosted = !!view && ["xendit", "mayar", "stripe", "singapay"].includes(view.method);
-const bankMethod = !!view && isBankTransferMethod(view.method);
+const bankMethod = view?.method === "bank-transfer";
 const autoConfirm = bankMethod && view!.provider === "moota";
 const pendingNoProof = !!view && view.status === "pending" && !view.proof_url;
 // Summary lines carry the seller's duration/end date: relevant while
@@ -120,10 +120,7 @@ const showSummaryLines = !!view &&
 // Server-rendered first countdown value so the first screen is never
 // blank; the client script then ticks it every second (AC-10).
 const remainingMs = view ? new Date(view.expires_at).getTime() - Date.now() : 0;
-const fmtDeadline = (iso: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Makassar", day: "numeric", month: "short",
-  hour: "2-digit", minute: "2-digit", hour12: false,
-}).format(new Date(iso)) + " WITA";
+const fmtDeadline = deadlineDateTime;
 const fmtCountdown = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   const p = (n: number) => String(n).padStart(2, "0");
@@ -140,7 +137,9 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     <aside class="chk-summary">
       <h1 class="chk-title">{title}</h1>
       {showSummaryLines && summaryLines.map((line) => <p class="chk-line">{line}</p>)}
-      {pendingNoProof && (
+      {/* Zero live methods: no big nominal to transfer against — the
+          action column says do not transfer yet (S3). */}
+      {pendingNoProof && !(view.method === "unselected" && methods.length === 0) && (
         <>
           <div class="chk-total-row" id="chk-total-row">
             <p class="chk-total">{formatIdr(bankMethod ? view.total : view.amount_idr)}</p>
@@ -159,9 +158,11 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
     </aside>
 
     <div class="chk-action">
+      {/* Feedback sits above every CTA, never below it (S3). */}
+      <p class="chk-status" id="chk-status" role="status"></p>
       {view.status === "paid" && (
         <>
-          <h2 class="chk-state chk-state--ok">Paid ✓</h2>
+          <h2 class="chk-state chk-state--ok">Paid <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M20 6 9 17l-5-5"/></svg></h2>
           {view.fulfillment_status === "failed" && (
             <p class="chk-note">Activation delayed. Do not pay again.</p>
           )}
@@ -187,16 +188,17 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
 
       {view.status === "expired" && (
         <>
-          <h2 class="chk-state">Invoice expired</h2>
+          <h2 class="chk-state">Order expired</h2>
           {bankMethod ? (
             <>
               <p class="chk-note">Already transferred? Upload proof — do not pay again.</p>
-              {view.proof_url && <p class="chk-note"><strong>Proof received ✓</strong></p>}
+              {view.proof_url && <p class="chk-note"><strong>Proof received</strong></p>}
               {autoConfirm && (
                 <button type="button" class="chk-textbtn" id="chk-check">Check confirmation</button>
               )}
               <div class="chk-drop" data-max-bytes={PROOF_MAX_BYTES}>
-                <input type="file" id="chk-proof" class="chk-file" accept="image/png,image/jpeg,image/webp,image/gif" />
+                <label class="chk-drop-label" for="chk-proof">Payment proof</label>
+                <input type="file" id="chk-proof" class="chk-file" tabindex="-1" accept="image/png,image/jpeg,image/webp,image/gif" />
                 <button type="button" class="chk-drop-zone">Tap to upload proof</button>
                 <div class="chk-drop-preview" hidden><img class="chk-drop-img" alt="" />
                   <p class="chk-drop-meta"><strong class="chk-drop-name"></strong><span class="chk-drop-size"></span></p>
@@ -209,9 +211,9 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
               <button type="button" class="chk-btn chk-btn--ghost" id="chk-submit">Submit proof</button>
             </>
           ) : (
-            <p class="chk-note">Do not pay this invoice.</p>
+            <p class="chk-note">Do not pay this order.</p>
           )}
-          <a class="chk-btn" href={returnHref}>Create a new invoice</a>
+          <a class="chk-btn" href={returnHref}>Start a new order</a>
         </>
       )}
 
@@ -220,7 +222,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
           {/* Proof in: transfer instructions are gone so the buyer is
               never told to transfer twice (AC-13). Replacing the proof
               is one tap away, not a permanent block. */}
-          <h2 class="chk-state chk-state--ok">Proof received ✓</h2>
+          <h2 class="chk-state chk-state--ok">Proof received <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M20 6 9 17l-5-5"/></svg></h2>
           <p class="chk-note">We email you once it is confirmed. Do not pay again.</p>
           <div class="chk-textrow">
             {autoConfirm && (
@@ -231,7 +233,8 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
           </div>
           <div id="chk-replace" hidden>
             <div class="chk-drop" data-max-bytes={PROOF_MAX_BYTES}>
-              <input type="file" id="chk-proof" class="chk-file"
+              <label class="chk-drop-label" for="chk-proof">Payment proof</label>
+              <input type="file" id="chk-proof" class="chk-file" tabindex="-1"
                 accept="image/png,image/jpeg,image/webp,image/gif" />
               <button type="button" class="chk-drop-zone">Tap to upload proof</button>
               <div class="chk-drop-preview" hidden>
@@ -270,7 +273,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
             {hosted && (
               view.provider_invoice_url
                 ? <a class="chk-btn" href={view.provider_invoice_url}>Pay now</a>
-                : <p class="chk-error">Invoice being prepared — refresh shortly.</p>
+                : <p class="chk-error">Order being prepared — refresh shortly.</p>
             )}
 
             {/* Method choice only when there is a real choice (>1 live).
@@ -321,15 +324,18 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
           </div>
 
           {/* Countdown reaching zero swaps to the same expired state
-              as a server-expired invoice, in place, no refresh: total
+              as a server-expired order, in place, no refresh: total
               and bank instructions disappear, proof recovery stays. */}
-          <div id="chk-expired-live" hidden>
-            <h2 class="chk-state">Invoice expired</h2>
-            <p class="chk-note">Already transferred? Upload proof — do not pay again.</p>
+          <div id="chk-expired-live" hidden tabindex="-1" role="alert">
+            <h2 class="chk-state">Order expired</h2>
+            <p class="chk-note">Already transferred? Upload proof, do not pay again.</p>
           </div>
 
           {bankMethod && (
             <>
+              <p class="chk-note">{autoConfirm
+                ? "Transfer the exact total — confirmation is automatic, uploading proof is optional."
+                : "Transfer the exact total, then upload your proof so we can confirm."}</p>
               {autoConfirm && (
                 <button type="button" class="chk-textbtn" id="chk-check">Check confirmation</button>
               )}
@@ -337,7 +343,8 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
                 <p class="chk-error" role="alert">{view.proof_reject_reason}</p>
               )}
               <div class="chk-drop" data-max-bytes={PROOF_MAX_BYTES}>
-                <input type="file" id="chk-proof" class="chk-file" accept="image/png,image/jpeg,image/webp,image/gif" />
+                <label class="chk-drop-label" for="chk-proof">Payment proof</label>
+                <input type="file" id="chk-proof" class="chk-file" tabindex="-1" accept="image/png,image/jpeg,image/webp,image/gif" />
                 <button type="button" class="chk-drop-zone">Tap to upload proof</button>
                 <div class="chk-drop-preview" hidden><img class="chk-drop-img" alt="" />
                   <p class="chk-drop-meta"><strong class="chk-drop-name"></strong><span class="chk-drop-size"></span></p>
@@ -350,11 +357,10 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
               <button type="button" class="chk-btn" id="chk-submit">Submit proof</button>
             </>
           )}
-          <a class="chk-btn" id="chk-expired-cta" href={returnHref} hidden>Create a new invoice</a>
+          <a class="chk-btn" id="chk-expired-cta" href={returnHref} hidden>Start a new order</a>
         </>
       )}
 
-      <p class="chk-status" id="chk-status" role="status"></p>
     </div>
   </div>
 </section>
@@ -393,7 +399,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
         ta.remove();
       }
       const original = btn.textContent;
-      btn.textContent = ok ? "Copied ✓" : "Copy failed";
+      btn.textContent = ok ? "Copied" : "Copy failed";
       setTimeout(() => { btn.textContent = original; }, 2000);
     });
   });
@@ -415,24 +421,31 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   // AC-10/11: live countdown from the server expiry. At zero the total
   // and transfer instructions are replaced by the expired state without
   // a refresh; proof recovery stays available, exactly as on a
-  // server-expired invoice, and the primary CTA becomes the new invoice.
+  // server-expired order, and the primary CTA becomes the new order.
   const countdownEl = document.getElementById("chk-countdown");
   const expiresAt = box?.dataset.expiresAt ? Date.parse(box.dataset.expiresAt) : NaN;
   if (countdownEl && Number.isFinite(expiresAt)) {
     const pad = (n: number) => String(n).padStart(2, "0");
+    let wasPositive = expiresAt - Date.now() > 0;
     const tick = () => {
       const ms = expiresAt - Date.now();
       if (ms <= 0) {
         countdownEl.textContent = "0:00:00";
         for (const id of ["chk-live", "chk-total-row", "chk-meta"])
           document.getElementById(id)?.setAttribute("hidden", "");
-        document.getElementById("chk-expired-live")?.removeAttribute("hidden");
+        const expired = document.getElementById("chk-expired-live");
+        expired?.removeAttribute("hidden");
         document.getElementById("chk-expired-cta")?.removeAttribute("hidden");
         document.getElementById("chk-submit")?.classList.add("chk-btn--ghost");
         if (status) status.textContent = "";
+        // Focus lands on the expired message (role=alert announces
+        // it); proof upload below stays available. No focus steal
+        // when the page already loads expired.
+        if (wasPositive) expired?.focus();
         clearInterval(timer);
         return;
       }
+      wasPositive = true;
       const s = Math.floor(ms / 1000);
       countdownEl.textContent =
         `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
@@ -607,7 +620,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
       } else if (!up.data.order && !proofUrl) {
         throw new Error(up.error ?? "Upload failed");
       }
-      status.textContent = "Proof received ✓";
+      status.textContent = "Proof received.";
       setTimeout(() => location.reload(), 1200);
       return; // stay locked until reload: never a second submit
     } catch (e) {
@@ -671,7 +684,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   .chk-btn:disabled{opacity:.5}
   .chk-btn--ghost{background:none;color:inherit;
     border:1px solid var(--color-border-strong)}
-  .chk-status{margin:12px 0 0;min-height:1.2em;font-size:13.5px;color:var(--color-text-secondary)}
+  .chk-status{margin:0 0 12px;min-height:1.2em;font-size:13.5px;color:var(--color-text-secondary)}
   .chk-methods{display:grid;gap:10px}
   .chk-method{display:flex;gap:12px;align-items:flex-start;min-height:56px;box-sizing:border-box;
     border:1px solid var(--color-border-strong);border-radius:12px;padding:14px;cursor:pointer}
@@ -690,6 +703,7 @@ const returnHref = view ? resolveReturnUrl(view, origin) : "/";
   .chk-change .chk-methods{margin-top:8px}
   /* Dropzone (AC-12/16): the native input is never the visible control. */
   .chk-drop{margin:12px 0 0}
+  .chk-drop-label{display:block;margin:0 0 8px;font-size:14px;font-weight:700}
   .chk input[type=file].chk-file{position:absolute;width:1px;height:1px;min-height:0;
     margin:0;opacity:0;overflow:hidden}
   .chk-drop-zone{display:flex;align-items:center;justify-content:center;width:100%;

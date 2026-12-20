@@ -72,9 +72,11 @@ describe("mcp role: capability table is the permission", () => {
     const s = sensitive();
     // Grant/revoke/offer owner-only; ban/mute/broadcast in-role
     // execute directly; owner preview issues the confirm token.
-    expect(s).toContain("Only the community owner can grant or revoke tiers");
-    expect(s).toContain("executed: true, result");
-    expect(s).toContain("Nothing is queued for approval.");
+    // Security-copy reason: owner-only grant/revoke + no approval
+    // queue must be stated to the agent; exact sentence free.
+    expect(/only the community owner can grant or revoke tiers/i.test(s)).toBe(true);
+    expect(/executed:\s*true/.test(s)).toBe(true);
+    expect(/nothing is queued for approval/i.test(s)).toBe(true);
     expect(s.match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
     // Personal-token door only: no host permission floor exists;
     // the handler capability (per-action row / owner person)

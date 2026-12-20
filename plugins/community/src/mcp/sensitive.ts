@@ -18,7 +18,7 @@
 import { z } from "astro/zod";
 import { actorContext, issueSanction, MODERATOR_BAN_MAX_DAYS } from "../admin-team";
 import { can, canRoleNumber, capabilityActorFromLegacy } from "../capability";
-import { formatIdr } from "../constants";
+import { formatIdr } from "../../../../src/lib/format";
 import { membershipRoleNumber } from "../identity";
 import { broadcastAnnouncement, broadcastBrakeWaitMs } from "../email";
 import { createPost, getPost } from "../feed";

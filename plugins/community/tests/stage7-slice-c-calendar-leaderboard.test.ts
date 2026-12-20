@@ -1,9 +1,10 @@
+// Architecture reason (mega P2): calendar timezone bucketing behaviour asserted by value; retained locks pin page wiring.
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone,
-} from "../src/dates";
+} from "../../../src/lib/format";
 import { actionLevelAllowed, monthCells } from "../src/rules";
 
 const calendar = readFileSync("src/pages/community/[slug]/calendar.astro", "utf8");

@@ -350,7 +350,14 @@ describe("email health display guards", () => {
       src("plugins/community/src/manage-routes.ts"),
       src("plugins/community/src/admin/OverviewTab.tsx"),
     ].join("\n");
-    expect(all).toMatch(/selectFrom\("_emdash_cron_tasks"\)[\s\S]*paymentError[\s\S]*Last 7 days email credit estimate[\s\S]*alive · last run[\s\S]*Email credit estimate, last 7 days[\s\S]*could not be read/);
+    // Role/structure, not the T3-shortened sentences: cron read via
+    // Kysely, paymentError carried through, a 7-day credit figure
+    // labelled as email credits, alive/last-run + unreadable states.
+    expect(/selectFrom\("_emdash_cron_tasks"\)/.test(all)).toBe(true);
+    expect((all.match(/paymentError/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(/email credits \(7d\)/i.test(all)).toBe(true);
+    expect(/alive · last run/.test(all)).toBe(true);
+    expect(/could not be read/.test(all)).toBe(true);
     expect(all).not.toContain("unknown (cron table unreadable)");
     expect(all).not.toContain("cashierEmailStatus().catch(() => null)");
   });

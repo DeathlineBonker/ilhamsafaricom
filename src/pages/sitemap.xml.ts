@@ -3,8 +3,8 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../plugins/community/src/cons
 import { getCommunityBySlug } from "../../plugins/community/src/store";
 import { listPosts } from "../../plugins/community/src/feed";
 import { DISCOVERY_CACHE_CONTROL } from "../../plugins/community/src/seo";
+import { escapeHtml } from "../lib/format";
 export const prerender = false;
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const day = (iso?: string | null) => (iso ? iso.slice(0, 10) : null);
 export const GET: APIRoute = async ({ url }) => {
   const community = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
@@ -33,6 +33,6 @@ export const GET: APIRoute = async ({ url }) => {
       if (!hasMore || posts.length === 0) break;
     }
   }
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${escapeHtml(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ""}</url>`).join("\n")}\n</urlset>\n`;
   return new Response(xml, { headers: { "Content-Type": "application/xml", "Cache-Control": DISCOVERY_CACHE_CONTROL } });
 };

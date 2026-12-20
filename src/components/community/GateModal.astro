@@ -26,9 +26,9 @@ const pct = progress && progress.max > 0
   {image ? (
     <div class="gate-modal__cover">
       <img class="locked-cover" src={image} alt="" decoding="async" />
-      {label && <span class="locked-chip locked-chip--corner">🔒 {label}</span>}
+      {label && <span class="locked-chip locked-chip--corner"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {label}</span>}
     </div>
-  ) : label && <p class="gate-modal__label">🔒 {label}</p>}
+  ) : label && <p class="gate-modal__label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {label}</p>}
   <h2>{title}</h2>
   <p class="gate-modal__body">{body}</p>
   {progress && (
@@ -44,7 +44,7 @@ const pct = progress && progress.max > 0
     <a class="gate-modal__cta" href={ctaHref} data-astro-reload={reloadCta ? true : undefined}>{ctaLabel.toUpperCase()}</a>
     {secondaryLabel && secondaryHref && <a class="gate-modal__secondary" href={secondaryHref} data-astro-reload={reloadSecondary ? true : undefined}>{secondaryLabel}</a>}
   </div>
-  <form method="dialog"><button class="gate-modal__close" aria-label="Close">✕</button></form>
+  <form method="dialog"><button class="gate-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
 </dialog>
 <script>
   import { openDialog } from "../../../plugins/community/src/dialog";

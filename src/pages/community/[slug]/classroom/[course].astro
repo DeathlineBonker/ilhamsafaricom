@@ -121,6 +121,7 @@ const groups = [
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} title={course.title} community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus description={bodyExcerpt(course.description, course.description_pt, 160)} image={course.cover_url}>
   <div class="course" data-course>
+    <h1 class="sr-only">{course.title}</h1>
     {/* Desktop collapse preference applies before the layout below is
         parsed, so a collapsed sidebar never flashes open. Drawer state
         (<=1024px) is pure CSS: closed by default, no script involved. */}
@@ -184,7 +185,7 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", "side__row--nested", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done && <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> </>}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
               </div>
             ))}
@@ -195,7 +196,7 @@ const groups = [
             {group.items.map((lesson) => (
               <div class:list={["side__row", { active: current?.id === lesson.id }]}>
                 <a class="side__lesson" data-side-lesson={lesson.id} href={lessonPath(course.id, lesson.id)}>
-                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done ? "✓ " : ""}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock">🔒 {gateLabel(gateFor(lesson).gate)}</small>}
+                  <span class="side__lesson-title"><span class="side__check" data-side-check aria-hidden="true">{lesson.done && <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> </>}</span>{lesson.title}</span>{!gateFor(lesson).allowed && <small class="side__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(lesson).gate)}</small>}
                 </a>
               </div>
             ))}
@@ -209,7 +210,7 @@ const groups = [
             <div class="lesson__head">
               <h3>{current.title}</h3>
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>}
+                title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>}
             </div>
             {lessonVideoHtml && <div class="body rich-body" set:html={lessonVideoHtml} />}
             {currentGate.allowed ? (
@@ -225,7 +226,7 @@ const groups = [
                   </div>
                 )}
                 <div class="gate__card">
-                  <p class="gate__label">🔒 {gateLabel(currentGate.gate)}</p>
+                  <p class="gate__label"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(currentGate.gate)}</p>
                   {deny?.startsWith("level:") && (
                     <div class="gate__xp"><span style={`width:${levelPct}%`}></span><em>{ctx.points} / {levelTarget} XP</em></div>
                   )}
@@ -236,7 +237,7 @@ const groups = [
             {currentGate.allowed && (
               <div class="done-row">
                 <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                  title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true">✓</span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>
+                  title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>
               </div>
             )}
             <nav class="prevnext" aria-label="Lesson navigation">
@@ -244,14 +245,14 @@ const groups = [
                 <a class="prevnext__card" href={lessonPath(course.id, nav.prev.id)} data-prev-lesson rel="prev">
                   <small>Previous</small>
                   <strong>{nav.prev.title}</strong>
-                  {!gateFor(nav.prev).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.prev).gate)}</span>}
+                  {!gateFor(nav.prev).allowed && <span class="prevnext__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(nav.prev).gate)}</span>}
                 </a>
               ) : <span class="prevnext__card prevnext__card--empty" aria-hidden="true"></span>}
               {nav.next ? (
                 <a class="prevnext__card prevnext__card--next" href={lessonPath(course.id, nav.next.id)} data-next-lesson rel="next">
                   <small>Next</small>
                   <strong>{nav.next.title}</strong>
-                  {!gateFor(nav.next).allowed && <span class="prevnext__lock">🔒 {gateLabel(gateFor(nav.next).gate)}</span>}
+                  {!gateFor(nav.next).allowed && <span class="prevnext__lock"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gateFor(nav.next).gate)}</span>}
                 </a>
               ) : (
                 <a class="prevnext__card prevnext__card--next" href={`${COMMUNITY_PATH}/classroom`}>
@@ -261,7 +262,7 @@ const groups = [
               )}
             </nav>
           </>
-        ) : <p class="cm-empty">No lessons yet.</p>}
+        ) : <p class="cm-empty">No lessons yet. <a href={`${COMMUNITY_PATH}/classroom`}>Back to Classroom</a></p>}
       </section>
     </div>
   )}
@@ -401,7 +402,7 @@ const groups = [
           b.setAttribute("aria-pressed", String(done));
         }
         const check = document.querySelector(`[data-side-lesson="${el.dataset.lesson}"] [data-side-check]`);
-        if (check) check.textContent = done ? "✓ " : "";
+        if (check) check.innerHTML = done ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> ` : "";
       };
       paint(!wasDone);
       siblings.forEach((b) => { b.disabled = true; });

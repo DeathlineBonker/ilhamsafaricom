@@ -8,6 +8,7 @@
 import { COMMUNITY_ID } from "./constants";
 import { canRoleNumber } from "./capability";
 import { getDb, logAdmin } from "./store";
+import { sha256 } from "../../../src/lib/format";
 
 /** Canonical email for matching: lowercase, +tag stripped, Gmail dots
  *  removed and googlemail folded — the usual ban-dodge spellings. */
@@ -22,10 +23,6 @@ export function canonicalEmail(raw: string | null | undefined): string {
   return local && domain ? `${local}@${domain}` : "";
 }
 
-const sha256Hex = async (text: string) => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-};
 
 async function hashSecret(): Promise<string> {
   try {
@@ -36,12 +33,12 @@ async function hashSecret(): Promise<string> {
 export async function emailHash(email: string | null | undefined, secret = ""): Promise<string> {
   const canon = canonicalEmail(email);
   if (!canon) return "";
-  return sha256Hex(`sdq-email-v1:${secret}:${canon}`);
+  return sha256(`sdq-email-v1:${secret}:${canon}`);
 }
 export async function ipHash(ip: string | null | undefined, secret = ""): Promise<string> {
   const value = (ip ?? "").trim().toLowerCase();
   if (!value || value === "unknown") return "";
-  return sha256Hex(`sdq-ip-v1:${secret}:${value}`);
+  return sha256(`sdq-ip-v1:${secret}:${value}`);
 }
 
 export const IP_VELOCITY_DISTINCT_USERS = 4; // >=4 accounts, same IP, 1h

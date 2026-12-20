@@ -5,7 +5,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
-import { Badge, Disclosure, EmptyState, SectionHeader, Skeleton, useConfirm } from "./ui";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { Input } from "../../../../src/components/ui/input";
+import { Label } from "../../../../src/components/ui/label";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { confirmDialog } from "../confirm-dialog";
+import {
+  Badge, Disclosure, EmptyState, ErrorAlert, Row, SectionHeader, Skeleton,
+  bulkBarClass, checkInputClass, checkLabelClass, filtersClass,
+  formatNumber, mutedClass,
+} from "./window";
 
 interface ResourceList {
   resources: ResourceGateRow[];
@@ -36,7 +46,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
   const [bulkAudience, setBulkAudience] = useState("premium");
   const [bulkLevel, setBulkLevel] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
 
   const loadTiers = useCallback(async () => {
     try {
@@ -141,43 +151,39 @@ export function ResourcesTab({ notify, isOwner = false }: {
 
   return (
     <>
-      {dialog}
-      <div className="cm-card">
-        <SectionHeader title="Access — resource × tier" />
-        <p className="cm-muted">
-          One gate per resource: who can open it (audience) and the minimum
-          level. Changes save immediately and the Plans page benefits below
-          update from these real gates — what is promised is what unlocks.
-        </p>
-        {!isOwner && <p className="cm-muted">Access gates are owner-only — you can view them here, but changing who can open paid value needs the community owner.</p>}
-        {error && <p className="cm-error">{error}</p>}
-        {tiersError && <p className="cm-error">{tiersError}{" "}
-          <button type="button" className="cm-ghost" onClick={() => void loadTiers()}>Retry</button></p>}
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Access — resource × tier{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        <p className={mutedClass}>One gate per resource. Saves immediately; Plans benefits follow.</p>
+        {error && <ErrorAlert>{error}</ErrorAlert>}
+        {tiersError && <ErrorAlert>{tiersError}{" "}
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadTiers()}>Retry</Button></ErrorAlert>}
         {!data && !error && <Skeleton label="Loading resources…" />}
         {data && (
           <>
-            <div className="cm-filters">
-              <input placeholder="Search resources" value={search}
-                onChange={(e) => setSearch(e.target.value)} aria-label="Search resources" />
+            <div className={filtersClass}>
+              <Label htmlFor="resources-search">Search</Label>
+              <Input id="resources-search" placeholder="Search resources" value={search}
+                className="min-w-56 flex-1"
+                onChange={(e) => setSearch(e.target.value)} />
             </div>
             {checked.size > 0 && (
-              <div className="cm-bulkbar">
-                <strong>{checked.size} selected</strong>
-                <select value={bulkAudience} onChange={(e) => setBulkAudience(e.target.value)}
-                  aria-label="Bulk audience">
+              <div className={bulkBarClass}>
+                <strong>{formatNumber(checked.size)} selected</strong>
+                <Label htmlFor="resources-bulk-audience">Audience</Label>
+                <NativeSelect id="resources-bulk-audience" value={bulkAudience} onChange={(e) => setBulkAudience(e.target.value)}>
                   {AUDIENCES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-                </select>
-                <select value={bulkLevel} onChange={(e) => setBulkLevel(Number(e.target.value))}
-                  aria-label="Bulk level">
+                </NativeSelect>
+                <Label htmlFor="resources-bulk-level">Level</Label>
+                <NativeSelect id="resources-bulk-level" value={bulkLevel} onChange={(e) => setBulkLevel(Number(e.target.value))}>
                   {Array.from({ length: 10 }, (_, i) => (
                     <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                   ))}
-                </select>
-                <button type="button" className="cm-secondary" disabled={busy}
-                  onClick={() => void applyBulk()}>Apply to selected</button>
-                <button type="button" className="cm-ghost" onClick={() => setChecked(new Set())}>
+                </NativeSelect>
+                <Button type="button" variant="outline" size="sm" disabled={busy}
+                  onClick={() => void applyBulk()}>Apply to selected</Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setChecked(new Set())}>
                   Clear
-                </button>
+                </Button>
               </div>
             )}
             {groups.map(({ kind, rows }) => {
@@ -188,13 +194,14 @@ export function ResourcesTab({ notify, isOwner = false }: {
                     const audienceValue = inheriting ? "inherit"
                       : r.stored_gate_tier ?? r.gate_tier ?? "member";
                     return (
-                      <div className="cm-row" key={key}>
-                        <div className="cm-row-main">
-                          <div className="cm-row-title">
-                            <input type="checkbox" disabled={!isOwner} checked={checked.has(key)}
+                      <Row key={key}
+                        title={<>
+                            <input type="checkbox" className={checkInputClass} disabled={!isOwner} checked={checked.has(key)}
                               onChange={() => toggle(key)}
                               aria-label={`Select ${r.title}`} />
                             {r.title || "(untitled)"}
+                          </>}
+                        badges={<>
                             {r.status && r.status !== "published" && (
                               <Badge variant="muted">{r.status}</Badge>
                             )}
@@ -206,10 +213,9 @@ export function ResourcesTab({ notify, isOwner = false }: {
                                 {(r.effective_gate_level ?? 0) > 0 ? ` · Level ${r.effective_gate_level}+` : ""}
                               </Badge>
                             )}
-                          </div>
-                        </div>
-                        <div className="cm-row-actions">
-                          <select
+                          </>}
+                        actions={<>
+                          <NativeSelect
                             value={audienceValue}
                             disabled={busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Audience for ${r.title}`}
@@ -225,8 +231,8 @@ export function ResourcesTab({ notify, isOwner = false }: {
                             {AUDIENCES.map(([v, label]) => (
                               <option key={v} value={v}>{label}</option>
                             ))}
-                          </select>
-                          <select
+                          </NativeSelect>
+                          <NativeSelect
                             value={r.stored_gate_level ?? r.gate_level}
                             disabled={busy || inheriting || !isOwner} title={!isOwner ? "Owner only" : undefined}
                             aria-label={`Level for ${r.title}`}
@@ -234,28 +240,27 @@ export function ResourcesTab({ notify, isOwner = false }: {
                             {Array.from({ length: 10 }, (_, i) => (
                               <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                             ))}
-                          </select>
+                          </NativeSelect>
                           {r.kind === "category" && (
-                            <label className="cm-check">
-                              <input type="checkbox" checked={!!r.read_only} disabled={busy || !isOwner}
+                            <label className={checkLabelClass}>
+                              <input type="checkbox" className={checkInputClass} checked={!!r.read_only} disabled={busy || !isOwner}
                                 onChange={(e) => setOne(r, { read_only: e.target.checked })} />
                               {" "}Read-only
                             </label>
                           )}
-                        </div>
-                      </div>
+                        </>} />
                     );
               });
               // One kind only: nothing to fold. Otherwise each kind
               // starts closed; an active search opens the matches.
               return groups.length === 1 ? (
                 <div key={kind}>
-                  <h4>{KIND_LABEL[kind]} ({rows.length})</h4>
+                  <h4 className="mb-2 mt-4 text-sm font-semibold">{KIND_LABEL[kind]} ({formatNumber(rows.length)})</h4>
                   {list}
                 </div>
               ) : (
                 <Disclosure key={`${kind}:${search.trim() ? "search" : "all"}`}
-                  title={`${KIND_LABEL[kind]} (${rows.length})`}
+                  title={`${KIND_LABEL[kind]} (${formatNumber(rows.length)})`}
                   defaultOpen={!!search.trim()}>
                   {list}
                 </Disclosure>
@@ -264,30 +269,25 @@ export function ResourcesTab({ notify, isOwner = false }: {
             {visible.length === 0 && <EmptyState>No resources match.</EmptyState>}
           </>
         )}
-      </div>
+      </Card>
       {data && (
-        <div className="cm-card">
-          <Disclosure title="What Plans will promise"
-            hint="Derived automatically from the gates above">
-          <p className="cm-muted">
-            Derived automatically from the gates above, plus your supplementary
-            benefit text in Plans &amp; Invites.
-          </p>
+        <Card className="mt-5 p-5">
+          <Disclosure title="What Plans will promise">
           {TIER_SLOTS.map((slot) => {
             const tier = tiers.find((t) => t.slot === slot);
             const list = planBenefitLines(slot, data.benefits,
               { hidden: tier?.benefit_hidden, manual: tier?.benefits, soldSlots: soldPlanSlots(tiers) });
             return (
             <div key={slot}>
-              <h4>{TIER_LABELS[slot]}</h4>
+              <h4 className="mb-2 mt-4 text-sm font-semibold">{TIER_LABELS[slot]}</h4>
               {list.length
-                ? <ul>{list.map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}</ul>
-                : <p className="cm-muted">No gated resources unlock at this tier yet.</p>}
+                ? <ul className="list-none space-y-1 text-sm">{list.map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}</ul>
+                : <p className={mutedClass}>Nothing unlocks at this tier yet.</p>}
             </div>
             );
           })}
           </Disclosure>
-        </div>
+        </Card>
       )}
     </>
   );

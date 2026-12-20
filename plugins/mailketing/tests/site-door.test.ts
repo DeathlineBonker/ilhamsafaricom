@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): Mailketing is courier only, one site door; retained locks pin door wiring.
 // @ts-ignore - bun:test types are not available under npm; this test runs with bun (bun test).
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";

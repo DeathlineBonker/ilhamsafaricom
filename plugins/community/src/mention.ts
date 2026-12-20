@@ -72,14 +72,21 @@ export const ResourceMention = Node.create({
   },
   renderHTML({ node, HTMLAttributes }) {
     const a = node.attrs as MentionAttrs;
-    const label = `${a.locked ? "🔒 " : ""}${a.title}`;
+    // Lock is the one inline-SVG icon pattern (CourseBanner), never
+    // an emoji glyph; the chip text stays the honest title.
+    const lock = ["svg", {
+      width: "12", height: "12", viewBox: "0 0 24 24", fill: "none",
+      stroke: "currentColor", "stroke-width": "2", "aria-hidden": "true",
+      style: "vertical-align:-1px",
+    }, ["rect", { x: "4", y: "11", width: "16", height: "10", rx: "2" }],
+    ["path", { d: "M8 11V7a4 4 0 0 1 8 0v4" }]];
     return ["a", mergeAttributes(HTMLAttributes, {
       href: validMentionAttrs(a) ? a.href : "#",
       class: "mention-chip",
       "data-mention": a.kind,
       "data-mention-id": a.id,
       "data-mention-title": a.title,
-    }), label];
+    }), ...(a.locked ? [lock, " "] : []), a.title];
   },
   renderText({ node }) {
     return (node.attrs as MentionAttrs).title ?? "";

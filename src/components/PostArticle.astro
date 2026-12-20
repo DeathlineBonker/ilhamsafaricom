@@ -3,7 +3,8 @@ import type { ContentEntry, InferCollectionData } from "emdash";
 import { Image, PortableText, WidgetArea } from "emdash/ui";
 import Byline from "./Byline.astro";
 import PostCard from "./PostCard.astro";
-import { formatDate, localizePath } from "../utils/locale";
+import { localizePath } from "../utils/locale";
+import { formatDate } from "../lib/format";
 import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
 import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 import "../styles/prose.css";
@@ -53,7 +54,7 @@ const hasHeadings = (post.data.content ?? []).some(
 						<path d="M19 12H5"></path>
 						<path d="m12 19-7-7 7-7"></path>
 					</svg>
-					All posts
+					{Astro.currentLocale === "id" ? "Semua tulisan" : "All posts"}
 				</a>
 				<h1 class="post-header__title" {...post.edit.title}>
 					{post.data.title}
@@ -106,7 +107,7 @@ const hasHeadings = (post.data.content ?? []).some(
 						bylines.length > 0 && (
 							<div class="post-fact">
 								<dt class="eyebrow">
-									{bylines.length === 1 ? "Author" : "Authors"}
+									{Astro.currentLocale === "id" ? "Penulis" : bylines.length === 1 ? "Author" : "Authors"}
 								</dt>
 								<dd>
 									<Byline bylines={bylines} layout="list" />
@@ -117,7 +118,7 @@ const hasHeadings = (post.data.content ?? []).some(
 					{
 						publishedAt && (
 							<div class="post-fact">
-								<dt class="eyebrow">Published</dt>
+								<dt class="eyebrow">{Astro.currentLocale === "id" ? "Terbit" : "Published"}</dt>
 								<dd>
 									<time datetime={publishedAt.toISOString()}>
 										{publishDate}
@@ -134,8 +135,8 @@ const hasHeadings = (post.data.content ?? []).some(
 			</div>
 
 			<div class="post-rail">
-				<details class="toc" open hidden={!hasHeadings} data-toc aria-label="On this page">
-					<summary id="toc-title" class="eyebrow toc__summary">On this page</summary>
+				<details class="toc" open hidden={!hasHeadings} data-toc aria-label={Astro.currentLocale === "id" ? "Di halaman ini" : "On this page"}>
+					<summary id="toc-title" class="eyebrow toc__summary">{Astro.currentLocale === "id" ? "Di halaman ini" : "On this page"}</summary>
 					<ol class="toc__list" data-toc-list></ol>
 				</details>
 			</div>
@@ -148,8 +149,8 @@ const hasHeadings = (post.data.content ?? []).some(
 				<section class="post-discussion" aria-labelledby="discussion-title">
 					<h2 id="discussion-title" class="eyebrow">{Astro.currentLocale === "id" ? "Diskusi" : "Discussion"}</h2>
 					<p>{Astro.currentLocale === "id"
-						? "Diskusi artikel ini hidup di Self Dev Quest, satu pintu dengan komunitasnya."
-						: "Discussion for this article lives in Self Dev Quest, in the same place as the community."}</p>
+						? "Diskusi hidup di Self Dev Quest."
+						: "Discussion lives in Self Dev Quest."}</p>
 					<a href={COMMUNITY_PATH} class="arrow-link">
 						{Astro.currentLocale === "id" ? "Ikut diskusi" : "Join the discussion"}
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
@@ -167,13 +168,13 @@ const hasHeadings = (post.data.content ?? []).some(
 			<div class="container related">
 				<div class="section-head">
 					<h2 id="continue-reading" class="section-head__title">
-						Continue reading
+						{Astro.currentLocale === "id" ? "Lanjut membaca" : "Continue reading"}
 					</h2>
 					<a
 						href={localizePath("/posts", Astro.currentLocale)}
 						class="arrow-link"
 					>
-						All posts
+						{Astro.currentLocale === "id" ? "Semua tulisan" : "All posts"}
 						<svg
 							viewBox="0 0 24 24"
 							fill="none"
@@ -206,7 +207,7 @@ const hasHeadings = (post.data.content ?? []).some(
 <section class="section post-widgets-section" aria-labelledby="widgets-title">
 	<div class="container">
 		<aside class="post-widgets">
-			<h2 id="widgets-title" class="sr-only">More from the blog</h2>
+			<h2 id="widgets-title" class="sr-only">{Astro.currentLocale === "id" ? "Lainnya dari blog" : "More from the blog"}</h2>
 			<WidgetArea name="sidebar" />
 		</aside>
 	</div>

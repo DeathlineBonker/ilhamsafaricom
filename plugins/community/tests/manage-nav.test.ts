@@ -9,14 +9,22 @@ describe("manage sidebar groups", () => {
     expect(new Set(grouped).size).toBe(grouped.length);
   });
 
-  test("category moderator: Today + People only, no empty groups", () => {
+  test("category moderator: Overview + Members only, in order, no empty groups", () => {
     const groups = visibleManageGroups((id) => id === "overview" || id === "members");
-    expect(groups.map((g) => g.label)).toEqual(["Today", "People"]);
+    expect(groups.flatMap((g) => g.items.map((i) => i.id))).toEqual(["overview", "members"]);
+    expect(groups.every((g) => g.items.length > 0)).toBe(true);
   });
 
   test("moderator-only editor: Overview alone", () => {
     const groups = visibleManageGroups((id) => id === "overview");
-    expect(groups).toEqual([{ label: "Today", items: [{ id: "overview", label: "Overview" }] }]);
+    expect(groups.flatMap((g) => g.items.map((i) => i.id))).toEqual(["overview"]);
+  });
+
+  test("tab order is stable for a full-access role; one-item groups unlabelled", () => {
+    const groups = visibleManageGroups(() => true);
+    expect(groups.flatMap((g) => g.items.map((i) => i.id)))
+      .toEqual(MANAGE_TABS.map(([id]) => id));
+    for (const g of groups) if (g.items.length === 1) expect(g.label).toBe("");
   });
 });
 

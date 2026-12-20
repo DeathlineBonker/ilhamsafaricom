@@ -3,15 +3,15 @@ interface Props { locale?: string }
 const isId = Astro.props.locale === "id" || Astro.currentLocale === "id";
 const t = isId
   ? { heading: "Kirim pesan", name: "Nama", email: "Email", message: "Pesan",
-      placeholder: "Ceritakan hasil yang kamu inginkan dan pekerjaan repetitif yang menyita waktumu…",
+      placeholder: "Hasil yang kamu inginkan + kerja repetitif yang menyita waktu…",
       send: "Kirim pesan", sending: "Mengirim…",
-      ok: "Pesan terkirim ✓ Kami akan membalas ke emailmu.",
-      fail: "Gagal mengirim. Coba lagi, atau email hello@ilhamsafari.com." }
+      ok: "Terkirim ✓ Balasan ke emailmu.",
+      fail: "Gagal. Coba lagi, atau email hello@ilhamsafari.com." }
   : { heading: "Send a message", name: "Name", email: "Email", message: "Message",
-      placeholder: "Tell us the outcome you want and the repetitive work eating your time…",
+      placeholder: "Outcome you want + repetitive work eating your time…",
       send: "Send message", sending: "Sending…",
-      ok: "Message sent ✓ We will reply to your email.",
-      fail: "Sending failed. Try again, or email hello@ilhamsafari.com." };
+      ok: "Sent ✓ Reply to your email.",
+      fail: "Failed. Try again, or email hello@ilhamsafari.com." };
 ---
 <section class="container contact-form" aria-labelledby="contact-form-heading">
   <h2 id="contact-form-heading" class="section-headline">{t.heading}</h2>

@@ -1,5 +1,7 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
+// @ts-ignore bun:sqlite is supplied by Bun.
+import { Database } from "bun:sqlite";
 import { ensureSchema, __resetSchemaReadyForTests, SCHEMA_VERSION, type D1DatabaseLike } from "../src/schema";
 
 // Regression (Slice 6): ensureSchema fired all DDL in one Promise.all.
@@ -135,7 +137,7 @@ describe("v42 identity migration (contract §4)", () => {
   test("prove-before-drop order, no silent catch, role thresholds via constants", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(SCHEMA_VERSION).toBe(45);
+    expect(SCHEMA_VERSION).toBe(46);
     const v42Start = src.indexOf("// v42 (identity cleanup");
     const v42 = src.slice(v42Start, src.indexOf("})().catch", v42Start));
     // No silent failure in the migration block: a failed copy,
@@ -163,5 +165,76 @@ describe("v42 identity migration (contract §4)", () => {
     expect(v42).toContain('staffRoleSql("u.role")');
     expect(v42).toContain("u.role >= ${EDITOR_ROLE}");
     expect(src).not.toMatch(/u\.role >= (?:50|40|20)\b/);
+  });
+});
+
+describe("v46 trial drop (mega D1)", () => {
+  // Real sqlite: fresh DB never creates trial; a v45-shaped DB
+  // (trial table + 3 columns + version 45) upgrades and loses them;
+  // a second run is a no-op (version gate) and stays absent.
+  function d1(raw: any): D1DatabaseLike {
+    return {
+      prepare(query: string) {
+        let binds: unknown[] = [];
+        const stmt: any = {
+          bind: (...v: unknown[]) => { binds = v; return stmt; },
+          first: async () => raw.query(query).get(...binds) ?? null,
+          all: async () => ({ results: raw.query(query).all(...binds) }),
+          run: async () => {
+            const r = raw.query(query).run(...binds);
+            return { meta: { changes: r.changes } };
+          },
+          __exec: () => raw.query(query).run(...binds),
+        };
+        return stmt;
+      },
+      batch: async (statements: any[]) => {
+        const runAll = raw.transaction(() =>
+          statements.map((st) => ({ meta: { changes: st.__exec().changes } })));
+        return runAll();
+      },
+    } as D1DatabaseLike;
+  }
+  const trialState = (raw: any) => ({
+    table: raw.query(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='community_trial_claims'",
+    ).get(),
+    cols: raw.query("PRAGMA table_info(community)").all()
+      .map((c: any) => c.name)
+      .filter((n: string) => n.startsWith("trial_")),
+    version: raw.query(
+      "SELECT value FROM community_schema_meta WHERE key='schema_version'",
+    ).get()?.value,
+  });
+
+  test("fresh DB: trial absent, version 46, idempotent", async () => {
+    const raw = new Database(":memory:");
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "46" });
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "46" });
+    __resetSchemaReadyForTests();
+  });
+
+  test("v45 fixture upgrade: trial table + columns dropped", async () => {
+    const raw = new Database(":memory:");
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    // Rewind to the v45 shape: trial objects back, version 45.
+    raw.exec(`CREATE TABLE community_trial_claims (
+      user_id TEXT PRIMARY KEY, tier TEXT NOT NULL, claimed_at TEXT NOT NULL)`);
+    raw.exec("ALTER TABLE community ADD COLUMN trial_enabled INTEGER NOT NULL DEFAULT 1");
+    raw.exec("ALTER TABLE community ADD COLUMN trial_tier TEXT NOT NULL DEFAULT 'premium'");
+    raw.exec("ALTER TABLE community ADD COLUMN trial_days INTEGER NOT NULL DEFAULT 7");
+    raw.exec("UPDATE community_schema_meta SET value='45' WHERE key='schema_version'");
+    expect(trialState(raw).cols).toEqual(["trial_enabled", "trial_tier", "trial_days"]);
+    __resetSchemaReadyForTests();
+    await ensureSchema(d1(raw));
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "46" });
+    // Community row survives the drop.
+    expect(raw.query("SELECT COUNT(*) AS n FROM community").get().n).toBe(1);
+    __resetSchemaReadyForTests();
   });
 });

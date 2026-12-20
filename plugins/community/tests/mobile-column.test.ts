@@ -15,7 +15,8 @@ const funnel = read("../../../src/components/HomeFunnel.astro");
 const hero = read("../../../src/components/blocks/Hero.astro");
 const split = read("../../../src/components/blocks/Split.astro");
 const article = read("../../../src/components/PostArticle.astro");
-const styles = read("../src/admin/styles.ts");
+const manageCss = read("../../../src/styles/manage.css");
+const shell = read("../src/admin.tsx");
 const overview = read("../src/admin/OverviewTab.tsx");
 const membersTab = read("../src/admin/MembersTab.tsx");
 
@@ -23,7 +24,10 @@ describe("mobile column guards (M6)", () => {
   test("rail is never pulled above main content", () => {
     // DOM is main-then-aside; no order:-1 may undo it (M1).
     expect(layout).not.toMatch(/\.cm__rail\s*\{[^}]*order:\s*-1/);
-    expect(layout.indexOf("<main")).toBeLessThan(layout.indexOf('class="cm__rail"'));
+    expect(layout.indexOf('class="cm__main"')).toBeLessThan(layout.indexOf('class="cm__rail"'));
+    // C15 S1: Base.astro owns the one <main>; the community column
+    // must not nest a second one.
+    expect(layout).not.toContain("<main");
   });
 
   test("classroom has no negative-margin staff menu overlap", () => {
@@ -40,39 +44,43 @@ describe("mobile column guards (M6)", () => {
 });
 
 describe("M4 Manage mobile", () => {
-  test("sidebar persists on tablet, strip only <=640", () => {
-    expect(styles).toContain(
-      "@media(max-width:1024px){\n.cm-manage{grid-template-columns:180px minmax(0,1fr);gap:24px}",
-    );
-    expect(styles).toContain(
-      "@media(max-width:640px){\n.cm-manage{grid-template-columns:minmax(0,1fr);gap:18px}",
-    );
+  test("sidebar persists on tablet, strip only on phone", () => {
+    // Shell grid: one column (nav strip) on phone, 180px sidebar
+    // from md, 220px from lg (mega M7).
+    expect(shell).toContain("md:grid-cols-[180px_minmax(0,1fr)]");
+    expect(shell).toContain("lg:grid-cols-[220px_minmax(0,1fr)]");
+    expect(shell).toContain("overflow-x-auto");
+    expect(shell).toContain("md:sticky");
   });
 
   test("moderation queue renders before stats", () => {
     expect(overview.indexOf("Moderation queue")).toBeLessThan(
-      overview.indexOf("cm-stats"),
+      overview.indexOf("stats are secondary"),
     );
   });
 
-  test("members table becomes cards <=640 with labeled cells", () => {
-    expect(membersTab).toContain('className="cm-members-table"');
+  test("members table becomes cards below desktop with labeled cells", () => {
+    expect(membersTab).toContain("data-members-table");
     for (const label of ["Name", "Email", "Status", "Tier", "Trusted", "Joined"]) {
       expect(membersTab).toContain(`data-label="${label}"`);
     }
-    expect(styles).toContain(".cm-members-table td::before{content:attr(data-label)");
-    expect(styles).toContain("table.cm-members-table{display:block;min-width:0");
+    expect(manageCss).toContain("table[data-members-table] td::before");
+    expect(manageCss).toContain("content: attr(data-label)");
   });
 
-  test("secondary member filters collapse behind details, search stays", () => {
-    expect(membersTab).toContain('className="cm-filter-details"');
+  test("secondary member filters collapse behind disclosure, search stays", () => {
+    expect(membersTab).toContain('<Disclosure title="Filters"');
     expect(membersTab.indexOf("Search name or email")).toBeLessThan(
-      membersTab.indexOf("cm-filter-details"),
+      membersTab.indexOf('<Disclosure title="Filters"'),
     );
   });
 
   test("card overflow does not clip row menus", () => {
-    expect(styles).not.toContain(".cm-card{max-width:100%;box-sizing:border-box;overflow-x:auto}");
+    // Row menus portal to <body> (Radix DropdownMenu in window.tsx),
+    // so no card overflow rule can clip them.
+    const win = read("../src/admin/window.tsx");
+    expect(win).toContain("DropdownMenuContent");
+    expect(manageCss).not.toContain("overflow-x: auto");
   });
 });
 

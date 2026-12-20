@@ -7,7 +7,7 @@ const layout = read("../../../src/layouts/CommunityLayout.astro");
 const index = read("../../../src/pages/community/[slug]/index.astro");
 const post = read("../../../src/pages/community/[slug]/feed/[post].astro");
 const checkout = read("../../../src/pages/community/[slug]/checkout.astro");
-const styles = read("../src/admin/styles.ts");
+const win = read("../src/admin/window.tsx");
 const confirm = read("../src/confirm-dialog.ts");
 
 describe("all-modals audit fixes", () => {
@@ -38,9 +38,9 @@ describe("all-modals audit fixes", () => {
     expect(checkout).toContain("Back to plans");
     expect(checkout).toContain("overflow-wrap:anywhere");
   });
-  test("admin window has real height, scrolling body, contained tables", () => {
-    expect(styles).toContain("height:min(calc(var(--vvh,100dvh)*.92),960px)"); // M-01 visible height
-    expect(styles).toContain(".cm-window-body{flex:1 1 auto");
-    expect(styles).toContain("overscroll-behavior-x:contain");
+  test("admin window has real height, scrolling body, contained overscroll", () => {
+    // Mega M1-M7: window composition owner is admin/window.tsx.
+    expect(win).toContain("h-[min(92dvh,960px)]"); // M-01 visible height
+    expect(win).toContain("min-h-0 flex-1 overflow-y-auto overscroll-contain");
   });
 });

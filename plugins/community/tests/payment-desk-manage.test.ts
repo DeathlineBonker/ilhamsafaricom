@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): payment tab/route registration + base gate; retained locks pin registration wiring.
 // Tahap 4 §3.3: Payment tab registration (nav + capability) and the
 // payment-desk Manage route base gate. Desk authorization itself
 // (team vs owner, settings write-only) is tested in

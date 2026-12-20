@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): E2E regression fixes; behaviour asserted by value where importable, retained locks pin surface wiring.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

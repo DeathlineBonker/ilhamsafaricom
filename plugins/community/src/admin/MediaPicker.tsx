@@ -2,9 +2,12 @@
 // only — free URL / hotlink entry is dead. A cover value stored
 // before R4 still displays as-is; it can be replaced by uploading
 // or cleared with Remove cover, never edited as a URL.
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Button } from "../../../../src/components/ui/button";
+import { Label } from "../../../../src/components/ui/label";
 import { uploadImage } from "../media/upload-client";
 import { uploadAccept } from "../media/registry";
+import { ErrorAlert, mutedClass } from "./window";
 
 export function MediaPicker({
   label,
@@ -12,6 +15,7 @@ export function MediaPicker({
   onChange,
   guidance,
   bannerPreview = false,
+  disabled = false,
 }: {
   label: string;
   value: string;
@@ -20,25 +24,38 @@ export function MediaPicker({
   guidance?: string;
   /** Also preview the wide course-page banner crop (N2). */
   bannerPreview?: boolean;
+  /** Owner-only copy (Settings cover): staff see, never edit. */
+  disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const inputId = useId();
   return (
-    <div>
-      <label>{label}</label>
-      {value && <img src={value} alt="" style={{ maxWidth: 320, width: "100%", aspectRatio: "16 / 9", objectFit: "cover", borderRadius: 8, display: "block", marginBottom: 8 }} />}
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={inputId}>{label}</Label>
+      {value && (
+        <img
+          src={value} alt=""
+          className="block aspect-video w-full max-w-80 rounded-lg object-cover"
+        />
+      )}
       {value && bannerPreview && (
         <>
-          <p className="cm-muted" style={{ margin: "0 0 4px" }}>Course-page banner crop preview</p>
-          <img src={value} alt="" style={{ width: "100%", aspectRatio: "31 / 8", objectFit: "cover", objectPosition: "center", borderRadius: 8, display: "block", marginBottom: 8 }} />
+          <p className={mutedClass}>Course-page banner crop preview</p>
+          <img
+            src={value} alt=""
+            className="block aspect-[31/8] w-full rounded-lg object-cover object-center"
+          />
         </>
       )}
-      {guidance && <p className="cm-muted">{guidance}</p>}
+      {guidance && <p className={mutedClass}>{guidance}</p>}
       <input
+        id={inputId}
         type="file"
         accept={uploadAccept(["image"], true)}
-        disabled={busy}
+        disabled={busy || disabled}
         aria-label={`Upload ${label.toLowerCase()}`}
+        className="text-sm file:mr-3 file:min-h-9 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1 file:text-sm file:font-medium hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
         onChange={(e) => {
           const file = e.target.files?.[0];
           // Reset so re-picking the same file (e.g. after Remove)
@@ -54,13 +71,16 @@ export function MediaPicker({
         }}
       />
       {value && (
-        <button type="button" className="cm-ghost" disabled={busy} style={{ marginTop: 8 }}
-          onClick={() => { setError(""); onChange(""); }}>
+        <Button
+          type="button" variant="ghost" size="sm" className="self-start"
+          disabled={busy || disabled}
+          onClick={() => { setError(""); onChange(""); }}
+        >
           Remove cover
-        </button>
+        </Button>
       )}
-      {busy && <p className="cm-muted">Uploading…</p>}
-      {error && <p className="cm-error">{error}</p>}
+      {busy && <p className={mutedClass} role="status">Uploading…</p>}
+      {error && <ErrorAlert>{error}</ErrorAlert>}
     </div>
   );
 }

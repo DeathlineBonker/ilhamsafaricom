@@ -5,13 +5,11 @@
 // payment never builds its own transport, and enqueueing never blocks
 // a money transition. Sellers never send money email: onPaid only
 // returns one declarative outcome line for payment's receipt.
-import { formatIdr, fullDateTime } from "./format";
+import { escapeHtml, formatIdr, fullDateTime } from "../../../src/lib/format";
 import {
-  OUTBOX_DRAIN_BATCH, OUTBOX_DRAIN_BUDGET_MS, OUTBOX_MAX_ATTEMPTS,
-  OUTBOX_RECLAIM_MINUTES, OUTBOX_SEND_TIMEOUT_MS, classifyEmailError,
-  drainOutboxRows, enqueueOutboxRow, ensureOutboxTables, escapeHtml,
-  extractMessageId, outboxStatus, renderEmailTemplate, requeueOutboxRows,
-  type EmailErrorClass, type EmailOutboxConfig, type OutboxStatus,
+  drainOutboxRows, enqueueOutboxRow, ensureOutboxTables,
+  outboxStatus, renderEmailTemplate, requeueOutboxRows,
+  type EmailOutboxConfig, type OutboxStatus,
 } from "../../../src/lib/email-outbox";
 
 export type CashierEmailKind =
@@ -43,15 +41,7 @@ export type EmailTransport = (msg: CashierMessage) => Promise<unknown>;
 
 // Queue mechanics live in the ONE shared engine,
 // src/lib/email-outbox.ts. Payment keeps its table, kinds, copy and
-// recipients; these aliases keep existing callers working.
-export const CASHIER_DRAIN_BATCH = OUTBOX_DRAIN_BATCH;
-export const CASHIER_SEND_TIMEOUT_MS = OUTBOX_SEND_TIMEOUT_MS;
-export const CASHIER_DRAIN_BUDGET_MS = OUTBOX_DRAIN_BUDGET_MS;
-export const CASHIER_RECLAIM_MINUTES = OUTBOX_RECLAIM_MINUTES;
-export const CASHIER_EMAIL_MAX_ATTEMPTS = OUTBOX_MAX_ATTEMPTS;
-export type CashierErrorClass = EmailErrorClass;
-export const classifyCashierError = classifyEmailError;
-export const extractCashierMessageId = extractMessageId;
+// recipients; callers import engine numbers from the engine owner.
 
 /** Queue priority: staff alerts that need action (proof waiting,
  *  fulfillment failed) drain before buyer receipts, so an alert

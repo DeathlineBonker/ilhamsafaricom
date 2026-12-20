@@ -24,17 +24,19 @@ describe("EmDash admin tanpa intervensi community", () => {
   });
 
   test("subscriber gets a 403 reason page in EmDash, no forced community link", () => {
-    expect(mw).toContain("subscriber-admin-reason-page");
-    expect(mw).toContain("Admin dashboard is for the internal team only");
-    expect(mw).toContain("status: 403");
+    expect(mw).not.toContain("[b0-auth]"); // B0 diagnostics deleted (mega D1)
+    // Security-copy reason: the 403 must say the dashboard is
+    // team-only (two doors separate); exact sentence free.
+    expect(/admin dashboard is for the internal team only/i.test(mw)).toBe(true);
+    expect(/status:\s*403/.test(mw)).toBe(true);
     expect(mw).not.toContain("Go to the community");
   });
 
   test("403 copy names admin account or this deployment's email domain", () => {
     // Domain follows the hostname (dev.example.com -> example.com),
     // never a hardcoded domain, so a copy for another client is correct.
-    expect(mw).toContain("sign in with the admin account or an @${teamDomain} email account");
-    expect(mw).toContain("context.url.hostname.split");
+    expect(/sign in with the admin account or an @\$\{teamDomain\}/i.test(mw)).toBe(true);
+    expect(/context\.url\.hostname\.split/.test(mw)).toBe(true);
     expect(mw).not.toContain("@ilhamsafari.com");
   });
 });
@@ -44,7 +46,7 @@ describe("stale session cookie self-heal", () => {
     expect(mw).toContain("AUTH_PAGES.test(pathname) && !user");
     expect(mw).toContain('context.request.method === "GET"');
     expect(mw).toContain('context.request.method === "HEAD"');
-    expect(mw).toContain("stale-session-cleared");
+    expect(mw).not.toContain("b0Log"); // B0 diagnostics deleted (mega D1)
   });
 
   test("exact cookie names, __Host- clears Path=/ Secure without Domain", () => {
@@ -66,7 +68,7 @@ describe("EmDash upgrade guard: official surface only, no monkey patch", () => {
     const pkg = JSON.parse(read("package.json"));
     expect(pkg.patchedDependencies).toBeUndefined();
     expect(pkg.scripts?.postinstall ?? "").not.toContain("patch");
-    expect(mw).toContain("subscriber-admin-reason-page");
+    expect(mw).toContain("Admin dashboard is for the internal team only");
   });
 
   test("session cookie naming stays the documented EmDash default", () => {

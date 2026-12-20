@@ -3,8 +3,11 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+import { openPostDetail, postCardClickAction } from "../src/postcard-actions";
 const layout = read("../../../src/layouts/CommunityLayout.astro");
 const postcard = read("../src/postcard-actions.ts");
+const postCardAstro = read("../../../src/components/community/PostCard.astro");
+const postModalAstro = read("../../../src/components/community/PostModal.astro");
 const editorLoader = read("../src/editor-loader.ts");
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -22,10 +25,35 @@ describe("perf contract A-D", () => {
     expect(postcard).not.toContain('if (action === "open") location.href');
     expect(layout).toContain('document.addEventListener("cm:open-post"');
   });
-  test("A: partial always canonical feed endpoint, edit forwarded", () => {
+  test("A: partial always canonical feed endpoint", () => {
     expect(layout).toContain("`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`");
     expect(layout).not.toContain("`${location.pathname}?post=");
-    expect(layout).toContain('url.searchParams.get("edit") === "1"');
+  });
+  test("A: edit intent only from the Edit item, one click (behaviour)", () => {
+    const href = "/community/self-dev-quest/feed/hello";
+    // Edit menu item: intent rides the open event.
+    expect(openPostDetail(href, true)).toEqual({ href, edit: true });
+    // Card-body click: no edit key at all, reader never lands in
+    // the editor by accident.
+    expect(openPostDetail(href)).toEqual({ href });
+    expect(openPostDetail(href)).not.toHaveProperty("edit");
+    expect(postCardClickAction({ interactive: false, hasSelection: false, modifier: false })).toBe("open");
+    expect(postCardClickAction({ interactive: true, hasSelection: false, modifier: false })).toBe("ignore");
+  });
+  test("A: synthetic edit click + card edit-param link are dead (absence)", () => {
+    // Architecture locks, reason: edit opens via the explicit
+    // cm:edit-post event; a synthetic click on the modal menu item
+    // or a edit-param card link reintroduces the two-click bug.
+    expect(layout).not.toContain('getElementById("edit-post-btn")?.' + 'click()');
+    expect(postCardAstro).not.toContain("?edit" + "=1");
+    expect(postModalAstro).not.toContain("location.search");
+    expect(postCardAstro).toMatch(/\{isAuthor && <button[^>]*data-edit-post=/);
+    expect(layout).toContain('new CustomEvent("cm:edit-post"');
+    expect(postModalAstro).toContain('addEventListener("cm:edit-post"');
+    // Direct link: edit intent is read before the URL is cleaned.
+    const direct = layout.slice(layout.indexOf("// Direct link:"));
+    expect(direct.indexOf('directParams.get("edit")'))
+      .toBeLessThan(direct.indexOf("history.replaceState"));
   });
   test("A: fragment scripts load once, no cache-bust re-execution", () => {
     expect(layout).toContain("loadedFragmentScripts");

@@ -9,7 +9,8 @@
 // order links redirect to /pay so emails/bookmarks keep working.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
-import { COMMUNITY_PATH, formatIdr, tierRank } from "../../../../plugins/community/src/constants";
+import { COMMUNITY_PATH, tierRank } from "../../../../plugins/community/src/constants";
+import { dayFirstDate, formatIdr } from "../../../lib/format";
 import { TIER_LABELS, pendingPaidPlanWarning, priceWithPeriod, type TierSlot } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
@@ -68,9 +69,7 @@ const actionLabel = !currentPlan || currentPlan.tier === "standard" ? "Join" : c
 // No benefits, no method-choice copy — confirm total stays ≤30 words.
 const shortDuration = (d: number | null) =>
   d === null ? "Lifetime" : d === 30 ? "1 month" : d === 365 ? "1 year" : `${d} days`;
-const fmtDay = (iso: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Makassar", day: "numeric", month: "short", year: "numeric",
-}).format(new Date(iso));
+const fmtDay = dayFirstDate;
 const title = confirmTier
   ? `${actionLabel} ${TIER_LABELS[confirmTier]}${confirmOffer ? ` · ${shortDuration(confirmOffer.duration_days)} · ${priceWithPeriod(confirmOffer.price_idr, confirmOffer.duration_days)}` : ""}`
   : "Confirm plan";
@@ -90,13 +89,14 @@ const consequence = (() => {
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true} router={false}>
   <p class="co-back"><a href={`${COMMUNITY_PATH}/plans`}>← Back to plans</a></p>
-  <h2 class="co-title">{title}</h2>
+  <h1 class="co-title">{title}</h1>
   {planRetired && <div class="co-card"><p><strong>That plan is not available.</strong></p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
   {!confirmTier && !planRetired && isActiveMember && <p>Pick a plan first. <a href={`${COMMUNITY_PATH}/plans`}>See plans</a></p>}
   {!isActiveMember && <div class="co-card"><p>Your membership is not active, so checkout is unavailable.</p><a class="co-btn" href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join the community</a></div>}
   {direct && confirmTier && confirmOffer && (
     <div class="co-card" data-checkout-direct>
       {consequence && <p class="co-note">{consequence}</p>}
+      <p class="co-note">Prepaid — pay once, no auto-renew.</p>
       <p class="co-status" id="co-create-status" role="status">Creating order…</p>
       <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer.id} data-auto="1" hidden>Continue — {formatIdr(confirmOffer.price_idr)}</button>
     </div>
@@ -111,6 +111,7 @@ const consequence = (() => {
         </p>
       )}
       {consequence && !isDowngrade && <p class="co-note">{consequence}</p>}
+      <p class="co-note">Prepaid — pay once, no auto-renew.</p>
       {scheduledWarning && (
         <p class="co-warn" role="alert">{scheduledWarning}
           {previewRejected
