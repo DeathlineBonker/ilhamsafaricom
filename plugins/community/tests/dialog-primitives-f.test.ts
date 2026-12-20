@@ -215,14 +215,15 @@ describe("slice 2 responsive ownership", () => {
   });
   test("M-01..M-05 + shell !important budget", () => {
     const layout = read("../../../src/layouts/CommunityLayout.astro");
-    const styles = read("../src/admin/styles.ts");
+    const shell = read("../src/admin.tsx");
+    const manageCss = read("../../../src/styles/manage.css");
     const calendar = read("../../../src/pages/community/[slug]/calendar.astro");
     const course = read("../../../src/pages/community/[slug]/classroom/[course].astro");
     const auth = read("../../../src/components/community/AuthCard.astro");
     const pay = read("../../payment/src/PayPage.astro");
     expect(layout).not.toContain("!important"); // 24 -> 0, target <=12
     // M-01 Manage height string is locked once in all-modals.test.ts
-    // (same admin/styles.ts); calendar dialog height stays here.
+    // (admin/window.tsx); calendar dialog height stays here.
     expect(calendar).toContain("max-height: calc(var(--vvh,100dvh) - 40px)");
     expect(calendar).not.toContain("100dvh - 40px");
     // M-02/M-03 safe-area.
@@ -237,24 +238,24 @@ describe("slice 2 responsive ownership", () => {
     const chkRule = pay.match(/\.chk\{([^}]*)\}/)?.[1] ?? "";
     expect(/calc\(\d+px \+ env\(safe-area-inset-top/.test(chkRule)).toBe(true);
     expect(/env\(safe-area-inset-bottom/.test(chkRule)).toBe(true);
-    // M-04 Manage landscape nav below sticky tab bar.
-    expect(styles).toContain(".cm-manage-nav{top:calc(56px + env(safe-area-inset-top,0px))");
-    // M-05 card mode reaches tablet for Members. (The old payAdmin
-    // line re-read this same styles.ts and asserted a weaker prefix
-    // of the string below — exact duplicate, removed Kontrak I.)
-    expect(styles).toContain("@media(max-width:1024px){\n.cm-root .cm-table-wrap:has(.cm-members-table)");
+    // M-04 Manage nav sticks below the safe-area inset (mega M7).
+    expect(shell).toContain("md:top-[calc(env(safe-area-inset-top)+16px)]");
+    // M-05 card mode reaches tablet for Members (manage.css).
+    expect(manageCss).toContain("@media (max-width: 1024px)");
+    expect(manageCss).toContain("table[data-members-table]");
   });
 });
 
 describe("side panel geometry (Manage focused)", () => {
-  test("desktop right panel in dialog CSS, reduced motion, one owner", () => {
+  test("desktop right panel is Radix Sheet, reduced motion, one owner", () => {
+    // Mega M1-M7: SidePanel is a non-modal Radix Sheet composed by
+    // admin/window.tsx; member dialog geometry stays in dialog.ts.
     const dlg = readFileSync(new URL("../src/dialog.ts", import.meta.url), "utf8");
-    expect(dlg).toContain("dialog.cm-window.cm-side-panel");
-    expect(dlg).toContain("width:min(560px,100dvw)");
     expect(dlg).toContain("prefers-reduced-motion");
-    const ui = readFileSync(new URL("../src/admin/ui.tsx", import.meta.url), "utf8");
-    expect(ui).toContain("cm-window cm-work cm-side-panel");
-    expect(ui).not.toContain("showModal");
+    const win = readFileSync(new URL("../src/admin/window.tsx", import.meta.url), "utf8");
+    expect(win).toContain('side="right"');
+    expect(win).toContain("w-[min(560px,100vw)]");
+    expect(win).not.toContain("showModal");
   });
 });
 

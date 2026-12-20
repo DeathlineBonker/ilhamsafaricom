@@ -17,13 +17,13 @@ export const MANAGE_TABS = [
 
 export type ManageTabId = (typeof MANAGE_TABS)[number][0];
 
-/** Sidebar groups: today's work, people, feed/value, money & access, system. */
+/** Sidebar groups. One-item groups carry no label (not rendered). */
 export const MANAGE_GROUPS: { label: string; tabs: ManageTabId[] }[] = [
-  { label: "Today", tabs: ["overview"] },
-  { label: "People", tabs: ["members"] },
+  { label: "", tabs: ["overview"] },
+  { label: "", tabs: ["members"] },
   { label: "Feed", tabs: ["classroom", "events", "quests"] },
   { label: "Money & access", tabs: ["plans", "payment", "access"] },
-  { label: "System", tabs: ["settings"] },
+  { label: "", tabs: ["settings"] },
 ];
 
 const LABELS = new Map<string, string>(MANAGE_TABS.map(([id, label]) => [id, label]));

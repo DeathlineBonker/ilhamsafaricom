@@ -1,4 +1,4 @@
-import { longDate } from "./dates";
+import { escapeHtml, longDate, sha256 } from "../../../src/lib/format";
 // Email notifications: one dispatch door (notifyEvent) + outbox queue.
 // Batch 2 kontrak notifikasi/email: registry in notifications.ts
 // decides bell + email lane; prefs are TWO toggles; mandatory email
@@ -14,10 +14,8 @@ import {
   type NotificationKind, type Recipient,
 } from "./notifications";
 import {
-  OUTBOX_DRAIN_BATCH, OUTBOX_DRAIN_BUDGET_MS, OUTBOX_MAX_ATTEMPTS,
-  OUTBOX_RECLAIM_MINUTES as ENGINE_RECLAIM_MINUTES, OUTBOX_SEND_TIMEOUT_MS,
-  OUTBOX_STALE_AFTER_MS, backoffMinutes, classifyEmailError, drainOutboxRows,
-  enqueueOutboxRow, escapeHtml, extractMessageId, outboxStatus,
+  OUTBOX_DRAIN_BATCH, backoffMinutes, classifyEmailError, drainOutboxRows,
+  enqueueOutboxRow, extractMessageId, outboxStatus,
   renderEmailTemplate, requeueOutboxRows,
   type DrainResult, type EmailErrorClass, type EmailOutboxConfig,
   type EmailSendFn, type OutboxStatus,
@@ -98,21 +96,8 @@ export function nonMandatoryCapReached(countToday: number): boolean {
   return countToday >= NON_MANDATORY_DAILY_CAP;
 }
 
-export {
-  backoffMinutes, classifyEmailError, escapeHtml, extractMessageId,
-};
+export { backoffMinutes, classifyEmailError, extractMessageId };
 export type { DrainResult, EmailErrorClass, OutboxStatus };
-export const MAX_ATTEMPTS = OUTBOX_MAX_ATTEMPTS;
-export const DRAIN_BATCH = OUTBOX_DRAIN_BATCH;
-export const SEND_TIMEOUT_MS = OUTBOX_SEND_TIMEOUT_MS;
-export const DRAIN_BUDGET_MS = OUTBOX_DRAIN_BUDGET_MS;
-export const STALE_AFTER_MS = OUTBOX_STALE_AFTER_MS;
-export const OUTBOX_RECLAIM_MINUTES = ENGINE_RECLAIM_MINUTES;
-
-const sha256 = async (text: string) => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-};
 const randomToken = () =>
   [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const nowIso = () => new Date().toISOString();
@@ -649,7 +634,7 @@ async function alertOutboxFailed(row: { id: string; kind: string }, message: str
 }
 
 export async function drainOutbox(
-  send: SendFn, limit = DRAIN_BATCH,
+  send: SendFn, limit = OUTBOX_DRAIN_BATCH,
   opts: { db?: any; now?: Date; sendTimeoutMs?: number; budgetMs?: number } = {},
 ): Promise<DrainResult> {
   const db = opts.db ?? await getDb();

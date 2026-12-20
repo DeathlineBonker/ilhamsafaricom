@@ -52,6 +52,7 @@ const boards = [
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Leaderboards" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
+  <h1 class="sr-only">Leaderboards</h1>
   <section class="top card cm-card">
     {user ? (
       <div class="self">
@@ -108,13 +109,13 @@ const boards = [
     {boards.map((b) => (
       <section class="card cm-card board" data-period={b.key}>
         <h2>{b.title}</h2>
-        {b.rows.length === 0 && <p class="cm-empty">No points yet.</p>}
+        {b.rows.length === 0 && <p class="cm-empty">No points yet. <a href={`${COMMUNITY_PATH}/quests`}>Do a quest</a> or <a href={`${COMMUNITY_PATH}/classroom`}>finish a lesson</a>.</p>}
         <ol>
           {b.rows.map((r, i) => (
             <li class:list={[{ "row--me": user?.id === r.user_id }]}>
               <span class:list={["rank", i < 3 && `rank--${i + 1}`]}>{i + 1}</span>
               <Avatar name={r.display_name} avatarUrl={r.avatar_url} size={34} />
-              <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> 👑</span>}
+              <span class="name">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg></span>}
                 {user?.id === r.user_id && <small class="you">You</small>}</span>
               <strong class="pts">{b.plus && r.points > 0 ? `+${r.points}` : r.points}</strong>
             </li>
@@ -132,7 +133,7 @@ const boards = [
     <ol class="ladder">
       {levelConfig.titles.map((title, i) => (
         <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
-          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : "🔒"}</span>
+          <span class="ladder__badge">{user && myLevel >= i + 1 ? i + 1 : <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="sr-only">Locked</span></>}</span>
           <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
             <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
               ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
@@ -141,7 +142,7 @@ const boards = [
     </ol>
   </details>
   <dialog class="points cm-sheet" id="points-dialog" aria-label="How points work">
-    <form method="dialog"><button class="points__close" aria-label="Close">✕</button></form>
+    <form method="dialog"><button class="points__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
     <h2>Points</h2>
     <p>Like on your post/comment = 1 point. Finished lesson = +2.
       Approved quest = quest points.</p>

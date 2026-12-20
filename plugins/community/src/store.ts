@@ -7,6 +7,7 @@ import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql,
 import { normalizeRichBody } from "./portable";
 import { purgeShared, sharedCached } from "./shared-cache";
 import { emailForUser, notifyEvent, sendWelcome } from "./email";
+import { sha256 } from "../../../src/lib/format";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -890,10 +891,6 @@ export async function reactivateIfLeft(
 // --- Critical settings guard (visibility / join mode) ---
 // Only Admin (role 50) may request; change applies only after the emailed
 // single-use link is confirmed (POST) within 30 minutes. Token stored hashed.
-const sha256 = async (text: string) => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-};
 
 async function audit(actor: string, action: string, target: string, reason = "") {
   await logAdmin(actor, action, target, "", reason);

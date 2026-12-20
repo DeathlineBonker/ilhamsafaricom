@@ -267,9 +267,15 @@ describe("ED-25/32/33 media facade, lesson preview, email PT", () => {
     const withMention: PortableText = [{ _type: "block", _key: "b1", style: "normal",
       markDefs: [], children: [{ _type: "mention", _key: "m1", id: "l9",
         label: "VIP Lesson", kind: "lesson", href: "/community/sdq/classroom/c1?lesson=l9" }] }];
-    expect(renderPortableHtml(withMention, { lockedMentions: new Set(["lesson:l9"]) }))
-      .toContain("🔒 VIP Lesson");
-    expect(renderPortableHtml(withMention)).not.toContain("🔒");
+    // C15 S1: lock is inline SVG (one icon pattern), never emoji;
+    // the honest title text stays.
+    const lockedHtml = renderPortableHtml(withMention,
+      { lockedMentions: new Set(["lesson:l9"]) });
+    expect(lockedHtml.indexOf("<svg")).toBeGreaterThanOrEqual(0);
+    expect(lockedHtml.indexOf("<svg"))
+      .toBeLessThan(lockedHtml.indexOf("VIP Lesson"));
+    expect(lockedHtml).not.toContain("🔒");
+    expect(renderPortableHtml(withMention)).not.toContain("<svg");
   });
   test("email HTML: anchor on label, absolute media, text keeps URL", () => {
     const ann = pt("Read [the guide](https://example.com/guide) now\n\n- one\n- two");

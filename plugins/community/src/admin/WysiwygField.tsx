@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
+import { Label } from "../../../../src/components/ui/label";
 import { initWysiwyg, type Wysiwyg } from "../wysiwyg";
 
 // ED-41: thin React wrapper over the shared editor core (admin profile)
@@ -14,12 +15,17 @@ export function WysiwygField(props: {
   label?: string;
   /** data-surface for the per-surface editor limit (editor-profiles). */
   surface?: string;
+  /** Owner-only copy (Settings description): staff see, never edit.
+   *  The editor core is set non-editable; typing/slash/paste stop. */
+  disabled?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const editor = useRef<Wysiwyg | null>(null);
   const onChange = useRef(props.onChange);
   onChange.current = props.onChange;
   const lastPt = useRef(props.valuePt ?? "");
+  const fieldId = useId();
+  const labelId = useId();
 
   useEffect(() => {
     if (!ref.current) return;
@@ -32,6 +38,7 @@ export function WysiwygField(props: {
     if (props.valuePt) ref.current.dataset.pt = props.valuePt;
     ref.current.textContent = props.value;
     editor.current = initWysiwyg(ref.current);
+    editor.current.editor.setEditable(!props.disabled);
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ text: string; pt: unknown }>).detail;
       const ptJson = JSON.stringify(detail.pt ?? []);
@@ -49,6 +56,10 @@ export function WysiwygField(props: {
   }, []);
 
   useEffect(() => {
+    editor.current?.editor.setEditable(!props.disabled);
+  }, [props.disabled]);
+
+  useEffect(() => {
     if (!editor.current) return;
     // External PT change (switching records) wins; our own echo does not.
     if (props.valuePt && props.valuePt !== lastPt.current) {
@@ -59,5 +70,24 @@ export function WysiwygField(props: {
     }
   }, [props.value, props.valuePt]);
 
-  return <div ref={ref} />;
+  return (
+    <div role="group" aria-labelledby={props.label ? labelId : undefined}>
+      {props.label && (
+        <Label
+          id={labelId}
+          htmlFor={fieldId}
+          className="mb-1.5 block"
+          onClick={() => { if (!props.disabled) editor.current?.focus(); }}
+        >
+          {props.label}
+        </Label>
+      )}
+      <div
+        ref={ref}
+        id={fieldId}
+        aria-disabled={props.disabled || undefined}
+        className={props.disabled ? "opacity-60" : undefined}
+      />
+    </div>
+  );
 }

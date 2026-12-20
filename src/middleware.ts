@@ -3,8 +3,8 @@
 // hook, no viewer resolve, no community cache/security headers.
 // Two declared exceptions only: the stale astro-session self-heal on
 // the EmDash auth pages (repairs EmDash's own login), and the
-// Subscriber reason page (Opsi A) at the admin URL itself. B0
-// diagnostics stay until live proof closes. API routes pass through;
+// Subscriber reason page (Opsi A) at the admin URL itself. API
+// routes pass through;
 // server permissions remain the security boundary. Staff pass through.
 //
 // MCP SSO return: /sso/mcp sets a short-lived cookie before sending a
@@ -47,46 +47,10 @@ function isSsoLandingPage(pathname: string): boolean {
 // is Astro route caching / Workers Cache in FRONT of the Worker
 // (astro.config.mjs routeRules); this middleware only marks which
 // origin renders may be stored.
-// B0 temporary auth-bounce diagnostics (contract B0, remove in B5).
-// Categories only: cookie presence, user presence, role, disabled,
-// response status + redirect pathname. NEVER cookie/token values.
-// Note: EmDash auth middleware runs before this one, so a bounced
-// admin request never reaches here; its absence next to a login-page
-// line with session_cookie=present is itself the signal, paired with
-// the driver outcome log in src/lib/d1-session-driver.ts.
-const B0_AUTH_PATH = /^\/_emdash\/(admin|api\/auth)(\/|$)/;
-function b0Log(stage: string, fields: Record<string, unknown>): void {
-  console.log(`[b0-auth] ${stage} ${JSON.stringify(fields)}`);
-}
-// 2026-12-17 loop: callback driver-set ok + D1 row exists, next request
-// driver-get miss with cookie present. Either the new Set-Cookie never
-// reaches/is accepted by the browser, or a duplicate astro-session
-// cookie shadows it. Fingerprint = first 8 hex of SHA-256(value):
-// enough to match presented-vs-outgoing across requests, useless as a
-// credential. Never log the value itself.
-async function b0Fingerprint(value: string | undefined): Promise<string | null> {
-  if (!value) return null;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].slice(0, 4)
-    .map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
   const secure = context.url.protocol === "https:";
-  const b0 = B0_AUTH_PATH.test(pathname);
-  if (b0) {
-    const rawCookie = context.request.headers.get("cookie") ?? "";
-    b0Log("middleware-in", {
-      path: pathname, method: context.request.method,
-      session_cookie: context.cookies.get("astro-session") ? "present" : "absent",
-      session_cookie_count: rawCookie.split("astro-session=").length - 1,
-      presented_fp: await b0Fingerprint(context.cookies.get("astro-session")?.value),
-      user: user ? "present" : "absent",
-      role: user?.role ?? null, disabled: user?.disabled ?? null,
-    });
-  }
   // EmDash territory gate: everything under /_emdash/ passes through
   // untouched except the two declared exceptions below.
   if (pathname.startsWith("/_emdash/")) {
@@ -125,14 +89,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
             }
           }
         }
-        if (b0) b0Log("stale-session-cleared", { path: pathname, names: uniqueNames });
         return response;
       }
     }
     // Subscriber (member account) at the admin: honest reason page
     // at the same URL (Opsi A), never a bounce to the community.
     if (user?.role === SUBSCRIBER_ROLE && ADMIN_HTML.test(pathname) && !AUTH_PAGES.test(pathname)) {
-      if (b0) b0Log("middleware-out", { path: pathname, status: 403, reason: "subscriber-admin-reason-page" });
       // Deployment-agnostic: the team email domain follows the hostname
       // (dev.example.com -> example.com), so a copy for another client
       // names that client's domain, never a hardcoded one.
@@ -146,23 +108,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
       });
     }
     const response = await next();
-    if (b0) {
-      const location = response.headers.get("Location");
-      let redirectPath: string | null = null;
-      if (location) {
-        try { redirectPath = new URL(location, context.url).pathname; } catch { redirectPath = "unparseable"; }
-      }
-      const outgoing = [...context.cookies.headers()];
-      const outgoingSession = outgoing.find((h) => h.startsWith("astro-session="));
-      b0Log("middleware-out", {
-        path: pathname, status: response.status, redirect_path: redirectPath,
-        set_cookie: response.headers.has("Set-Cookie") ? "present" : "absent",
-        outgoing_cookie_names: outgoing.map((h) => h.split("=")[0]),
-        outgoing_fp: await b0Fingerprint(
-          outgoingSession?.split(";")[0].split("=").slice(1).join("=")),
-        outgoing_attrs: outgoingSession?.split(";").slice(1).map((a) => a.trim()),
-      });
-    }
     return response;
   }
   // Stage 5: carry the 30-day referral cookie into locals so EVERY

@@ -135,6 +135,10 @@ export interface NotificationRow {
 }
 
 export const NOTIFICATIONS_PER_PAGE = 30;
+/** Cumulative "Load older" ceiling: the page may ask for the first
+ *  N rows (N grows by one page per click) but never past the
+ *  retention cap of 1,000 rows kept per user. */
+export const NOTIFICATIONS_MAX_LIMIT = 1000;
 type Db = Awaited<ReturnType<typeof getDb>>;
 async function notificationRows(db: Db, userId: string, limit: number, offset: number, unreadOnly = false) {
   const rows = await db.prepare(
@@ -154,20 +158,30 @@ export async function bellNotifications(userId: string, limit = 12): Promise<Not
   return notificationRows(db, userId, Math.min(12, Math.max(1, limit)), 0);
 }
 export async function listNotifications(
-  userId: string, page = 1, opts: { unreadOnly?: boolean } = {},
-): Promise<{ items: NotificationRow[]; total: number; page: number; pages: number }> {
+  userId: string, page = 1, opts: { unreadOnly?: boolean; limit?: number } = {},
+): Promise<{ items: NotificationRow[]; total: number; page: number; pages: number; limit: number }> {
   const db = await getDb();
   // Unread filter is server-side: total/pages follow the filter,
-  // never the whole inbox, so the pager cannot lie.
+  // never the whole inbox, so "Showing X of Y" cannot lie.
   const totalRow = await db.prepare(
     `SELECT COUNT(*) AS n FROM community_notifications
       WHERE community_id = ? AND user_id = ?${opts.unreadOnly ? " AND read_at IS NULL" : ""}`,
   ).bind(COMMUNITY_ID, userId).first<{ n: number }>();
   const total = totalRow?.n ?? 0;
   const pages = Math.max(1, Math.ceil(total / NOTIFICATIONS_PER_PAGE));
+  if (opts.limit !== undefined) {
+    // Cumulative door (notifications page "Load older"): the first
+    // `limit` rows from the top, capped at NOTIFICATIONS_MAX_LIMIT.
+    // No offset window, so rows already on screen never jump.
+    const limit = Math.min(NOTIFICATIONS_MAX_LIMIT,
+      Math.max(1, Math.floor(opts.limit) || NOTIFICATIONS_PER_PAGE));
+    const items = await notificationRows(db, userId, limit, 0, !!opts.unreadOnly);
+    return { items, total, page: Math.ceil(limit / NOTIFICATIONS_PER_PAGE), pages, limit };
+  }
+  // Paged door (MCP list_notifications): one page of 30, unchanged.
   const p = Math.min(Math.max(1, page), pages);
   const items = await notificationRows(db, userId, NOTIFICATIONS_PER_PAGE, (p - 1) * NOTIFICATIONS_PER_PAGE, !!opts.unreadOnly);
-  return { items, total, page: p, pages };
+  return { items, total, page: p, pages, limit: NOTIFICATIONS_PER_PAGE };
 }
 
 /** The one unread count. */

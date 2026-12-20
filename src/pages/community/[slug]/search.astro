@@ -101,8 +101,10 @@ const href = (t: string, p = 1) =>
   `${COMMUNITY_PATH}/search?q=${encodeURIComponent(q)}${t === "community" ? "" : `&t=${t}`}${p > 1 ? `&page=${p}` : ""}`;
 ---
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
+  <h1 class="sr-only">Search</h1>
   <form class="sr__form" method="get" role="search">
-    <input type="search" name="q" value={q} placeholder={isActiveMember ? "Search posts, courses, members" : "Search posts, courses"} aria-label="Search community" maxlength="100" autofocus />
+    <input type="search" name="q" value={q} placeholder={isActiveMember ? "Search posts, courses, members" : "Search posts, courses"} aria-label="Search community" maxlength="100" data-search-input />
+    {q && <a class="sr__clear" href={`${COMMUNITY_PATH}/search`}>Clear</a>}
     <button type="submit">Search</button>
   </form>
   {q && (
@@ -113,16 +115,16 @@ const href = (t: string, p = 1) =>
     </nav>
   )}
   {q && tab === "community" && (feed.posts.length === 0
-    ? <p class="sr__empty">0 results for "{q}"</p>
+    ? <p class="sr__empty">0 results for "{q}". <a href={`${COMMUNITY_PATH}/search`}>Clear search</a></p>
     : <div class="sr__list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={canRoleNumber(user?.role, "gate.view", { isOwner: isOwner })} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={isOwner} levelConfig={parseLevelConfig(community.level_config)} />)}</div>)}
   {q && tab === "classroom" && (courses.length === 0
-    ? <p class="sr__empty">0 results for "{q}"</p>
+    ? <p class="sr__empty">0 results for "{q}". <a href={`${COMMUNITY_PATH}/search`}>Clear search</a></p>
     : <div class="sr__list">{courses.map((c, i) => (
         <a class="sr__row" href={`${COMMUNITY_PATH}/classroom/${c.id}`}>
-          <strong>{c.title}{!courseGates[i].allowed && <> 🔒 {gateLabel(courseGates[i].gate)}</>}</strong><span>{bodyExcerpt(c.description, c.description_pt, 160)}</span>
+          <strong>{c.title}{!courseGates[i].allowed && <> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(courseGates[i].gate)}</>}</strong><span>{bodyExcerpt(c.description, c.description_pt, 160)}</span>
         </a>))}</div>)}
   {q && tab === "members" && isActiveMember && (members.members.length === 0
-    ? <p class="sr__empty">0 results for "{q}"</p>
+    ? <p class="sr__empty">0 results for "{q}". <a href={`${COMMUNITY_PATH}/search`}>Clear search</a></p>
     : <div class="sr__list">{members.members.map((m) => (
         <a class="sr__row" href={m.display_name ? `${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name)}` : `${COMMUNITY_PATH}/members`}>
           <strong>{m.display_name || "Member"}</strong><span>{m.tier}</span>
@@ -141,7 +143,7 @@ const href = (t: string, p = 1) =>
     .sr__tabs { display: flex; gap: 20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; max-width: 100%; box-sizing: border-box; padding-right: 32px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); margin-bottom: 18px; -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
     .sr__tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 8px 2px;  color:var(--color-muted); text-decoration: none; font-weight: 600; }
     .sr__tabs a.is-active { color: var(--color-text); opacity: 1; box-shadow: inset 0 -3px 0 currentColor; }
-    .sr__empty { opacity: .7; } .sr__pager { display:flex; gap:16px; align-items:center; margin:16px 0; flex-wrap:wrap; } .sr__pager a { min-height:44px; display:inline-flex; align-items:center; }
+    .sr__empty { opacity: .7; } .sr__clear { flex: none; display: inline-flex; align-items: center; min-height: 48px; padding: 11px 6px; box-sizing: border-box; color: inherit; font-weight: 650; } .sr__pager { display:flex; gap:16px; align-items:center; margin:16px 0; flex-wrap:wrap; } .sr__pager a { min-height:44px; display:inline-flex; align-items:center; }
     .sr__list { display: flex; flex-direction: column; gap: 12px; }
     .sr__row { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; min-width: 0; box-sizing: border-box; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
     .sr__row strong, .sr__row span { overflow-wrap: anywhere; } .sr__row span { color:var(--color-muted);; font-size: 14px; }
@@ -163,5 +165,9 @@ const href = (t: string, p = 1) =>
   // (script module tidak jalan ulang sesudah router swap).
   onPageLoad(() => {
   initPostCardActions();
+  // Autofocus only where a keyboard is expected: forcing focus on
+  // touch opens the on-screen keyboard over the results (S1).
+  if (window.matchMedia("(pointer: fine)").matches)
+    document.querySelector<HTMLInputElement>("[data-search-input]")?.focus();
   });
 </script>

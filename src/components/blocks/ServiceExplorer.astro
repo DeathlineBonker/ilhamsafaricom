@@ -21,11 +21,10 @@ const items = services.filter((s) => s.headline).map((s) => ({
 ---
 <section class="section explorer">
   <div class="container">
-    <p class="eyebrow">{id ? "Untuk pemilik bisnis" : "For business owners"}</p>
     <h2 class="section-headline">{headline}</h2>
     <p class="lead">{id
-      ? "Setiap tile adalah sistem nyata yang mengembalikan waktumu — bukan janji, tapi yang kupakai dan kuajarkan di komunitas."
-      : "Every tile is a real system that gives your time back — not a promise, but what I use and teach inside the community."}</p>
-    <BentoServices services={items} client:visible />
+      ? "Sistem nyata yang mengembalikan waktumu — kupakai dan kuajarkan di komunitas."
+      : "Real systems that give your time back — used and taught in the community."}</p>
+    <BentoServices services={items} locale={id ? "id" : "en"} client:visible />
   </div>
 </section>

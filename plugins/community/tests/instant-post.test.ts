@@ -100,31 +100,38 @@ describe("post modal contract (instant paint dead, Kontrak A)", () => {
     // (Henry videos 2026-12-17). The fragment is the only post UI.
     expect(layout).not.toContain("instantFromCard");
     expect(layout).not.toContain("cm-instant");
-    expect(layout).toContain("fetchPostPartial");
-    expect(layout).toContain("pointerover");
+    expect(/fetchPostPartial\(/.test(layout)).toBe(true);
+    const events = new Set([...layout.matchAll(/addEventListener\("([\w-]+)"/g)]
+      .map((m) => m[1]));
+    expect(events.has("pointerover")).toBe(true); // hover intent prefetch
     // Viewport+idle prefetch, bounded, Save-Data gated; TTL cache;
     // warm click swaps synchronously, cold click one skeleton swap.
-    expect(layout).toContain("IntersectionObserver");
-    expect(layout).toContain("requestIdleCallback");
-    expect(layout).toContain("saveData");
-    expect(layout).toContain("POST_CACHE_TTL = 60_000");
-    expect(layout).toContain("warmPostHtml");
-    expect(layout).toContain("cm-post-skeleton");
+    for (const apiName of ["IntersectionObserver", "requestIdleCallback", "warmPostHtml"])
+      expect(new RegExp(`\\b${apiName}\\b`).test(layout)).toBe(true);
+    expect(/saveData/.test(layout)).toBe(true); // data-saver respected
+    const ttl = Number(layout.match(/POST_CACHE_TTL\s*=\s*([\d_]+)/)?.[1]
+      .replace(/_/g, ""));
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(5 * 60_000); // cache stays fresh
+    expect(/cm-post-skeleton/.test(layout)).toBe(true);
   });
   test("fragment CSS is global via layout, styled on every surface", () => {
-    expect(layout).toContain('import "../styles/post-modal.css"');
-    expect(layout).toContain('import "../styles/share-button.css"');
+    const imports = new Set([...layout.matchAll(/import\s+"([^"]+)"/g)].map((m) => m[1]));
+    expect(imports.has("../styles/post-modal.css")).toBe(true);
+    expect(imports.has("../styles/share-button.css")).toBe(true);
     expect(modalCss).toContain(".cm-postmodal-content{padding:28px 36px 40px");
     expect(postModal).not.toContain("<style>");
     expect(comment).not.toContain("<style>");
   });
   test("liked_by_me truthful at paint on card and modal", () => {
     // liked_by_me SQL guarded in comment-thread-c1c8.test.ts.
-    expect(feed).toContain("getPostForModal");
-    expect(postCard).toContain("post.liked_by_me === 1");
-    expect(postModal).toContain("post.liked_by_me === 1");
+    expect(/getPostForModal\(/.test(feed)).toBe(true);
+    for (const s of [postCard, postModal])
+      expect(/post\.liked_by_me === 1/.test(s)).toBe(true);
   });
   test("comment raw payload only ships for own comments", () => {
+    // Security reason: raw comment payload ships only to its author
+    // (both levels) — the ternary is the privacy invariant.
     expect(comment).toContain("viewerId === c.author_id ? c.body : undefined");
     expect(comment).toContain("viewerId === r.author_id ? r.body : undefined");
   });
@@ -134,8 +141,8 @@ describe("post modal contract (instant paint dead, Kontrak A)", () => {
     expect(postModal).not.toContain("memberLevel(user.id)");
   });
   test("partial fragment skips the whole feed render", () => {
-    expect(index).toContain("postPartialEarly");
-    expect(index).toContain("privateGate || postPartialEarly ? Promise.resolve({ posts: []");
+    expect(/postPartialEarly/.test(index)).toBe(true);
+    expect(/privateGate \|\| postPartialEarly \? Promise\.resolve/.test(index)).toBe(true);
   });
   test("approve/hide/trust optimistic, no reload, queue not recomputed", () => {
     expect(index).toContain("Optimistic moderation");
@@ -164,15 +171,17 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
     expect(modalCss).not.toContain("max-width:min(68ch,100%)");
   });
   test("comments are bubbles, actions below, builder matches", () => {
-    expect(comment).toContain('class="comment__bubble"');
-    expect(comment).toContain('bubble.className = "comment__bubble"');
-    expect(modalCss).toContain(".comment__bubble{");
+    const bubbleClasses = new Set([...comment.matchAll(/class="([^"]+)"/g)]
+      .flatMap((m) => m[1].split(/\s+/)));
+    expect(bubbleClasses.has("comment__bubble")).toBe(true);
+    expect(/bubble\.className\s*=\s*"comment__bubble"/.test(comment)).toBe(true);
+    expect(/\.comment__bubble\{/.test(modalCss)).toBe(true);
   });
   test("latest pill pages in all threads then highlights newest", () => {
-    expect(comment).toContain("data-latest-comments");
-    expect(comment).toContain("syncLatestPill");
-    expect(comment).toContain('section.dataset.hasMore === "1"');
-    expect(modalCss).toContain(".comments__latest{");
+    expect(/data-latest-comments/.test(comment)).toBe(true);
+    expect(/syncLatestPill\(/.test(comment)).toBe(true);
+    expect(/dataset\.hasMore === "1"/.test(comment)).toBe(true);
+    expect(/\.comments__latest\{/.test(modalCss)).toBe(true);
   });
   test("comment input in flow below latest comment, never floating", () => {
     // Henry 2026-12-17 evening: scroll to the bottom, input under

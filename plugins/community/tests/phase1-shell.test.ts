@@ -1,3 +1,4 @@
+// Geometry reason (mega P2): Skool 1:1 shell frame; retained locks pin shell structure.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

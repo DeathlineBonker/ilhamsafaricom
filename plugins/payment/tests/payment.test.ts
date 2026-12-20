@@ -1,6 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { formatIdr, hmacSha256Hex, matchMutations, parseMutations, verifyWebhookSignature } from "../src/moota";
+import { hmacSha256Hex, matchMutations, parseMutations, verifyWebhookSignature } from "../src/moota";
+import { formatIdr } from "../../../src/lib/format";
 import { availableMethods, isPaymentMethodId, parseMethodPrefs, validateSnapshot } from "../src/api";
 
 describe("moota matching", () => {
@@ -92,11 +93,13 @@ describe("Stage 1 method selection + snapshot", () => {
     expect(availableMethods({ bankConfigured: true, mootaConfigured: true }).map(m => m.id)).toEqual(["bank-transfer"]);
     expect(availableMethods({ bankConfigured: true, mootaConfigured: true })[0].automatic).toBe(true);
     expect(availableMethods({ bankConfigured: true, mootaConfigured: false })[0].automatic).toBe(false);
-    // Legacy prefs map onto the one door: disabling either old id disables it.
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }, parseMethodPrefs("moota", null))).toEqual([]);
-    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("manual-bank", null))).toEqual([]);
+    // Legacy alias prefs are dead (mega D3): they disable/order
+    // nothing; only the real id operates the one door.
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: true }, parseMethodPrefs("moota", null)).map(m => m.id)).toEqual(["bank-transfer"]);
+    expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("manual-bank", null)).map(m => m.id)).toEqual(["bank-transfer"]);
     expect(availableMethods({ bankConfigured: true, mootaConfigured: false }, parseMethodPrefs("bank-transfer", null))).toEqual([]);
-    expect(parseMethodPrefs("manual-bank,xendit", "moota,stripe")).toEqual({ disabled: ["bank-transfer"], order: ["bank-transfer"] });
+    expect(parseMethodPrefs("manual-bank,xendit", "moota,stripe")).toEqual({ disabled: [], order: [] });
+    expect(parseMethodPrefs("bank-transfer", "bank-transfer")).toEqual({ disabled: ["bank-transfer"], order: ["bank-transfer"] });
   });
   test("GW0 buyer labels carry no gateway/manual names", () => {
     for (const m of Object.values(PAYMENT_METHODS)) {
@@ -307,7 +310,7 @@ describe("singapay provider", () => {
 import {
   PAYMENT_METHODS, canCancelOrder, canRefundOrder, canRetryFulfillment,
   confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, isPaymentAdmin,
-  normalizeCreateOrderInput, orderDescription, parseMetadata, registerConfirmationHandler,
+  normalizeCreateOrderInput, orderDescription, parseMetadata, registerSeller,
   resolveReturnUrl, uniqueCodeFor, validateReturnUrl, type ConfirmedOrder,
 } from "../src/api";
 
@@ -318,8 +321,10 @@ describe("A1 generic order input", () => {
     expect(n.buyer).toEqual({ userId: null, email: "a@b.c", name: "" });
     expect(n.method).toBe("unselected"); // buyer chooses on /pay
     expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "bank-transfer" }).method).toBe("bank-transfer");
-    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "manual-bank" }).method).toBe("bank-transfer");
-    expect(normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: "moota" }).method).toBe("bank-transfer");
+    // Legacy alias ids are rejected, never normalized (mega D3).
+    for (const legacy of ["manual-bank", "moota"] as const)
+      expect(() => normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: legacy as never }))
+        .toThrow(/not available/);
     for (const gw of ["xendit", "mayar", "stripe", "singapay"] as const)
       expect(() => normalizeCreateOrderInput({ buyer: { userId: "u1" }, snapshot, method: gw }))
         .toThrow(/not available/);
@@ -361,11 +366,11 @@ describe("A1 generic order input", () => {
 });
 
 describe("A1 dedupe + unique code", () => {
-  const existing = { method: "manual-bank", amount_idr: 50000, source_plugin: "shop", product_ref: "ebook-1" };
+  const existing = { method: "bank-transfer", amount_idr: 50000, source_plugin: "shop", product_ref: "ebook-1" };
   const want = { method: "bank-transfer" as const, amountIdr: 50000, sourcePlugin: "shop", productRef: "ebook-1" };
   test("reuse only when the charge is identical", () => {
     expect(dedupeDecision(null, want)).toBe("create");
-    expect(dedupeDecision(existing, want)).toBe("reuse"); // legacy row = same door
+    expect(dedupeDecision(existing, want)).toBe("reuse");
     expect(dedupeDecision(existing, { ...want, method: "xendit" })).toBe("retire"); // method switch
     expect(dedupeDecision(existing, { ...want, amountIdr: 60000 })).toBe("retire"); // price change
     expect(dedupeDecision(existing, { ...want, productRef: "ebook-2" })).toBe("retire");
@@ -373,7 +378,7 @@ describe("A1 dedupe + unique code", () => {
   test("unique code 1..999 for bank-transfer only", () => {
     expect(uniqueCodeFor("bank-transfer", () => 0)).toBe(1);
     expect(uniqueCodeFor("bank-transfer", () => 0.9999)).toBe(999);
-    expect(uniqueCodeFor("manual-bank", () => 0)).toBe(1); // legacy alias, same door
+    expect(uniqueCodeFor("manual-bank", () => 0)).toBe(0); // legacy alias dead
     for (const m of ["xendit", "mayar", "stripe", "singapay", "unselected"])
       expect(uniqueCodeFor(m, () => 0.5)).toBe(0);
   });
@@ -435,9 +440,9 @@ describe("A1 stored-row helpers", () => {
       user_id: "", email: "a@b.c", buyer_name: "A", product_title: "Ebook",
       product_snapshot: JSON.stringify({ sourcePlugin: "shop", productRef: "ebook-1", title: "Ebook", benefits: [], amountIdr: 50000 }),
       metadata: '{"gift":true}', currency: "IDR",
-      amount_idr: 50000, total: 50123, method: "manual-bank",
+      amount_idr: 50000, total: 50123, method: "bank-transfer", provider: "moota",
     });
-    expect(c.method).toBe("bank-transfer"); expect(c.provider).toBe("manual");
+    expect(c.method).toBe("bank-transfer"); expect(c.provider).toBe("moota");
     expect(c.userId).toBeNull();
     expect(c.buyerEmail).toBe("a@b.c"); expect(c.buyerName).toBe("A");
     expect(c.snapshot?.title).toBe("Ebook");
@@ -474,13 +479,13 @@ describe("A1 fulfillment dispatch", () => {
   });
   test("handler success receives the full confirmed order", async () => {
     let seen: ConfirmedOrder | null = null; let seenActor = "";
-    registerConfirmationHandler("test-shop-ok", async (o, actor) => { seen = o; seenActor = actor; });
+    registerSeller("test-shop-ok", { onPaid: async (o, actor) => { seen = o; seenActor = actor; } });
     const r = await dispatchConfirmation(order("test-shop-ok"), "xendit");
     expect(r).toEqual({ ok: true });
     expect(seen!.buyerEmail).toBe("a@b.c"); expect(seenActor).toBe("xendit");
   });
   test("handler error is captured for fulfillment_error", async () => {
-    registerConfirmationHandler("test-shop-boom", async () => { throw new Error("grant failed"); });
+    registerSeller("test-shop-boom", { onPaid: async () => { throw new Error("grant failed"); } });
     const r = await dispatchConfirmation(order("test-shop-boom"), "admin");
     expect(r).toEqual({ ok: false, error: "grant failed" });
   });

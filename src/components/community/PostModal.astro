@@ -1,5 +1,5 @@
 ---
-import { displayDate, fullDateTime } from "../../../plugins/community/src/dates";
+import { displayDate, fullDateTime } from "../../lib/format";
 import ShareButton from "./ShareButton.astro";
 import CommentThread from "./CommentThread.astro";
 import Avatar from "./Avatar.astro";
@@ -83,7 +83,7 @@ const date = displayDate(post.created_at);
   </div>
   {postLocked && (
     <section class="pending-bar" aria-label="Locked post">
-      <p><strong>🔒 {gateLabel(gate)} only.</strong></p>
+      <p><strong><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gate)} only.</strong></p>
       {gateResult.denyReason === "tier:premium" || gateResult.denyReason === "tier:vip"
         ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")} data-astro-reload>Upgrade to {gateResult.denyReason === "tier:vip" ? "VIP" : "Premium"}</a>
         : !user && (gate.tier === "premium" || gate.tier === "vip")
@@ -91,7 +91,7 @@ const date = displayDate(post.created_at);
           : <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload={user ? undefined : true}>{user ? "Upgrade" : "Join free"}</a>}
     </section>
   )}
-  {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
+  {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt={display.title} width="1200" height="675" decoding="async" fetchpriority="high" />}
   {!postLocked && <RichBody class="body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} mentionNames={mentionNames} />}
   {user && user.id === post.author_id && (
     <form id="edit-post" hidden data-post-id={post.id}>
@@ -158,6 +158,14 @@ const date = displayDate(post.created_at);
     const setEditOpen = (open: boolean, focusTrigger = false) => {
       const form = document.getElementById("edit-post") as HTMLFormElement | null;
       if (!form) return;
+      // Idempotent: a repeated cm:edit-post (or Edit click while the
+      // editor is already open) must not re-register the Escape
+      // layer or steal focus back to the title input mid-typing.
+      if (form.hidden === !open) {
+        if (!open && focusTrigger)
+          document.querySelector<HTMLElement>(".post-menu__btn")?.focus();
+        return;
+      }
       form.hidden = !open;
       popEditEscape?.(); popEditEscape = null;
       if (open) {
@@ -170,6 +178,11 @@ const date = displayDate(post.created_at);
         document.querySelector<HTMLElement>(".post-menu__btn")?.focus();
       }
     };
+    // One-click Edit (card menu / direct link): the layout sends
+    // this explicit event after the fragment is in place; opening
+    // the editor is this component's own job, never a synthetic
+    // click on its menu item and never a URL-query read here.
+    document.addEventListener("cm:edit-post", () => setEditOpen(true));
     document.addEventListener("click", async (e) => {
       const target = e.target as HTMLElement;
       const modBtn = target.closest<HTMLButtonElement>("[data-mod]");
@@ -284,19 +297,6 @@ const date = displayDate(post.created_at);
         note.hidden = false; note.textContent = "Could not save. Try again.";
       }
       submit.disabled = false;
-    });
-  }
-  // Direct-link / ?edit=1 first paint (fragment open handles edit too).
-  const editForm = document.getElementById("edit-post") as HTMLFormElement | null;
-  if (editForm && new URLSearchParams(location.search).get("edit") === "1") {
-    editForm.hidden = false;
-    editForm.querySelector("input")?.focus();
-    // Same edit layer as the menu path: Escape cancels edit only.
-    const pop = registerOverlayLayer(() => {
-      if (editForm.hidden || !editForm.isConnected) return false;
-      editForm.hidden = true;
-      pop();
-      document.querySelector<HTMLElement>(".post-menu__btn")?.focus();
     });
   }
 </script>

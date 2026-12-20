@@ -36,26 +36,16 @@ export interface ProductSnapshot {
  *  provider ("manual" | "moota") is a system detail stored on the
  *  order's provider column, never a buyer choice or label. */
 export type PaymentMethodId = "bank-transfer";
-/** Pre-GW0 method ids for the same bank-transfer door. Accepted as
- *  input aliases (seller compat) and normalized on read/migration;
- *  never stored on new orders, never shown to buyers.
- *  Removal criterion (data, not guesswork — Kontrak H §3c): delete
- *  these aliases only when, in BOTH staging and production,
- *  (1) SELECT COUNT(*) FROM payment_orders
- *      WHERE method IN ('manual-bank','moota') = 0, and
- *  (2) disabledMethods/methodOrder settings contain neither id, and
- *  (3) no seller passes them (grep preselectMethod/method inputs).
- *  Until that query is run and returns zero, the aliases stay. */
-export type LegacyBankMethodId = "manual-bank" | "moota";
 /** Gateways whose provider code exists but is NOT developed yet
  *  (GW1+): dormant — never offered to buyers, never enable-able in
  *  admin, even when credentials happen to be configured. The ids stay
  *  in OrderMethod only so pre-GW0 hosted orders/webhooks keep working. */
 export type DormantGatewayId = "xendit" | "mayar" | "stripe" | "singapay";
-/** What a seller/buyer may pass as a method: the real method, a legacy
- *  alias (mapped to bank-transfer), or a dormant gateway id (rejected
- *  as not available — a runtime error, not a silent fallback). */
-export type PaymentMethodInput = PaymentMethodId | LegacyBankMethodId | DormantGatewayId;
+/** What a seller/buyer may pass as a method: the real method, or a
+ *  dormant gateway id (rejected as not available — a runtime error,
+ *  not a silent fallback). Pre-GW0 alias ids are rejected the same
+ *  way (mega D3; G0 data gate proved zero stored rows/settings). */
+export type PaymentMethodInput = PaymentMethodId | DormantGatewayId;
 /** Confirmation provider behind bank-transfer (admin/system only). */
 export type BankProviderId = "manual" | "moota";
 /** An order is created before the buyer picks a method on payment's own
@@ -75,11 +65,9 @@ export interface PaymentMethod {
 }
 
 export interface MethodPrefs { disabled?: PaymentMethodId[]; order?: PaymentMethodId[] }
-/** Admin method prefs operate on bank-transfer. Legacy ids in stored
- *  prefs map onto it — so disabling "manual-bank" (or "moota") in an
- *  old pref disables the one bank-transfer door; there is no separate
- *  manual/moota door left to keep open. Dormant gateway ids are
- *  dropped: they cannot enable or order anything in GW0. */
+/** Admin method prefs operate on bank-transfer only. Unknown and
+ *  dormant gateway ids are dropped: they cannot enable, disable or
+ *  order anything in GW0. */
 export function parseMethodPrefs(disabledCsv?: string|null, orderCsv?: string|null): MethodPrefs {
   const parse=(v?:string|null):PaymentMethodId[]=>[...new Set(
     (v??"").split(",").map(x=>normalizeMethodInput(x.trim())).filter(Boolean) as PaymentMethodId[])];
@@ -119,20 +107,13 @@ export function availableMethods(s: ProviderSettings, prefs: MethodPrefs = {}): 
 export function isPaymentMethodId(v: unknown): v is PaymentMethodId {
   return v === "bank-transfer";
 }
-export function isLegacyBankMethodId(v: unknown): v is LegacyBankMethodId {
-  return v === "manual-bank" || v === "moota";
-}
 export function isDormantGatewayId(v: unknown): v is DormantGatewayId {
   return v === "xendit" || v === "mayar" || v === "stripe" || v === "singapay";
 }
-/** The bank-transfer door under any of its ids (current + legacy). */
-export function isBankTransferMethod(v: unknown): boolean {
-  return isPaymentMethodId(v) || isLegacyBankMethodId(v);
-}
-/** Map a method input to the real method: bank-transfer and its legacy
- *  aliases -> "bank-transfer"; dormant/unknown -> null (not available). */
+/** Map a method input to the real method: "bank-transfer" passes;
+ *  dormant/unknown/legacy-alias -> null (not available). */
 export function normalizeMethodInput(v: unknown): PaymentMethodId | null {
-  return isBankTransferMethod(v) ? "bank-transfer" : null;
+  return isPaymentMethodId(v) ? "bank-transfer" : null;
 }
 /** Which confirmation provider serves bank-transfer right now: Moota
  *  auto-verification when configured, manual proof + team mark-paid
@@ -140,14 +121,12 @@ export function normalizeMethodInput(v: unknown): PaymentMethodId | null {
 export function bankProviderFor(mootaConfigured: boolean): BankProviderId {
   return mootaConfigured ? "moota" : "manual";
 }
-/** Normalize a stored row's method/provider pair: legacy manual-bank ->
- *  bank-transfer/manual, legacy moota -> bank-transfer/moota. Dormant
- *  hosted and unselected rows pass through untouched. */
+/** Normalize a stored row's method/provider pair: bank-transfer
+ *  pins its confirmation provider (manual|moota); dormant hosted
+ *  and unselected rows pass through untouched. */
 export function normalizeStoredMethodProvider(
   method: string | null | undefined, provider?: string | null,
 ): { method: OrderMethod; provider: string } {
-  if (method === "manual-bank") return { method: "bank-transfer", provider: "manual" };
-  if (method === "moota") return { method: "bank-transfer", provider: "moota" };
   if (method === "bank-transfer")
     return { method, provider: provider === "moota" ? "moota" : "manual" };
   const m = (method || "unselected") as OrderMethod;
@@ -164,7 +143,7 @@ export function isHostedMethod(method: string): boolean {
 /** Unique code 1..999 for bank-transfer only (legacy aliases are the
  *  same door); every other method charges the exact amount. */
 export function uniqueCodeFor(method: string, rand: () => number = Math.random): number {
-  return isBankTransferMethod(method) ? 1 + Math.floor(rand() * 999) : 0;
+  return isPaymentMethodId(method) ? 1 + Math.floor(rand() * 999) : 0;
 }
 
 export function validateSnapshot(s: ProductSnapshot): ProductSnapshot {
@@ -205,9 +184,8 @@ export interface OrderBuyer {
 export interface CreateOrderInput {
   buyer: OrderBuyer;
   snapshot: ProductSnapshot;
-  /** Optional: omit to let the buyer choose on /pay/<id>. Legacy
-   *  manual-bank/moota are accepted aliases for bank-transfer;
-   *  dormant gateway ids are rejected as not available. */
+  /** Optional: omit to let the buyer choose on /pay/<id>. Dormant
+   *  gateway ids are rejected as not available. */
   method?: PaymentMethodInput;
   /** Where hosted providers send the buyer back. Absolute http(s) URL or
    *  site-relative path ("/checkout?order={order_id}"). The literal
@@ -518,17 +496,6 @@ export interface SellerHandlers {
   resolveAlertEmails?: () => Promise<string[]>;
   /** Seller desk path for alert CTA (never the buyer /pay page). */
   resolveAlertPath?: () => string | null;
-  /** Seller-declared true owner id (explicit, never role-derived).
-   *  Payment stays product-agnostic: it asks, the seller answers. */
-  resolveOwnerId?: () => Promise<string | null>;
-}
-const ownerResolvers = new Map<string, () => Promise<string | null>>();
-export async function resolvePaymentOwnerId(): Promise<string | null> {
-  for (const resolve of ownerResolvers.values()) {
-    const id = await resolve().catch(() => null);
-    if (id) return id;
-  }
-  return null;
 }
 
 /** THE one registration point: a selling plugin declares its handlers
@@ -541,7 +508,6 @@ export function registerSeller(seller: string, sellerHandlers: SellerHandlers): 
   handlers.set(id, sellerHandlers.onPaid);
   if (sellerHandlers.onRefund) refundHandlers.set(id, sellerHandlers.onRefund);
   if (sellerHandlers.onProofRejected) rejectHandlers.set(id, sellerHandlers.onProofRejected);
-  if (sellerHandlers.resolveOwnerId) ownerResolvers.set(id, sellerHandlers.resolveOwnerId);
   if (sellerHandlers.onProofSubmitted) proofSubmittedHandlers.set(id, sellerHandlers.onProofSubmitted);
   if (sellerHandlers.resolveAlertEmails) alertEmailResolvers.set(id, sellerHandlers.resolveAlertEmails);
   if (sellerHandlers.resolveAlertPath) alertPathResolvers.set(id, sellerHandlers.resolveAlertPath);
@@ -565,16 +531,10 @@ export async function resolveSellerAlertEmails(seller: string): Promise<string[]
 export function resolveSellerAlertPath(seller: string): string | null {
   try { return alertPathResolvers.get(seller)?.() ?? null; } catch { return null; }
 }
-export function registeredSellers(): string[] { return [...handlers.keys()]; }
-
-/** Selling plugins register once, keyed by snapshot.sourcePlugin.
- *  Handlers MUST be idempotent: fulfillment can be retried by an admin,
- *  and a retry may race the original dispatch. Prefer registerSeller. */
-export function registerConfirmationHandler(sourcePlugin: string, handler: ConfirmationHandler) {
-  handlers.set(sourcePlugin, handler);
-}
-export function registerRefundHandler(s: string, h: ConfirmationHandler) { refundHandlers.set(s, h); }
-export function registerProofRejectHandler(s: string, h: ConfirmationHandler) { rejectHandlers.set(s, h); }
+// registerSeller above is THE one registration door (mega D1): the
+// per-handler register* doors are deleted. Handlers MUST be
+// idempotent: fulfillment can be retried by an admin, and a retry
+// may race the original dispatch.
 
 /** Refund/reject NEVER no-op silently: a missing handler blocks the
  *  admin action with an explicit error before money/access state moves. */

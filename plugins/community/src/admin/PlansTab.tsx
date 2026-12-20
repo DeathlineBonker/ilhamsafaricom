@@ -1,12 +1,23 @@
 // Plans & Invites tab (Admin Depth C): live plan preview, member counts,
 // structured benefits editor, dirty state; invites with copy/expiry/max-uses/filter.
 import { useCallback, useEffect, useState } from "react";
-import { longDate, dateTime } from "../dates";
+import { dateTime, formatIdr, longDate } from "../../../../src/lib/format";
 import { call } from "./api";
 import { BENEFIT_CATEGORIES, BENEFIT_CATEGORY_LABELS, TIER_LABELS, TIER_SLOTS, parseBenefitHidden, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, InviteRow, OfferRow, TierRow, TierSlot } from "../rules";
-import { Badge, EditorWindow, EmptyState, Row, SectionHeader, statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
-import { COMMUNITY_PATH, formatIdr } from "../constants";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { Input } from "../../../../src/components/ui/input";
+import { Label } from "../../../../src/components/ui/label";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { confirmDialog } from "../confirm-dialog";
+import {
+  Badge, EditorWindow, EmptyState, ErrorAlert, Field, Row, SectionHeader,
+  Skeleton, bulkBarClass, checkInputClass, checkLabelClass, filtersClass,
+  footNoteClass, formGridClass, formatNumber, mutedClass, pagerClass,
+  statusVariant, tierVariant,
+} from "./window";
+import { COMMUNITY_PATH } from "../constants";
 
 // One save model: offer price/active edits are a local draft, applied
 // only by the footer Save together with benefits. Closing without Save
@@ -61,7 +72,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     const qs = p.toString();
     window.history.replaceState(null, "", `#plans${qs ? `?${qs}` : ""}`);
   }, [filterStatus, search]);
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
   const savedOffers = offers.filter((o) => o.tier === offerDraftSlot)
     .map((o) => ({ id: o.id, duration_days: o.duration_days, price_idr: o.price_idr, active: o.active }));
   const offersDirty = !!offerDraft && JSON.stringify(offerDraft) !== JSON.stringify(savedOffers);
@@ -227,14 +238,12 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
 
   return (
     <>
-      {dialog}
-      <div className="cm-card">
-        <SectionHeader title="Plans" />
-        {!isOwner && <p className="cm-muted">Owner-only: prices and paid invites. You can view plans here.</p>}
-        {error && <p className="cm-error">{error}</p>}
-        {derivedError && <p className="cm-error">{derivedError}{" "}
-          <button type="button" className="cm-ghost" onClick={() => void loadDerived()}>Retry</button></p>}
-        {tiers.length === 0 && <Skeleton label="Loading plans…" />}
+      <Card className="mt-5 p-5">
+        <SectionHeader title={<>Plans{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        {error && !editingSlot && !creatingInvite && <ErrorAlert>{error}</ErrorAlert>}
+        {derivedError && <ErrorAlert>{derivedError}{" "}
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadDerived()}>Retry</Button></ErrorAlert>}
+        {tiers.length === 0 && !error && <Skeleton label="Loading plans…" />}
         {tiers.map((tier) => {
           const dirty = saved[tier.slot] !== JSON.stringify(tier)
             || (offerDraftSlot === tier.slot && offersDirty);
@@ -245,21 +254,21 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
               onClick={() => openPlan(tier.slot)}
               title={TIER_LABELS[tier.slot]}
               badges={<>
-                <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>
+                <Badge variant={tierVariant(tier.slot)}>{formatNumber(tier.member_count)} members</Badge>
                 {!tier.active && <Badge variant="muted">Hidden</Badge>}
                 {dirty && <Badge variant="gold">Unsaved changes</Badge>}
               </>}
               meta={<>{offerSummary(tier.slot)} · {benefitCount} benefit{benefitCount === 1 ? "" : "s"}</>}
               actions={(
-                <button type="button" className="cm-ghost"
+                <Button type="button" variant="ghost" size="sm"
                   onClick={(e) => { e.stopPropagation(); openPlan(tier.slot); }}>
                   {isOwner ? "Edit" : "View"}
-                </button>
+                </Button>
               )}
             />
           );
         })}
-      </div>
+      </Card>
 
       {(() => {
         const tier = tiers.find((t) => t.slot === editingSlot);
@@ -270,7 +279,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
         const close = async () => {
           if (dirty && !(await ask({
             title: "Discard unsaved changes?",
-            body: `Your edits to the ${TIER_LABELS[tier.slot]} plan are not saved yet.`,
+            body: "Unsaved plan edits.",
             confirmLabel: "Discard changes", danger: true,
           }))) return;
           if (dirty) {
@@ -285,87 +294,86 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
             title={`${TIER_LABELS[tier.slot]} plan`}
             onClose={() => void close()}
             footer={<>
-              <span className="cm-foot-note">{dirty ? "Unsaved changes" : "Saved"}</span>
-              <button type="button" className="cm-ghost" onClick={() => void close()}>Cancel</button>
-              <button type="button" disabled={!isOwner || !dirty || busy || !!tierError(tier)} title={!isOwner ? "Owner only" : undefined} onClick={() => void savePlan(tier)}>
+              <span className={footNoteClass}>{dirty ? "Unsaved changes" : "Saved"}</span>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void close()}>Cancel</Button>
+              <Button type="button" size="sm" disabled={!isOwner || !dirty || busy || !!tierError(tier)} title={!isOwner ? "Owner only" : undefined} onClick={() => void savePlan(tier)}>
                 {busy ? "Saving…" : `Save ${TIER_LABELS[tier.slot]}`}
-              </button>
+              </Button>
             </>}
           >
             <p>
-              <Badge variant={tierVariant(tier.slot)}>{tier.member_count} members</Badge>{" "}
+              <Badge variant={tierVariant(tier.slot)}>{formatNumber(tier.member_count)} members</Badge>{" "}
               {!tier.active && <Badge variant="muted">Hidden from plans page</Badge>}
             </p>
-            <fieldset disabled={!isOwner} style={{border:0,margin:0,padding:0}}><div className="cm-plan-grid">
+            <fieldset disabled={!isOwner} style={{border:0,margin:0,padding:0}}><div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
               <div>
-                <p className="cm-muted">30 days, 365 days, or lifetime. Prepaid, no auto-renew.</p>
-                <label>System benefits shown</label>
+                <p className={mutedClass}>Prepaid. No auto-renew.</p>
+                <p className="mt-4 text-sm font-medium">System benefits shown</p>
                 {BENEFIT_CATEGORIES.map((cat) => {
                   const hidden = parseBenefitHidden(tier.benefit_hidden);
                   return (
-                    <label key={cat} className="cm-check">
-                      <input type="checkbox" checked={!hidden.includes(cat)}
+                    <label key={cat} className={checkLabelClass}>
+                      <input type="checkbox" className={checkInputClass} checked={!hidden.includes(cat)}
                         onChange={(e) => patch(tier.slot, { benefit_hidden: JSON.stringify(
                           e.target.checked ? hidden.filter((h) => h !== cat) : [...hidden, cat]) })} />
                       {" "}{BENEFIT_CATEGORY_LABELS[cat]}
                     </label>
                   );
                 })}
-                <label>Additional benefits</label>
+                <p className="mt-4 text-sm font-medium">Additional benefits</p>
                 {benefits.map((line, i) => (
-                  <div key={i} className="cm-benefit-row">
-                    <input value={line} placeholder="Benefit" aria-label={`Benefit ${i + 1}`}
+                  <div key={i} className="flex items-center gap-2">
+                    <Input value={line} placeholder="Benefit" aria-label={`Benefit ${i + 1}`} className="flex-1"
                       onChange={(e) => {
                         const next = [...benefits];
                         next[i] = e.target.value;
                         patch(tier.slot, { benefits: next.join("\n") });
                       }} />
-                    <button type="button" className="cm-ghost" aria-label={`Remove benefit ${i + 1}`} onClick={() =>
+                    <Button type="button" variant="ghost" size="sm" aria-label={`Remove benefit ${i + 1}`} onClick={() =>
                       patch(tier.slot, { benefits: benefits.filter((_, j) => j !== i).join("\n") })
-                    }>✕</button>
+                    }>✕</Button>
                   </div>
                 ))}
-                <button type="button" className="cm-ghost"
+                <Button type="button" variant="ghost" size="sm"
                   onClick={() => patch(tier.slot, { benefits: [...benefits, ""].join("\n") })}>
                   + Add benefit
-                </button>
-                <label className="cm-check">
-                  <input type="checkbox" checked={tier.active === 1} disabled={tier.slot === "standard"}
+                </Button>
+                <label className={checkLabelClass}>
+                  <input type="checkbox" className={checkInputClass} checked={tier.active === 1} disabled={tier.slot === "standard"}
                     onChange={(e) => patch(tier.slot, { active: e.target.checked ? 1 : 0 })} />
                   {" "}{tier.slot === "standard" ? "Always on (free plan)" : "Sell this plan (shown on the plans page)"}
                 </label>
-                {tier.slot !== "standard" && tier.active !== 1 && <p className="cm-muted">Not sold: hidden from Plans and checkout. Existing members keep access.</p>}
+                {tier.slot !== "standard" && tier.active !== 1 && <p className={mutedClass}>Not sold. Existing members keep access.</p>}
                 {tier.slot !== "standard" && (<div>
-                  <label>Access offers (owner only)</label>
-                  <p className="cm-muted">Prices save with the plan — footer Save.</p>
-                  {draftOffers.length===0 && <p className="cm-muted">No offers yet — members cannot buy this plan.</p>}
+                  <p className="mt-4 flex items-center gap-2 text-sm font-medium">Access offers{!isOwner && <Badge variant="muted">Owner only</Badge>}</p>
+                  {draftOffers.length===0 && <p className={mutedClass}>No offers — cannot be bought.</p>}
                   {draftOffers.map((o,i)=>(
-                    <div key={o.id ?? `new-${o.duration_days}`} className="cm-benefit-row">
+                    <div key={o.id ?? `new-${o.duration_days}`} className="flex flex-wrap items-center gap-2">
                       <span>{o.duration_days===null?"Lifetime":`${o.duration_days} days`}{o.active?"":" (inactive)"}</span>
-                      <input aria-label={`Price for ${o.duration_days===null?"lifetime":`${o.duration_days} days`}`}
-                        type="number" min={1} step={1000} value={o.price_idr} disabled={o.active!==1}
+                      <Input aria-label={`Price for ${o.duration_days===null?"lifetime":`${o.duration_days} days`}`}
+                        className="w-40" type="number" min={1} step={1000} value={o.price_idr} disabled={o.active!==1}
                         onChange={(e)=>setOfferDraft(draftOffers.map((r,j)=>j===i
                           ? {...r, price_idr: Math.max(0,Math.floor(Number(e.target.value)||0))} : r))} />
                       {o.active===1
-                        ? <button type="button" className="cm-ghost" onClick={()=>
+                        ? <Button type="button" variant="ghost" size="sm" onClick={()=>
                             setOfferDraft(o.id
                               ? draftOffers.map((r,j)=>j===i ? {...r, active:0} : r)
                               : draftOffers.filter((_,j)=>j!==i))}>
-                            {o.id ? "Deactivate" : "Remove"}</button>
-                        : <button type="button" className="cm-ghost" onClick={()=>
+                            {o.id ? "Deactivate" : "Remove"}</Button>
+                        : <Button type="button" variant="ghost" size="sm" onClick={()=>
                             setOfferDraft(draftOffers.map((r,j)=>j===i ? {...r, active:1} : r))}>
-                            Reactivate</button>}
+                            Reactivate</Button>}
                     </div>
                   ))}
-                  <label>Period</label>
-                  <select aria-label="Offer period" value={offerDays} onChange={e=>setOfferDays(e.target.value)}>
+                  <Label htmlFor="plans-offer-period">Period</Label>
+                  <NativeSelect id="plans-offer-period" value={offerDays} onChange={e=>setOfferDays(e.target.value)}>
                     <option value="30">30 days</option>
                     <option value="365">365 days</option>
                     <option value="lifetime">Lifetime</option>
-                  </select>
-                  <label>Price (IDR)</label>
-                  <input aria-label="Offer price IDR" type="number" min={1} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
-                  <button type="button" className="cm-ghost" onClick={()=>{
+                  </NativeSelect>
+                  <Label htmlFor="plans-offer-price">Price (IDR)</Label>
+                  <Input id="plans-offer-price" type="number" min={1} step={1000} value={offerPrice} onChange={e=>setOfferPrice(Math.max(0,Math.floor(Number(e.target.value)||0)))} />
+                  <Button type="button" variant="ghost" size="sm" onClick={()=>{
                     if (offerPrice <= 0) {
                       const m="Offer price must be above Rp0 — enter a price, or deactivate the offer instead. Nothing was saved.";
                       setError(m); notify(m); return;
@@ -376,33 +384,33 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                       ? draftOffers.map((r)=>r.duration_days===d ? {...r, price_idr:offerPrice, active:1} : r)
                       : [...draftOffers, {duration_days:d, price_idr:offerPrice, active:1}]);
                     setOfferPrice(0);
-                  }}>Add offer</button>
+                  }}>Add offer</Button>
                 </div>)}
-                {dirty && tierError(tier) && <p className="cm-error">{tierError(tier)}</p>}
+                {error && <ErrorAlert>{error}</ErrorAlert>}
+                {dirty && tierError(tier) && <ErrorAlert>{tierError(tier)}</ErrorAlert>}
               </div>
-              <div className="cm-plan-preview" aria-label="Preview">
+              <div className="h-fit rounded-xl border bg-muted/40 p-4" aria-label="Preview">
                 <strong>{TIER_LABELS[tier.slot]}</strong>
-                <p className="cm-plan-price">{offerSummary(tier.slot, draftOffers)}</p>
+                <p className="mt-1 text-lg font-semibold">{offerSummary(tier.slot, draftOffers)}</p>
                 <ul>
                   {planBenefitLines(tier.slot, derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers) })
                     .map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}
                 </ul>
-                <p className="cm-muted">Exactly the member Plans card. System benefits come from Access gates.</p>
-                {!tier.active && <p className="cm-muted">Hidden from plans page</p>}
+                {!tier.active && <p className={mutedClass}>Hidden from plans page</p>}
               </div>
             </div></fieldset>
           </EditorWindow>
         );
       })()}
 
-      <div className="cm-card">
+      <Card className="mt-5 p-5">
         <SectionHeader
-          title={<>Invites{invites ? <span className="cm-muted"> ({invites.total})</span> : ""}</>}
+          title={<>Invites{invites ? <span className={mutedClass}> ({formatNumber(invites.total)})</span> : ""}</>}
           action={(
-            <button type="button" className="cm-secondary" disabled={busy}
+            <Button type="button" variant="outline" size="sm" disabled={busy}
               onClick={() => setCreatingInvite(true)}>
               New invite
-            </button>
+            </Button>
           )}
         />
         {creatingInvite && (
@@ -410,76 +418,72 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
           title="New invite"
           onClose={() => setCreatingInvite(false)}
           footer={<>
-            <button type="button" className="cm-ghost" disabled={busy}
-              onClick={() => setCreatingInvite(false)}>Cancel</button>
-            <button type="button" className="cm-secondary" disabled={busy || !inviteEmail.trim()}
+            <Button type="button" variant="ghost" size="sm" disabled={busy}
+              onClick={() => setCreatingInvite(false)}>Cancel</Button>
+            <Button type="button" variant="outline" size="sm" disabled={busy || !inviteEmail.trim()}
               onClick={() => void createInvite(true)}>
               Send email invite
-            </button>
-            <button type="button" disabled={busy} onClick={() => void createInvite(false)}>
+            </Button>
+            <Button type="button" size="sm" disabled={busy} onClick={() => void createInvite(false)}>
               Create invite link
-            </button>
+            </Button>
           </>}
         >
-        <div className="cm-form-grid">
-          <div className="cm-field">
-            <label>Tier</label>
-            <select value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
+        {error && <ErrorAlert>{error}</ErrorAlert>}
+        <div className={formGridClass}>
+          <Field label="Tier" htmlFor="plans-invite-tier">
+            <NativeSelect id="plans-invite-tier" value={inviteTier} onChange={(e) => setInviteTier(e.target.value)}>
               {TIER_SLOTS.map((slot) => { const retired = slot !== "standard" && tiers.find((t) => t.slot === slot)?.active !== 1; return <option key={slot} value={slot} disabled={retired || (!isOwner && slot !== "standard")}>{TIER_LABELS[slot]}{retired ? " (not sold)" : !isOwner && slot !== "standard" ? " (owner only)" : ""}</option>; })}
-            </select>
-          </div>
-          <div className="cm-field">
-            <label>Access duration</label>
-            <select value={inviteDuration} onChange={(e) => setInviteDuration(e.target.value)} aria-label="Invite access duration">
+            </NativeSelect>
+          </Field>
+          <Field label="Invite access duration" htmlFor="plans-invite-duration">
+            <NativeSelect id="plans-invite-duration" value={inviteDuration} onChange={(e) => setInviteDuration(e.target.value)}>
               <option value="30">30 days</option>
               <option value="365">365 days</option>
               <option value="lifetime">Lifetime</option>
-            </select>
-          </div>
-          <div className="cm-field">
-            <label>Max uses (link invites)</label>
-            <input type="number" min={1} max={1000} value={maxUses}
+            </NativeSelect>
+          </Field>
+          <Field label="Max uses (link invites)" htmlFor="plans-invite-max-uses">
+            <Input id="plans-invite-max-uses" type="number" min={1} max={1000} value={maxUses}
               onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
-          </div>
-          <div className="cm-field">
-            <label>Expires after days (optional)</label>
-            <input type="number" min={1} max={365} value={expiresDays} placeholder="30 (0 = never)"
+          </Field>
+          <Field label="Expires after days (optional)" htmlFor="plans-invite-expires">
+            <Input id="plans-invite-expires" type="number" min={1} max={365} value={expiresDays} placeholder="30 (0 = never)"
               onChange={(e) => setExpiresDays(e.target.value)} />
-          </div>
-          <div className="cm-field">
-            <label>Email invite</label>
-            <input type="email" value={inviteEmail} placeholder="person@example.com"
+          </Field>
+          <Field label="Email invite" htmlFor="plans-invite-email">
+            <Input id="plans-invite-email" type="email" value={inviteEmail} placeholder="person@example.com"
               onChange={(e) => setInviteEmail(e.target.value)} />
-          </div>
+          </Field>
         </div>
-        <p className="cm-muted" style={{ marginTop: 16 }}>
-          Shareable link, or send to one email.
-        </p>
         </EditorWindow>
         )}
 
-        <div className="cm-filters">
-          <input placeholder="Search email or code" value={search}
+        <div className={filtersClass}>
+          <Label htmlFor="plans-invite-search">Search invites</Label>
+          <Input id="plans-invite-search" placeholder="Search email or code" value={search}
+            className="min-w-56 flex-1"
             onChange={(e) => setSearch(e.target.value)} />
-          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+          <Label htmlFor="plans-invite-status">Status</Label>
+          <NativeSelect id="plans-invite-status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
             <option value="">All statuses</option>
             <option value="active">Active</option>
             <option value="revoked">Revoked</option>
-          </select>
+          </NativeSelect>
         </div>
         {invites && invites.invites.length > 0 && (
-          <div className="cm-bulkbar">
+          <div className={bulkBarClass}>
             <label>
-              <input type="checkbox" aria-label="Select active invites on page"
+              <input type="checkbox" className={checkInputClass} aria-label="Select active invites on page"
                 checked={invites.invites.filter((i) => i.status === "active").every((i) => checked.has(i.id))}
                 onChange={(e) => setChecked(e.target.checked
                   ? new Set(invites.invites.filter((i) => i.status === "active").map((i) => i.id))
                   : new Set())} />{" "}
               Select active
             </label>
-            <strong>{checked.size} selected</strong>
-            <button type="button" className="cm-secondary" disabled={!checked.size || busy} onClick={async () => {
-              if (!(await ask({ title: `Revoke ${checked.size} invites?`, body: "Their links stop working immediately. This cannot be undone.", confirmLabel: "Revoke invites", danger: true }))) return;
+            <strong>{formatNumber(checked.size)} selected</strong>
+            <Button type="button" variant="outline" size="sm" disabled={!checked.size || busy} onClick={async () => {
+              if (!(await ask({ title: `Revoke ${checked.size} invites?`, body: "Links stop working immediately.", confirmLabel: "Revoke invites", danger: true }))) return;
               setBusy(true);
               try {
                 const out = await call<{ count: number }>("invites", { action: "bulk-revoke", ids: [...checked] });
@@ -487,9 +491,10 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                 setChecked(new Set());
                 await loadInvites(invites.page);
               } catch { setError("Bulk revoke failed."); } finally { setBusy(false); }
-            }}>Revoke selected</button>
+            }}>Revoke selected</Button>
           </div>
         )}
+        {!invites && !error && <Skeleton label="Loading invites…" />}
         {invites && invites.invites.length === 0 && <EmptyState>No invites match.</EmptyState>}
         {invites?.invites.map((inv) => {
           const link = `${window.location.origin}${COMMUNITY_PATH}/join?invite=${inv.code}`;
@@ -500,7 +505,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
               key={inv.id}
               title={<>
                 {inv.status === "active" && !expired && (
-                  <><input type="checkbox" aria-label={`Select invite ${inv.email ?? inv.code}`}
+                  <><input type="checkbox" className={checkInputClass} aria-label={`Select invite ${inv.email ?? inv.code}`}
                     checked={checked.has(inv.id)}
                     onChange={() => setChecked((prev) => {
                       const next = new Set(prev);
@@ -515,52 +520,52 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                 <Badge variant={statusVariant(status)}>{status}</Badge>
               </>}
               meta={<>
-                {inv.uses}/{inv.max_uses} used
+                {formatNumber(inv.uses)}/{formatNumber(inv.max_uses)} used
                 {inv.tier !== "standard"
                   ? ` · ${inv.duration_days === null ? "Lifetime access" : `${inv.duration_days} days access`}` : ""}
                 {inv.expires_at ? ` · expires ${longDate(inv.expires_at)}` : ""}
               </>}
               actions={inv.status === "active" && !expired ? <>
-                <button type="button" className="cm-ghost" onClick={() => {
+                <Button type="button" variant="ghost" size="sm" onClick={() => {
                   void navigator.clipboard.writeText(link).then(() => {
                     setCopied(inv.id);
                     notify("Invite link copied.");
                     window.setTimeout(() => setCopied(""), 2000);
                   }).catch(() => setError("Copy failed — select the link manually."));
-                }}>{copied === inv.id ? "Copied ✓" : "Copy link"}</button>
+                }}>{copied === inv.id ? "Copied ✓" : "Copy link"}</Button>
                 {inv.email && (
-                  <button type="button" className="cm-ghost" disabled={resending === inv.id} onClick={async () => {
+                  <Button type="button" variant="ghost" size="sm" disabled={resending === inv.id} onClick={async () => {
                     setResending(inv.id);
                     try {
                       await call("invites", { action: "resend", id: inv.id });
                       notify(`Invite resent to ${inv.email}.`);
                     } catch (e) { setError(e instanceof Error ? e.message : "Resend failed."); }
                     finally { setResending(""); }
-                  }}>{resending === inv.id ? "Sending…" : "Resend email"}</button>
+                  }}>{resending === inv.id ? "Sending…" : "Resend email"}</Button>
                 )}
-                <button type="button" className="cm-danger" disabled={revoking === inv.id} onClick={async () => {
-                  if (!(await ask({ title: "Revoke this invite?", body: "The link stops working immediately. This cannot be undone.", confirmLabel: "Revoke invite", danger: true }))) return;
+                <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={revoking === inv.id} onClick={async () => {
+                  if (!(await ask({ title: "Revoke this invite?", body: "Link stops working immediately.", confirmLabel: "Revoke invite", danger: true }))) return;
                   setRevoking(inv.id);
                   try {
                     await call<InviteResult>("invites", { action: "revoke", id: inv.id });
                     await loadInvites(invites?.page ?? 1);
                     notify("Invite revoked.");
                   } catch { setError("Revoke failed."); } finally { setRevoking(""); }
-                }}>Revoke</button>
+                }}>Revoke</Button>
               </> : undefined}
             />
           );
         })}
         {invites && invites.total > 25 && (
-          <p className="cm-pager">
-            <button type="button" className="cm-ghost" disabled={invites.page <= 1}
-              onClick={() => void loadInvites(invites.page - 1)} aria-label="Previous page">‹</button>
+          <p className={pagerClass}>
+            <Button type="button" variant="ghost" size="sm" disabled={invites.page <= 1}
+              onClick={() => void loadInvites(invites.page - 1)} aria-label="Previous page">‹</Button>
             <span> Page {invites.page} </span>
-            <button type="button" className="cm-ghost" disabled={invites.page * 25 >= invites.total}
-              onClick={() => void loadInvites(invites.page + 1)} aria-label="Next page">›</button>
+            <Button type="button" variant="ghost" size="sm" disabled={invites.page * 25 >= invites.total}
+              onClick={() => void loadInvites(invites.page + 1)} aria-label="Next page">›</Button>
           </p>
         )}
-      </div>
+      </Card>
     </>
   );
 }

@@ -8,6 +8,9 @@ type Props = BlockComponentProps<LogosBlock>;
 
 const { value } = Astro.props;
 const { anchor_id, headline, logos } = value;
+const t = Astro.currentLocale === "id"
+	? { pause: "Jeda animasi logo", play: "Putar animasi logo" }
+	: { pause: "Pause the logo animation", play: "Play the logo animation" };
 ---
 
 <section class="logos section" id={anchor_id || undefined}>
@@ -24,7 +27,7 @@ const { anchor_id, headline, logos } = value;
 				</ul>
 			))}
 		</div>
-		<button type="button" class="logos__toggle" aria-pressed="false" aria-label="Pause the logo animation">
+		<button type="button" class="logos__toggle" aria-pressed="false" aria-label={t.pause} data-pause={t.pause} data-play={t.play}>
 			<Icon name="ph:pause" aria-hidden="true" class="logos__toggle-pause" />
 			<Icon name="ph:play" aria-hidden="true" class="logos__toggle-play" />
 		</button>
@@ -38,6 +41,7 @@ const { anchor_id, headline, logos } = value;
 		toggle.addEventListener("click", () => {
 			const paused = toggle.getAttribute("aria-pressed") !== "true";
 			toggle.setAttribute("aria-pressed", String(paused));
+		toggle.setAttribute("aria-label", paused ? toggle.dataset.play! : toggle.dataset.pause!);
 			marquee.toggleAttribute("data-paused", paused);
 		});
 	}

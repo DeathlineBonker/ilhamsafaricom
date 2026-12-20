@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): reminder sweep dedupe + gate + cron wiring; retained locks pin the sweep wiring.
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

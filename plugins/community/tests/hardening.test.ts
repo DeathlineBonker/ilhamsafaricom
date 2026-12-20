@@ -1,5 +1,6 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
+import { SCHEMA_VERSION } from "../src/schema";
 import {
   contentFingerprint, countMentions, dryRunPreview, evaluateAutoMod,
   extractDomains, normalizeDomain, parseDomainList, DEFAULT_AUTOMOD,
@@ -157,7 +158,7 @@ describe("cache accuracy headers", () => {
 describe("schema v23", () => {
   test("migration carries automod/signals/fts", () => {
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(src).toContain("SCHEMA_VERSION = 45");
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45); // floor; exact owner schema.test.ts
     for (const needle of ["automod_blocked_domains", "content_fingerprint",
       "community_identity_signals", "community_review_signals", "evasion_review",
       "community_courses_fts", "idx_profiles_display_name",

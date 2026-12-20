@@ -1,3 +1,4 @@
+// Business reason (mega P2): referral reward only on real payment; behaviour asserted by value, retained locks pin attribution wiring.
 // @ts-ignore bun:test types
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";

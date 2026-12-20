@@ -70,7 +70,7 @@ const icon = (name: string) => NOTIFICATION_ICON_SVG[name] ?? NOTIFICATION_ICON_
       </span>
       {filter === "unread"
         ? <><p>No unread notifications.</p><a href={basePath}>See all notifications</a></>
-        : <p>You're all caught up.</p>}
+        : <><p>You're all caught up.</p><a href={fallbackHref}>Back to community</a></>}
     </div>
   ) : (
     <div class="nlist__groups" data-bell-list={isPage ? undefined : ""} aria-busy={isPage ? undefined : "true"}>
@@ -136,7 +136,7 @@ const icon = (name: string) => NOTIFICATION_ICON_SVG[name] ?? NOTIFICATION_ICON_
      one stylesheet with the server-rendered page rows. Token
      colours only — dark follows the OS via tokens.css. */
   .nlist { min-width: 0; }
-  .nlist--page { max-width: 640px; }
+  .nlist--page { max-width: 680px; margin-inline: auto; width: 100%; box-sizing: border-box; }
   .nlist__head { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; }
   .nlist--page .nlist__head { padding: 0 0 10px; }
   .nlist__title { margin: 0; font-size: 16px; }
@@ -260,6 +260,18 @@ const icon = (name: string) => NOTIFICATION_ICON_SVG[name] ?? NOTIFICATION_ICON_
     cursor: pointer; min-height: 44px;
   }
   .nlist__empty--compact { padding: 24px 16px; }
+  /* Batch B bell <=480px: compact list is a flex column inside the
+     popover (CommunityLayout stops the popover scrolling); only the
+     rows scroll, header + See-all stay pinned and visible. */
+  @media (max-width: 480px) {
+    .nlist--compact { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+    .nlist--compact .nlist__head { flex: none; }
+    .nlist--compact .nlist__groups {
+      flex: 1 1 auto; min-height: 0; overflow-y: auto;
+      overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    }
+    .nlist--compact .nlist__see-all { flex: none; }
+  }
   @media (max-width: 640px) {
     .nlist__link { padding: 10px 4px; }
     .nlist--page .nlist__group-label { padding-left: 4px; }

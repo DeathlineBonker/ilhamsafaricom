@@ -95,7 +95,8 @@ describe("notify dedupe (v32)", () => {
     const raw = new Database(":memory:");
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(SCHEMA_VERSION).toBe(45);
+    // Floor only: exact version is owned by schema.test.ts (mega P1).
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45);
     const cols = raw.query("PRAGMA table_info(community_notifications)").all() as any[];
     expect(cols.some((c) => c.name === "dedupe_key")).toBe(true);
     const ins = (id: string, user: string, key: string | null) =>
@@ -213,7 +214,8 @@ describe("D6 v33 destructive migration (legacy DB parity)", () => {
     raw.query("UPDATE community_schema_meta SET value = '32' WHERE key = 'schema_version'").run();
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(SCHEMA_VERSION).toBe(45);
+    // Floor only: exact version is owned by schema.test.ts (mega P1).
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45);
     const gate = (table: string, id: string) =>
       (raw.query(`SELECT gate_tier FROM ${table} WHERE id = ?`).get(id) as any).gate_tier;
     expect(gate("community_courses", "c-prem")).toBe("premium");

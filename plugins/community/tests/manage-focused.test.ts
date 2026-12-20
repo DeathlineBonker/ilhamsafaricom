@@ -14,7 +14,7 @@ const admin = (f: string) => read(`../src/admin/${f}`);
 describe("manage focused", () => {
   test("Settings: subtabs + one sticky save, stale copy gone", () => {
     const s = admin("SettingsTab.tsx");
-    expect(s).toContain('className="cm-settings-subtabs"');
+    expect(s).toContain("<WindowTabs");
     expect(s).toContain("<StickySaveBar");
     expect(s.match(/<StickySaveBar/g)?.length).toBe(1);
     expect(s).not.toContain("EmDash Admin (role 50)");
@@ -24,7 +24,7 @@ describe("manage focused", () => {
   test("Overview: queue before System disclosure, compact empties", () => {
     const o = admin("OverviewTab.tsx");
     expect(o.indexOf("Moderation queue")).toBeLessThan(o.indexOf('title="System"'));
-    expect(o).toContain("cm-empty--compact");
+    expect(o).toContain("<EmptyState compact>");
     expect(o).toContain("<SidePanel");
   });
 
@@ -32,7 +32,8 @@ describe("manage focused", () => {
     const r = admin("ResourcesTab.tsx");
     expect(r).toContain("<Disclosure");
     expect(r.toLowerCase()).toContain("free?");
-    expect(r).toContain("useConfirm");
+    expect(r).toContain("confirmDialog");
+    expect(r).not.toContain("useConfirm");
   });
 
   test("Members/Quests detail in SidePanel, confirm role raise", () => {
@@ -48,12 +49,11 @@ describe("manage focused", () => {
   });
 
   test("primitives + animation + reduced motion, only approved pilot deps", () => {
-    const ui = admin("ui.tsx");
+    const win = admin("window.tsx");
     for (const name of ["Disclosure", "SidePanel", "StickySaveBar"])
-      expect(ui).toContain(`export function ${name}`);
-    const styles = admin("styles.ts");
-    expect(styles).toContain("--cm-anim:200ms");
-    expect(styles).toContain("prefers-reduced-motion");
+      expect(win).toContain(`export function ${name}`);
+    const manageCss = read("../../../src/styles/manage.css");
+    expect(manageCss).toContain("prefers-reduced-motion");
     const pkg = JSON.parse(read("../../../package.json"));
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
     // Approved pilot foundation (shadcn copy-in + Radix + Tailwind v4):

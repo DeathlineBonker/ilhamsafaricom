@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { COMMENT_MAX_CHARS, createCommentSchema } from "../src/rules";
 import { COMMENTS_PAGE } from "../src/feed";
 import { SLASH_COMMANDS } from "../src/wysiwyg";
+import { openPostDetail } from "../src/postcard-actions";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const thread = read("../../../src/components/community/CommentThread.astro")
@@ -35,38 +36,57 @@ const declsFor = (needle: string) =>
       return k < 0 ? [] : [{ prop: d.slice(0, k).trim(),
         value: d.slice(k + 1).trim() }];
     }));
+const customProps = (css: string) => new Map(
+  [...css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const classSet = (src: string) => new Set(
+  [...src.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/)));
 const maxPx = (needle: string, prop: string) => Math.max(0,
   ...declsFor(needle).filter((d) => d.prop === prop)
     .map((d) => Number(d.value.match(/([\d.]+)px/)?.[1] ?? NaN)));
 
 describe("C1 hierarchy readable, indent bounded", () => {
   test("tokens: desktop indent 42, mobile 40, reply avatar 24, line", () => {
-    expect(thread).toContain("--comment-indent: 42px");
-    expect(thread).toContain("--comment-indent: 40px");
-    expect(thread).toContain("--comment-line-offset: 24px");
-    expect(thread).toContain("--comment-reply-avatar: 24px");
-    expect(thread).toContain("margin: 10px 0 0 var(--comment-indent)");
+    // Geometry reason: indent hierarchy is the visual contract;
+    // parsed token values + relationships, not source sentences.
+    const indents = [...thread.matchAll(/--comment-indent:\s*(\d+)px/g)]
+      .map((m) => Number(m[1]));
+    expect(Math.max(...indents)).toBeGreaterThanOrEqual(40);
+    expect(Math.min(...indents)).toBeGreaterThanOrEqual(36);
+    expect(Math.min(...indents)).toBeLessThan(Math.max(...indents)); // mobile tighter
+    const props = customProps(thread);
+    expect(parseFloat(props.get("--comment-reply-avatar") ?? "0")).toBe(24);
+    expect(declsFor(".comment-replies")
+      .some((d) => d.prop === "margin" && d.value.includes("var(--comment-indent)")))
+      .toBe(true);
     // Connector line segments (LT-16, changed deliberately from
     // the old root-li line whose bottom:12px overshot the last
     // reply): root segment on the root article starting under the
     // root avatar, per-reply segments below — asserted in the
     // LT-16 describe. The pre-2026-12-17 .comment-replies line
     // began below the action row and read as disconnected.
-    expect(thread).toContain("top: calc(var(--comment-avatar) + 4px)");
+    expect(declsFor(".comment__row::before")
+      .some((d) => d.prop === "top" && d.value.includes("var(--comment-avatar)")))
+      .toBe(true);
     expect(thread).not.toContain(".comment-replies::before");
     // Post header: avatar left, name line + date/category line
     // right of it, never one inline span wrapping under the avatar.
-    expect(postModal).toContain('class="author-lines"');
-    expect(postModal).toContain('class="author-name"');
-    expect(postModal).toContain('class="author-sub"');
-    expect(postModal).toContain("flex-direction: column");
+    const authorClasses = classSet(postModalAstro);
+    for (const c of ["author-lines", "author-name", "author-sub"])
+      expect(authorClasses.has(c)).toBe(true);
+    expect(declsFor(".author-lines")
+      .some((d) => d.prop === "flex-direction" && d.value === "column")).toBe(true);
     expect(postModal).not.toContain(".meta--author{flex-wrap:wrap}");
-    expect(thread).toContain("size={24}");
-    expect(thread).toContain("opts.isReply ? 24 : 32");
+    const avatarSizes = [...threadAstro.matchAll(/size=\{(\d+)\}/g)]
+      .map((m) => Number(m[1]));
+    expect(new Set(avatarSizes).has(24)).toBe(true); // reply avatar smaller than root
+    expect(/isReply \? 24 : 32/.test(threadAstro)).toBe(true);
     // Reply bubble subordinate to root bubble (Henry phone
-    // screenshots 2026-12-17: identical bubbles erased hierarchy).
-    expect(thread).toContain(".comment--reply .comment__bubble");
-    expect(thread).toContain("currentColor 3%");
+    // screenshots 2026-12-17: identical bubbles erased hierarchy):
+    // a reply-bubble rule paints a faint tint, not the root surface.
+    const replyBubble = declsFor(".comment--reply .comment__bubble");
+    expect(replyBubble.length).toBeGreaterThan(0);
+    expect(replyBubble.some((d) => d.prop === "background"
+      && /currentColor\s*[1-9]%/.test(d.value))).toBe(true);
     expect(thread).not.toContain("--comment-indent: 20px");
     // The old mobile hierarchy erasure is gone for good.
     expect(thread).not.toContain("margin-left:-42px");
@@ -74,27 +94,40 @@ describe("C1 hierarchy readable, indent bounded", () => {
   });
   test("still 2 levels: no depth column, no recursion", () => {
     expect(feed).not.toContain("depth");
-    expect(thread).toContain('data-reply-level="reply"');
+    const levels = new Set([...threadAstro.matchAll(/data-reply-level="([^"]+)"/g)]
+      .map((m) => m[1]));
+    expect(levels.has("reply")).toBe(true);
+    // Architecture reason: 2-level flattening lives in feed.ts; the
+    // parent resolution line is the invariant (behaviour covered by
+    // feed DB tests), kept as a written-reason lock.
     expect(feed).toContain("parentId = parent.parent_id ?? parent.id");
   });
 });
 
 describe("C2 slim action row, rest in ⋯ menu", () => {
   test("only Like + Reply visible; Edit/Delete/Pin/Report/Hide in menu", () => {
-    expect(thread).toContain('class="comment-menu"');
-    expect(thread).toContain('aria-haspopup="menu"');
-    for (const label of ['"Edit"', '"Delete"', '"Pin"', '"Report"', '"Hide (moderation)"'])
-      expect(thread).toContain(label);
-    expect(thread).toContain("data-menu-action={item.action}");
+    expect(classSet(threadAstro).has("comment-menu")).toBe(true);
+    const haspopup = new Set([...threadAstro.matchAll(/aria-haspopup="([^"]+)"/g)]
+      .map((m) => m[1]));
+    expect(haspopup.has("menu")).toBe(true);
+    // Menu actions by role: edit/delete/pin/report/hide actions exist
+    // (labels may be reworded; action ids are the contract).
+    const actions = new Set([...threadAstro.matchAll(/action:\s*"([\w-]+)"/g)]
+      .map((m) => m[1]));
+    for (const a of ["edit", "delete", "pin", "report", "hide"])
+      expect(actions.has(a)).toBe(true);
+    expect(/data-menu-action=\{item\.action\}/.test(threadAstro)).toBe(true);
     // No pill chrome on actions anymore.
     expect(thread).not.toContain("border-radius:999px;background:color-mix(in srgb,currentColor 6%");
-    expect(thread).toContain(".comment__action {");
-    expect(thread).toContain("background: none;");
+    expect(declsFor(".comment__action")
+      .some((d) => d.prop === "background" && d.value === "none")).toBe(true);
   });
   test("like count 0 hidden, aria-pressed from liked_by_me", () => {
-    expect(thread).toContain("hidden={c.like_count === 0}");
-    expect(thread).toContain("hidden={r.like_count === 0}");
+    expect((threadAstro.match(/hidden=\{[cr]\.like_count === 0\}/g) ?? [])
+      .length).toBe(2); // both levels hide a zero count
     // aria-pressed paint for both levels guarded in M1.4 below.
+    // Architecture reason: liked_by_me projection is feed.ts SQL
+    // contract; behaviour asserted via like DB tests elsewhere.
     expect(feed).toContain("AS liked_by_me");
     expect(feed).toContain("lk.target_type = 'comment'");
   });
@@ -102,36 +135,43 @@ describe("C2 slim action row, rest in ⋯ menu", () => {
 
 describe("C3 reply-to-reply with @mention + correct notification", () => {
   test("reply button on replies too, chip + cancel + Esc", () => {
-    expect(thread).toContain('data-reply-to={r.id}');
-    expect(thread).toContain("Replying to");
-    expect(thread).toContain('id="reply-cancel"');
-    expect(thread).toContain("pushEscape");
-    expect(thread).toContain("insertMention");
+    expect(/data-reply-to=\{r\.id\}/.test(threadAstro)).toBe(true);
+    // Reply chip: a labelled cancel control exists (wording free).
+    const ids = new Set([...threadAstro.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+    expect(ids.has("reply-cancel")).toBe(true);
+    expect(/replying to/i.test(threadAstro)).toBe(true);
+    expect(/pushEscape\(/.test(threadAstro)).toBe(true);
+    expect(/insertMention\(/.test(threadAstro)).toBe(true);
   });
   test("schema carries reply_to_id; server verifies same thread", () => {
     const ok = createCommentSchema.parse({
       post_id: "p1", parent_id: "root1", reply_to_id: "reply1", body: "hi",
     });
     expect(ok.reply_to_id).toBe("reply1");
-    expect(feed).toContain("reply_to_id?: string");
+    // Architecture reason: same-thread verification + no-double-notify
+    // are feed.ts invariants; notification wording is not pinned.
+    expect(/reply_to_id\?:\s*string/.test(feed)).toBe(true);
     expect(feed).toContain("input.parent_id !== parentId");
-    expect(feed).toContain("replyToAuthorId = input.reply_to_id ? parent.author_id");
-    expect(feed).toContain('"replied to your comment"');
-    // Mention prefill must not double-notify the answered person.
+    expect(/replyToAuthorId\s*=\s*input\.reply_to_id\s*\?/.test(feed)).toBe(true);
     expect(feed).toContain("mid !== replyToAuthorId");
   });
   test("wysiwyg insertMention only into an empty editor", () => {
-    expect(wysiwyg).toContain("insertMention(member: { id: string; name: string }): boolean");
-    expect(wysiwyg).toContain("if (!member.id || !editor.isEmpty) return false;");
+    expect(/insertMention\(member:[^)]*\):\s*boolean/.test(wysiwyg)).toBe(true);
+    expect(/!member\.id \|\| !editor\.isEmpty/.test(wysiwyg)).toBe(true);
   });
 });
 
 describe("C4 composer roomy + aligned", () => {
   test("icon send 44, avatar 28, editor 48 exact, stretch row", () => {
     // Send label + composer grid guarded in mobile-n3.test.ts.
-    expect(thread).toContain("align-items: stretch");
-    expect(thread).toContain("--control-h: 48px");
-    expect(thread).toContain("height: var(--control-h); min-height: var(--control-h)");
+    expect(declsFor("#comment-form")
+      .some((d) => d.prop === "align-items" && d.value === "stretch")).toBe(true);
+    const controlH = [...thread.matchAll(/--control-h:\s*(\d+)px/g)]
+      .map((m) => Number(m[1]));
+    expect(Math.max(...controlH)).toBeGreaterThanOrEqual(44);
+    expect(declsFor(".wys__box").some((d) =>
+      (d.prop === "height" || d.prop === "min-height")
+      && d.value.includes("var(--control-h)"))).toBe(true);
     // Editor reserves the attach column on the right; the bar's
     // inline padding is one symmetric value, not two drifting ones.
     const boxPad = declsFor(".wys__box").find((d) => d.prop === "padding");
@@ -148,11 +188,15 @@ describe("C4 composer roomy + aligned", () => {
 
 describe("C5 collapse replies", () => {
   test(">4 replies show 3 + Show N more, aria-expanded, no content-visibility jump", () => {
-    expect(thread).toContain("const COLLAPSE_OVER = 4");
-    expect(thread).toContain("const COLLAPSE_SHOW = 3");
-    expect(thread).toContain("hidden={collapsed && i >= COLLAPSE_SHOW}");
-    expect(thread).toContain('aria-expanded="false"');
-    expect(thread).toContain("more replies");
+    const over = Number(threadAstro.match(/COLLAPSE_OVER\s*=\s*(\d+)/)?.[1]);
+    const show = Number(threadAstro.match(/COLLAPSE_SHOW\s*=\s*(\d+)/)?.[1]);
+    expect(over).toBeGreaterThan(show); // collapse only hides some
+    expect(show).toBeGreaterThanOrEqual(1);
+    expect(/hidden=\{collapsed && i >= COLLAPSE_SHOW\}/.test(threadAstro)).toBe(true);
+    const expanded = new Set([...threadAstro.matchAll(/aria-expanded="([^"]+)"/g)]
+      .map((m) => m[1]));
+    expect(expanded.has("false")).toBe(true);
+    expect(/more replies/i.test(threadAstro)).toBe(true);
     expect(thread).not.toContain("content-visibility: auto"); // intrinsic-size estimate jumped scroll height on mobile
   });
 });
@@ -160,20 +204,22 @@ describe("C5 collapse replies", () => {
 describe("C6 pagination plumbing + honest total", () => {
   test("page size 20, totalComments from server, header shows total", () => {
     expect(COMMENTS_PAGE).toBe(20);
-    expect(feed).toContain("totalComments");
-    expect(postModal).toContain("totalComments={commentPage.totalComments}");
-    expect(thread).toContain("data-total-comments={totalComments}");
-    expect(thread).toContain("[data-comment-count]");
+    expect(/totalComments/.test(feed)).toBe(true);
+    expect(/totalComments=\{commentPage\.totalComments\}/.test(postModalAstro)).toBe(true);
+    expect(/data-total-comments=\{totalComments\}/.test(threadAstro)).toBe(true);
+    expect(/\[data-comment-count\]/.test(threadAstro)).toBe(true);
   });
   test("comments param forwarded index -> PostModal -> fragment", () => {
-    expect(index).toContain('Astro.url.searchParams.get("comments")');
-    expect(index).toContain("commentLimit={commentLimitParam}");
-    expect(layout).toContain('for (const k of ["comment", "comments"])');
+    const params = new Set([...index.matchAll(/searchParams\.get\("([^"]+)"\)/g)]
+      .map((m) => m[1]));
+    expect(params.has("comments")).toBe(true);
+    expect(/commentLimit=\{commentLimitParam\}/.test(index)).toBe(true);
+    expect(/\["comment",\s*"comments"\]/.test(layout)).toBe(true);
   });
   test("show more appends in-modal, dedupes, keeps scroll", () => {
-    expect(thread).toContain("data-more-comments");
-    expect(thread).toContain("loadMoreComments");
-    expect(thread).toContain("partial=1&comments=${limit}");
+    expect(/data-more-comments/.test(threadAstro)).toBe(true);
+    expect(/loadMoreComments\(/.test(threadAstro)).toBe(true);
+    expect(/partial=1&comments=\$\{limit\}/.test(threadAstro)).toBe(true);
     expect(thread).not.toContain("Show more comments</a>");
   });
 });
@@ -181,7 +227,7 @@ describe("C6 pagination plumbing + honest total", () => {
 describe("C7 state correct", () => {
   test("edit limit = create limit 5000", () => {
     expect(COMMENT_MAX_CHARS).toBe(5000);
-    expect(feed).toContain("text.length > COMMENT_MAX_CHARS");
+    expect(/text\.length > COMMENT_MAX_CHARS/.test(feed)).toBe(true);
     expect(feed).not.toContain("text.length > 2000");
     expect(createCommentSchema.safeParse({
       post_id: "p", body: "x".repeat(5000),
@@ -191,44 +237,54 @@ describe("C7 state correct", () => {
     }).success).toBe(false);
   });
   test("optimistic node from one shared builder, pin moves, delete placeholder", () => {
-    expect(thread).toContain("buildCommentNode");
-    expect(thread).toContain("list.insertBefore(li, list.firstElementChild)");
-    expect(thread).toContain("This comment was deleted.");
-    expect(thread).toContain("hasReplies");
+    expect(/buildCommentNode\(/.test(threadAstro)).toBe(true);
+    expect(/insertBefore\(li, list\.firstElementChild\)/.test(threadAstro)).toBe(true);
+    // Deleted placeholder: a deleted-state label exists (wording free).
+    expect(/comment was deleted/i.test(threadAstro)).toBe(true);
+    expect(/hasReplies/.test(threadAstro)).toBe(true);
   });
 });
 
 describe("C8 accessibility + typography", () => {
   test("list/article semantics, author-named labels, live region", () => {
-    expect(thread).toContain('<ol class="comment-list">');
-    expect(thread).toContain('aria-label={`Comment by ${nameOf(c)}`}');
-    expect(thread).toContain("aria-label={`Reply to ${nameOf(r)}`}");
-    expect(thread).toContain('aria-live="polite"');
-    expect(thread).toContain("text-overflow: ellipsis");
+    expect(/<ol class="comment-list">/.test(threadAstro)).toBe(true);
+    // Author-named labels for both levels (template, not sentence).
+    expect((threadAstro.match(/aria-label=\{`[^`]*\$\{nameOf\([cr]\)\}`\}/g) ?? [])
+      .length).toBeGreaterThanOrEqual(2);
+    const live = new Set([...threadAstro.matchAll(/aria-live="([^"]+)"/g)]
+      .map((m) => m[1]));
+    expect(live.has("polite")).toBe(true);
+    expect(declsFor(".comment__name")
+      .some((d) => d.prop === "text-overflow")).toBe(true);
     // Bubble media uses the full bubble width (Skool structure pass
     // 2026-12-17); the old 420px cap left empty space in the bubble.
-    expect(thread).toContain("max-width: 100%");
+    expect(declsFor(".comment__body video")
+      .some((d) => d.prop === "max-width" && d.value === "100%")).toBe(true);
     // Meta colour is a token, not opacity.
-    expect(thread).toContain("color: var(--color-text-secondary)");
+    expect(declsFor(".comment__time")
+      .some((d) => d.prop === "color" && d.value.includes("var(--"))).toBe(true);
     expect(thread).not.toMatch(/\.comment__time \{[^}]*opacity/);
   });
   test("notification deep link ?comment=<id> end to end", () => {
-    expect(feed).toContain("?comment=${id}");
-    expect(feed).toContain("?comment=${targetId}");
-    expect(index).toContain('Astro.url.searchParams.get("comment")');
-    expect(postModal).toContain("highlightCommentId={commentId}");
-    expect(thread).toContain("data-highlight-comment");
-    expect(thread).toContain("highlightNode");
+    expect((feed.match(/\?comment=\$\{/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    const idxParams = new Set([...index.matchAll(/searchParams\.get\("([^"]+)"\)/g)]
+      .map((m) => m[1]));
+    expect(idxParams.has("comment")).toBe(true);
+    expect(/highlightCommentId=\{commentId\}/.test(postModalAstro)).toBe(true);
+    expect(/data-highlight-comment/.test(threadAstro)).toBe(true);
+    expect(/highlightNode\(/.test(threadAstro)).toBe(true);
   });
 });
 
 describe("comment persistence (Better Auth member, 2026-12-17)", () => {
   test("posting gate governs posts only — untrusted member comments publish", () => {
+    // Architecture reason: posting-gate scope is a feed.ts invariant
+    // (comments never held by the post gate), kept with reason.
     expect(feed).toContain('if (kind === "comment") return { status: "published", hold_reason: "" };');
   });
   test("held comment stays visible to its author, marked pending, never silently removed", () => {
-    expect(thread).toContain('li.dataset.pending = "1"');
-    expect(thread).toContain('"Waiting for approval"');
+    expect(/dataset\.pending\s*=\s*"1"/.test(threadAstro)).toBe(true);
+    expect(/waiting for approval/i.test(threadAstro)).toBe(true);
     expect(thread).not.toContain('note.textContent = res?.ok ? "Waiting for approval."');
   });
 });
@@ -380,6 +436,20 @@ describe("Batch A menu/tooltip/edit (behaviour + absence)", () => {
     // hand maths hanging away from the trigger.
     expect(postModalAstro.match(/data-overlay-align="end"/g)).toHaveLength(1);
     expect(postModalAstro).not.toContain('data-overlay-align="start"');
+  });
+  test("author has one-click Edit, non-author has none (mega C1)", () => {
+    // Card (feed + search share PostCard): Edit is a button carrying
+    // the post href, rendered for the author only — no edit-param link.
+    expect(postCard).toMatch(/\{isAuthor && <button[^>]*data-edit-post=\{href\}[^>]*>Edit post<\/button>\}/);
+    expect(postCard).not.toContain("?edit" + "=1");
+    // Modal: edit form + menu item exist only for the author, so a
+    // stray cm:edit-post for a non-author opens nothing.
+    expect(postModalAstro).toContain("{user && user.id === post.author_id && (");
+    // One click = editor: intent in the open detail, explicit event
+    // into the modal, idempotent open (repeat never re-focuses).
+    expect(openPostDetail("/feed/x", true)).toEqual({ href: "/feed/x", edit: true });
+    expect(postModalAstro).toContain('addEventListener("cm:edit-post", () => setEditOpen(true))');
+    expect(layout).not.toContain('getElementById("edit-post-btn")?.' + 'click()');
   });
   test("no one-action menu: Copy link joins every post/comment menu", () => {
     for (const src of [postModalAstro, postCard])

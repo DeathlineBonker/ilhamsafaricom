@@ -15,13 +15,13 @@
 // dynamically inside createCommunityOrder so the community plugin
 // entry bundle does not pull the payment provider stack in.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
-import { COMMUNITY_TZ } from "./dates";
+import { dayFirstDate, formatIdr } from "../../../src/lib/format";
 import {
   TIER_LABELS, dailyPrice, offerDailyPrice, planTransition,
   requireExplicitDuration, scheduledPaidPlan, tierRank,
   type OfferRow, type PlanTransition, type ResolvedPlan, type TierSlot,
 } from "./rules";
-import { assertActiveMember, claimOwnerIfUnset, currentOwnerId, joinCommunity, membershipGate, syncMemberProfile } from "./store";
+import { assertActiveMember, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile } from "./store";
 import { grantEntitlement, listOffers, listTiers, memberEntitlement, refundGrant } from "./tiers";
 import { notifyEvent, paymentAlertRecipients } from "./email";
 import {
@@ -166,9 +166,7 @@ export function checkoutDecision(input: {
 
 const shortDuration = (d: number | null) =>
   d === null ? "Lifetime" : d === 30 ? "1 month" : d === 365 ? "1 year" : `${d} days`;
-const fmtDay = (iso: string) => new Intl.DateTimeFormat("en-GB", {
-  timeZone: COMMUNITY_TZ, day: "numeric", month: "short", year: "numeric",
-}).format(new Date(iso));
+const fmtDay = dayFirstDate;
 
 /** Seller copy for the cashier snapshot: "Extend Premium" /
  *  "1 month · active until 17 Feb 2027". Downgrade is named honestly;
@@ -478,7 +476,7 @@ export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<vo
   const eventKey = order.proof?.submittedAt ?? "";
   await notifyEvent({
     kind: "team", actorId: "system", audience: "team",
-    text: `Payment proof submitted — Rp${order.total.toLocaleString("id-ID")} waiting in Manage Payment`,
+    text: `Payment proof submitted — ${formatIdr(order.total)} waiting in Manage Payment`,
     href: `${COMMUNITY_PATH}/manage#payment`,
     dedupeKey: `proof-submitted:${order.orderId}:${eventKey}`,
   });
@@ -486,7 +484,6 @@ export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<vo
 
 export function registerCommunityPaymentHandler(): void {
   registerSeller(COMMUNITY_SOURCE_PLUGIN, {
-    resolveOwnerId: async () => currentOwnerId(),
     onPaid: fulfillCommunityOrder,
     onRefund: refundCommunityOrder,
     onProofRejected: rejectCommunityProof,

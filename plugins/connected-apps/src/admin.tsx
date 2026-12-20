@@ -13,6 +13,7 @@ import type { PluginAdminExports } from "emdash";
 import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
 import * as React from "react";
 import { API_PATH } from "./constants";
+import { dayFirstDate } from "../../../src/lib/format";
 import pluginAdminCss from "../../../src/styles/plugin-admin.css?raw";
 import {
   bulkRevokeGroups,
@@ -42,12 +43,8 @@ interface RevokedAllData {
   ids: string[];
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "unknown date";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "unknown date";
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-}
+// One date owner (mega D2): Makassar day, "unknown date" fallback.
+const connectedDate = (iso: string | null): string => dayFirstDate(iso) || "unknown date";
 
 function replaceConnection(groups: ListedGroup[], updated: ListedConnection): ListedGroup[] {
   return groups.map((g) => ({
@@ -236,11 +233,11 @@ function ConnectedAppsPage() {
                     <span className="text-muted-foreground text-sm">{connection.appName}</span>
                   </div>
                   <p className="text-muted-foreground mt-1 text-sm">
-                    Connected {formatDate(connection.createdAt)}
+                    Connected {connectedDate(connection.createdAt)}
                     {connection.lastRenewedAt
-                      ? ` · Last renewed ${formatDate(connection.lastRenewedAt)}`
+                      ? ` · Last renewed ${connectedDate(connection.lastRenewedAt)}`
                       : ""}
-                    {` · Expires ${formatDate(connection.expiresAt)}`}
+                    {` · Expires ${connectedDate(connection.expiresAt)}`}
                     {connection.expired ? " · Expired" : ""}
                   </p>
                   <p className="text-muted-foreground text-sm">

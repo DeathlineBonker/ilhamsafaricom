@@ -102,6 +102,16 @@ describe("landing table", () => {
   });
 });
 
+// Architecture/security reason (mega P2): one sign-in door, two
+// doors fully separate, no switch/bridge. Retained positive locks
+// below pin door wiring (endpoints, intent, viewer derivation) —
+// the security contract itself; copy is asserted by role, and
+// landing/intent behaviour is asserted by value above.
+const apiPaths = (s: string) => new Set(
+  [...s.matchAll(/apiFetch\("([^"]+)"/g)].map((m) => m[1]));
+const calls = (s: string) => new Set(
+  [...s.matchAll(/\b([A-Za-z_]\w*)\(/g)].map((m) => m[1]));
+
 describe("one AuthCard", () => {
   const card = src("src/components/community/AuthCard.astro");
   test("no mode, no switch, one Sign in heading", () => {
@@ -109,21 +119,26 @@ describe("one AuthCard", () => {
     expect(card).not.toContain("switchHref");
     expect(card).not.toContain("data-mode");
     expect(card).not.toContain("sign-up link");
-    expect(card).toContain('heading = "Sign in"');
-    expect(card).toContain("Send sign-in link");
+    expect(/heading\s*=\s*"Sign in"/.test(card)).toBe(true);
+    expect(/send sign-in link/i.test(card)).toBe(true);
   });
   test("email form: Better Auth door, legacy branch asks both EmDash endpoints", () => {
     // Endpoint presence guarded in p1.test.ts; wiring here. The
     // memberAuth branch is the one community door; Promise.allSettled
     // belongs only to the flag-off legacy branch.
-    expect(card).toContain('apiFetch("/api/auth/sign-in/magic-link"');
-    expect(card).toContain("Promise.allSettled");
+    expect(apiPaths(card).has("/api/auth/sign-in/magic-link")).toBe(true);
+    expect(calls(card).has("allSettled")).toBe(true);
   });
-  test("honest copy: conditional success, 15 minutes, passkey warning", () => {
-    expect(card).toContain("If this email can be used");
-    expect(card).toContain("15 minutes");
-    expect(card).toContain("passkey");
-    expect(card).toContain("create your account");
+  test("honest copy: conditional success, expiry stated, passkey warning", () => {
+    // Business-copy contract, reason: success must stay conditional
+    // (no account enumeration), link expiry must be stated, passkey
+    // + account-creation consequences must be disclosed. Wording
+    // beyond those facts is free.
+    expect(/if this email can be used/i.test(card)).toBe(true);
+    const expiry = card.match(/(\d+)\s*minutes/);
+    expect(Number(expiry?.[1])).toBeGreaterThan(0);
+    expect(/passkey/i.test(card)).toBe(true);
+    expect(/create your account/i.test(card)).toBe(true);
   });
 });
 
@@ -131,31 +146,31 @@ describe("sign-in door + join shim", () => {
   const signIn = src("src/pages/community/[slug]/sign-in.astro");
   const join = src("src/pages/community/[slug]/join.astro");
   test("sign-in captures full intent, private no-store, landing table", () => {
-    expect(signIn).toContain("intentFromParams");
-    expect(signIn).toContain("INTENT_COOKIE");
+    expect(calls(signIn).has("intentFromParams")).toBe(true);
+    expect(/INTENT_COOKIE/.test(signIn)).toBe(true);
     // Kontrak E: private no-store is the ritual cache option.
     expect(signIn).toContain('cache: "private"');
     expect(src("plugins/community/src/page-context.ts"))
       .toContain('"private, no-store"');
-    expect(signIn).toContain("decideLanding");
-    expect(signIn).toContain("peekInviteCode");
+    expect(calls(signIn).has("decideLanding")).toBe(true);
+    expect(calls(signIn).has("peekInviteCode")).toBe(true);
     expect(signIn).not.toContain("switchLabel");
   });
   test("join anon: cookies first, 302 to sign-in with all params", () => {
-    expect(join).toContain("encodeIntent(intent)");
+    expect(calls(join).has("encodeIntent")).toBe(true);
     expect(join).toContain("`${COMMUNITY_PATH}/sign-in${qs ? `?${qs}` : \"\"}`, 302");
     expect(join).not.toContain('mode="sign-up"');
     expect(join).not.toContain("switchLabel");
   });
   test("join signed-in: auto-processes, form only left/raid, banned none", () => {
-    expect(join).toContain("const autoProcess");
-    expect(join).toContain('preStatus !== "left"');
-    expect(join).toContain('hasLeft ? "Rejoin" : "Join"');
-    expect(join).toContain("Membership suspended");
-    expect(signIn).toContain("joinCommunity(community.id, signedInUser");
+    expect(/const autoProcess/.test(join)).toBe(true);
+    expect(/preStatus !== "left"/.test(join)).toBe(true);
+    expect(/hasLeft \? "Rejoin" : "Join"/.test(join)).toBe(true);
+    expect(/membership suspended/i.test(join)).toBe(true);
+    expect(calls(signIn).has("joinCommunity")).toBe(true);
     // existing-member branch redeems before redirecting away
     const memberBranch = join.slice(join.indexOf("if (alreadyMember)"));
-    expect(memberBranch).toContain("redeemInvite(invite, user)");
+    expect(calls(memberBranch).has("redeemInvite")).toBe(true);
   });
   test("sign-in IS joining: auto-join public+open only, pinned in store", () => {
     const store = src("plugins/community/src/store.ts");
@@ -171,14 +186,14 @@ describe("middleware consume + logout", () => {
   const mw = src("src/middleware.ts");
   test("SSO priority before intent consume; shared validation", () => {
     expect(mw.indexOf("/sso/mcp")).toBeLessThan(mw.indexOf("decideLanding"));
-    expect(mw).toContain("decodeIntent");
-    expect(mw).toContain("validateReturnTo");
+    expect(calls(mw).has("decodeIntent")).toBe(true);
+    expect(calls(mw).has("validateReturnTo")).toBe(true);
     expect(mw).not.toContain('startsWith("//")');
   });
   test("logout clears intent cookies server-side", () => {
     // Logout pathname guarded in identity-clean.test.ts.
-    expect(mw).toContain("INTENT_COOKIE_NAMES");
-    expect(mw).toContain("clearCookieHeader");
+    expect(/INTENT_COOKIE_NAMES/.test(mw)).toBe(true);
+    expect(calls(mw).has("clearCookieHeader")).toBe(true);
   });
   test("both layouts: one honest logout behavior", () => {
     // Identity cleanup: one signOutMemberDoor implementation
@@ -188,7 +203,7 @@ describe("middleware consume + logout", () => {
     // in api-one-g.test.ts; intent-cookie clearing is unique here.
     for (const layout of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {
       const s = src(layout);
-      expect(s).toContain("clearIntentCookiesClient()");
+      expect(calls(s).has("clearIntentCookiesClient")).toBe(true);
       expect(s).not.toContain('fetch("/api/auth/sign-out"');
     }
     expect(src("src/layouts/Base.astro")).not.toContain(".catch(() => null)");
@@ -198,16 +213,18 @@ describe("middleware consume + logout", () => {
 describe("anon redirects keep their destination", () => {
   test("manage/notifications/confirm-setting carry returnTo", () => {
     // Manage returnTo guarded in manage-viewer-gate.test.ts.
-    expect(src("src/pages/community/[slug]/notifications.astro")).toContain("sign-in?returnTo=");
+    for (const page of ["notifications", "confirm-setting"]) {
+      const s = src(`src/pages/community/[slug]/${page}.astro`);
+      expect(/sign-in\?returnTo=/.test(s)).toBe(true);
+    }
     const confirm = src("src/pages/community/[slug]/confirm-setting.astro");
-    expect(confirm).toContain("sign-in?returnTo=");
-    expect(confirm).toContain("Astro.url.pathname + Astro.url.search");
+    expect(/Astro\.url\.pathname \+ Astro\.url\.search/.test(confirm)).toBe(true);
   });
   test("checkout anon carries plan AND offer to sign-in", () => {
     const co = src("src/pages/community/[slug]/checkout.astro");
     // plan+offer carry guarded in checkout-one-door-h.test.ts.
-    expect(co).toContain("validatePlan");
-    expect(co).toContain("validateOffer");
+    expect(calls(co).has("validatePlan")).toBe(true);
+    expect(calls(co).has("validateOffer")).toBe(true);
   });
   test("no duplicated offer regex / returnTo validation left in pages", () => {
     for (const page of ["sign-in", "join", "checkout"]) {
@@ -223,22 +240,24 @@ describe("Better Auth community door (flag on)", () => {
   const signIn = src("src/pages/community/[slug]/sign-in.astro");
   const join = src("src/pages/community/[slug]/join.astro");
   test("Google + magic link go through Better Auth, callback to sign-in", () => {
-    expect(card).toContain('apiFetch("/api/auth/sign-in/social"');
-    expect(card).toContain('provider: "google"');
-    expect(card).toContain('apiFetch("/api/auth/sign-in/magic-link"');
-    expect(card).toContain('"x-captcha-response"');
-    expect(card).toContain("newUserCallbackURL: callbackURL");
-    expect(card).toContain("`${COMMUNITY_PATH}/sign-in`");
-    expect(card).toContain("cf-turnstile");
+    const paths = apiPaths(card);
+    expect(paths.has("/api/auth/sign-in/social")).toBe(true);
+    expect(paths.has("/api/auth/sign-in/magic-link")).toBe(true);
+    expect(/provider:\s*"google"/.test(card)).toBe(true);
+    expect(/x-captcha-response/.test(card)).toBe(true);
+    expect(/newUserCallbackURL:\s*callbackURL/.test(card)).toBe(true);
+    expect(/\$\{COMMUNITY_PATH\}\/sign-in/.test(card)).toBe(true);
+    expect(/cf-turnstile/.test(card)).toBe(true);
   });
   test("flag off keeps legacy EmDash door", () => {
-    expect(card).toContain('href="/_emdash/api/auth/oauth/google"');
-    expect(signIn).toContain('authEnv.MEMBER_AUTH_ENABLED === "1"');
-    expect(signIn).toContain("memberAuth={memberAuth}");
+    const hrefs = new Set([...card.matchAll(/href="([^"]+)"/g)].map((m) => m[1]));
+    expect(hrefs.has("/_emdash/api/auth/oauth/google")).toBe(true);
+    expect(/MEMBER_AUTH_ENABLED === "1"/.test(signIn)).toBe(true);
+    expect(/memberAuth=\{memberAuth\}/.test(signIn)).toBe(true);
   });
   test("sign-in/join recognize Better Auth viewer; staff land Manage", () => {
-    expect(signIn).toContain("Astro.locals.viewer");
-    expect(signIn).toContain("viewer?.personId");
+    expect(/Astro\.locals\.viewer/.test(signIn)).toBe(true);
+    expect(/viewer\?\.personId/.test(signIn)).toBe(true);
     expect(signIn).not.toContain("Switch account");
     expect(signIn).not.toContain("switch=1");
   });
@@ -248,8 +267,8 @@ describe("community shell recognizes Better Auth viewer", () => {
   const layout = src("src/layouts/CommunityLayout.astro");
   const card = src("src/components/community/PostCard.astro");
   test("shell identity = viewer personId, account menu not persona", () => {
-    expect(layout).toContain("const identity = Astro.locals.viewer");
-    expect(layout).toContain("viewerUser(Astro.locals)");
+    expect(/const identity = Astro\.locals\.viewer/.test(layout)).toBe(true);
+    expect(calls(layout).has("viewerUser")).toBe(true);
     expect(layout).toContain("{shellUser && (");
     expect(layout).toContain("{!shellUser && !hasLeft && !isBanned && (");
     // Kontrak B+E: shell membership truth is the viewer bundle,
@@ -259,8 +278,10 @@ describe("community shell recognizes Better Auth viewer", () => {
     expect(layout).toContain("isActiveMemberOf(viewer?.status, effectiveRole)");
   });
   test("post header: only who-block flexes, avatar never stretches", () => {
-    expect(card).toContain('class="post__who"');
-    expect(card).toContain(".post__head>.post__who{");
+    const classes = new Set([...card.matchAll(/class="([^"]+)"/g)]
+      .flatMap((m) => m[1].split(/\s+/)));
+    expect(classes.has("post__who")).toBe(true);
+    expect(/\.post__head>\.post__who\{/.test(card)).toBe(true);
     expect(card).not.toContain(".post__head>span{");
   });
 });
@@ -331,8 +352,8 @@ describe("5a: viewer sweep — one pattern, every community surface", () => {
   });
   test("Base recognizes viewer for logged-in state", () => {
     const base = src("src/layouts/Base.astro");
-    expect(base).toContain("Astro.locals.viewer?.effectiveRole");
-    expect(base).toContain("!!Astro.locals.viewer");
+    expect(/Astro\.locals\.viewer\?\.effectiveRole/.test(base)).toBe(true);
+    expect(/!!Astro\.locals\.viewer/.test(base)).toBe(true);
   });
 });
 

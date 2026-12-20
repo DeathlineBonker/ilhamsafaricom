@@ -2,7 +2,7 @@
 // Plans page, Skool pattern: tier cards, Current plan, JOIN <TIER>.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
-import { longDate } from "../../../../plugins/community/src/dates";
+import { longDate } from "../../../lib/format";
 import { COMMUNITY_PATH, tierRank } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { PLAN_PERIODS, TIER_LABELS, annualFreeMonths, availablePlanPeriods, planBenefitLines, priceWithPeriod, soldPlanSlots, visiblePlanSlots, type PlanPeriodKey } from "../../../../plugins/community/src/rules";
@@ -108,7 +108,7 @@ if (user && isActiveMember && plan) {
   rail={false}
 >
   <div class="plans-head">
-    <h2 class="plans-title">Plans</h2>
+    <h1 class="plans-title">Plans</h1>
     {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`} data-astro-reload>Edit plans</a>}
   </div>
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
@@ -130,8 +130,11 @@ if (user && isActiveMember && plan) {
           </p>
         ); })}
         <ul class="plan__benefits">
-          {benefitLines(tier).map((b) => <li>✓ {b}</li>)}
+          {benefitLines(tier).map((b) => <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;flex:none"><path d="M20 6 9 17l-5-5"/></svg> {b}</li>)}
         </ul>
+        {tier.slot !== "standard" && (
+          <p class="plan__prepaid">Prepaid — pay once, no auto-renew.</p>
+        )}
         {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
           <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot} data-astro-reload>
             <input type="hidden" name="tier" value={tier.slot} />
@@ -159,7 +162,7 @@ if (user && isActiveMember && plan) {
              data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
              data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
              data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
-             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/${planDoor}?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}`}
+             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/${planDoor}?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : undefined}
              aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, defaultPeriod) ? "true" : undefined}>
             {tier.slot === "standard" ? "Join" : offerFor(tier.slot, defaultPeriod) ? `Join ${TIER_LABELS[tier.slot]}` : "Unavailable"}
           </a>
@@ -354,6 +357,7 @@ if (user && isActiveMember && plan) {
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
   .plan__price-main { display: block; overflow-wrap: anywhere; }
   .plan__price-sub { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 600; color:var(--color-muted);; }
+  .plan__prepaid { margin: 0 0 12px; font-size: 13px; font-weight: 650; opacity: 0.75; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
   .plan__current { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
   .plans-foot { max-width: 1080px; margin: 18px auto 0; box-sizing: border-box; font-size: 14px; opacity: 0.7; }
@@ -372,8 +376,8 @@ if (user && isActiveMember && plan) {
 @media(max-width:640px){
   .plans{grid-template-columns:minmax(0,1fr)}
   .plans:has(> .plan:nth-child(2):last-child){grid-template-columns:minmax(0,1fr)}
-  /* Phone: Most popular (Premium) first, before the Free card. */
-  .plan--popular{order:-1}
+  /* Phone order stays DOM order: keyboard/screen-reader order must
+     match the visual order (S1), so no order:-1 popular-first. */
   .billing-toggle{display:flex;width:100%;box-sizing:border-box}
   .billing-toggle__btn{flex:1;justify-content:center;padding:8px 4px;font-size:13px;gap:5px;min-height:44px}
   .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}

@@ -1,5 +1,6 @@
+// Architecture reason (mega P2): money/notification dedupe invariants (refund replay, price promise, outbox reclaim); behaviour asserted on DB where possible, retained locks pin the dedupe wiring.
 // Stages 4-6 + 11 core (inconsistency audit 2): refund replay,
-// price_label single promise, trial dedupe, notification/email
+// price_label single promise, notification/email
 // dedupe + stable unsubscribe + outbox reclaim, search audience
 // accuracy + email oracle, cache stale stacking, payment method
 // required + money audit log.
@@ -42,9 +43,9 @@ describe("stage 4 refund replay", () => {
     ], offers, new Date("2026-12-15T00:00:00Z"));
     expect(plan.expires_at).toBe("2027-01-04T00:00:00.000Z"); // second grant from its date
   });
-  test("trial/referral grants survive a payment refund; all revoked = standard", () => {
+  test("timed/referral grants survive a payment refund; all revoked = standard", () => {
     const plan = replayPlanGrants([
-      g("premium", 7, "2026-12-10T00:00:00Z"), // trial
+      g("premium", 7, "2026-12-10T00:00:00Z"), // timed grant
       g("vip", 30, "2026-12-11T00:00:00Z", true), // refunded payment
     ], offers, new Date("2026-12-12T00:00:00Z"));
     expect(plan.tier).toBe("premium");
@@ -89,13 +90,18 @@ describe("stage 4 price promise", () => {
     expect(plans).toContain("Math.min(...annualSavings)");
     expect(plans).not.toContain("Math.max(0, ...[\"premium\",\"vip\"]");
   });
-  test("LT-14 trial system deleted total (Henry opsi C, DB columns left)", () => {
+  test("LT-14 trial system deleted total; v46 drops table + columns", () => {
     for (const f of ["src/pages/community/[slug]/plans.astro",
       "src/pages/api/community/plan.ts", "plugins/community/src/tiers.ts",
       "plugins/community/src/rules.ts", "plugins/community/src/admin-team.ts",
       "plugins/community/src/admin/SettingsTab.tsx"])
       expect(src(f)).not.toContain("trial");
-    // DB columns/table intentionally left (no destructive migration).
+    // Schema: trial is never created again; the only mentions are
+    // the guarded v46 drops (behaviour proven in schema.test.ts).
+    const schema = src("plugins/community/src/schema.ts");
+    expect(schema).not.toContain("CREATE TABLE IF NOT EXISTS community_trial_claims");
+    expect(schema).not.toContain('addColumn("community", "trial_');
+    expect(schema).toContain("DROP TABLE IF EXISTS community_trial_claims");
   });
 });
 

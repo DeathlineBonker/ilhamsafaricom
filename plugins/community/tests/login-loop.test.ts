@@ -298,32 +298,27 @@ describe("login-loop config guards", () => {
 		expect(wrangler.match(/"observability"/g)?.length).toBe(3);
 	});
 
-	test("B0 bounce diagnostics log categories only, never cookie/session values", () => {
-		// Temporary (contract B0, removed in B5): middleware logs cookie
-		// presence + user/role/disabled + status; driver logs get/set
-		// outcome + duration. Neither may log a cookie value, session
-		// ID/hash, or session data.
+	test("B0 diagnostics deleted (mega D1): absence, no auth logging", async () => {
+		// The temporary [b0-auth] bounce diagnostics are gone from both
+		// doors; session behaviour itself is locked by the driver tests
+		// above (hash at rest, sliding idle, hard cap, unbound calls).
 		const middleware = readFileSync(
 			new URL("../../../src/middleware.ts", import.meta.url), "utf8");
 		const driver = readFileSync(
 			new URL("../../../src/lib/d1-session-driver.ts", import.meta.url), "utf8");
-		expect(middleware).toContain("[b0-auth]");
-		expect(middleware).toContain('b0Log("middleware-in"');
-		expect(middleware).toContain('session_cookie: context.cookies.get("astro-session") ? "present" : "absent"');
-		expect(driver).toContain('"driver-get"');
-		expect(driver).toContain('"driver-set"');
 		for (const source of [middleware, driver]) {
-			for (const line of source.split("\n").filter((l) => l.includes("b0Log(") && !l.includes("function b0Log"))) {
-				// Fingerprint prefixes (b0Fingerprint) are allowed: 8 hex
-				// chars match presented-vs-outgoing, never usable raw.
-				if (line.includes("b0Fingerprint")) continue;
-				expect(line).not.toMatch(/\.value|cookieValue|headers\.get\("cookie"\)/i);
-			}
+			expect(source).not.toContain("[b0-auth]");
+			expect(source).not.toContain("b0Log");
+			expect(source).not.toContain("b0Fingerprint");
+			expect(source).not.toContain("console.log");
 		}
-		expect(middleware).toContain("presented_fp");
-		expect(middleware).toContain("outgoing_fp");
-		expect(middleware).toContain("session_cookie_count");
-		// Driver log fields are outcome/duration/length only.
-		expect(driver).not.toMatch(/b0Log\([^)]*\b(key|id|data|value)\b\s*[,}]/);
+		// Driver still round-trips and stores the owner SHA-256 hex.
+		const { db, rows } = fakeD1();
+		const d = createD1SessionDriver(async () => db);
+		await d.setItem("abc", "v");
+		expect([...rows.keys()]).toEqual([
+			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+		]);
+		expect(await d.getItem("abc")).toBe("v");
 	});
 });

@@ -2,7 +2,8 @@
 // One active plan per member (v17): the membership row holds the plan
 // (tier + expiry + optional pending downgrade + price basis); the
 // grants table is the ledger/history of purchases and grants.
-import { COMMUNITY_ID, COMMUNITY_PATH, formatIdr } from "./constants";
+import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
+import { formatIdr } from "../../../src/lib/format";
 import { canRoleNumber } from "./capability";
 import {
   TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,

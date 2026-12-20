@@ -2,7 +2,8 @@
 import type { ContentEntry, InferCollectionData } from "emdash";
 import { Image } from "emdash/ui";
 import Byline from "./Byline.astro";
-import { entrySlug, formatDate, localizePath } from "../utils/locale";
+import { entrySlug, localizePath } from "../utils/locale";
+import { formatDate } from "../lib/format";
 import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 
 interface Props {

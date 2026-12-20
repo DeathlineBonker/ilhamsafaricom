@@ -1,0 +1,566 @@
+// Manage window composition owner (mega M1-M7): every tab's editor
+// window, side panel, row, fold, overflow menu, sticky save bar and
+// in-window tabs compose here over the public shadcn/Radix foundation
+// (src/components/ui). One badge variant map, one number format.
+// Confirm stays the ONE confirm-dialog.ts; tabs call it directly.
+//
+// Dialog/Sheet are NON-modal on purpose (behaviour, not skin): the
+// confirm above a window is a native top-layer <dialog> and the
+// editor slash/bubble panels are top-layer popovers in <body>.
+// Radix modal focus-trapping restores focus on any focusin outside
+// the content, which would yank focus out of the confirm buttons
+// and the editor link/video form inputs. So this owner supplies the
+// overlay, scroll lock, Escape/outside layer guards and the dirty
+// veto itself; Radix supplies portal, aria, focus return and the
+// layered-dismiss stack (nested remove dialog, dropdown menus).
+import { useEffect, useId, useState } from "react";
+import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown, MoreHorizontal, X } from "lucide-react";
+import { Alert } from "../../../../src/components/ui/alert";
+import { Badge as FoundationBadge } from "../../../../src/components/ui/badge";
+import { Button } from "../../../../src/components/ui/button";
+import {
+  Collapsible, CollapsibleContent, CollapsibleTrigger,
+} from "../../../../src/components/ui/collapsible";
+import {
+  Dialog, DialogContent, DialogDescription, DialogTitle,
+} from "../../../../src/components/ui/dialog";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuTrigger,
+} from "../../../../src/components/ui/dropdown-menu";
+import { Label } from "../../../../src/components/ui/label";
+import { Skeleton as FoundationSkeleton } from "../../../../src/components/ui/skeleton";
+import {
+  Sheet, SheetContent, SheetDescription, SheetTitle,
+} from "../../../../src/components/ui/sheet";
+import { Tabs, TabsList, TabsTrigger } from "../../../../src/components/ui/tabs";
+import { cn } from "../../../../src/lib/utils";
+import { formatNumber } from "../../../../src/lib/format";
+
+// One number format for Manage counts lives in lib/format.ts (the
+// shell imports it there so it stays light); re-exported here so
+// tabs keep importing the window owner's surface unchanged.
+export { formatNumber };
+
+export type BadgeVariant = "neutral" | "sage" | "gold" | "danger" | "muted";
+
+const BADGE_CLASS: Record<BadgeVariant, string> = {
+  neutral: "border-transparent bg-secondary text-secondary-foreground",
+  sage: "border-transparent bg-primary text-primary-foreground",
+  gold: "border-transparent bg-[var(--color-highlight)] text-[var(--color-on-highlight)]",
+  danger: "border-destructive/50 text-destructive",
+  muted: "border-transparent bg-muted text-muted-foreground",
+};
+
+export function Badge({ variant = "neutral", children }: {
+  variant?: BadgeVariant;
+  children: ReactNode;
+}) {
+  return (
+    <FoundationBadge variant="outline" className={cn("font-medium", BADGE_CLASS[variant])}>
+      {children}
+    </FoundationBadge>
+  );
+}
+
+/** Tier slot -> badge variant. One accent (sage) for paid tiers. */
+export function tierVariant(slot: string): BadgeVariant {
+  if (slot === "vip") return "gold";
+  if (slot === "premium") return "sage";
+  return "neutral";
+}
+
+/** Status word -> badge variant. */
+export function statusVariant(status: string): BadgeVariant {
+  if (status === "published" || status === "active") return "sage";
+  if (status === "banned" || status === "removed" || status === "revoked" || status === "expired")
+    return "danger";
+  return "muted";
+}
+
+// Shared layout classes (one owner; tabs compose, never re-skin).
+export const mutedClass = "text-sm text-muted-foreground";
+export const cardClass = "mt-5 rounded-xl border bg-card p-5 text-card-foreground shadow-sm";
+export const formGridClass = "grid gap-4 sm:grid-cols-2";
+export const fieldClass = "flex min-w-0 flex-col gap-1.5";
+export const fieldWideClass = "flex min-w-0 flex-col gap-1.5 sm:col-span-2";
+export const actionsClass = "flex flex-wrap items-center gap-2";
+export const filtersClass = "mt-4 flex flex-wrap items-center gap-2";
+export const bulkBarClass =
+  "mt-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-sm";
+export const pagerClass = "mt-3 flex items-center gap-2 text-sm text-muted-foreground";
+export const checkLabelClass =
+  "flex min-h-9 cursor-pointer items-center gap-2 text-sm font-medium";
+export const checkInputClass =
+  "size-4 shrink-0 accent-[var(--color-brand)] disabled:cursor-not-allowed disabled:opacity-50";
+export const footNoteClass = "mr-auto text-sm text-muted-foreground";
+export const listToolsClass = "mt-4 flex flex-wrap items-center gap-2";
+export const dangerZoneClass = "mt-6 rounded-xl border border-destructive/40 p-4";
+export const inlineEditClass = "flex flex-wrap items-center gap-2";
+export const pickRowClass = (selected: boolean, off = false) =>
+  cn(
+    "flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm",
+    selected ? "border-primary bg-muted/60" : "hover:bg-muted/40",
+    off && "cursor-not-allowed opacity-60",
+  );
+
+/** Label + control pair; htmlFor is the caller's control id. */
+export function Field({ label, htmlFor, wide = false, children }: {
+  label: ReactNode;
+  htmlFor?: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={wide ? fieldWideClass : fieldClass}>
+      <Label htmlFor={htmlFor}>{label}</Label>
+      {children}
+    </div>
+  );
+}
+
+/** Error state: role=alert (Alert), never confused with empty. */
+export function ErrorAlert({ children, className }: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Alert variant="destructive" className={cn("my-3 flex flex-wrap items-center gap-2", className)}>
+      {children}
+    </Alert>
+  );
+}
+
+export function Skeleton({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div role="status" aria-label={label} className="w-full space-y-3 py-7">
+      <FoundationSkeleton className="h-5 w-2/5" />
+      <FoundationSkeleton className="h-3.5 w-full" />
+      <FoundationSkeleton className="h-3.5 w-3/5" />
+      <FoundationSkeleton className="h-[120px] w-full rounded-xl border" />
+    </div>
+  );
+}
+
+export function SectionHeader({ title, action }: {
+  title: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">{title}</h2>
+      {action}
+    </div>
+  );
+}
+
+/**
+ * The one list-row pattern: bold title (+ badges), quiet meta line
+ * below, actions right-aligned. Drag/keyboard reorder props pass
+ * through unchanged (Classroom arrange mode).
+ */
+export function Row({
+  title, badges, meta, actions, children, selected, onClick,
+  draggable, onDragStart, onDragOver, onDrop, onDragEnd,
+  dragging, dropTarget, arrangeKey, onHandlePointerDown,
+}: {
+  title: ReactNode;
+  badges?: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+  selected?: boolean;
+  onClick?: () => void;
+  draggable?: boolean;
+  onDragStart?: () => void;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDrop?: () => void;
+  onDragEnd?: () => void;
+  dragging?: boolean;
+  dropTarget?: boolean;
+  arrangeKey?: string;
+  onHandlePointerDown?: (e: React.PointerEvent) => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b px-2 py-3 last:border-b-0",
+        selected && "rounded-lg bg-muted/60",
+        onClick && "cursor-pointer rounded-lg hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        dragging && "opacity-50",
+        dropTarget && "rounded-lg outline outline-2 outline-primary",
+      )}
+      onClick={onClick}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault(); onClick();
+        }
+      } : undefined}
+      data-arrange={arrangeKey}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 font-medium">
+          {draggable && (
+            <span
+              className="touch-none select-none px-1 py-2 text-muted-foreground"
+              title="Drag to reorder" aria-hidden="true"
+              onPointerDown={onHandlePointerDown}
+            >⠿</span>
+          )}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+          {badges}
+        </div>
+        {meta && <div className="mt-0.5 text-sm text-muted-foreground">{meta}</div>}
+        {children}
+      </div>
+      {actions && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div>
+      )}
+    </div>
+  );
+}
+
+export function EmptyState({ children, compact = false }: {
+  children: ReactNode;
+  compact?: boolean;
+}) {
+  return (
+    <p className={cn("text-sm text-muted-foreground", compact ? "py-2" : "py-7")}>{children}</p>
+  );
+}
+
+/**
+ * The one fold: a quiet section that stays closed until asked.
+ * Content mounts only while open (Radix Collapsible without
+ * forceMount), so a closed fold runs no queries and holds no forms.
+ */
+export function Disclosure({ title, hint, defaultOpen = false, bodyClassName, children }: {
+  title: ReactNode;
+  hint?: ReactNode;
+  defaultOpen?: boolean;
+  bodyClassName?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-xl border bg-card">
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span>{title}</span>
+          {hint && <span className="font-normal text-muted-foreground">{hint}</span>}
+          <ChevronDown
+            aria-hidden="true"
+            className={cn("ml-auto size-4 shrink-0 transition-transform", open && "rotate-180")}
+          />
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className={cn("border-t px-4 py-4", bodyClassName)}>{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Overflow menu (⋯) for low-frequency / destructive row actions.
+ *  Children are DropdownMenuItem elements from the foundation. */
+export function OverflowMenu({ children }: { children: ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button" variant="ghost" size="icon"
+          aria-label="More actions"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <MoreHorizontal aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// Layers that sit ABOVE a Manage window and own Escape/outside
+// first: the native confirm dialog, editor slash menu + insert
+// panel, and the resource picker. While one is open the window
+// must not also close on the same press/click.
+const LAYER_ABOVE = "dialog[open], .wys__panel, .wys__menu, [data-resource-picker]";
+const layerAboveOpen = () =>
+  typeof document !== "undefined" && !!document.querySelector(LAYER_ABOVE);
+
+// Scroll lock, refcounted across nested windows (remove dialog
+// inside the member sheet): unlock only when the last one closes.
+let lockCount = 0;
+let prevOverflow = "";
+function useScrollLock() {
+  useEffect(() => {
+    if (lockCount++ === 0) {
+      prevOverflow = document.body.style.overflow ?? "";
+      document.body.style.overflow = "hidden";
+    }
+    return () => {
+      if (--lockCount === 0) document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+}
+
+function WindowOverlay({ onClick }: { onClick: () => void }) {
+  // Portal to body: a fixed overlay inside the keep-alive tab tree
+  // would hide with the tab; the window content portals too.
+  return createPortal(
+    <div
+      aria-hidden="true"
+      className="manage-root fixed inset-0 z-40 bg-[var(--scrim)]"
+      onClick={onClick}
+    />,
+    document.body,
+  );
+}
+
+// Initial focus: the field the tab marked autoFocus wins, else the
+// first editable field, else the content itself. Radix would
+// otherwise focus the first header button over the title input.
+function focusInitial(e: Event) {
+  e.preventDefault();
+  const content = e.currentTarget as HTMLElement;
+  const target = content.querySelector<HTMLElement>(
+    "[autofocus], input:not([type=hidden]):not([type=file]), textarea, [contenteditable=true]",
+  );
+  (target ?? content).focus();
+}
+
+const guardEscape = (e: KeyboardEvent) => {
+  if (layerAboveOpen()) e.preventDefault();
+};
+const guardOutside = (e: Event) => {
+  const target = (e as CustomEvent<{ originalEvent: Event }>).detail?.originalEvent
+    ?.target as HTMLElement | null;
+  if (layerAboveOpen() || target?.closest?.("[data-radix-popper-content-wrapper], [popover]"))
+    e.preventDefault();
+};
+
+/**
+ * EditorWindow: one full-width list; editing opens a popup window
+ * per entry — ~920px by default, Expand toggles fullscreen, own
+ * scroll, close X / Escape / backdrop click. Nested levels REPLACE
+ * window content: pass onBack for a "‹ Back" header action
+ * (Escape/backdrop also go back first), footer for sticky actions,
+ * initialExpanded for writing surfaces. onClose/onBack own the
+ * dirty veto: the window stays open until the tab unmounts it.
+ */
+export function EditorWindow({ title, onClose, onBack, backLabel = "Back", footer, initialExpanded = false, children }: {
+  title: ReactNode;
+  onClose: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+  footer?: ReactNode;
+  initialExpanded?: boolean;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(initialExpanded);
+  const leave = onBack ?? onClose;
+  useScrollLock();
+  return (
+    <Dialog open modal={false} onOpenChange={(open) => { if (!open) leave(); }}>
+      <WindowOverlay onClick={leave} />
+      <DialogContent
+        aria-label={typeof title === "string" ? title : "Editor"}
+        onEscapeKeyDown={guardEscape}
+        onPointerDownOutside={guardOutside}
+        onFocusOutside={(e) => e.preventDefault()}
+        onOpenAutoFocus={focusInitial}
+        className={cn(
+          "z-50 flex flex-col gap-0 overflow-hidden p-0 [&>button]:hidden",
+          expanded
+            ? "h-dvh max-h-dvh w-full max-w-none rounded-none"
+            : "h-[min(92dvh,960px)] w-[min(920px,calc(100vw-32px))] max-w-none max-sm:h-dvh max-sm:w-full max-sm:rounded-none",
+        )}
+      >
+        <div className="flex items-center justify-between gap-3 border-b px-5 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            {onBack && (
+              <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+                ‹ {backLabel}
+              </Button>
+            )}
+            <DialogTitle className="truncate text-base">{title}</DialogTitle>
+            <DialogDescription className="sr-only">
+              {typeof title === "string" ? title : "Editor"}
+            </DialogDescription>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button" variant="ghost" size="sm" aria-pressed={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? "Shrink" : "Expand"}
+            </Button>
+            <Button
+              type="button" variant="ghost" size="icon"
+              aria-label="Close editor" onClick={onClose}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+          {children}
+        </div>
+        {footer && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
+            {footer}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * SidePanel: the EditorWindow variant for a quick edit that should
+ * not cover the list — a right-hand sheet on desktop, fullscreen
+ * on phone. Same leave/veto wiring as EditorWindow.
+ */
+export function SidePanel({ title, onClose, footer, children }: {
+  title: ReactNode;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  useScrollLock();
+  return (
+    <Sheet open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <WindowOverlay onClick={onClose} />
+      <SheetContent
+        side="right"
+        aria-label={typeof title === "string" ? title : "Panel"}
+        onEscapeKeyDown={guardEscape}
+        onPointerDownOutside={guardOutside}
+        onFocusOutside={(e) => e.preventDefault()}
+        onOpenAutoFocus={focusInitial}
+        className="z-50 flex w-[min(560px,100vw)] flex-col gap-0 p-0 sm:max-w-none [&>button]:hidden"
+      >
+        <div className="flex items-center justify-between gap-3 border-b px-5 py-3">
+          <SheetTitle className="truncate text-base">{title}</SheetTitle>
+          <SheetDescription className="sr-only">
+            {typeof title === "string" ? title : "Panel"}
+          </SheetDescription>
+          <Button
+            type="button" variant="ghost" size="icon"
+            aria-label="Close panel" onClick={onClose}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+          {children}
+        </div>
+        {footer && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
+            {footer}
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/**
+ * Small decision dialog inside a window (Members remove/ban): the
+ * same non-modal Dialog composition, short content, dirty-free —
+ * Escape/backdrop cancel via onClose.
+ */
+export function DecisionDialog({ title, onClose, children }: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useScrollLock();
+  return (
+    <Dialog open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <WindowOverlay onClick={onClose} />
+      <DialogContent
+        aria-label={title}
+        onEscapeKeyDown={guardEscape}
+        onPointerDownOutside={guardOutside}
+        onFocusOutside={(e) => e.preventDefault()}
+        onOpenAutoFocus={focusInitial}
+        className="z-50 flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] max-w-none flex-col gap-3 overflow-y-auto p-5 max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:rounded-b-none [&>button]:hidden"
+      >
+        <DialogTitle className="text-base">{title}</DialogTitle>
+        <DialogDescription className="sr-only">{title}</DialogDescription>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * StickySaveBar: appears only while there is something unsaved,
+ * pinned to the bottom of the scroll area so Save is never hunted
+ * for. Renders nothing at zero changes.
+ */
+export function StickySaveBar({ changes, saving = false, onSave, onDiscard }: {
+  changes: number;
+  saving?: boolean;
+  onSave: () => void;
+  onDiscard?: () => void;
+}) {
+  if (changes <= 0) return null;
+  return (
+    <div
+      role="region" aria-label="Unsaved changes"
+      className="sticky bottom-4 z-30 mt-6 flex flex-wrap items-center gap-2 rounded-xl border bg-background px-4 py-3 shadow-lg"
+    >
+      <span className="mr-auto text-sm font-semibold" aria-live="polite">
+        {formatNumber(changes)} unsaved change{changes === 1 ? "" : "s"}
+      </span>
+      {onDiscard && (
+        <Button type="button" variant="ghost" disabled={saving} onClick={onDiscard}>
+          Discard
+        </Button>
+      )}
+      <Button type="button" disabled={saving} onClick={onSave}>
+        {saving ? "Saving…" : "Save changes"}
+      </Button>
+    </div>
+  );
+}
+
+/** Tabs inside a window or Settings: Radix Tabs (arrow/Home/End
+ *  keys, selection follows focus). Content stays tab-owned. */
+export function WindowTabs({ tabs, active, onChange, className }: {
+  tabs: [string, string][];
+  active: string;
+  onChange: (id: string) => void;
+  className?: string;
+}) {
+  const labelId = useId();
+  return (
+    <Tabs value={active} onValueChange={onChange} className={cn("mb-4", className)}>
+      <TabsList
+        aria-labelledby={labelId}
+        className="h-auto max-w-full flex-wrap justify-start gap-1"
+      >
+        <span id={labelId} className="sr-only">Sections</span>
+        {tabs.map(([id, label]) => (
+          <TabsTrigger key={id} value={id} className="min-h-9">
+            {label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
+  );
+}

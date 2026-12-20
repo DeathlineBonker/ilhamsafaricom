@@ -2,7 +2,7 @@
 // Own profile: one identity card, nothing else competing (Skool pattern).
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
-import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
+import { longDate } from "../../../lib/format";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
@@ -35,7 +35,7 @@ const joinedLabel = viewer?.joined_at
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
   <section class="profile-card">
     <Avatar name={name} avatarUrl={avatarUrlFromIdentity(user)} size={112} level={level.level} />
-    <h1>{name}{viewer?.is_owner === 1 && <span title="Owner"> 👑</span>}</h1>
+    <h1>{name}{viewer?.is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</h1>
     <p class="profile-card__level">Level {level.level} - {level.title}</p>
     <p class="profile-card__meta">{level.points} points{level.toNext !== null && <> · {level.toNext} {level.toNext === 1 ? "point" : "points"} to level up</>}</p>
     <div class="profile-card__bar" role="progressbar" aria-valuenow={level.pct} aria-valuemin="0" aria-valuemax="100" aria-label="Progress to next level">

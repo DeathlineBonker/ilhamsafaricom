@@ -1,6 +1,7 @@
 // Shared PostCard actions (feed + search): overflow menu, pin/unpin,
-// edit link is plain navigation, delete, report, like. One implementation
-// so every card menu behaves the same, pinned or not.
+// edit (one click: cm:open-post carries the edit intent), delete,
+// report, like. One implementation so every card menu behaves the
+// same, pinned or not.
 import { COMMUNITY_PATH } from "./constants";
 import { api, envelopeMessage, readEnvelope } from "./member-api";
 import { attachMenu, installOverlay } from "./overlay";
@@ -161,6 +162,13 @@ export function postCardClickAction(input: {
   return input.modifier ? "new-tab" : "open";
 }
 
+/** cm:open-post detail: the Edit menu item is the only sender that
+ *  carries edit intent; a card-body click never does, so opening a
+ *  post can never drop the reader into the editor by accident. */
+export function openPostDetail(href: string, edit = false): { href: string; edit?: true } {
+  return edit ? { href, edit: true } : { href };
+}
+
 const INTERACTIVE_SELECTOR =
   "a, button, input, select, textarea, label, summary, [role='menu'], .share";
 
@@ -175,12 +183,21 @@ export function initPostCardActions(): void {
     const card = target.closest<HTMLElement>(".post[data-post-href]");
     const href = card?.dataset.postHref;
     if (!card || !href) return;
+    // Edit once-click: author menu item opens the modal already in
+    // edit mode (layout forwards cm:edit-post to PostModal).
+    const editBtn = target.closest<HTMLElement>("[data-edit-post]");
+    if (editBtn) {
+      document.dispatchEvent(new CustomEvent("cm:open-post", {
+        detail: { ...openPostDetail(editBtn.dataset.editPost || href, true), trigger: card },
+      }));
+      return;
+    }
     const action = postCardClickAction({
       interactive: !!target.closest(INTERACTIVE_SELECTOR),
       hasSelection: !!window.getSelection()?.toString(),
       modifier: e.metaKey || e.ctrlKey || e.shiftKey,
     });
-    if (action === "open") document.dispatchEvent(new CustomEvent("cm:open-post", { detail: { href, trigger: card } }));
+    if (action === "open") document.dispatchEvent(new CustomEvent("cm:open-post", { detail: { ...openPostDetail(href), trigger: card } }));
     else if (action === "new-tab") window.open(href, "_blank", "noopener");
   });
   // O1: card ⋯ menus are popovers owned by overlay.ts. Attach each

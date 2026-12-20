@@ -3,12 +3,12 @@
   "version": "1",
   "meta": {
     "name": "Ilham Safari",
-    "description": "Websites and systems for human and AI collaboration",
+    "description": "Websites & systems for human + AI collaboration",
     "author": "Ilham Safari"
   },
   "settings": {
     "title": "ILHAMSAFARI",
-    "tagline": "Websites and systems for human and AI collaboration",
+    "tagline": "Websites & systems for human + AI collaboration",
     "seo": {
       "titleSeparator": "|"
     }
@@ -872,7 +872,7 @@
     {
       "id": "menu:primary:en",
       "name": "primary",
-      "label": "Primary Navigation",
+      "label": "Primary",
       "items": [
         {
           "type": "custom",
@@ -946,7 +946,7 @@
       "items": [
         {
           "type": "custom",
-          "label": "Business websites & publishing",
+          "label": "Business websites",
           "url": "/#service-business-websites"
         },
         {
@@ -966,7 +966,7 @@
         },
         {
           "type": "custom",
-          "label": "AI workspace & orchestration",
+          "label": "AI workspace",
           "url": "/#service-ai-orchestration"
         }
       ]
@@ -1028,7 +1028,7 @@
     {
       "id": "menu:primary:id",
       "name": "primary",
-      "label": "Navigasi Utama",
+      "label": "Utama",
       "locale": "id",
       "translationOf": "menu:primary:en",
       "items": [
@@ -1106,7 +1106,7 @@
       "items": [
         {
           "type": "custom",
-          "label": "Website bisnis & publikasi",
+          "label": "Website bisnis",
           "url": "/id#service-business-websites"
         },
         {
@@ -1126,7 +1126,7 @@
         },
         {
           "type": "custom",
-          "label": "Ruang kerja AI & orkestrasi",
+          "label": "Ruang kerja AI",
           "url": "/id#service-ai-orchestration"
         }
       ]
@@ -1203,8 +1203,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "hero",
-              "headline": "Websites and digital systems built for human and AI collaboration",
-              "subheadline": "High-performance websites and automated systems connected directly to daily operations. Capture qualified leads, remove repetitive manual tasks, and stay easy to find on Google and AI search.",
+              "headline": "Websites & systems for human + AI collaboration",
+              "subheadline": "Fast websites and automation tied to daily operations. Capture leads, remove repetitive work, stay findable on Google and AI search.",
               "primary_cta_label": "Start Project",
               "primary_cta_url": "/contact",
               "secondary_cta_label": "See how it works",
@@ -1219,20 +1219,20 @@
                 {
                   "icon": "users",
                   "title": "Human & AI collaboration",
-                  "description": "Strengthening teams, not replacing them. Systems designed to amplify your team's ability, with AI removing repetitive work from the daily routine."
+                  "description": "Strengthening teams, not replacing them. AI removes repetitive work from the daily routine."
                 },
                 {
                   "icon": "zap",
                   "title": "Fast & conversion-led",
-                  "description": "Credibility visitors can feel. Fast websites without technical bloat, built to earn trust and turn visitors into inquiries."
+                  "description": "Fast websites without bloat, built to earn trust and turn visitors into inquiries."
                 },
                 {
                   "icon": "shield",
                   "title": "Zero-bloat independence",
-                  "description": "An asset you fully own. Independent architecture owned entirely by your business, with no vendor lock-in or tangled subscriptions."
+                  "description": "An asset you fully own. No vendor lock-in or tangled subscriptions."
                 }
               ],
-              "subheadline": "The principles behind everything built"
+              "subheadline": "Principles behind the work"
             },
             {
               "_type": "marketing_features",
@@ -1243,7 +1243,7 @@
                 {
                   "icon": "globe",
                   "title": "Business websites and publishing",
-                  "description": "Instant-loading websites with clean architecture, direct content publishing, and multi-language support."
+                  "description": "Instant-loading websites, direct publishing, multi-language."
                 },
                 {
                   "icon": "gauge",
@@ -1258,12 +1258,12 @@
                 {
                   "icon": "chart",
                   "title": "Search and AI answer engine optimization",
-                  "description": "Clean structured data and clear content hierarchy, so your business ranks on Google and gets cited by AI."
+                  "description": "Structured data and clear hierarchy, so you rank on Google and get cited by AI."
                 },
                 {
                   "icon": "cloud",
                   "title": "AI workspace setup and orchestration",
-                  "description": "Connect AI directly to your existing databases and daily tools."
+                  "description": "AI connected to your databases and daily tools."
                 }
               ],
               "anchor_id": "services"
@@ -1273,7 +1273,7 @@
               "_version": 1,
               "_key": "service-business-websites",
               "headline": "Business websites and publishing",
-              "body": "Instant-loading websites with clean architecture, direct content publishing, and multi-language support. Built to earn credibility and turn visitors into inquiries.",
+              "body": "Instant-loading websites, direct publishing, multi-language. Built to earn credibility and inquiries.",
               "points": "Business website\nIndependent CMS\nMultiple languages",
               "cta_label": "Discuss this need",
               "cta_url": "/contact",
@@ -1291,7 +1291,7 @@
               "_version": 1,
               "_key": "service-internal-tools",
               "headline": "Internal tools and workflow automation",
-              "body": "Custom dashboards and internal apps that replace scattered spreadsheets. Shaped around your team's routine to remove daily coordination bottlenecks.",
+              "body": "Dashboards and internal apps replacing scattered spreadsheets, shaped around your team's routine.",
               "points": "Custom dashboard\nSOP-based workflows\nTask automation",
               "cta_label": "Discuss this need",
               "cta_url": "/contact",
@@ -1310,7 +1310,7 @@
               "_version": 1,
               "_key": "service-mvp-development",
               "headline": "Focused MVP development",
-              "body": "A working first release of your product idea, delivered in weeks. Stable enough for real users and early market feedback before larger investment.",
+              "body": "A working first release, delivered in weeks. Stable for real users and early feedback.",
               "points": "Working first release\nCore product flows\nUser feedback",
               "cta_label": "Discuss this need",
               "cta_url": "/contact",
@@ -1328,7 +1328,7 @@
               "_version": 1,
               "_key": "service-search-ai-optimization",
               "headline": "Search and AI answer engine optimization",
-              "body": "Clean structured data and clear content hierarchy, so your business ranks on Google and gets cited accurately when clients ask ChatGPT or Perplexity.",
+              "body": "Structured data and clear hierarchy, so you rank on Google and get cited by ChatGPT or Perplexity.",
               "points": "Structured data\nContent hierarchy\nSearch + AI",
               "cta_label": "Discuss this need",
               "cta_url": "/contact",
@@ -1347,7 +1347,7 @@
               "_version": 1,
               "_key": "service-ai-orchestration",
               "headline": "AI workspace setup and orchestration",
-              "body": "Connect AI directly to your existing databases and daily tools. Drafting, data cleanup, and recurring back-office tasks run on their own.",
+              "body": "AI connected to your databases and tools. Drafting, cleanup, recurring back-office tasks run themselves.",
               "points": "AI workspace\nConnected tools\nBack-office workflows",
               "cta_label": "Discuss this need",
               "cta_url": "/contact",
@@ -1379,17 +1379,17 @@
                 {
                   "icon": "chart",
                   "title": "Workflow audit and bottleneck mapping",
-                  "description": "Review current workflows to find where time is lost or where prospective clients drop off."
+                  "description": "Find where time is lost or clients drop off."
                 },
                 {
                   "icon": "zap",
                   "title": "High-impact implementation",
-                  "description": "Build the most critical improvement first, so the value shows up right away."
+                  "description": "Build the most critical improvement first; value shows immediately."
                 },
                 {
                   "icon": "trend",
                   "title": "Gradual expansion",
-                  "description": "Connect supporting tools and add automation step by step once the core setup runs reliably."
+                  "description": "Add tools and automation step by step once the core runs reliably."
                 }
               ],
               "anchor_id": "how-it-works"
@@ -1409,7 +1409,7 @@
               "_version": 1,
               "_key": "final-cta",
               "headline": "Ready to tidy up your website and workflow?",
-              "body": "Share the bottleneck you want gone or the product you want to build. Get practical options and a sensible next step.",
+              "body": "Share the bottleneck or product. Get practical options and a sensible next step.",
               "primary_cta_label": "Share your project",
               "primary_cta_url": "/contact",
               "secondary_cta_label": "See how it works",
@@ -1430,7 +1430,7 @@
               "_version": 1,
               "_key": "how-hero",
               "headline": "Clear terms. Practical delivery.",
-              "subheadline": "You work directly with me, from diagnosing the problem to launch.",
+              "subheadline": "Directly with me, from diagnosis to launch.",
               "primary_cta_label": "Share your project",
               "primary_cta_url": "/contact"
             },
@@ -1443,30 +1443,30 @@
                 {
                   "icon": "bell",
                   "title": "30-minute discovery call",
-                  "description": "We look at your bottlenecks or website issues. If a simple workflow change solves the problem without new software, I tell you up front."
+                  "description": "We look at bottlenecks. If a simple workflow change solves it without software, I say so up front."
                 },
                 {
                   "icon": "file",
                   "title": "Scope & architecture lock",
-                  "description": "A one-page spec covers deliverables, the tech stack, sprint timelines, and a fixed price. No hidden fees."
+                  "description": "One-page spec: deliverables, stack, timelines, fixed price. No hidden fees."
                 },
                 {
                   "icon": "zap",
                   "title": "Build & private staging",
-                  "description": "The system is built around the needs we agreed on. You can test working progress on private staging from week one."
+                  "description": "Built to agreed needs. Test progress on private staging from week one."
                 },
                 {
                   "icon": "check",
                   "title": "QA & team handover",
-                  "description": "Performance checks targeting Lighthouse 90+, accessibility, and mobile layouts. Short Loom videos and a 30-minute walkthrough help your team run the system."
+                  "description": "Lighthouse 90+, accessibility, mobile. Loom videos + 30-minute walkthrough for your team."
                 },
                 {
                   "icon": "star",
                   "title": "Launch & bug-fix support",
-                  "description": "Domain and DNS setup, GitHub repository and account access handover. A 14-day bug-fix window follows launch."
+                  "description": "Domain/DNS, GitHub and account handover. 14-day bug-fix window."
                 }
               ],
-              "subheadline": "We agree on the scope, then build and test real progress together."
+              "subheadline": "Agree scope, then build and test together."
             },
             {
               "_type": "marketing_text",
@@ -1481,14 +1481,14 @@
                     {
                       "_type": "span",
                       "_key": "pt-88s",
-                      "text": "Already have a tech stack or architecture standards? I adapt quickly to your existing codebase and setup, whether it runs on Postgres, Cloudflare, Vercel, or custom infrastructure. Starting from scratch? We talk through the best options together before writing any code. The goal stays the same: fast delivery, low maintenance hassle, and sensible running costs, with or without a CMS.",
+                      "text": "Have a stack or standards? I adapt to your codebase — Postgres, Cloudflare, Vercel, custom. Starting from scratch? We choose together before coding. Goal: fast delivery, low maintenance, sensible costs, with or without a CMS.",
                       "marks": []
                     }
                   ],
                   "markDefs": []
                 }
               ],
-              "headline": "Flexible tools, fitted to your workflow"
+              "headline": "Flexible tools, fitted to you"
             },
             {
               "_type": "marketing_features",
@@ -1499,17 +1499,17 @@
                 {
                   "icon": "lock",
                   "title": "50% — At the start",
-                  "description": "Reserves the schedule and covers architecture research, copy structure, and the sitemap."
+                  "description": "Reserves schedule; architecture research, copy structure, sitemap."
                 },
                 {
                   "icon": "chart",
                   "title": "30% — Staging approval",
-                  "description": "Only after core features and data integrations are working on private staging."
+                  "description": "After core features and integrations work on staging."
                 },
                 {
                   "icon": "sun",
                   "title": "20% — Before launch",
-                  "description": "After final sign-off, before the domain goes live and the repository is handed over."
+                  "description": "After sign-off, before domain launch and repo handover."
                 }
               ]
             },
@@ -1521,7 +1521,7 @@
               "items": [
                 {
                   "question": "Do I need to be technical?",
-                  "answer": "No. Tell me the business problem you want solved. I explain the technical choices and trade-offs in plain English."
+                  "answer": "No. Tell me the business problem; I explain choices in plain English."
                 },
                 {
                   "question": "Who writes the code?",
@@ -1529,15 +1529,15 @@
                 },
                 {
                   "question": "What if we want new features?",
-                  "answer": "Small changes can fit within the sprint. Larger requests get estimated separately or planned for the next phase to keep the main launch on schedule."
+                  "answer": "Small changes fit the sprint. Larger ones are estimated separately or planned next phase."
                 },
                 {
                   "question": "How do we stay in touch?",
-                  "answer": "Async-first through Slack or email, with regular staging updates. Responses within 24 hours on business days."
+                  "answer": "Async-first via Slack or email, regular staging updates. Replies within 24h on business days."
                 },
                 {
                   "question": "What happens after launch?",
-                  "answer": "A 14-day bug-fix warranty and full ownership of your code, domain, and data. Ongoing maintenance or new features can be arranged through a retainer and follow-up sprints."
+                  "answer": "14-day bug-fix warranty; full ownership of code, domain, data. Maintenance via retainer/sprints."
                 }
               ]
             },
@@ -1546,7 +1546,7 @@
               "_version": 1,
               "_key": "how-cta",
               "headline": "Start with the problem you have.",
-              "body": "Tell me what is happening now and what you want to change. We will work out the next step.",
+              "body": "Tell me what is happening and what you want changed. We work out the next step.",
               "primary_cta_label": "Share your project",
               "primary_cta_url": "/contact"
             }
@@ -1565,7 +1565,7 @@
               "_version": 1,
               "_key": "cs-hero",
               "headline": "Case Studies",
-              "subheadline": "Project notes, technical decisions, and lessons from real implementations.",
+              "subheadline": "Project notes and lessons from real implementations.",
               "primary_cta_label": "Share your project",
               "primary_cta_url": "/contact"
             },
@@ -1605,7 +1605,7 @@
               "_version": 1,
               "_key": "contact-hero",
               "headline": "Get hours back every week",
-              "subheadline": "Tell us the repetitive work eating your time — websites, automation, or an MVP — and get practical options and a sensible next step."
+              "subheadline": "Tell us the repetitive work eating your time — websites, automation, or an MVP."
             },
             {
               "_type": "marketing_text",
@@ -1620,7 +1620,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-90s",
-                      "text": "Share your project: what outcome you want, what is slowing you down, and what success looks like for you.",
+                      "text": "Share your project: outcome wanted, what slows you down, what success looks like.",
                       "marks": []
                     }
                   ],
@@ -1648,7 +1648,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-92s",
-                      "text": "Your name, email, and project details are used to respond to this enquiry. You won't be added to a mailing list.",
+                      "text": "Name, email, project details are used to reply. No mailing list.",
                       "marks": []
                     }
                   ],
@@ -1673,8 +1673,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "hero",
-              "headline": "Website dan sistem digital yang dibangun untuk kolaborasi manusia dan AI",
-              "subheadline": "Website berperforma tinggi dan sistem otomatis yang terhubung langsung ke operasional harian. Menangkap prospek berkualitas, menghapus tugas manual yang berulang, dan tetap mudah ditemukan di Google dan pencarian AI.",
+              "headline": "Website & sistem untuk kolaborasi manusia + AI",
+              "subheadline": "Website cepat dan otomatisasi terhubung ke operasional harian. Tangkap prospek, hapus kerja manual berulang, tetap ditemukan di Google dan pencarian AI.",
               "primary_cta_label": "Mulai Proyek",
               "primary_cta_url": "/id/kontak",
               "secondary_cta_label": "Lihat cara kerjanya",
@@ -1684,25 +1684,25 @@
               "_type": "marketing_features",
               "_version": 1,
               "_key": "principles",
-              "headline": "Dibangun untuk operasional bisnis yang nyata.",
+              "headline": "Dibangun untuk operasional nyata.",
               "features": [
                 {
                   "icon": "users",
                   "title": "Kolaborasi Manusia & AI",
-                  "description": "Memperkuat tim, bukan menggantikan mereka. Sistem yang dirancang untuk melipatgandakan kemampuan tim Anda, dengan AI yang menghapus pekerjaan berulang dari rutinitas harian."
+                  "description": "Memperkuat tim, bukan menggantikan. AI menghapus pekerjaan berulang dari rutinitas."
                 },
                 {
                   "icon": "zap",
                   "title": "Cepat & berorientasi konversi",
-                  "description": "Kredibilitas yang bisa dirasakan pengunjung. Website cepat tanpa beban teknis, dibangun untuk meraih kepercayaan dan mengubah pengunjung menjadi calon klien."
+                  "description": "Website cepat tanpa beban teknis, meraih kepercayaan dan mengubah pengunjung jadi calon klien."
                 },
                 {
                   "icon": "shield",
                   "title": "Mandiri tanpa beban",
-                  "description": "Aset yang sepenuhnya milik Anda. Arsitektur mandiri yang sepenuhnya dimiliki bisnis Anda, tanpa ketergantungan vendor atau langganan yang membelit."
+                  "description": "Aset sepenuhnya milik Anda. Tanpa ketergantungan vendor atau langganan membelit."
                 }
               ],
-              "subheadline": "Prinsip di balik semua yang dibangun"
+              "subheadline": "Prinsip di balik pekerjaan ini"
             },
             {
               "_type": "marketing_features",
@@ -1713,7 +1713,7 @@
                 {
                   "icon": "globe",
                   "title": "Website bisnis dan publikasi",
-                  "description": "Website yang langsung tampil dengan arsitektur bersih, publikasi konten langsung, dan dukungan multi-bahasa."
+                  "description": "Website langsung tampil, publikasi langsung, multi-bahasa."
                 },
                 {
                   "icon": "gauge",
@@ -1728,12 +1728,12 @@
                 {
                   "icon": "chart",
                   "title": "Optimasi pencarian dan mesin jawab AI",
-                  "description": "Data terstruktur yang bersih dan hierarki konten yang jelas, agar bisnis Anda muncul di Google dan dikutip oleh AI."
+                  "description": "Data terstruktur dan hierarki jelas, agar muncul di Google dan dikutip AI."
                 },
                 {
                   "icon": "cloud",
                   "title": "Penyiapan dan orkestrasi ruang kerja AI",
-                  "description": "Menghubungkan AI langsung ke database dan perkakas harian Anda."
+                  "description": "AI terhubung ke database dan perkakas harian Anda."
                 }
               ],
               "anchor_id": "services"
@@ -1743,7 +1743,7 @@
               "_version": 1,
               "_key": "service-business-websites",
               "headline": "Website bisnis dan publikasi",
-              "body": "Website yang langsung tampil dengan arsitektur bersih, publikasi konten langsung, dan dukungan multi-bahasa. Dibangun untuk meraih kredibilitas dan mengubah pengunjung menjadi calon klien.",
+              "body": "Website langsung tampil, publikasi langsung, multi-bahasa. Dibangun untuk kredibilitas dan calon klien.",
               "points": "Website bisnis\nCMS mandiri\nMulti-bahasa",
               "cta_label": "Diskusikan kebutuhan ini",
               "cta_url": "/id/kontak",
@@ -1761,7 +1761,7 @@
               "_version": 1,
               "_key": "service-internal-tools",
               "headline": "Perkakas internal dan otomatisasi alur kerja",
-              "body": "Dasbor kustom dan aplikasi internal yang menggantikan spreadsheet yang tersebar. Dibentuk mengikuti rutinitas tim Anda untuk menghapus hambatan koordinasi harian.",
+              "body": "Dasbor dan aplikasi internal pengganti spreadsheet tersebar, mengikuti rutinitas tim Anda.",
               "points": "Dasbor kustom\nAlur kerja berbasis SOP\nOtomatisasi tugas",
               "cta_label": "Diskusikan kebutuhan ini",
               "cta_url": "/id/kontak",
@@ -1780,7 +1780,7 @@
               "_version": 1,
               "_key": "service-mvp-development",
               "headline": "Pengembangan MVP yang terfokus",
-              "body": "Rilis pertama yang berfungsi dari ide produk Anda, selesai dalam hitungan minggu. Cukup stabil untuk pengguna nyata dan umpan balik pasar awal sebelum investasi yang lebih besar.",
+              "body": "Rilis pertama yang berfungsi, selesai dalam hitungan minggu. Stabil untuk pengguna nyata dan umpan balik awal.",
               "points": "Rilis pertama yang berfungsi\nAlur produk inti\nUmpan balik pengguna",
               "cta_label": "Diskusikan kebutuhan ini",
               "cta_url": "/id/kontak",
@@ -1798,7 +1798,7 @@
               "_version": 1,
               "_key": "service-search-ai-optimization",
               "headline": "Optimasi pencarian dan mesin jawab AI",
-              "body": "Data terstruktur yang bersih dan hierarki konten yang jelas, agar bisnis Anda muncul di Google dan dikutip secara akurat saat klien bertanya ke ChatGPT atau Perplexity.",
+              "body": "Data terstruktur dan hierarki jelas, agar muncul di Google dan dikutip ChatGPT atau Perplexity.",
               "points": "Data terstruktur\nHierarki konten\nPencarian + AI",
               "cta_label": "Diskusikan kebutuhan ini",
               "cta_url": "/id/kontak",
@@ -1817,7 +1817,7 @@
               "_version": 1,
               "_key": "service-ai-orchestration",
               "headline": "Penyiapan dan orkestrasi ruang kerja AI",
-              "body": "Menghubungkan AI langsung ke database dan perkakas harian Anda. Penyusunan draf, pembersihan data, dan tugas back-office yang berulang berjalan sendiri.",
+              "body": "AI terhubung ke database dan perkakas Anda. Draf, pembersihan data, tugas back-office berulang berjalan sendiri.",
               "points": "Ruang kerja AI\nPerkakas terhubung\nAlur kerja back-office",
               "cta_label": "Diskusikan kebutuhan ini",
               "cta_url": "/id/kontak",
@@ -1849,17 +1849,17 @@
                 {
                   "icon": "chart",
                   "title": "Audit alur kerja dan pemetaan hambatan",
-                  "description": "Meninjau alur kerja saat ini untuk menemukan di mana waktu terbuang atau di mana calon klien berhenti."
+                  "description": "Temukan di mana waktu terbuang atau calon klien berhenti."
                 },
                 {
                   "icon": "zap",
                   "title": "Implementasi berdampak tinggi",
-                  "description": "Membangun perbaikan yang paling kritis terlebih dahulu, agar nilainya langsung terasa."
+                  "description": "Bangun perbaikan paling kritis dulu; nilainya langsung terasa."
                 },
                 {
                   "icon": "trend",
                   "title": "Perluasan bertahap",
-                  "description": "Menghubungkan perkakas pendukung dan menambah otomatisasi selangkah demi selangkah setelah penyiapan inti berjalan dengan andal."
+                  "description": "Tambah perkakas dan otomatisasi bertahap setelah inti berjalan andal."
                 }
               ],
               "anchor_id": "how-it-works"
@@ -1879,7 +1879,7 @@
               "_version": 1,
               "_key": "final-cta",
               "headline": "Siap merapikan website dan alur kerja Anda?",
-              "body": "Ceritakan hambatan yang ingin Anda hilangkan atau produk yang ingin Anda bangun. Dapatkan pilihan yang praktis dan langkah selanjutnya yang masuk akal.",
+              "body": "Ceritakan hambatan atau produk Anda. Dapatkan pilihan praktis dan langkah masuk akal.",
               "primary_cta_label": "Ceritakan proyek Anda",
               "primary_cta_url": "/id/kontak",
               "secondary_cta_label": "Lihat cara kerjanya",
@@ -1901,8 +1901,8 @@
               "_type": "marketing_hero",
               "_version": 1,
               "_key": "how-hero",
-              "headline": "Ketentuan yang jelas. Pelaksanaan yang praktis.",
-              "subheadline": "Anda bekerja langsung dengan saya, dari mendiagnosis masalah hingga peluncuran.",
+              "headline": "Ketentuan jelas. Pelaksanaan praktis.",
+              "subheadline": "Langsung dengan saya, dari diagnosis hingga peluncuran.",
               "primary_cta_label": "Ceritakan proyek Anda",
               "primary_cta_url": "/id/kontak"
             },
@@ -1915,30 +1915,30 @@
                 {
                   "icon": "bell",
                   "title": "Panggilan penemuan 30 menit",
-                  "description": "Kami melihat hambatan atau masalah website Anda. Jika perubahan alur kerja yang sederhana menyelesaikan masalah tanpa perangkat lunak baru, saya sampaikan di awal."
+                  "description": "Kami lihat hambatannya. Jika perubahan alur sederhana cukup tanpa perangkat lunak, saya sampaikan di awal."
                 },
                 {
                   "icon": "file",
                   "title": "Penguncian lingkup & arsitektur",
-                  "description": "Spesifikasi satu halaman mencakup hasil kerja, teknologi yang dipakai, jadwal sprint, dan harga tetap. Tanpa biaya tersembunyi."
+                  "description": "Spesifikasi satu halaman: hasil, teknologi, jadwal, harga tetap. Tanpa biaya tersembunyi."
                 },
                 {
                   "icon": "zap",
                   "title": "Pembangunan & staging privat",
-                  "description": "Sistem dibangun mengikuti kebutuhan yang kita sepakati. Anda bisa menguji perkembangan yang berjalan di staging privat sejak minggu pertama."
+                  "description": "Dibangun sesuai kebutuhan. Uji perkembangan di staging privat sejak minggu pertama."
                 },
                 {
                   "icon": "check",
                   "title": "QA & serah terima ke tim",
-                  "description": "Pemeriksaan performa dengan target Lighthouse 90+, aksesibilitas, dan tampilan seluler. Video Loom singkat dan sesi peninjauan 30 menit membantu tim Anda menjalankan sistem."
+                  "description": "Lighthouse 90+, aksesibilitas, seluler. Video Loom + peninjauan 30 menit untuk tim Anda."
                 },
                 {
                   "icon": "star",
                   "title": "Peluncuran & dukungan perbaikan bug",
-                  "description": "Penyiapan domain dan DNS, serah terima repositori GitHub dan akses akun. Masa perbaikan bug 14 hari setelah peluncuran."
+                  "description": "Domain/DNS, serah terima GitHub dan akun. Masa perbaikan bug 14 hari."
                 }
               ],
-              "subheadline": "Kita sepakati lingkupnya, lalu membangun dan menguji perkembangan nyata bersama."
+              "subheadline": "Sepakati lingkup, lalu bangun dan uji bersama."
             },
             {
               "_type": "marketing_text",
@@ -1953,14 +1953,14 @@
                     {
                       "_type": "span",
                       "_key": "pt-88s",
-                      "text": "Sudah punya teknologi atau standar arsitektur? Saya cepat beradaptasi dengan codebase dan penyiapan Anda yang sudah ada, entah berjalan di Postgres, Cloudflare, Vercel, atau infrastruktur kustom. Memulai dari nol? Kita bahas pilihan terbaik bersama sebelum menulis kode apa pun. Tujuannya tetap sama: pengiriman cepat, perawatan yang tidak merepotkan, dan biaya berjalan yang masuk akal, dengan atau tanpa CMS.",
+                      "text": "Sudah punya teknologi atau standar? Saya beradaptasi dengan codebase Anda — Postgres, Cloudflare, Vercel, kustom. Dari nol? Kita pilih bersama sebelum menulis kode. Tujuan: pengiriman cepat, perawatan ringan, biaya masuk akal, dengan/tanpa CMS.",
                       "marks": []
                     }
                   ],
                   "markDefs": []
                 }
               ],
-              "headline": "Perkakas fleksibel, disesuaikan dengan alur kerja Anda"
+              "headline": "Perkakas fleksibel, disesuaikan untuk Anda"
             },
             {
               "_type": "marketing_features",
@@ -1971,12 +1971,12 @@
                 {
                   "icon": "lock",
                   "title": "50% — Di awal",
-                  "description": "Mengamankan jadwal dan mencakup riset arsitektur, struktur tulisan, dan peta situs."
+                  "description": "Mengamankan jadwal; riset arsitektur, struktur tulisan, peta situs."
                 },
                 {
                   "icon": "chart",
                   "title": "30% — Persetujuan staging",
-                  "description": "Hanya setelah fitur inti dan integrasi data berjalan di staging privat."
+                  "description": "Setelah fitur inti dan integrasi berjalan di staging."
                 },
                 {
                   "icon": "sun",
@@ -1993,7 +1993,7 @@
               "items": [
                 {
                   "question": "Apakah saya harus paham teknis?",
-                  "answer": "Tidak. Ceritakan masalah bisnis yang ingin Anda selesaikan. Saya menjelaskan pilihan teknis dan konsekuensinya dengan bahasa yang sederhana."
+                  "answer": "Tidak. Ceritakan masalah bisnisnya; saya jelaskan pilihan dengan bahasa sederhana."
                 },
                 {
                   "question": "Siapa yang menulis kodenya?",
@@ -2001,15 +2001,15 @@
                 },
                 {
                   "question": "Bagaimana jika kami ingin fitur baru?",
-                  "answer": "Perubahan kecil bisa masuk dalam sprint. Permintaan yang lebih besar diestimasi terpisah atau direncanakan untuk fase berikutnya agar peluncuran utama tetap sesuai jadwal."
+                  "answer": "Perubahan kecil masuk sprint. Yang besar diestimasi terpisah atau fase berikutnya."
                 },
                 {
                   "question": "Bagaimana kita tetap berkomunikasi?",
-                  "answer": "Utamanya asinkron melalui Slack atau email, dengan pembaruan staging berkala. Balasan dalam 24 jam pada hari kerja."
+                  "answer": "Utamanya asinkron via Slack/email, pembaruan staging berkala. Balasan dalam 24 jam hari kerja."
                 },
                 {
                   "question": "Apa yang terjadi setelah peluncuran?",
-                  "answer": "Garansi perbaikan bug 14 hari dan kepemilikan penuh atas kode, domain, dan data Anda. Perawatan berkelanjutan atau fitur baru bisa diatur melalui retainer dan sprint lanjutan."
+                  "answer": "Garansi perbaikan bug 14 hari; kepemilikan penuh kode, domain, data. Perawatan via retainer/sprint."
                 }
               ]
             },
@@ -2018,7 +2018,7 @@
               "_version": 1,
               "_key": "how-cta",
               "headline": "Mulai dari masalah yang Anda miliki.",
-              "body": "Ceritakan apa yang terjadi sekarang dan apa yang ingin Anda ubah. Kita akan menentukan langkah selanjutnya.",
+              "body": "Ceritakan kondisi sekarang dan yang ingin diubah. Kita tentukan langkah berikutnya.",
               "primary_cta_label": "Ceritakan proyek Anda",
               "primary_cta_url": "/id/kontak"
             }
@@ -2039,7 +2039,7 @@
               "_version": 1,
               "_key": "cs-hero",
               "headline": "Studi Kasus",
-              "subheadline": "Catatan proyek, keputusan teknis, dan pelajaran dari implementasi nyata.",
+              "subheadline": "Catatan proyek dan pelajaran dari implementasi nyata.",
               "primary_cta_label": "Ceritakan proyek Anda",
               "primary_cta_url": "/id/kontak"
             },
@@ -2081,7 +2081,7 @@
               "_version": 1,
               "_key": "contact-hero",
               "headline": "Dapatkan kembali berjam-jam setiap minggu",
-              "subheadline": "Ceritakan pekerjaan repetitif yang menyita waktumu — website, otomatisasi, atau MVP — dan dapatkan opsi praktis serta langkah berikutnya yang masuk akal"
+              "subheadline": "Ceritakan pekerjaan repetitif yang menyita waktumu — website, otomatisasi, atau MVP."
             },
             {
               "_type": "marketing_text",
@@ -2096,7 +2096,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-90s",
-                      "text": "Ceritakan hasil yang kamu inginkan, apa yang memperlambatmu, dan seperti apa sukses bagimu.",
+                      "text": "Ceritakan hasil yang diinginkan, yang memperlambatmu, dan sukses bagimu.",
                       "marks": []
                     }
                   ],
@@ -2124,7 +2124,7 @@
                     {
                       "_type": "span",
                       "_key": "pt-92s",
-                      "text": "Nama, email, dan detail proyek Anda digunakan untuk menjawab pertanyaan ini. Anda tidak akan ditambahkan ke milis.",
+                      "text": "Nama, email, detail proyek untuk menjawab. Tanpa milis.",
                       "marks": []
                     }
                   ],

@@ -3,9 +3,16 @@
 // tabs) + URL state (#tab or #tab/<selection>, pushState so Back works) +
 // dirty guard on tab switch. English only.
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Button } from "../../../src/components/ui/button";
 import { call } from "./admin/api";
-import { css } from "./admin/styles";
-import { Skeleton, useConfirm } from "./admin/ui";
+// Bundle (C15): the shell imports Badge/Skeleton/formatNumber from
+// their light owners, never admin/window.tsx — importing the window
+// owner pulled every Radix primitive into the first-load shell
+// chunk (+23KB gzip). Tabs still compose through window.tsx.
+import { Badge } from "../../../src/components/ui/badge";
+import { Skeleton } from "../../../src/components/ui/skeleton";
+import { formatNumber } from "../../../src/lib/format";
+import { confirmDialog } from "./confirm-dialog";
 // Lazy tabs: Overview no longer pays for Classroom+Tiptap bundle upfront;
 // each tab chunk loads on first visit (keep-alive after that).
 const OverviewTab = lazy(() => import("./admin/OverviewTab").then((m) => ({ default: m.OverviewTab })));
@@ -66,7 +73,7 @@ export function CommunityAdmin(props: {
   const dirtyRef = useRef(false);
   const routeRef = useRef(route);
   routeRef.current = route;
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
   // One toast implementation (toast.ts, shared with member surfaces):
   // popover top layer so confirmations paint above an open dialog.
   const notify = (msg: string) => showToast(msg);
@@ -81,7 +88,7 @@ export function CommunityAdmin(props: {
     if (id === route.tab) return;
     if (dirtyRef.current && !(await ask({
       title: "Discard unsaved changes?",
-      body: "You have unsaved edits in this tab. Switching tabs will lose them.",
+      body: "Unsaved edits will be lost.",
       confirmLabel: "Discard changes", danger: true,
     }))) return;
     dirtyRef.current = false;
@@ -94,7 +101,7 @@ export function CommunityAdmin(props: {
       const next = parseHash();
       if (dirtyRef.current && !(await ask({
         title: "Discard unsaved changes?",
-        body: "You have unsaved edits in this window. Leaving will lose them.",
+        body: "Unsaved edits will be lost.",
         confirmLabel: "Discard changes", danger: true,
       }))) {
         // Stay: restore the hash we were on without adding history.
@@ -145,34 +152,54 @@ export function CommunityAdmin(props: {
     id === "overview" ? (props.pendingModeration ?? 0)
     : id === "quests" ? (props.pendingQuests ?? 0) : 0;
   return (
-    <div className="cm-root cm-root--manage">
-      <style>{css}</style>
-      {dialog}
-      <header className="cm-manage-head">
-        <a className="cm-manage-back" href={COMMUNITY_PATH}>← Back to community</a>
-        <div className="cm-manage-title">
-          <h1>{props.communityName ?? summary?.community.name ?? "Community"} <span>Manage</span></h1>
-          {props.roleLabel && <span className="cm-badge cm-badge--sage">{props.roleLabel}</span>}
+    <div className="mx-auto w-full max-w-[1440px] overflow-x-clip px-4 pb-16 pt-1 text-[15px] leading-normal sm:px-6">
+      <header className="flex flex-col gap-1 pb-4">
+        <Button asChild variant="ghost" size="sm" className="self-start">
+          <a href={COMMUNITY_PATH}>← Community</a>
+        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {props.communityName ?? summary?.community.name ?? "Community"}{" "}
+            <span className="text-muted-foreground">Manage</span>
+          </h1>
+          {props.roleLabel && (
+            <Badge variant="outline"
+              className="border-transparent bg-primary font-medium text-primary-foreground">
+              {props.roleLabel}
+            </Badge>
+          )}
         </div>
       </header>
-      <div className="cm-manage">
-      <nav className="cm-manage-nav" aria-label="Manage">
+      <div className="grid gap-6 md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)]">
+      <nav
+        aria-label="Manage"
+        className="flex gap-4 overflow-x-auto pb-1 md:sticky md:top-[calc(env(safe-area-inset-top)+16px)] md:max-h-[calc(100dvh-env(safe-area-inset-top)-32px)] md:flex-col md:overflow-x-visible md:overflow-y-auto md:pb-0"
+      >
         {groups.map((group) => (
-          <div className="cm-manage-group" key={group.label}>
-            <p className="cm-manage-group-label">{group.label}</p>
-            <div className="cm-manage-items" role="tablist" aria-label={group.label}>
+          <div className="flex shrink-0 flex-col gap-1" key={group.items[0].id}>
+            {group.label && (
+              <p className="hidden px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground md:block">
+                {group.label}
+              </p>
+            )}
+            <div className="flex gap-1 md:flex-col" role="tablist" aria-label={group.label || "Manage"}>
               {group.items.map(({ id, label }) => (
                 <button
                   key={id}
                   type="button"
                   role="tab"
                   aria-selected={route.tab === id}
-                  className={route.tab === id ? "cm-manage-item cm-manage-item--on" : "cm-manage-item"}
+                  className={`flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:w-full ${
+                    route.tab === id ? "bg-secondary text-secondary-foreground" : "text-muted-foreground"
+                  }`}
                   onClick={() => void setTab(id)}
                 >
                   <span>{label}</span>
                   {badgeFor(id) > 0 && (
-                    <span className="cm-manage-badge" aria-label={`${badgeFor(id)} waiting`}>{badgeFor(id)}</span>
+                    <Badge variant="outline" aria-label={`${formatNumber(badgeFor(id))} waiting`}
+                      className="border-transparent bg-[var(--color-highlight)] font-medium text-[var(--color-on-highlight)]">
+                      {formatNumber(badgeFor(id))}
+                    </Badge>
                   )}
                 </button>
               ))}
@@ -180,8 +207,15 @@ export function CommunityAdmin(props: {
           </div>
         ))}
       </nav>
-      <div className="cm-manage-main">
-      <Suspense fallback={<Skeleton label="Loading tab…" />}>
+      <div className="min-w-0">
+      <Suspense fallback={(
+        <div role="status" aria-label="Loading tab…" className="w-full space-y-3 py-7">
+          <Skeleton className="h-5 w-2/5" />
+          <Skeleton className="h-3.5 w-full" />
+          <Skeleton className="h-3.5 w-3/5" />
+          <Skeleton className="h-[120px] w-full rounded-xl border" />
+        </div>
+      )}>
       {visited.has("overview") && (
         <div hidden={route.tab !== "overview"}>
           <OverviewTab notify={notify} moderatorOnly={moderatorOnly || assignedModerator}
@@ -247,8 +281,8 @@ export function CommunityDashboardNotice() {
     <div style={{ maxWidth: 560, margin: "48px auto", padding: "0 20px", fontFamily: "inherit" }}>
       <h1 style={{ fontSize: 24, margin: "0 0 12px" }}>Community</h1>
       <p style={{ lineHeight: 1.6, opacity: 0.8 }}>
-        The community is managed inside the community itself — members, classroom,
-        calendar, quests, plans, moderation, and settings all live in one place.
+        Members, classroom, calendar, quests, plans, moderation, settings —
+        managed inside the community.
       </p>
       <p style={{ marginTop: 20 }}>
         <a href={`${COMMUNITY_PATH}/manage`}
@@ -258,8 +292,7 @@ export function CommunityDashboardNotice() {
         </a>
       </p>
       <p style={{ lineHeight: 1.6, opacity: 0.65, fontSize: 14 }}>
-        Secrets and technical settings stay in this dashboard: Mailketing and
-        Payment have their own plugin pages.
+        Secrets stay here: Mailketing and Payment plugin pages.
       </p>
     </div>
   );

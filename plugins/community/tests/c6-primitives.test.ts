@@ -1,10 +1,11 @@
+// Geometry reason (mega P2): safe core primitives + one token owner; retained locks pin token/primitive wiring.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
-const styles = read("../src/admin/styles.ts");
+const manageCss = read("../../../src/styles/manage.css");
 const page = (p: string) => read(`../../../src/pages/community/[slug]/${p}`);
 
 describe("C6 safe core primitives", () => {
@@ -36,10 +37,12 @@ describe("C6 safe core primitives", () => {
     }
   });
 
-  test("admin --cm-* alias theme tokens where values are identical", () => {
-    expect(styles).toContain("--cm-paper:var(--color-bg,");
-    expect(styles).toContain("--cm-sage:var(--color-brand,");
-    expect(styles).toContain("--cm-danger:var(--color-danger,light-dark(#c0392b,#e5735f))");
+  test("Manage shadcn vars alias theme tokens; no second palette", () => {
+    // Mega M1-M7: admin/styles.ts deleted; manage.css aliases only.
+    expect(manageCss).toContain("--color-background: var(--color-bg)");
+    expect(manageCss).toContain("--color-primary: var(--color-brand)");
+    expect(manageCss).toContain("--color-destructive: var(--color-danger-solid)");
+    expect(manageCss.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
   });
 });
 
@@ -70,7 +73,7 @@ describe("batch 1 token owner", () => {
     "../../../src/pages/community/[slug]/calendar.astro": 0,
     "../../../src/pages/community/[slug]/search.astro": 0,
     "../../../src/pages/community/[slug]/checkout.astro": 0,
-    "../src/admin/styles.ts": 21,
+    "../../../src/styles/manage.css": 0,
   };
 
   test("generic blue retired; hex literals only shrink", () => {

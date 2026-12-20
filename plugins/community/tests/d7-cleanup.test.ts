@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): blog comments off, RichBody description single owner; retained locks pin that ownership.
 // D7 (Henry 2026-12-16): blog comments off — discussion lives in the
 // community only; community description is RichBody (TipTap/Portable
 // Text) like every other description, plain text is its projection.
@@ -38,7 +39,8 @@ describe("D7 blog comments off, discussion in community", () => {
 
 describe("D7 community description RichBody", () => {
   test("schema v34 adds + backfills community.description_pt", () => {
-    expect(SCHEMA_VERSION).toBe(45);
+    // Floor only: exact version is owned by schema.test.ts (mega P1).
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45);
     const schema = read("plugins/community/src/schema.ts");
     expect(schema).toContain('["community","description_pt"]');
     expect(schema).toContain('["community", "description", "description_pt", "admin"]');

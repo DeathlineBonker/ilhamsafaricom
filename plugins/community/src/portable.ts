@@ -31,6 +31,7 @@
 import { MEDIA_PATH_RE } from "./richtext";
 import { legacyToMedia, MEDIA_KINDS, MEDIA_LIMITS, type MediaBlock } from "./media/model";
 import { recognizeEmbed, renderMediaHtml, renderMediaEmailHtml, mediaPreview, mediaPlain, isSafeMediaSrc, kindFromSrc } from "./media/registry";
+import { escapeHtml } from "../../../src/lib/format";
 export type PortableProfile = "member" | "admin" | "lesson";
 export type PortableStyle = "normal" | "h2" | "h3" | "blockquote";
 export type PortableListItem = "bullet" | "number" | "task";
@@ -160,9 +161,6 @@ export function isValidPortableImageSrc(raw: unknown): raw is string {
   } catch { return false; }
 }
 
-const esc = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -1183,20 +1181,24 @@ function inlineToHtml(
         && (names instanceof Map ? names.has(child.id) : child.id in names)
         ? (names instanceof Map ? names.get(child.id)
           : (names as Record<string, string | null>)[child.id]) : undefined;
-      if (live === null) { out += esc(`@${child.label}`); continue; }
+      if (live === null) { out += escapeHtml(`@${child.label}`); continue; }
       const locked = isResource && !!opts?.lockedMentions?.has(`${child.kind}:${child.id}`);
-      const label = (locked ? "🔒 " : "") + (isResource ? child.label : `@${live ?? child.label}`);
+      const label = isResource ? child.label : `@${live ?? child.label}`;
+      // One icon pattern (CourseBanner inline SVG), never emoji.
+      const lockSvg = locked
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-1px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> `
+        : "";
       const href = child.href ? sanitizePortableHref(child.href) : null;
       const attrs = `class="mention-chip"` +
-        (child.kind ? ` data-mention-kind="${esc(child.kind)}"` : "") +
-        ` data-mention-id="${esc(String(child.id ?? ""))}"`;
+        (child.kind ? ` data-mention-kind="${escapeHtml(child.kind)}"` : "") +
+        ` data-mention-id="${escapeHtml(String(child.id ?? ""))}"`;
       out += href
-        ? `<a ${attrs} href="${esc(href)}">${esc(label)}</a>`
-        : `<span ${attrs}>${esc(label)}</span>`;
+        ? `<a ${attrs} href="${escapeHtml(href)}">${lockSvg}${escapeHtml(label)}</a>`
+        : `<span ${attrs}>${lockSvg}${escapeHtml(label)}</span>`;
       continue;
     }
     if (child._type !== "span" || typeof child.text !== "string") continue;
-    let html = esc(child.text).replace(/\n/g, "<br>");
+    let html = escapeHtml(child.text).replace(/\n/g, "<br>");
     const marks = child.marks ?? [];
     if (marks.includes("code")) html = `<code>${html}</code>`;
     if (marks.includes("highlight")) html = `<mark>${html}</mark>`;
@@ -1208,7 +1210,7 @@ function inlineToHtml(
     const href = linkKey ? sanitizePortableHref(defs.get(linkKey)!.href) : null;
     if (href) {
       const external = /^https?:\/\//i.test(href);
-      html = `<a href="${esc(href)}"` +
+      html = `<a href="${escapeHtml(href)}"` +
         (external ? ` target="_blank" rel="noopener noreferrer nofollow"` : "") +
         `>${html}</a>`;
     }
@@ -1275,8 +1277,8 @@ export function renderPortableHtml(pt: PortableText, opts?: PortableRenderOption
       }
       case "code": {
         const lang = b.language && /^[\w+#.-]{1,30}$/.test(b.language)
-          ? ` class="language-${esc(b.language)}"` : "";
-        out += `<pre><code${lang}>${esc(b.code ?? "")}</code></pre>`;
+          ? ` class="language-${escapeHtml(b.language)}"` : "";
+        out += `<pre><code${lang}>${escapeHtml(b.code ?? "")}</code></pre>`;
         break;
       }
       case "divider":
@@ -1645,19 +1647,19 @@ function emailInline(
         ? child.label : `@${child.label}`;
       const href = child.href ? sanitizePortableHref(child.href) : null;
       out += href
-        ? `<a href="${esc(absolutize(href, origin))}" style="color:#3f5244">${esc(label)}</a>`
-        : esc(label);
+        ? `<a href="${escapeHtml(absolutize(href, origin))}" style="color:#3f5244">${escapeHtml(label)}</a>`
+        : escapeHtml(label);
       continue;
     }
     if (child._type !== "span") continue;
-    let html = esc(child.text).replace(/\n/g, "<br>");
+    let html = escapeHtml(child.text).replace(/\n/g, "<br>");
     const marks = child.marks ?? [];
     if (marks.includes("code")) html = `<code>${html}</code>`;
     if (marks.includes("em")) html = `<em>${html}</em>`;
     if (marks.includes("strong")) html = `<strong>${html}</strong>`;
     const linkKey = marks.find((m) => defs.has(m));
     const href = linkKey ? sanitizePortableHref(defs.get(linkKey)!.href) : null;
-    if (href) html = `<a href="${esc(absolutize(href, origin))}" style="color:#3f5244">${html}</a>`;
+    if (href) html = `<a href="${escapeHtml(absolutize(href, origin))}" style="color:#3f5244">${html}</a>`;
     out += html;
   }
   return out;
@@ -1706,7 +1708,7 @@ export function renderPortableEmailHtml(pt: PortableText, origin: string): strin
         out += renderMediaEmailHtml(b, origin);
         break;
       case "code":
-        out += `<pre style="background:#efe9dd;padding:12px;border-radius:8px;overflow-x:auto;font-size:14px;line-height:1.5">${esc(b.code ?? "")}</pre>`;
+        out += `<pre style="background:#efe9dd;padding:12px;border-radius:8px;overflow-x:auto;font-size:14px;line-height:1.5">${escapeHtml(b.code ?? "")}</pre>`;
         break;
       case "divider":
         out += `<hr style="border:0;border-top:1px solid #e3ddd3;margin:20px 0">`;
@@ -1846,7 +1848,7 @@ export function renderExcerptHtml(
  *  document order before falling back to image_url. */
 export function firstMediaPreview(
   ptJson?: string | null, imageUrl?: string | null, legacyBody?: string | null,
-): { src: string; video: boolean } | null {
+): { src: string; video: boolean; alt?: string } | null {
   const pt = parsePortableText(ptJson);
   if (pt) {
     for (const b of pt) { const prev = mediaPreview(b); if (prev) return prev; }

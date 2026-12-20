@@ -73,6 +73,7 @@ import {
   isStaffActor,
   type ActorContext,
 } from "./admin-team";
+import { sha256 } from "../../../src/lib/format";
 
 const store = () => import("./store");
 const feed = () => import("./feed");
@@ -379,10 +380,7 @@ export async function handleManageRoute(
       const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
       // Outbox + shared template (Batch 3): recorded, retried,
       // escaped — never a direct send. Dedupe hashes the token.
-      const digest = await crypto.subtle.digest(
-        "SHA-256", new TextEncoder().encode(token));
-      const dedupe = [...new Uint8Array(digest)]
-        .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+      const dedupe = (await sha256(token)).slice(0, 32);
       const queued = await (await emailModule()).enqueueManageEmail({
         to: email, userId: user.id, kind: "setting-confirm",
         subject: "Confirm community setting change",

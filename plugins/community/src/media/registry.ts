@@ -3,6 +3,7 @@
 // kind/provider = one entry here, not six files.
 import type { EmbedProvider, MediaBlock, MediaKind } from "./model";
 import { legacyToMedia } from "./model";
+import { escapeHtml } from "../../../../src/lib/format";
 
 export const MEDIA_PATH_RE =
   /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif|mp4|webm|mp3|m4a|ogg|pdf)$/;
@@ -59,8 +60,6 @@ export function embedThumbnail(b: MediaBlock): string | null {
   if (b.provider === "youtube") return `https://i.ytimg.com/vi/${b.providerId}/hqdefault.jpg`;
   return null;
 }
-export const esc = (s: string) => s.replace(/&/g,"&amp;").replace(/</g,"&lt;")
-  .replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
 export function isSafeMediaSrc(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
   const src = raw.trim();
@@ -75,55 +74,56 @@ const dims = (b: MediaBlock) =>
 const ratio = (b: MediaBlock) =>
   b.width && b.height ? ` style="aspect-ratio:${b.width}/${b.height}"` : "";
 const caption = (b: MediaBlock) =>
-  b.caption ? `<figcaption class="media__caption">${esc(b.caption)}</figcaption>` : "";
+  b.caption ? `<figcaption class="media__caption">${escapeHtml(b.caption)}</figcaption>` : "";
 const fmtSize = (n?: number) => !n ? "" :
   n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n/1024)} KB` : `${(n/1048576).toFixed(1)} MB`;
 
 /** One markup for every surface; viewer reads data-media-* only. */
 export function renderMediaHtml(raw: unknown, opts: { group?: string } = {}): string {
   const b = legacyToMedia(raw); if (!b) return "";
-  const g = opts.group ? ` data-media-group="${esc(opts.group)}"` : "";
+  const g = opts.group ? ` data-media-group="${escapeHtml(opts.group)}"` : "";
   switch (b.kind) {
     case "image": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
       return `<figure class="media media--image" data-media-kind="image"${g}>` +
-        `<img class="media__img" data-media-open src="${esc(b.src.trim())}" alt="${esc(b.alt ?? "")}"${dims(b)} loading="lazy" />${caption(b)}</figure>`;
+        `<img class="media__img" data-media-open src="${escapeHtml(b.src.trim())}" alt="${escapeHtml(b.alt ?? "")}"${dims(b)} loading="lazy" />${caption(b)}</figure>`;
     }
     case "embed": {
       if (!b.provider || !b.providerId || !/^[\w-]{5,64}$/.test(b.providerId)) return "";
       const thumb = embedThumbnail(b);
       const vertical = b.height && b.width && b.height > b.width;
-      return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${esc(b.providerId)}"${ratio(b)}>` +
-        `<a class="media__facade" data-media-facade href="${esc(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer" aria-label="Play video">` +
-        (thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" />` : `<span class="media__facade-blank"></span>`) +
-        `<span class="media__play" aria-hidden="true">▶</span></a>${caption(b)}</figure>`;
+      return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>` +
+        `<a class="media__facade" data-media-facade href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer" aria-label="Play video">` +
+        (thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />` : `<span class="media__facade-blank"></span>`) +
+        `<span class="media__play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span></a>${caption(b)}</figure>`;
     }
     case "video": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
       return `<figure class="media media--video" data-media-kind="video"${ratio(b)}>` +
-        `<video class="media__video" data-media-video src="${esc(b.src.trim())}"${b.poster && isSafeMediaSrc(b.poster) ? ` poster="${esc(b.poster)}"` : ""}${dims(b)} controls playsinline preload="metadata"></video>${caption(b)}</figure>`;
+        `<video class="media__video" data-media-video src="${escapeHtml(b.src.trim())}"${b.poster && isSafeMediaSrc(b.poster) ? ` poster="${escapeHtml(b.poster)}"` : ""}${dims(b)} controls playsinline preload="metadata"></video>${caption(b)}</figure>`;
     }
     case "audio": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
       return `<figure class="media media--audio" data-media-kind="audio">` +
-        `<audio class="media__audio" src="${esc(b.src.trim())}" controls preload="metadata"></audio>${caption(b)}</figure>`;
+        `<audio class="media__audio" src="${escapeHtml(b.src.trim())}" controls preload="metadata"></audio>${caption(b)}</figure>`;
     }
     case "file": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
       const name = b.name || b.src.split("/").pop() || "Download file";
-      return `<p class="media media--file" data-media-kind="file"><a class="media__file" href="${esc(b.src.trim())}" download>` +
-        `<span class="media__file-name">${esc(name)}</span>` +
+      return `<p class="media media--file" data-media-kind="file"><a class="media__file" href="${escapeHtml(b.src.trim())}" download>` +
+        `<span class="media__file-name">${escapeHtml(name)}</span>` +
         (b.size ? `<span class="media__file-size">${fmtSize(b.size)}</span>` : "") + `</a></p>`;
     }
     case "link": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
-      return `<p class="media media--link" data-media-kind="link"><a href="${esc(b.src.trim())}" target="_blank" rel="noopener noreferrer nofollow">${esc(b.caption || b.src.trim())}</a></p>`;
+      return `<p class="media media--link" data-media-kind="link"><a href="${escapeHtml(b.src.trim())}" target="_blank" rel="noopener noreferrer nofollow">${escapeHtml(b.caption || b.src.trim())}</a></p>`;
     }
   }
 }
-export function mediaPreview(raw: unknown): { src: string; video: boolean } | null {
+export function mediaPreview(raw: unknown): { src: string; video: boolean; alt?: string } | null {
   const b = legacyToMedia(raw); if (!b) return null;
-  if (b.kind === "image" && b.src && isSafeMediaSrc(b.src)) return { src: b.src, video: false };
+  if (b.kind === "image" && b.src && isSafeMediaSrc(b.src))
+    return { src: b.src, video: false, ...(b.alt ? { alt: b.alt } : {}) };
   if (b.kind === "embed") { const t = b.provider === "youtube" && b.providerId ? `https://i.ytimg.com/vi/${b.providerId}/mqdefault.jpg` : embedThumbnail(b); return t ? { src: t, video: true } : null; }
   if (b.kind === "video" && b.poster && isSafeMediaSrc(b.poster)) return { src: b.poster, video: true };
   return null;
@@ -137,12 +137,12 @@ export function renderMediaEmailHtml(raw: unknown, origin: string): string {
   const b = legacyToMedia(raw); if (!b) return "";
   const abs = (s: string) => s.startsWith("/") ? origin + s : s;
   if (b.kind === "image" && b.src && isSafeMediaSrc(b.src))
-    return `<p style="margin:0 0 14px"><img src="${esc(abs(b.src.trim()))}" alt="${esc(b.alt ?? "")}" style="max-width:100%;height:auto;border-radius:8px"></p>`;
+    return `<p style="margin:0 0 14px"><img src="${escapeHtml(abs(b.src.trim()))}" alt="${escapeHtml(b.alt ?? "")}" style="max-width:100%;height:auto;border-radius:8px"></p>`;
   if (b.kind === "embed") { const t = embedThumbnail(b);
-    return t ? `<p style="margin:0 0 14px"><a href="${esc(embedPageUrl(b))}"><img src="${esc(t)}" alt="Watch video" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`
-      : `<p style="margin:0 0 14px"><a href="${esc(embedPageUrl(b))}">Watch video</a></p>`; }
+    return t ? `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}"><img src="${escapeHtml(t)}" alt="Watch video" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`
+      : `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}">Watch video</a></p>`; }
   const plain = mediaPlain(b);
-  return plain ? `<p style="margin:0 0 14px"><a href="${esc(abs(plain))}">${esc(b.name || plain)}</a></p>` : "";
+  return plain ? `<p style="margin:0 0 14px"><a href="${escapeHtml(abs(plain))}">${escapeHtml(b.name || plain)}</a></p>` : "";
 }
 
 // ── Upload + serve spec (R3): ONE table client and server both read.

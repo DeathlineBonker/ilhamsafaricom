@@ -1,3 +1,4 @@
+// Architecture reason (mega P2): one sign-in door for anon on every surface; retained locks pin door wiring, absence locks keep switch/bridge dead.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

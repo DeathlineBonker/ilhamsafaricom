@@ -2,7 +2,7 @@
 // Community root = feed (Skool pattern). Visitor reads; member writes.
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
-import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
+import { longDate, fullDateTime } from "../../../lib/format";
 import PostCard from "../../../components/community/PostCard.astro";
 import Avatar from "../../../components/community/Avatar.astro";
 import GateModal from "../../../components/community/GateModal.astro";
@@ -152,6 +152,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   jsonLd={privateGate ? null : feedJsonLd({ name: community.name, description: community.description, url: `${Astro.url.origin}${COMMUNITY_PATH}`, posts: feed.posts.map((p) => ({ title: postDisplay(p.title, p.body).title, url: `${Astro.url.origin}${COMMUNITY_PATH}/feed/${p.slug ?? p.id}` })) })}
 >
   {openPostSlug && !privateGate && <PostModal slot="postmodal" postId={openPostSlug} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentId={highlightCommentId} />}
+  <h1 class="sr-only">{community.name}</h1>
   <RichBody body="" />
   {pending && pending.total > 0 && (
     <section class="pending" aria-label="Waiting for moderation">
@@ -215,7 +216,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
             <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
             <strong>{user.name || user.email}</strong>
             <span class="composer__draft" id="composer-draft" role="status" hidden>Draft saved</span>
-            <button type="button" id="composer-close" class="composer-dialog__close" aria-label="Close">✕</button>
+            <button type="button" id="composer-close" class="composer-dialog__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
           </div>
           <div class="composer__title-wrap">
             <input name="title" required maxlength="200" placeholder="Title" aria-label="Post title" autocomplete="off" />
@@ -237,7 +238,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
                     : gateTier === "premium" ? " · Premium" : gateTier === "vip" ? " · VIP"
                     : gateTier === "member" ? " · Members" : "";
                   const levelNote = (c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}+` : "";
-                  return <option value={c.slug} selected={category === c.slug} disabled={locked}>{c.label}{gateNote}{levelNote}{locked ? " 🔒" : ""}</option>;
+                  return <option value={c.slug} selected={category === c.slug} disabled={locked}>{c.label}{gateNote}{levelNote}{locked ? " · Locked" : ""}</option>;
                 })}
               </select>
             </label>
@@ -265,9 +266,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   )}
   <div class="pills-row">
     <nav class="pills" aria-label="Categories">
-      <a href={feedHref({ category: null })} class:list={["cm-pill", { "cm-pill--active": !category }]}>All</a>
+      <a href={feedHref({ category: null })} class:list={["cm-pill", { "cm-pill--active": !category }]} aria-current={!category ? "page" : undefined}>All</a>
       {categories.map((c) => (
-        <a href={feedHref({ category: c.slug })} class:list={["cm-pill", { "cm-pill--active": category === c.slug }]}>
+        <a href={feedHref({ category: c.slug })} class:list={["cm-pill", { "cm-pill--active": category === c.slug }]} aria-current={category === c.slug ? "page" : undefined}>
           {c.label}{c.gate_tier && c.gate_tier !== "free" ? ` · ${c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}` : ""}{c.gate_read_only ? " · Read-only" : ""}
         </a>
       ))}
@@ -284,7 +285,11 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   <div id="feed-list">{feed.posts.map((post) => <PostCard post={post} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} mentionNames={feedMentionNames} levelConfig={levelConfig} />)}</div>
   {privateGate ? (
     <p class="cm-empty">This community is private. {user ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>Join</a> : <a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a>} to see inside.</p>
-  ) : feed.posts.length === 0 && <p class="cm-empty">{q ? `No posts match “${q}”.` : "No posts yet."}</p>}
+  ) : feed.posts.length === 0 && (
+    <p class="cm-empty">{q
+      ? <>No posts match “{q}”. <a href={COMMUNITY_PATH}>Clear search</a></>
+      : <>No posts yet. <a href={`${COMMUNITY_PATH}/classroom`}>See classroom</a></>}</p>
+  )}
   {feed.total > 0 && (
     <nav class="pager" aria-label="Feed pages">
       {page > 1 ? <a class="pager__prev" href={pageHref(page - 1)}>Previous</a> : <span class="pager__off pager__prev">Previous</span>}
@@ -303,9 +308,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     const toNext = pointsToNextLevel(post.author_points ?? 0, levelConfig);
     return (
       <dialog class="profile cm-sheet" id={`author-${post.author_id}`} aria-label={post.author_name || "Member"}>
-        <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
+        <form method="dialog"><button class="profile__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
         <Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={72} level={level} class="profile__avatar-img" />
-        <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
+        <h2>{post.author_name || "Member"}{post.author_is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</h2>
         <p class="profile__level">Level {level} - {levelTitle(level, levelConfig)}</p>
         <p class="profile__meta">{post.author_points ?? 0} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}</p>
         <p class="profile__meta">{TIER_LABELS[(post.author_tier ?? "standard") as TierSlot] ?? post.author_tier}{post.author_joined_at && <> · Joined {longDate(post.author_joined_at)}</>}</p>
@@ -569,7 +574,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       // Published outside the active category filter: confirm with a
       // toast instead of reloading into a list it does not belong to.
       const select = form.querySelector("select[name=category_slug]") as HTMLSelectElement | null;
-      const label = select?.selectedOptions[0]?.textContent?.replace(/\s*🔒\s*$/, "").trim();
+      const label = select?.selectedOptions[0]?.textContent?.replace(/\s*· Locked\s*$/, "").trim();
       clearComposer();
       actionFeedback(null, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
     } else if (res.ok && out.status === "published" && out.id) {

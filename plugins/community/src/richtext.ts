@@ -7,6 +7,7 @@
 // capture/render rules.
 
 import { MEDIA_PATH_RE, recognizeEmbed, renderMediaHtml, kindFromSrc, youtubeIdFromUrl } from "./media/registry";
+import { escapeHtml } from "../../../src/lib/format";
 export { MEDIA_PATH_RE, youtubeIdFromUrl };
 const IMAGE_URL_RE = /\.(?:png|jpe?g|webp|gif)(?:\?[^\s]*)?$/i;
 
@@ -69,8 +70,7 @@ export function postDisplay(title: string, body: string): { title: string; body:
  * Output is HTML-safe; no other markup in the input survives.
  */
 export function linkify(text: string, opts: { youtube?: boolean } = {}): string {
-  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  const esc = escapeHtml(text);
   const withMedia = esc.replace(/\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif|mp4|webm|mp3|m4a|ogg|pdf)/g,
     (m) => renderMediaHtml({ _type: "media", _key: "", kind: kindFromSrc(m) ?? "image", src: m }));
   const withLinks = withMedia.replace(/https?:\/\/[^\s<]+/g, (m) => {

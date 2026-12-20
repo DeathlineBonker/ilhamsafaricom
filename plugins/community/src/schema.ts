@@ -292,7 +292,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 45;
+export const SCHEMA_VERSION = 46;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -637,7 +637,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          ORDER BY m.joined_at ASC, m.user_id ASC LIMIT 1)
        WHERE owner_user_id IS NULL`,
     ).run();
-    // v15 foundation: prepaid entitlement + trial + onboarding.
+    // v15 foundation: prepaid entitlement + onboarding.
     await addColumn("community_memberships", "tier_expires_at", "tier_expires_at TEXT");
     await addColumn("community_memberships", "onboarded_at", "onboarded_at TEXT");
     for (const statement of [
@@ -646,8 +646,6 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
          duration_days INTEGER, price_idr INTEGER NOT NULL DEFAULT 0,
          active INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0)`,
       "CREATE INDEX IF NOT EXISTS idx_tier_offers ON community_tier_offers (community_id, tier, active)",
-      `CREATE TABLE IF NOT EXISTS community_trial_claims (
-         user_id TEXT PRIMARY KEY, tier TEXT NOT NULL, claimed_at TEXT NOT NULL)`,
     ]) await db.prepare(statement).run();
     // Seed lifetime offers from legacy per-tier prices (grandfather
     // selling behaviour; column dropped at v33).
@@ -659,7 +657,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       ).run();
     }
     // v16 entitlement grants (A2): one explicit-duration grant row per
-    // paid-tier grant (payment/invite/assign/bulk/trial), so a timed
+    // paid-tier grant (payment/invite/assign/bulk), so a timed
     // higher tier expiring falls back to a lifetime lower tier instead
     // of Standard. Memberships tier/tier_expires_at become a mirror of
     // the effective grant; reads resolve through the grants table.
@@ -832,10 +830,7 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
            WHERE c.community_id = community_memberships.community_id
              AND c.author_id = community_memberships.user_id AND c.status = 'published')) END`,
     ]) await db.prepare(statement).run();
-    // v20 control map: trial + watched words are owner business controls.
-    await addColumn("community", "trial_enabled", "trial_enabled INTEGER NOT NULL DEFAULT 1");
-    await addColumn("community", "trial_tier", "trial_tier TEXT NOT NULL DEFAULT 'premium'");
-    await addColumn("community", "trial_days", "trial_days INTEGER NOT NULL DEFAULT 7");
+    // v20 control map: watched words are an owner business control.
     await addColumn("community", "watched_words", "watched_words TEXT NOT NULL DEFAULT ''");
     // v21 perf: feed/category/comment/rail query indexes.
     for (const statement of [
@@ -1652,6 +1647,15 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await db.prepare(
       "CREATE INDEX IF NOT EXISTS idx_community_notifications_summary ON community_notifications (community_id, read_at, emailed_at, created_at)",
     ).run();
+    // v46 (mega D1, Henry trial drop): the trial system was deleted
+    // in code (LT-14); its table + 3 community columns now drop too.
+    // Guarded per column so fresh databases (never created above)
+    // and pre-v46 databases converge; stamp stays last.
+    await db.prepare("DROP TABLE IF EXISTS community_trial_claims").run();
+    for (const column of ["trial_enabled", "trial_tier", "trial_days"]) {
+      if (await hasColumn("community", column))
+        await db.prepare(`ALTER TABLE community DROP COLUMN ${column}`).run();
+    }
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

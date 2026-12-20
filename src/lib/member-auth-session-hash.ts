@@ -62,17 +62,14 @@ import type {
 	DBTransactionAdapter,
 	Where,
 } from "better-auth/adapters";
+import { sha256 } from "./format";
 
 const STORED_TOKEN_RE = /^[0-9a-f]{64}$/;
 
 export async function hashSessionToken(token: string): Promise<string> {
-	const digest = await crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(token),
-	);
-	return [...new Uint8Array(digest)]
-		.map((b) => b.toString(16).padStart(2, "0"))
-		.join("");
+	// One SHA-256 owner (mega D2); byte-identical hex, stored tokens
+	// keep matching.
+	return sha256(token);
 }
 
 type AnyAdapter = DBAdapter | DBTransactionAdapter;

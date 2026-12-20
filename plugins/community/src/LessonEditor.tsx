@@ -21,7 +21,9 @@ import { EDITOR_PROFILES, charCountState } from "./editor-profiles";
 import { draftKey as makeDraftKey, loadJsonDraft, pruneDrafts, saveJsonDraft } from "./editor-drafts";
 import { renderPortableHtml } from "./portable";
 import { parseInternalUrl } from "./mention";
+import { Button } from "../../../src/components/ui/button";
 import { ResourcePicker } from "./admin/ResourcePicker";
+import { formatNumber, mutedClass } from "./admin/window";
 import { call } from "./admin/api";
 
 // Toolbar icons (Stage 8): one consistent 24px stroke set (Lucide-style
@@ -161,27 +163,47 @@ export function LessonEditor({
 
   const wys = wysRef.current;
   const editor = wys?.editor;
+  // onClick, not onMouseDown: keyboard Enter/Space must run the tool
+  // (S2); every command chain refocuses the editor, restoring selection.
   const btn = (icon: string, label: string, active: boolean, run: () => void) => (
-    <button
+    <Button
       type="button"
+      variant={active ? "secondary" : "ghost"}
+      size="icon"
       title={label}
       aria-label={label}
       aria-pressed={active}
-      className={active ? "cm-tool cm-tool--on" : "cm-tool"}
-      onMouseDown={(e) => { e.preventDefault(); run(); }}
+      onClick={run}
     >
       <Icon name={icon} />
-    </button>
+    </Button>
   );
-  const sep = <span className="cm-tool-sep" aria-hidden="true" />;
+  const sep = <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />;
   const chain = () => editor?.chain().focus();
   const words = editor?.storage.characterCount?.words?.() ?? 0;
   const chars = charCountState(
     editor?.storage.characterCount?.characters?.() ?? 0, EDITOR_PROFILES.lesson);
 
   return (
-    <div className="cm-editor">
-      <div className="cm-toolbar" role="toolbar" aria-label="Lesson formatting">
+    <div className="flex flex-col gap-2">
+      <div
+        className="flex flex-wrap items-center gap-1 rounded-lg border border-border p-1"
+        role="toolbar" aria-label="Lesson formatting"
+        onKeyDown={(e) => {
+          // Arrow/Home/End travel across toolbar buttons (keyboard path).
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+          const items = Array.from(
+            e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])"),
+          );
+          const at = items.indexOf(document.activeElement as HTMLButtonElement);
+          if (at < 0) return;
+          e.preventDefault();
+          const next = e.key === "Home" ? 0
+            : e.key === "End" ? items.length - 1
+            : (at + (e.key === "ArrowRight" ? 1 : -1) + items.length) % items.length;
+          items[next]?.focus();
+        }}
+      >
         {btn("h2", "Heading 2", !!editor?.isActive("heading", { level: 2 }), () => chain()?.toggleHeading({ level: 2 }).run())}
         {btn("h3", "Heading 3", !!editor?.isActive("heading", { level: 3 }), () => chain()?.toggleHeading({ level: 3 }).run())}
         {sep}
@@ -205,13 +227,13 @@ export function LessonEditor({
         {sep}
         {btn("undo", "Undo", false, () => chain()?.undo().run())}
         {btn("redo", "Redo", false, () => chain()?.redo().run())}
-        <span className="cm-toolbar-spacer" />
-        <button type="button" title={preview ? "Back to editing" : "Preview lesson"}
+        <span className="flex-1" />
+        <Button type="button" variant="ghost" size="sm"
+          title={preview ? "Back to editing" : "Preview lesson"}
           aria-pressed={preview}
-          className={preview ? "cm-tool cm-tool--on cm-tool--label" : "cm-tool cm-tool--label"}
-          onMouseDown={(e) => { e.preventDefault(); setPreview(!preview); }}>
+          onClick={() => setPreview(!preview)}>
           <Icon name={preview ? "pencil" : "eye"} /> {preview ? "Edit" : "Preview"}
-        </button>
+        </Button>
       </div>
       {picker && (
         <ResourcePicker
@@ -231,9 +253,9 @@ export function LessonEditor({
           dangerouslySetInnerHTML={{ __html: renderPortableHtml(wys.getPortable()) }} />
       )}
       <div ref={mountRef} style={preview ? { display: "none" } : undefined} />
-      <p className="cm-muted" style={{ padding: "0 14px 10px", margin: 0 }} role="status" aria-live="polite">
-        {words} words
-        {chars.near ? ` · ${chars.count.toLocaleString("en-US")} / ${chars.limit.toLocaleString("en-US")} characters${chars.over ? " — too long" : ""}` : ""}
+      <p className={mutedClass} role="status" aria-live="polite">
+        {formatNumber(words)} words
+        {chars.near ? ` · ${formatNumber(chars.count)} / ${formatNumber(chars.limit)} characters${chars.over ? " — too long" : ""}` : ""}
         {savedAt ? ` · draft saved ${savedAt}` : ""}
       </p>
     </div>

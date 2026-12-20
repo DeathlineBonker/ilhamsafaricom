@@ -14,9 +14,21 @@ import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from ".
 import { clearDraft, draftKey } from "../editor-drafts";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
 import type { CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
+import { Button } from "../../../../src/components/ui/button";
+import { Card } from "../../../../src/components/ui/card";
+import { DropdownMenuItem } from "../../../../src/components/ui/dropdown-menu";
+import { Input } from "../../../../src/components/ui/input";
+import { Label } from "../../../../src/components/ui/label";
+import { NativeSelect } from "../../../../src/components/ui/native-select";
+import { ToggleGroup, ToggleGroupItem } from "../../../../src/components/ui/toggle-group";
+import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, EditorWindow, EmptyState, OverflowMenu, Row, SectionHeader, WindowTabs,
-  statusVariant, tierVariant, useConfirm, Skeleton } from "./ui";
+  Badge, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row,
+  SectionHeader, Skeleton, WindowTabs, bulkBarClass, checkInputClass,
+  checkLabelClass, footNoteClass, formGridClass, formatNumber,
+  inlineEditClass, listToolsClass, mutedClass, pagerClass, statusVariant,
+  tierVariant,
+} from "./window";
 
 interface CourseForm {
   id: string; title: string; description: string; description_pt?: string;
@@ -47,7 +59,7 @@ const lessonVideoError = (raw: string): string => {
   let path = value;
   try { path = new URL(value).pathname; } catch { /* relative path */ }
   if (MEDIA_PATH_RE.test(path) && kindFromSrc(path) === "video") return "";
-  return "That video link is not supported — paste a YouTube, Vimeo or Loom link, or use a video uploaded here. Nothing was saved.";
+  return "Unsupported video link — YouTube, Vimeo, Loom, or upload. Not saved.";
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -102,28 +114,30 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
     void save({ gate_tier: tier, gate_level: Math.min(9, Math.max(0, level)), gate_mode: "custom" });
 
   return (
-    <div className={`cm-gate${inherited ? " cm-gate--inherited" : ""}`}
+    <div
+      className={`flex flex-wrap items-center gap-3 rounded-lg border border-border p-3${inherited ? " opacity-75" : ""}`}
       onClick={(e) => e.stopPropagation()}>
-      <div className="cm-seg" role="group" aria-label={`${target} access`}>
+      <ToggleGroup
+        type="single" value={effTier} disabled={busy}
+        aria-label={`${target} access`}
+        onValueChange={(v) => { if (v) setCustom(v, eff.level); }}
+      >
         {GATE_SEGMENTS.map((seg) => (
-          <button key={seg.value} type="button" disabled={busy}
-            aria-pressed={effTier === seg.value}
-            className={effTier === seg.value ? "cm-seg--on" : ""}
-            onClick={() => setCustom(seg.value, eff.level)}>{seg.label}</button>
+          <ToggleGroupItem key={seg.value} value={seg.value}>{seg.label}</ToggleGroupItem>
         ))}
-      </div>
-      <div className="cm-stepper" role="group" aria-label="Minimum level">
-        <button type="button" disabled={busy || eff.level <= 0}
+      </ToggleGroup>
+      <div className="flex items-center gap-2" role="group" aria-label="Minimum level">
+        <Button type="button" variant="outline" size="icon" disabled={busy || eff.level <= 0}
           aria-label="Lower minimum level"
-          onClick={() => setCustom(effTier, eff.level - 1)}>−</button>
+          onClick={() => setCustom(effTier, eff.level - 1)}>−</Button>
         <span>Level {eff.level}</span>
-        <button type="button" disabled={busy || eff.level >= 9}
+        <Button type="button" variant="outline" size="icon" disabled={busy || eff.level >= 9}
           aria-label="Raise minimum level"
-          onClick={() => setCustom(effTier, eff.level + 1)}>+</button>
+          onClick={() => setCustom(effTier, eff.level + 1)}>+</Button>
       </div>
       {allowInherit && (
-        <label className="cm-check-inline">
-          <input type="checkbox" checked={inherited} disabled={busy}
+        <label className={checkLabelClass}>
+          <input type="checkbox" className={checkInputClass} checked={inherited} disabled={busy}
             onChange={(e) => e.target.checked
               ? void save({ gate_tier: null, gate_level: 0, gate_mode: "inherit" })
               : setCustom(effTier, eff.level)} />
@@ -131,13 +145,13 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
         </label>
       )}
       {target === "module" && (
-        <label className="cm-check-inline">
-          <input type="checkbox" checked={applyChildren} disabled={busy}
+        <label className={checkLabelClass}>
+          <input type="checkbox" className={checkInputClass} checked={applyChildren} disabled={busy}
             onChange={(e) => setApplyChildren(e.target.checked)} />
           Apply to lessons
         </label>
       )}
-      <span className="cm-gate-effective" aria-live="polite">
+      <span className="text-sm text-muted-foreground" aria-live="polite">
         Effective: {gateLabel({ tier: effTier, level: eff.level })}{source}
       </span>
     </div>
@@ -194,7 +208,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [lessonSaved, setLessonSaved] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [dialog, ask] = useConfirm();
+  const ask = confirmDialog;
   const [selected, lessonSel = ""] = selection.split("/");
   useEffect(() => { setOpenGateCourse(false); }, [selected]);
   const [courseView, setCourseView] = useState<"lessons" | "settings">("lessons");
@@ -412,7 +426,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     let bodyPt: string;
     try { bodyPt = lessonBodyPt(lessonJson); }
     catch {
-      setError("Lesson content could not be converted — nothing was saved. Copy your text, reload, and try again.");
+      setError("Conversion failed — not saved. Copy text, reload, retry.");
       return;
     }
     const body = existingId
@@ -462,10 +476,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     if (!(await ask({
       title: `${label} ${ids.length} course${ids.length === 1 ? "" : "s"}?`,
       body: bulkAction === "delete"
-        ? "Their lessons, modules, and member progress will be permanently deleted. This cannot be undone."
+        ? "Lessons, modules, progress deleted permanently."
         : bulkAction === "publish"
-          ? "Members with the required tier will see these courses immediately."
-          : "Members will no longer see these courses. Progress is kept.",
+          ? "Visible to the required tier immediately."
+          : "Hidden from members. Progress kept.",
       confirmLabel: `${label} ${ids.length}`, danger: bulkAction === "delete",
     }))) return;
     if (await act({ action: "bulk-courses", ids, bulk_action: bulkAction },
@@ -510,12 +524,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     arrange ? { ...dragProps(target, id), arrangeKey: `${target}:${id}`,
       onHandlePointerDown: pointerDrag(target, id) } : {};
   const arrangeArrows = (target: string, id: string, title: string) => (<>
-    <button type="button" className="cm-icon-btn cm-arrange-btn" aria-label={`Move ${title} up`} disabled={!!busy} onClick={() => move(target, id, "up")}>↑</button>
-    <button type="button" className="cm-icon-btn cm-arrange-btn" aria-label={`Move ${title} down`} disabled={!!busy} onClick={() => move(target, id, "down")}>↓</button>
+    <Button type="button" variant="ghost" size="icon" aria-label={`Move ${title} up`} disabled={!!busy} onClick={() => move(target, id, "up")}>↑</Button>
+    <Button type="button" variant="ghost" size="icon" aria-label={`Move ${title} down`} disabled={!!busy} onClick={() => move(target, id, "down")}>↓</Button>
   </>);
   const arrangeToggle = (
-    <button type="button" className="cm-secondary" aria-pressed={arrange}
-      onClick={() => setArrange(!arrange)}>{arrange ? "Done arranging" : "Arrange"}</button>
+    <Button type="button" variant="outline" size="sm" aria-pressed={arrange}
+      onClick={() => setArrange(!arrange)}>{arrange ? "Done arranging" : "Arrange"}</Button>
   );
 
   const selectCourse = async (id: string) => {
@@ -531,41 +545,44 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const allChecked = courses.length > 0 && courses.every((c) => checked.has(c.id));
   const list = (
     <>
-      <div className="cm-list-tools">
-        <input type="search" value={search} placeholder="Search courses…"
-          aria-label="Search courses"
+      <div className={listToolsClass}>
+        <Label htmlFor="classroom-search">Search courses</Label>
+        <Input id="classroom-search" type="search" value={search} placeholder="Search courses…"
+          className="min-w-48 flex-1"
           onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
-        <select value={statusFilter} aria-label="Filter by status"
+        <Label htmlFor="classroom-status-filter">Status</Label>
+        <NativeSelect id="classroom-status-filter" value={statusFilter} className="w-auto"
           onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
           <option value="">All statuses</option>
           <option value="published">Published</option>
           <option value="draft">Draft</option>
-        </select>
-        <select value={tierFilter} aria-label="Filter by tier"
+        </NativeSelect>
+        <Label htmlFor="classroom-tier-filter">Tier</Label>
+        <NativeSelect id="classroom-tier-filter" value={tierFilter} className="w-auto"
           onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}>
           <option value="">All tiers</option>
           {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
-        </select>
+        </NativeSelect>
         {arrangeToggle}
       </div>
       {checked.size > 0 && (
-        <div className="cm-bulkbar" role="region" aria-label="Bulk actions">
-          <strong>{checked.size} selected</strong>
-          <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("publish")}>Publish</button>
-          <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void bulk("unpublish")}>Unpublish</button>
-          <button type="button" className="cm-danger" disabled={!!busy} onClick={() => void bulk("delete")}>Delete</button>
-          <button type="button" className="cm-ghost" onClick={() => setChecked(new Set())}>Clear</button>
+        <div className={bulkBarClass} role="region" aria-label="Bulk actions">
+          <strong>{formatNumber(checked.size)} selected</strong>
+          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("publish")}>Publish</Button>
+          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("unpublish")}>Unpublish</Button>
+          <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={!!busy} onClick={() => void bulk("delete")}>Delete</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setChecked(new Set())}>Clear</Button>
         </div>
       )}
       {courses.length > 0 && (
-        <label className="cm-check" style={{ marginTop: 8 }}>
-          <input type="checkbox" checked={allChecked}
+        <label className={checkLabelClass} style={{ marginTop: 8 }}>
+          <input type="checkbox" className={checkInputClass} checked={allChecked}
             onChange={(e) => setChecked(e.target.checked ? new Set(courses.map((c) => c.id)) : new Set())} />
-          Select this page ({courses.length} of {total})
+          Select this page ({formatNumber(courses.length)} of {formatNumber(total)})
         </label>
       )}
-      {loading && courses.length === 0 && <Skeleton label="Loading courses…" />}
-      {!loading && courses.length === 0 && (
+      {loading && courses.length === 0 && !error && <Skeleton label="Loading courses…" />}
+      {!loading && courses.length === 0 && !error && (
         <EmptyState>{search || statusFilter || tierFilter ? "No courses match." : "No courses yet."}</EmptyState>
       )}
       {courses.map((c) => (
@@ -575,7 +592,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           onClick={() => void selectCourse(c.id)}
           {...arrangeProps("course", c.id)}
           title={<>
-            <input type="checkbox" className="cm-row-check" checked={checked.has(c.id)}
+            <input type="checkbox" className={checkInputClass} className={checkInputClass} checked={checked.has(c.id)}
               aria-label={`Select ${c.title}`}
               onClick={(e) => e.stopPropagation()}
               onChange={() => toggleChecked(c.id)} />
@@ -587,41 +604,41 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             </Badge>
             <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
           </>}
-          meta={<>{c.lesson_count} lessons · {c.completions} completions</>}
+          meta={<>{formatNumber(c.lesson_count)} lessons · {formatNumber(c.completions)} completions</>}
           actions={<span onClick={(e) => e.stopPropagation()}>
             {arrange ? arrangeArrows("course", c.id, c.title) : null}
             <OverflowMenu>
-              <button type="button" className="cm-ghost" onClick={() => void copyLink(coursePath(c.id))}>Copy course link</button>
-              <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void act({
+              <DropdownMenuItem onSelect={() => void copyLink(coursePath(c.id))}>Copy course link</DropdownMenuItem>
+              <DropdownMenuItem disabled={!!busy} onSelect={() => void act({
                 action: "update-course", course_id: c.id, title: c.title, description: c.description,
                 description_pt: c.description_pt ?? "",
                 gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url,
                 status: c.status === "published" ? "draft" : "published",
               }, c.status === "published" ? "Course unpublished." : "Course published.")}>
                 {c.status === "published" ? "Unpublish" : "Publish"}
-              </button>
-              <button type="button" className="cm-ghost" disabled={!!busy}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!!busy}
                 onClick={() => void act({ action: "duplicate-course", course_id: c.id }, "Course duplicated as draft.")}>
                 Duplicate course
-              </button>
-              <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+              </DropdownMenuItem>
+              <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!!busy} onSelect={async () => {
                 if (await ask({
                   title: `Delete "${c.title}"?`,
-                  body: `${c.lesson_count} lessons and ${c.completions} progress records will be permanently deleted. This cannot be undone.`,
+                  body: `${formatNumber(c.lesson_count)} lessons and ${formatNumber(c.completions)} progress records will be permanently deleted. This cannot be undone.`,
                   confirmLabel: "Delete course", danger: true,
                 })) {
                   if (await act({ action: "delete-course", course_id: c.id }, "Course deleted.") && selected === c.id) onSelect("");
                 }
-              }}>Delete course</button>
+              }}>Delete course</DropdownMenuItem>
             </OverflowMenu>
           </span>}
         />
       ))}
       {pages > 1 && (
-        <p className="cm-pager">
-          <button type="button" className="cm-ghost" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</button>
-          <span> Page {page} of {pages} · {total} courses </span>
-          <button type="button" className="cm-ghost" disabled={page >= pages || loading} onClick={() => setPage(page + 1)} aria-label="Next page">›</button>
+        <p className={pagerClass}>
+          <Button type="button" variant="ghost" size="sm" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</Button>
+          <span> Page {formatNumber(page)} of {formatNumber(pages)} · {formatNumber(total)} courses </span>
+          <Button type="button" variant="ghost" size="sm" disabled={page >= pages || loading} onClick={() => setPage(page + 1)} aria-label="Next page">›</Button>
         </p>
       )}
     </>
@@ -631,17 +648,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     <div>
       <p><Badge variant={formDirty ? "gold" : "sage"}>{formDirty ? "Autosaving…" : "Saved"}</Badge>
         {form.status === "published" && <> <Badge variant="sage">Published</Badge></>}</p>
-      <label>Title</label>
-      <input value={form.title} maxLength={200} autoFocus={!form.id}
-        onChange={(e) => setForm({ ...form, title: e.target.value })} />
-      <label>Description</label>
-      <WysiwygField surface="course-description" label="Course description" placeholder="What will members learn? Type / for commands"
+      <Field label="Title" htmlFor="classroom-course-title">
+        <Input id="classroom-course-title" value={form.title} maxLength={200} autoFocus={!form.id}
+          onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      </Field>
+      <WysiwygField surface="course-description" label="Course description" placeholder="What will members learn? / for commands"
         value={form.description} valuePt={form.description_pt}
         onChange={(description, description_pt) => setForm({ ...form, description, description_pt })} />
       <MediaPicker label="Cover image" value={form.cover_url} bannerPreview
-        guidance="Recommended 1600×900 (16:9). Keep title/logo in the center band — the course-page banner crops top and bottom."
+        guidance="1600×900. Keep title/logo centered — banner crops top/bottom."
         onChange={(url) => setForm({ ...form, cover_url: url })} />
-      <p className="cm-muted">Access gate lives on the Modules &amp; lessons tab — one place. Changes autosave; Publish makes it visible.</p>
+      <p className={mutedClass}>Gate: Modules &amp; lessons tab. Autosaves.</p>
     </div>
   );
 
@@ -656,7 +673,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     const { chain, names } = lessonChain(l);
     const eff = effectiveGateWithSource(chain);
     return (
-    <div className="cm-nested" key={l.id}>
+    <div className="ml-2 sm:ml-6" key={l.id}>
       <Row
         onClick={() => void openLesson(l)}
         {...(lessonSearch ? {} : arrangeProps("lesson", l.id))}
@@ -665,22 +682,22 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         actions={<span onClick={(e) => e.stopPropagation()}>
           {arrange ? arrangeArrows("lesson", l.id, l.title) : null}
           <OverflowMenu>
-            <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => void openLesson(l)}>Edit lesson</button>
-            <button type="button" className="cm-ghost" onClick={() => void copyLink(lessonPath(selected, l.id))}>Copy lesson link</button>
-            <button type="button" className="cm-ghost" disabled={!!busy}
+            <DropdownMenuItem disabled={!!busy} onSelect={() => void openLesson(l)}>Edit lesson</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void copyLink(lessonPath(selected, l.id))}>Copy lesson link</DropdownMenuItem>
+            <DropdownMenuItem disabled={!!busy}
               aria-expanded={openGateLesson === l.id}
-              onClick={() => setOpenGateLesson(openGateLesson === l.id ? "" : l.id)}>Access gate</button>
-            <button type="button" className="cm-ghost" disabled={!!busy}
+              onClick={() => setOpenGateLesson(openGateLesson === l.id ? "" : l.id)}>Access gate</DropdownMenuItem>
+            <DropdownMenuItem disabled={!!busy}
               onClick={() => void act({ action: "duplicate-lesson", lesson_id: l.id }, "Lesson duplicated.")}>
               Duplicate lesson
-            </button>
-            <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+            </DropdownMenuItem>
+            <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!!busy} onSelect={async () => {
               if (await ask({
                 title: `Delete lesson "${l.title}"?`,
-                body: "Member progress for this lesson will be permanently deleted. This cannot be undone.",
+                body: "Member progress deleted permanently.",
                 confirmLabel: "Delete lesson", danger: true,
               })) void act({ action: "delete-lesson", lesson_id: l.id }, "Lesson deleted.");
-            }}>Delete lesson</button>
+            }}>Delete lesson</DropdownMenuItem>
           </OverflowMenu>
         </span>}
       />
@@ -695,8 +712,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   // Hierarchy 1:1 Skool: Course > Modules (sections) > Lessons nested
   // inside their module. Ungrouped lessons sit in their own section.
   const quickAdd = (moduleId: string) => (
-    <div className="cm-quick-add">
-      <input value={quickLesson[moduleId] ?? ""} placeholder="+ Add lesson title, press Enter"
+    <div className="py-2">
+      <Input value={quickLesson[moduleId] ?? ""} placeholder="+ Add lesson title, press Enter"
         aria-label="Quick-add lesson title"
         onChange={(e) => setQuickLesson({ ...quickLesson, [moduleId]: e.target.value })}
         onKeyDown={(e) => {
@@ -716,18 +733,19 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         <Badge variant={tierVariant(effectiveGateWithSource([selectedCourse]).tier)}>
           {gateLabel(effectiveGateWithSource([selectedCourse]))}
         </Badge>{" "}
-        <button type="button" className="cm-ghost" aria-expanded={openGateCourse}
+        <Button type="button" variant="ghost" size="sm" aria-expanded={openGateCourse}
           onClick={() => setOpenGateCourse((v) => !v)}>
           {openGateCourse ? "Hide access" : "Change access"}
-        </button>
+        </Button>
       </p>
       {openGateCourse && (
         <GateControl target="course" id={selectedCourse.id} own={selectedCourse}
           chain={[selectedCourse]} sourceNames={["course"]}
           busy={!!busy || !isOwner} onSave={saveGate} />
       )}
-      <div className="cm-list-tools" style={{ marginTop: 0 }}>
-        <input value={moduleTitle} placeholder="New module title" aria-label="New module title"
+      <div className={listToolsClass} style={{ marginTop: 0 }}>
+        <Label htmlFor="classroom-new-module">New module</Label>
+        <Input id="classroom-new-module" value={moduleTitle} placeholder="New module title" className="min-w-48 flex-1"
           onChange={(e) => setModuleTitle(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && moduleTitle.trim()) {
@@ -735,27 +753,28 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               setModuleTitle("");
             }
           }} />
-        <button type="button" className="cm-secondary" disabled={!moduleTitle.trim() || !!busy} onClick={() => {
+        <Button type="button" variant="outline" size="sm" disabled={!moduleTitle.trim() || !!busy} onClick={() => {
           void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
           setModuleTitle("");
-        }}>Add module</button>
+        }}>Add module</Button>
         {arrangeToggle}
       </div>
       {(modules.length > 10 || lessons.length > 10) && (
-        <div className="cm-list-tools">
-          <input type="search" value={lessonSearch} placeholder="Search lessons…"
-            aria-label="Search lessons" onChange={(e) => setLessonSearch(e.target.value)} />
+        <div className={listToolsClass}>
+          <Label htmlFor="classroom-lesson-search">Search lessons</Label>
+          <Input id="classroom-lesson-search" type="search" value={lessonSearch} placeholder="Search lessons…"
+            className="min-w-48 flex-1" onChange={(e) => setLessonSearch(e.target.value)} />
         </div>
       )}
       {modules.length === 0 && lessons.length === 0 && (
-        <EmptyState>No modules or lessons yet. Add a module to group lessons, or add a lesson directly.</EmptyState>
+        <EmptyState>No modules or lessons yet.</EmptyState>
       )}
       {modules.map((m) => {
         const items = lessons.filter((l) => l.module_id === m.id &&
           (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
         const collapsed = collapsedModules.has(m.id) && !lessonSearch;
         return (
-          <section className="cm-module" key={m.id}
+          <section className="mt-4 rounded-lg border border-border p-3" key={m.id}
             onDragOver={(e) => { if (dragId && lessons.some((l) => l.id === dragId)) e.preventDefault(); }}
             onDrop={(e) => {
               const lesson = lessons.find((l) => l.id === dragId);
@@ -765,23 +784,23 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
                 void act({ action: "move-lesson-module", lesson_id: lesson.id, module_id: m.id, course_id: selected }, "Lesson moved to module.");
               }
             }}>
-            <div className="cm-module-head">
-              <button type="button" className="cm-module-toggle" aria-expanded={!collapsed}
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="icon" aria-expanded={!collapsed}
                 aria-label={`${collapsed ? "Expand" : "Collapse"} module ${m.title}`}
                 onClick={() => setCollapsedModules((prev) => {
                   const next = new Set(prev);
                   next.has(m.id) ? next.delete(m.id) : next.add(m.id);
                   return next;
-                })}>{collapsed ? "▸" : "▾"}</button>
-              <div className="cm-module-main" data-arrange={`module:${m.id}`}
+                })}>{collapsed ? "▸" : "▾"}</Button>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2" data-arrange={`module:${m.id}`}
                 {...(lessonSearch || !arrange ? {} : dragProps("module", m.id))}>
                 {arrange && !lessonSearch && (
-                  <span className="cm-drag-handle" title="Drag to reorder" aria-hidden="true"
+                  <span className="flex min-h-11 min-w-11 cursor-grab items-center justify-center text-muted-foreground" title="Drag to reorder" aria-hidden="true"
                     onPointerDown={pointerDrag("module", m.id)}>⠿</span>
                 )}
                 {renamingModule?.id === m.id ? (
-                  <span className="cm-inline-edit">
-                    <input autoFocus value={renamingModule.title}
+                  <span className={inlineEditClass}>
+                    <Input autoFocus value={renamingModule.title} aria-label="Module name" className="min-w-40 flex-1"
                       onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && renamingModule.title.trim()) {
@@ -790,32 +809,32 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
                         }
                         if (e.key === "Escape") setRenamingModule(null);
                       }} />
-                    <button type="button" className="cm-ghost" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
+                    <Button type="button" variant="ghost" size="sm" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
                       void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
                       setRenamingModule(null);
-                    }}>Save</button>
-                    <button type="button" className="cm-ghost" onClick={() => setRenamingModule(null)}>Cancel</button>
+                    }}>Save</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setRenamingModule(null)}>Cancel</Button>
                   </span>
                 ) : <strong>{m.title}</strong>}
-                <span className="cm-module-count">{lessons.filter((l) => l.module_id === m.id).length} lessons</span>
+                <span className="text-sm text-muted-foreground">{formatNumber(lessons.filter((l) => l.module_id === m.id).length)} lessons</span>
               </div>
-              <span className="cm-row-actions" onClick={(e) => e.stopPropagation()}>
+              <span className="flex items-center" onClick={(e) => e.stopPropagation()}>
                 {arrange ? arrangeArrows("module", m.id, m.title) : null}
                 <OverflowMenu>
-                  <button type="button" className="cm-ghost" disabled={!!busy}
-                    onClick={() => void openLesson("new", m.id)}>Add lesson (full editor)</button>
-                  <button type="button" className="cm-ghost" onClick={() => void copyLink(modulePath(selected, m.id))}>Copy module link</button>
-                  <button type="button" className="cm-ghost" disabled={!!busy}
+                  <DropdownMenuItem disabled={!!busy}
+                    onClick={() => void openLesson("new", m.id)}>Add lesson (full editor)</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void copyLink(modulePath(selected, m.id))}>Copy module link</DropdownMenuItem>
+                  <DropdownMenuItem disabled={!!busy}
                     aria-expanded={openGateModule === m.id}
-                    onClick={() => setOpenGateModule(openGateModule === m.id ? "" : m.id)}>Access gate</button>
-                  <button type="button" className="cm-ghost" onClick={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</button>
-                  <button type="button" className="cm-danger" disabled={!!busy} onClick={async () => {
+                    onClick={() => setOpenGateModule(openGateModule === m.id ? "" : m.id)}>Access gate</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</DropdownMenuItem>
+                  <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!!busy} onSelect={async () => {
                     if (await ask({
                       title: `Delete module "${m.title}"?`,
-                      body: "Lessons stay in the course, ungrouped. This cannot be undone.",
+                      body: "Lessons stay, ungrouped.",
                       confirmLabel: "Delete module", danger: true,
                     })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
-                  }}>Delete module</button>
+                  }}>Delete module</DropdownMenuItem>
                 </OverflowMenu>
               </span>
             </div>
@@ -826,7 +845,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             )}
             {!collapsed && (<>
               {items.length > 0 ? items.map(lessonRow)
-                : <p className="cm-module-empty">No lessons in this module yet.</p>}
+                : <p className="py-2 text-sm text-muted-foreground">No lessons in this module yet.</p>}
               {quickAdd(m.id)}
             </>)}
           </section>
@@ -836,15 +855,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         const items = lessons.filter((l) => !l.module_id &&
           (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
         if (items.length === 0 && modules.length > 0) return (
-          <section className="cm-module">{quickAdd("")}</section>
+          <section className="mt-4 rounded-lg border border-border p-3">{quickAdd("")}</section>
         );
         return (
-          <section className="cm-module">
-            <div className="cm-module-head">
-              <span className="cm-module-toggle" aria-hidden="true">▾</span>
-              <div className="cm-module-main">
+          <section className="mt-4 rounded-lg border border-border p-3">
+            <div className="flex items-center gap-2">
+              <span className="flex size-9 items-center justify-center" aria-hidden="true">▾</span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                 <strong>{modules.length > 0 ? "Ungrouped lessons" : "Lessons"}</strong>
-                <span className="cm-module-count">{items.length} lessons</span>
+                <span className="text-sm text-muted-foreground">{formatNumber(items.length)} lessons</span>
               </div>
             </div>
             {items.map(lessonRow)}
@@ -858,35 +877,36 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   // Lesson screen REPLACES the course window content (Stage 6 core rule:
   // no editor below a list, at any nesting level).
   const lessonScreen = editingLesson && (
-    <div className="cm-lesson-screen">
-      <label>Lesson title</label>
-      <input value={lessonTitle} maxLength={200} autoFocus={!lessonTitle}
-        onChange={(e) => setLessonTitle(e.target.value)} />
-      <div className="cm-form-grid">
-        <div className="cm-field">
-          <label>Module</label>
-          <select value={lessonModule} onChange={(e) => setLessonModule(e.target.value)}>
+    <div className="flex flex-col gap-4">
+      <Field label="Lesson title" htmlFor="classroom-lesson-title">
+        <Input id="classroom-lesson-title" value={lessonTitle} maxLength={200} autoFocus={!lessonTitle}
+          onChange={(e) => setLessonTitle(e.target.value)} />
+      </Field>
+      <div className={formGridClass}>
+        <Field label="Module" htmlFor="classroom-lesson-module">
+          <NativeSelect id="classroom-lesson-module" value={lessonModule} onChange={(e) => setLessonModule(e.target.value)}>
             <option value="">No module</option>
             {modules.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-          </select>
-        </div>
+          </NativeSelect>
+        </Field>
       </div>
       <details>
-        <summary>Header video (optional — or paste YouTube into the content below)</summary>
-        <label>Video URL (YouTube, Vimeo or Loom)</label>
-        <input value={lessonVideo} placeholder="Paste YouTube, Vimeo or Loom link"
-          onChange={(e) => setLessonVideo(e.target.value)} />
+        <summary className="flex min-h-11 cursor-pointer items-center font-medium">Header video (optional)</summary>
+        <Field label="Video URL (YouTube, Vimeo or Loom)" htmlFor="classroom-lesson-video">
+          <Input id="classroom-lesson-video" value={lessonVideo} placeholder="Paste YouTube, Vimeo or Loom link"
+            onChange={(e) => setLessonVideo(e.target.value)} />
+        </Field>
       </details>
       {editingLesson !== "new" && (
-        <div className="cm-field">
-          <label>Access gate (saves immediately)</label>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-sm font-medium">Access gate (saves immediately)</span>
           <GateControl target="lesson" id={editingLesson.id} own={editingLesson}
             chain={lessonChain(editingLesson).chain}
             sourceNames={lessonChain(editingLesson).names}
             busy={!!busy || !isOwner} onSave={saveGate} />
         </div>
       )}
-      <label>Lesson content</label>
+      <span className="text-sm font-medium">Lesson content</span>
       <LessonEditor
         key={editingLesson === "new" ? `new:${selected}` : editingLesson.id}
         initialPt={editingLesson === "new" ? "" : editingLesson.body_pt ?? ""}
@@ -912,48 +932,47 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const windowFooter = editingLesson ? (
     <>
-      <span className="cm-foot-note">Changes save automatically</span>
+      <span className={footNoteClass}>Changes save automatically</span>
       <Badge variant={!lessonTitle.trim() ? "muted" : lessonDirty ? "gold" : "sage"}>
         {!lessonTitle.trim() ? "Add a title" : lessonDirty ? "Autosaving…" : "Saved"}
       </Badge>
     </>
   ) : form ? (
     <>
-      <span className="cm-foot-note">{!form.title.trim() ? "" : formDirty ? "Autosaving…" : "Saved automatically"}</span>
-      <button type="button" className="cm-ghost" disabled={!!busy} onClick={async () => {
+      <span className={footNoteClass}>{!form.title.trim() ? "" : formDirty ? "Autosaving…" : "Saved automatically"}</span>
+      <Button type="button" variant="ghost" size="sm" disabled={!!busy} onClick={async () => {
         if (!formDirty || await ask({
           title: "Discard unsaved changes?", body: "Your edits here are not saved yet.",
           confirmLabel: "Discard changes", danger: true,
         })) {
           setForm(null); onSelect("");
         }
-      }}>Cancel</button>
+      }}>Cancel</Button>
       {form.status === "published"
-        ? <button type="button" className="cm-ghost" disabled={!!busy} onClick={() => {
+        ? <Button type="button" variant="ghost" size="sm" disabled={!!busy} onClick={() => {
             const next = { ...form, status: "draft" }; setForm(next);
             void act({ action: "update-course", course_id: form.id, ...next }, "Course unpublished.")
               .then((ok) => { if (ok) setFormSaved(JSON.stringify(next)); });
-          }}>Unpublish</button>
+          }}>Unpublish</Button>
         : null}
-      <button type="button" disabled={!form.title.trim() || !!busy || form.status === "published"}
+      <Button type="button" size="sm" disabled={!form.title.trim() || !!busy || form.status === "published"}
         onClick={() => void saveCourse(true)}>
         {form.status === "published" ? "Published ✓" : "Publish"}
-      </button>
+      </Button>
     </>
   ) : undefined;
 
 
   return (
-    <div className="cm-card sec-classroom">
-      {dialog}
+    <Card className="mt-5 p-5">
       <SectionHeader
         title="Classroom"
         action={!form && (<>
-          <a className="cm-ghost" href={`${COMMUNITY_PATH}/classroom`}>View classroom</a>
-          <button type="button" className="cm-secondary" disabled={!!busy} onClick={() => void openCourseForm(null)}>New course</button>
+          <Button asChild variant="ghost" size="sm"><a href={`${COMMUNITY_PATH}/classroom`}>View classroom</a></Button>
+          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void openCourseForm(null)}>New course</Button>
         </>)}
       />
-      {error && <p className="cm-error" role="alert">{error}</p>}
+      {error && !hasDetail && <ErrorAlert>{error}</ErrorAlert>}
       {list}
       {hasDetail && (
         <EditorWindow
@@ -967,9 +986,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           footer={windowFooter}
           onClose={async () => { if (await guardDirty()) { setForm(null); setEditingLesson(null); onSelect(""); } }}
         >
+          {error && <ErrorAlert>{error}</ErrorAlert>}
           {detail}
         </EditorWindow>
       )}
-    </div>
+    </Card>
   );
 }

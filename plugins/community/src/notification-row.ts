@@ -8,7 +8,7 @@
 // script imports this into the member shell bundle, so it must
 // never pull in notifications.ts (DB) or rules.ts (zod) — dates.ts
 // is the only dependency.
-import { dateKeyInTimeZone, displayDate, fullDateTime } from "./dates";
+import { dateKeyInTimeZone, displayDate, fullDateTime } from "../../../src/lib/format";
 
 /** Structural subset of NotificationRow (notifications.ts) plus the
  *  bell JSON door: kind/created_at/avatar are optional so a payload

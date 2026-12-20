@@ -16,7 +16,7 @@ import { leaderboard } from "../../plugins/community/src/gamification";
 import { robotsFor } from "../../plugins/community/src/seo";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { isModeratorActor } from "../../plugins/community/src/admin-team";
-import { longDate } from "../../plugins/community/src/dates";
+import { longDate } from "../lib/format";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
@@ -230,19 +230,19 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {!focus && (
     <nav class="cm__tabs" aria-label="Community">
       {canInside && <>
-      <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
-      <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]}>Classroom</a>
-      <a href={`${base}/calendar`} class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]}>Calendar</a>
-      <a href={`${base}/members`} class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]}>Members</a>
-      <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]}>Quests{pending.quests > 0 && <span class="cm__tab-badge" aria-label={`${pending.quests} quest submissions waiting`}>{pending.quests}</span>}</a>
-      <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]}>Leaderboards</a>
+      <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]} aria-current={activeTab === "community" ? "page" : undefined}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
+      <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]} aria-current={activeTab === "classroom" ? "page" : undefined}>Classroom</a>
+      <a href={`${base}/calendar`} class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]} aria-current={activeTab === "calendar" ? "page" : undefined}>Calendar</a>
+      <a href={`${base}/members`} class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]} aria-current={activeTab === "members" ? "page" : undefined}>Members</a>
+      <a href={`${base}/quests`} class:list={["cm__tab", { "cm__tab--active": activeTab === "quests" }]} aria-current={activeTab === "quests" ? "page" : undefined}>Quests{pending.quests > 0 && <span class="cm__tab-badge" aria-label={`${pending.quests} quest submissions waiting`}>{pending.quests}</span>}</a>
+      <a href={`${base}/leaderboard`} class:list={["cm__tab", { "cm__tab--active": activeTab === "leaderboard" }]} aria-current={activeTab === "leaderboard" ? "page" : undefined}>Leaderboards</a>
       </>}
-      <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]}>About</a>
-      <a href={`${base}/plans`} class:list={["cm__tab", { "cm__tab--active": activeTab === "plans" }]}>Plans</a>
+      <a href={`${base}/about`} class:list={["cm__tab", { "cm__tab--active": activeTab === "about" }]} aria-current={activeTab === "about" ? "page" : undefined}>About</a>
+      <a href={`${base}/plans`} class:list={["cm__tab", { "cm__tab--active": activeTab === "plans" }]} aria-current={activeTab === "plans" ? "page" : undefined}>Plans</a>
     </nav>
     )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
-      <main class="cm__main"><slot /><footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/_emdash/admin" data-astro-reload>Admin</a></footer></main>
+      <div class="cm__main"><slot /><footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/_emdash/admin" data-astro-reload>Admin</a></footer></div>
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
@@ -895,14 +895,16 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       + '<p class="cm-post-skeleton__label">Loading…</p>';
     return wrap;
   };
-  const openPost = async (href: string, trigger: HTMLElement) => {
+  const openPost = async (href: string, trigger: HTMLElement, editIntent = false) => {
     refreshPostEls();
     if (!postModal || !postContent) return false;
     const modal = postModal;
     const content = postContent;
     const url = new URL(href, location.href);
     const slug = url.pathname.split("/").filter(Boolean).pop() ?? "";
-    const edit = url.searchParams.get("edit") === "1";
+    // Edit intent arrives explicitly (card Edit item) or, for a
+    // pasted/shared link, as the edit=1 query param.
+    const edit = editIntent || url.searchParams.get("edit") === "1";
     const extraParams = new URLSearchParams();
     for (const k of ["comment", "comments"]) {
       const v = url.searchParams.get(k);
@@ -927,7 +929,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (!fragmentScriptsReady(doc)) throw new Error("fragment scripts failed");
       content.replaceChildren(frag);
       content.scrollTop = 0;
-      if (edit) document.getElementById("edit-post-btn")?.click();
+      // Explicit event, never a synthetic click on the menu item:
+      // PostModal owns opening its editor (idempotent).
+      if (edit) document.dispatchEvent(new CustomEvent("cm:edit-post", { detail: { href } }));
     };
     const warm = warmPostHtml(slug, extra);
     if (warm) {
@@ -1057,8 +1061,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // Card body clicks arrive here from postcard-actions: same modal,
   // same fragment, never a document navigation.
   if (once) document.addEventListener("cm:open-post", (e) => {
-    const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement }>).detail;
-    if (detail?.href) void openPost(detail.href, detail.trigger);
+    const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement; edit?: boolean }>).detail;
+    if (detail?.href) void openPost(detail.href, detail.trigger, detail.edit === true);
   });
   if (once) document.addEventListener("click", (e) => {
     const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
@@ -1073,15 +1077,21 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // Direct link: feed rendered with PostModal in the slot — open it
   // and put the slug URL back in the address bar.
   if (postModal && postContent?.querySelector(".cm-postmodal-content")) {
-    const slug = new URLSearchParams(location.search).get("post");
+    // Read edit intent BEFORE the URL is cleaned below, then hand
+    // it to PostModal explicitly — it never reads location.search.
+    const directParams = new URLSearchParams(location.search);
+    const slug = directParams.get("post");
+    const directEdit = directParams.get("edit") === "1";
     openDialog(postModal, { returnFocus: false });
     directPost = true;
     if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ ...history.state, cmPost: slug }, "", currentPostHref); }
+    if (directEdit) document.dispatchEvent(new CustomEvent("cm:edit-post", { detail: { href: currentPostHref } }));
   }
   // Rich-content tables scroll inside a wrapper instead of stretching
-  // the page (Manage tables keep their own .cm-table-wrap).
+  // the page. Manage tables (.manage-root) own their scrolling via
+  // the foundation table wrapper and must never be re-wrapped.
   document.querySelectorAll<HTMLTableElement>(".cm table").forEach((table) => {
-    if (table.closest(".cm-root, .rich-table-wrap, .cm-table-wrap")) return;
+    if (table.closest(".cm-root, .manage-root, .rich-table-wrap, .cm-table-wrap")) return;
     const wrap = document.createElement("div");
     wrap.className = "rich-table-wrap";
     table.replaceWith(wrap);
@@ -1209,6 +1219,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
   .cm__bell-wrap{position:relative;flex:none}
   .cm__bell-pop{width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16)}
+  /* Batch B bell <=480px: the popover itself stops scrolling; the
+     compact list scrolls on its own so the header (mark all read)
+     and the See-all footer stay visible at every scroll position. */
+  @media (max-width:480px){
+    .cm__bell-pop{display:flex;flex-direction:column;overflow:hidden}
+    .cm__bell-pop[hidden]{display:none}
+  }
   .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
   .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:var(--color-text)}

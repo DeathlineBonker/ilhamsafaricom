@@ -1,7 +1,8 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
+import { SCHEMA_VERSION } from "../src/schema";
 import { readFileSync, readdirSync } from "node:fs";
-import { RETENTION_BATCH, RETENTION_DAYS, retentionCutoff } from "../src/retention";
+import { NOTIFICATION_CAP_PER_USER, RETENTION_BATCH, RETENTION_DAYS, retentionCutoff } from "../src/retention";
 
 /**
  * A0 (D1 architecture contract 2026-12-16): one D1 now, at most two
@@ -79,7 +80,12 @@ describe("A0 query budget: hot-path prepare() ceilings", () => {
 
 describe("A0 retention", () => {
   test("approved numbers, bounded batch", () => {
-    expect(RETENTION_DAYS).toEqual({ sentOutbox: 90, readNotifications: 180, adminLog: 365, identitySignals: 365 });
+    // Exact numbers are the contract here, reason: these are the
+    // retention windows Henry approved (A0 2026-12-16; unread 365d +
+    // 1,000/user cap mega contract 2026-12-20 §1.6) — silently
+    // changing one deletes member data on a schedule nobody agreed.
+    expect(RETENTION_DAYS).toEqual({ sentOutbox: 90, readNotifications: 180, unreadNotifications: 365, adminLog: 365, identitySignals: 365 });
+    expect(NOTIFICATION_CAP_PER_USER).toBe(1000);
     expect(RETENTION_BATCH).toBeLessThanOrEqual(500);
     expect(retentionCutoff(new Date("2026-12-16T00:00:00Z"), 90)).toBe("2026-09-17T00:00:00.000Z");
   });
@@ -95,7 +101,7 @@ describe("A0 retention", () => {
   });
   test("retention indexes in schema v36", () => {
     const schema = read("plugins/community/src/schema.ts");
-    expect(schema).toContain("SCHEMA_VERSION = 45");
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(45); // floor; exact owner schema.test.ts
     for (const idx of ["idx_community_outbox_sent", "idx_community_notifications_read",
       "idx_community_admin_log_created", "idx_community_identity_created"])
       expect(schema).toContain(idx);

@@ -5,7 +5,7 @@
 import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import GateModal from "../../../components/community/GateModal.astro";
-import { longDate, fullDateTime } from "../../../../plugins/community/src/dates";
+import { longDate, fullDateTime } from "../../../lib/format";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
@@ -44,12 +44,13 @@ const levelConfig = parseLevelConfig(community.level_config);
 
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
+  <h1 class="sr-only">Members</h1>
   <div class="toolbar">
     <nav class="pills" aria-label="Member filters">
-      <a class:list={["pill", { "pill--active": filter === "members" }]} href={pillHref("members")}>
+      <a class:list={["pill", { "pill--active": filter === "members" }]} href={pillHref("members")} aria-current={filter === "members" ? "page" : undefined}>
         Members <span>{counts.members}</span>
       </a>
-      <a class:list={["pill", { "pill--active": filter === "admins" }]} href={pillHref("admin")}>
+      <a class:list={["pill", { "pill--active": filter === "admins" }]} href={pillHref("admin")} aria-current={filter === "admins" ? "page" : undefined}>
         Admins <span>{counts.admins}</span>
       </a>
     </nav>
@@ -70,7 +71,9 @@ const levelConfig = parseLevelConfig(community.level_config);
     {q && <a class="clear" href={pillHref(filter === "admins" ? "admin" : "members")}>Clear</a>}
   </form>
   {members.length === 0 ? (
-    <p class="cm-empty">{q ? `No members match "${q}".` : "No members yet."}</p>
+    <p class="cm-empty">{q
+      ? <>No members match "{q}". <a href={pillHref(filter === "admins" ? "admin" : "members")}>Clear search</a></>
+      : <>No members yet. <a href={`${COMMUNITY_PATH}/about`}>About this community</a></>}</p>
   ) : (
     <div class="cm-card">
       {members.map((m) => {
@@ -82,11 +85,11 @@ const levelConfig = parseLevelConfig(community.level_config);
               <span class="row__name">
                 <strong>{m.display_name || "Member"}</strong>
                 {label && <span class="role">{label}</span>}
-                {m.is_owner === 1 && <span class="crown" title="Owner">👑</span>}
+                {m.is_owner === 1 && <span class="crown" title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}
               </span>
               {m.bio && <span class="row__bio">{m.bio}</span>}
               <small>
-                📅 Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time> · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg> Joined <time datetime={m.joined_at} title={fullDateTime(m.joined_at)}>{joined(m.joined_at)}</time> · {TIER_LABELS[m.tier as TierSlot] ?? m.tier}
                 {" "}· Level {levelForPoints(m.points, levelConfig)} · {m.points} points
               </small>
             </span>
@@ -108,9 +111,9 @@ const levelConfig = parseLevelConfig(community.level_config);
     const toNext = pointsToNextLevel(m.points, levelConfig);
     return (
       <dialog class="profile cm-sheet" id={`member-${m.user_id}`} aria-label={m.display_name || "Member"}>
-        <form method="dialog"><button class="profile__close" aria-label="Close">✕</button></form>
+        <form method="dialog"><button class="profile__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
         <span class="profile__avatar"><Avatar name={m.display_name} avatarUrl={m.avatar_url} size={72} level={level} /></span>
-        <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> 👑</span>}</h2>
+        <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</h2>
         {label && <p class="role">{label}</p>}
         <p class="profile__level">Level {level} - {levelTitle(level, levelConfig)}</p>
         <p class="profile__meta">
@@ -228,7 +231,7 @@ const levelConfig = parseLevelConfig(community.level_config);
 <style>
   .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
   .pills { display: flex; gap: 8px; flex-wrap: wrap; }
-  .pill { padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; text-decoration: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+  .pill { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; text-decoration: none; color: inherit; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
   .pill span { color:var(--color-muted);; font-weight: 500; margin-left: 2px; }
   .pill--active { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
   .pill--active span { color: inherit; opacity: 0.8; }

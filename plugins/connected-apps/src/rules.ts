@@ -1,4 +1,5 @@
 // Pure rules for the Connected apps screen. No EmDash imports, tested in CI.
+import { dayFirstDate } from "../../../src/lib/format";
 
 export interface TokenRow {
   token_hash: string;
@@ -120,19 +121,16 @@ export function mergeLabels(connections: Connection[], labels: Record<string, st
   return connections.map((c) => ({ ...c, label: labels[c.id] }));
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-const formatDate = (iso: string | null): string => {
-  const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime()) ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : "unknown date";
-};
+// One date owner (mega D2): Makassar day, "unknown date" fallback.
+// Declared behaviour change: was UTC here / runtime zone in admin.
+const connectedDate = (iso: string | null): string => dayFirstDate(iso) || "unknown date";
 
 /** Human title before the admin names a connection: "Connected 20 Oct 2026". */
-export const defaultLabel = (connection: Connection): string => `Connected ${formatDate(connection.createdAt)}`;
+export const defaultLabel = (connection: Connection): string => `Connected ${connectedDate(connection.createdAt)}`;
 
 /** Revoke confirmation body: the saved name or the connect fallback, and always the connect date. */
 export function revokeBody(connection: Connection & { label?: string }): string {
-  return `Revoke ${connection.label || defaultLabel(connection)} for ${connection.userEmail}? Connected ${formatDate(connection.createdAt)}. This workspace must sign in again. Content, users and settings are untouched.`;
+  return `Revoke ${connection.label || defaultLabel(connection)} for ${connection.userEmail}? Connected ${connectedDate(connection.createdAt)}. This workspace must sign in again. Content, users and settings are untouched.`;
 }
 
 /** Distinct apps in one account group, with counts, for the per-app "Revoke all" actions. */
