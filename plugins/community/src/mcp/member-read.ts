@@ -53,6 +53,26 @@ function directoryMemberView<T extends {
 const pages = (total: number, perPage: number) =>
   Math.max(1, Math.ceil(total / perPage));
 
+/** Pagination phase 3: courses/categories/lessons were unbounded.
+ *  One bounded page (default 50, max 100) with exact total/pages/
+ *  has_next; page clamps to the real range, never an empty page
+ *  past the end. The domain lists arrive in their stable display
+ *  order (sort_order, created_at/label), so slicing here cannot
+ *  duplicate or skip within a call sequence over unchanged data. */
+function pageSlice<T>(items: T[], input: any) {
+  const perPage = Math.min(100, Math.max(1,
+    Math.floor(input?.page_size ?? input?.per_page ?? 50) || 50));
+  const total = items.length;
+  const pageCount = pages(total, perPage);
+  const page = Math.min(pageCount,
+    Math.max(1, Math.floor(input?.page ?? 1) || 1));
+  return {
+    slice: items.slice((page - 1) * perPage, page * perPage),
+    total, page, pages: pageCount, per_page: perPage,
+    has_next: page < pageCount,
+  };
+}
+
 async function visiblePost(c: Caller, idOrSlug: string) {
   assertCanReadInside(c);
   const post = await getPost(idOrSlug);
@@ -90,9 +110,10 @@ export const memberReadHandlers = {
     return { ok: true, ...(await memberLevel(c.userId)) };
   },
 
-  async list_categories(c: Caller) {
+  async list_categories(c: Caller, input: any) {
     assertCanReadPublic(c);
-    return { ok: true, categories: await listCategories() };
+    const { slice, ...meta } = pageSlice(await listCategories(), input);
+    return { ok: true, categories: slice, ...meta };
   },
 
   async list_posts(c: Caller, input: any) {
@@ -174,10 +195,14 @@ export const memberReadHandlers = {
       reviews: result.reviews.map((r) => ({ ...r, body_pt: portableOrNull(r.body_pt) })) };
   },
 
-  async list_courses(c: Caller) {
+  async list_courses(c: Caller, input: any) {
     assertCanReadInside(c);
-    const courses = await listCourses(c.userId);
-    return { ok: true, courses: courses.map((course) => publicCourse(course, c)) };
+    const { slice, ...meta } = pageSlice(await listCourses(c.userId), input);
+    return {
+      ok: true,
+      courses: slice.map((course) => publicCourse(course, c)),
+      ...meta,
+    };
   },
 
   async get_course(c: Caller, input: any) {
@@ -192,18 +217,26 @@ export const memberReadHandlers = {
     const moduleById = new Map(modules.map((m) => [m.id, m]));
     const ordered = orderedLessons(modules, lessons);
     const orderIndex = new Map(ordered.map((l, i) => [l.id, i]));
+    // Lessons paged (phase 3); prev/next + position still computed
+    // over the full reading order, so paging never breaks the chain.
+    const { slice, total, page, pages: lessonPages, per_page, has_next } =
+      pageSlice(ordered, input);
     return {
       ok: true,
       course: publicCourse(course!, c),
       modules: modules.map((m) => ({ id: m.id, course_id: m.course_id, title: m.title })),
-      lessons: ordered.map((lesson) => {
+      lessons: slice.map((lesson) => {
         const i = orderIndex.get(lesson.id) ?? 0;
         return {
           ...publicLesson(course!, moduleById.get(lesson.module_id ?? ""), lesson, c),
+          position: i + 1,
           prev_lesson_id: i > 0 ? ordered[i - 1].id : null,
           next_lesson_id: i < ordered.length - 1 ? ordered[i + 1].id : null,
         };
       }),
+      lessons_total: total, lessons_page: page,
+      lessons_pages: lessonPages, lessons_per_page: per_page,
+      lessons_has_next: has_next,
     };
   },
 
@@ -511,6 +544,13 @@ export const staffReadHandlers = {
       listLessonsAdmin(course!.id),
     ]);
     const ordered = orderedLessons(modules, lessons);
+    // Lessons paged (phase 3): full body_pt per lesson is the
+    // payload that must not grow unbounded. reading_order_ids
+    // stays complete (ids only) so reorder_lessons still works
+    // in one call without paging through bodies.
+    const { slice, total, page, pages: lessonPages, per_page, has_next } =
+      pageSlice(ordered, input);
+    const positionOf = new Map(ordered.map((l, i) => [l.id, i + 1]));
     return {
       ok: true,
       course: adminCourse(course),
@@ -523,9 +563,10 @@ export const staffReadHandlers = {
         gate_mode: m.gate_mode ?? "inherit",
         lesson_count: lessons.filter((l) => l.module_id === m.id).length,
       })),
+      reading_order_ids: ordered.map((l) => l.id),
       // Reading order (module groups, then ungrouped). Staff shape:
       // full body_pt + video_url, gate explicit per lesson.
-      lessons: ordered.map((l, i) => {
+      lessons: slice.map((l) => {
         const pt = portableOrNull(l.body_pt);
         return {
           id: l.id,
@@ -538,9 +579,12 @@ export const staffReadHandlers = {
           gate_tier: l.gate_tier ?? null,
           gate_level: l.gate_level ?? 0,
           gate_mode: l.gate_mode ?? "inherit",
-          position: i + 1,
+          position: positionOf.get(l.id) ?? 0,
         };
       }),
+      lessons_total: total, lessons_page: page,
+      lessons_pages: lessonPages, lessons_per_page: per_page,
+      lessons_has_next: has_next,
     };
   },
 };

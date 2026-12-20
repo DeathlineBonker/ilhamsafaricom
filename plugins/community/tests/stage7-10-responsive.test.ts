@@ -249,12 +249,21 @@ describe("Manage lega: sidebar stays, width has one owner", () => {
     expect(win).toContain("[overflow-wrap:anywhere]");
   });
 
-  test("hidden content shows five first, then show-all + pager", () => {
+  test("hidden content shows five first, then shown-of-total + pager", () => {
+    // Pagination phases 1/3: the label must state shown-of-total
+    // (never a bare "Show all" that hides the remainder), and the
+    // expanded list pages with an honest "Page N of M · T hidden".
     const overview = read("../src/admin/OverviewTab.tsx");
     expect(overview).toContain("hidden?.items.slice(0, 5)");
     expect(overview).toContain("Show {formatNumber(hidden.items.length)} of {formatNumber(hidden.total)}"); // honest shown-of-total, not show-all
+    expect(overview).not.toContain("Show all");
     expect(overview).toContain("hidden.pages > 1");
     expect(overview).toContain("loadHidden(hidden.page + 1)");
+    expect(overview).toContain("loadHidden(hidden.page - 1)");
+    expect(overview).toContain(
+      "Page {hidden.page} of {hidden.pages} · {formatNumber(hidden.total)} hidden");
+    // Header count is the server total, not the loaded page length.
+    expect(overview).toContain("({formatNumber(hidden.total)})");
   });
 });
 

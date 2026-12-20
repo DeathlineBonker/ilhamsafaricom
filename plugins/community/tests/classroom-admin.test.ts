@@ -1,6 +1,7 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { clampPage, courseAdminWhere, escapeLike, fractionalOrder } from "../src/classroom";
+import { courseAdminWhere, escapeLike, fractionalOrder } from "../src/classroom";
+import { pageMeta } from "../../../src/lib/pagination";
 
 describe("courseAdminWhere", () => {
   test("search covers title+description, escaped", () => {
@@ -23,12 +24,15 @@ describe("courseAdminWhere", () => {
   });
 });
 
-describe("clampPage", () => {
+// Pagination phase 3: clampPage deleted; the one helper (pageMeta)
+// owns clamping for classroom lists too.
+describe("pageMeta (classroom paging)", () => {
   test("clamps into range", () => {
-    expect(clampPage(1000, 1, 25)).toEqual({ page: 1, pages: 40 });
-    expect(clampPage(1000, 999, 25)).toEqual({ page: 40, pages: 40 });
-    expect(clampPage(0, 5, 25)).toEqual({ page: 1, pages: 1 });
-    expect(clampPage(26, 2, 25)).toEqual({ page: 2, pages: 2 });
+    expect(pageMeta(1000, 1, 25)).toMatchObject({ page: 1, pages: 40, offset: 0, hasNext: true, hasPrev: false });
+    expect(pageMeta(1000, 999, 25)).toMatchObject({ page: 40, pages: 40, offset: 975, hasNext: false, hasPrev: true });
+    expect(pageMeta(0, 5, 25)).toMatchObject({ page: 1, pages: 1, total: 0, offset: 0 });
+    expect(pageMeta(26, 2, 25)).toMatchObject({ page: 2, pages: 2, offset: 25 });
+    expect(pageMeta(26, 0, 25).page).toBe(1);
   });
 });
 

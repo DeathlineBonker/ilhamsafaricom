@@ -6,6 +6,7 @@ import {
   type InviteRow, type TierSlot,
 } from "./rules";
 import { getDb } from "./store";
+import { pageMeta } from "../../../src/lib/pagination";
 import { grantEntitlement, listTiers, memberEntitlement } from "./tiers";
 
 // P1-8: 12 chars over a 31-symbol alphabet (~59 bits), up from 9 (~45).
@@ -22,30 +23,41 @@ export interface InviteQuery {
   page?: number;
 }
 
-export async function listInvites(q: InviteQuery = {}): Promise<{ invites: InviteRow[]; total: number; page: number }> {
+export async function listInvites(q: InviteQuery = {}): Promise<{
+  invites: InviteRow[]; total: number; page: number; pages: number; page_size: number;
+}> {
   const db = await getDb();
   const clauses = ["community_id = ?"];
   const binds: unknown[] = [COMMUNITY_ID];
   if (q.status) { clauses.push("status = ?"); binds.push(q.status); }
   if (q.tier) { clauses.push("tier = ?"); binds.push(q.tier); }
   if (q.search) {
+    const term = `%${q.search.toLowerCase().replace(/[%_]/g, "")}%`;
     clauses.push("(LOWER(COALESCE(email, '')) LIKE ? OR code LIKE ?)");
-    binds.push(`%${q.search.toLowerCase()}%`, `%${q.search.toLowerCase()}%`);
+    binds.push(term, term);
   }
   const where = clauses.join(" AND ");
-  const page = Math.max(1, q.page ?? 1);
   const totalRow = await db
     .prepare(`SELECT COUNT(*) AS n FROM community_invites WHERE ${where}`)
     .bind(...binds)
     .first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  // Clamped by the shared helper: revoking the last row of the last
+  // page lands on the new last page, never an empty list. Order ends
+  // in the unique id so equal timestamps cannot swap between pages.
+  const meta = pageMeta(total, q.page ?? 1, 25);
   const rows = await db
     .prepare(
       `SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days
-       FROM community_invites WHERE ${where} ORDER BY created_at DESC LIMIT 25 OFFSET ?`,
+       FROM community_invites WHERE ${where}
+       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
     )
-    .bind(...binds, (page - 1) * 25)
+    .bind(...binds, meta.perPage, meta.offset)
     .all<InviteRow>();
-  return { invites: rows.results ?? [], total: totalRow?.n ?? 0, page };
+  return {
+    invites: rows.results ?? [], total,
+    page: meta.page, pages: meta.pages, page_size: meta.perPage,
+  };
 }
 
 export async function createInvite(input: {

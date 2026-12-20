@@ -4,7 +4,7 @@ import { communityPageContext } from "../../../../../plugins/community/src/page-
 import GateModal from "../../../../components/community/GateModal.astro";
 import { COMMUNITY_PATH } from "../../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
-import { listCourses } from "../../../../../plugins/community/src/classroom";
+import { listCoursesPage } from "../../../../../plugins/community/src/classroom";
 import { gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
@@ -13,10 +13,15 @@ const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { ac
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, user, memberStatus, isActiveMember, isOwner, bundle, gateCtx: ctx } = pageCtx;
-const [memberCount, courses] = await Promise.all([
+// Pagination phase 3: cursor Load more over the curated course order;
+// ?cursor= keeps place on back/refresh/share, broken cursor = first page.
+const courseCursor = Astro.url.searchParams.get("cursor");
+const [memberCount, coursePage] = await Promise.all([
   countMembers(community.id),
-  listCourses(user?.id ?? null),
+  listCoursesPage(user?.id ?? null, { cursor: courseCursor, limit: 24 }),
 ]);
+const courses = coursePage.items;
+const courseTotal = coursePage.total ?? courses.length;
 const staff = canRoleNumber(user?.role, "gate.view", { isOwner });
 const gates = courses.map((c) => resolveGate([c],
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
@@ -38,9 +43,9 @@ const pct = (c: (typeof courses)[number]) =>
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Classroom" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}>
   <h1 class="sr-only">Classroom</h1>
-  <div class="grid">
+  <div class="grid" id="course-list">
     {courses.map((course, i) => (
-      <article class="course">
+      <article class="course" data-course-id={course.id}>
         {unlocked[i] ? (
           <a class="cover" href={`${COMMUNITY_PATH}/classroom/${course.id}`}>
             {course.cover_url
@@ -72,7 +77,10 @@ const pct = (c: (typeof courses)[number]) =>
         <div class="bar"><span style={`width:${pct(course)}%`}></span><em>{pct(course)}%</em></div>
       </article>
     ))}
-    {courses.length === 0 && (
+    {courses.length === 0 && courseCursor && (
+      <p class="cm-empty">No more courses. <a href={`${COMMUNITY_PATH}/classroom`}>Back to the top</a></p>
+    )}
+    {courses.length === 0 && !courseCursor && (
       <p class="cm-empty">No courses yet.
         {canRoleNumber(user?.role, "gate.view", { isOwner })
           ? <> <a href={`${COMMUNITY_PATH}/manage#classroom`} data-astro-reload>Create the first course</a></>
@@ -80,13 +88,83 @@ const pct = (c: (typeof courses)[number]) =>
       </p>
     )}
   </div>
+  {courses.length > 0 && (
+    <div class="courses-more">
+      {coursePage.nextCursor
+        ? <a class="courses-more__btn" href={`${COMMUNITY_PATH}/classroom?cursor=${encodeURIComponent(coursePage.nextCursor)}`}
+            data-load-more data-load-list="course-list" data-next-cursor={coursePage.nextCursor}
+            data-load-end-text="No more courses.">Load more courses</a>
+        : courseTotal > courses.length || courseCursor
+          ? <p class="courses-more__end">No more courses. {courseCursor && <a href={`${COMMUNITY_PATH}/classroom`}>Back to the top</a>}</p>
+          : null}
+      <p class="count">{courseTotal} {courseTotal === 1 ? "course" : "courses"}</p>
+    </div>
+  )}
 </CommunityLayout>
+
+<script>
+  import { apiFetch } from "../../../../../src/lib/api";
+  import { onPageLoad } from "../../../../../plugins/community/src/page-init";
+  // Load more (pagination phase 3, feed pattern): fetch the same URL
+  // with the next cursor and append its cards; gate triggers are
+  // document-delegated so appended locked cards work. No-JS / fetch
+  // failure falls back to the link (that cursor slice, server-side).
+  onPageLoad(() => {
+    document.querySelectorAll<HTMLAnchorElement>("[data-load-more]").forEach((btn) => {
+      if (btn.dataset.bound) return;
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        if (btn.getAttribute("aria-busy") === "true") return;
+        const list = document.getElementById(btn.dataset.loadList ?? "");
+        if (!list) { location.href = btn.href; return; }
+        const label = btn.textContent;
+        btn.setAttribute("aria-busy", "true");
+        btn.textContent = "Loading…";
+        try {
+          const res = await apiFetch(btn.href, { headers: { accept: "text/html" } });
+          if (!res.ok) throw new Error(String(res.status));
+          const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+          const incoming = doc.getElementById(btn.dataset.loadList ?? "");
+          if (!incoming) throw new Error("no list");
+          const seen = new Set([...list.querySelectorAll<HTMLElement>("[data-course-id]")]
+            .map((el) => el.dataset.courseId));
+          for (const card of [...incoming.children]) {
+            const id = (card as HTMLElement).dataset?.courseId;
+            if (id && seen.has(id)) continue;
+            if (id) seen.add(id);
+            list.appendChild(document.importNode(card, true));
+          }
+          history.replaceState(null, "", btn.href);
+          const next = doc.querySelector<HTMLAnchorElement>("[data-load-more]");
+          if (next) {
+            btn.href = next.href;
+            if (next.dataset.nextCursor) btn.dataset.nextCursor = next.dataset.nextCursor;
+            else delete btn.dataset.nextCursor;
+            btn.textContent = label;
+            btn.removeAttribute("aria-busy");
+          } else {
+            const end = document.createElement("p");
+            end.className = "courses-more__end";
+            end.textContent = btn.dataset.loadEndText ?? "No more courses.";
+            btn.replaceWith(end);
+          }
+        } catch {
+          location.href = btn.href;
+        }
+      });
+    });
+  });
+</script>
 
 <style>
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 20px; }
   @media (max-width: 1024px) { .grid { grid-template-columns: repeat(2, minmax(0,1fr)); } }
   @media (max-width: 640px) { .grid { gap: 14px; } .course { padding: 12px; } }
   @media (max-width: 640px) { .grid { grid-template-columns: minmax(0,1fr); } }
+  .courses-more { text-align: center; margin-top: 24px; }
+  .courses-more__btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 10px 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); color: inherit; text-decoration: none; font-weight: 650; font-size: 14px; }
+  .courses-more__end { color: var(--color-muted); font-size: 13.5px; }
   .count { text-align: center; color:var(--color-muted); font-size: 13.5px; margin-top: 22px; }
   .course { position: relative; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 14px; }
   .cover { position: relative; display: block; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }

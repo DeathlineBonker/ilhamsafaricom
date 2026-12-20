@@ -567,8 +567,8 @@ export async function drainCashierEmailQueue(
 }
 // Slice B host door: status outbox + requeue owner untuk permukaan
 // Manage. Payment tetap pemilik tabelnya; seller tidak membaca tabel.
-export async function cashierEmailOutboxStatus() {
-  return cashierOutboxStatus(await getDb());
+export async function cashierEmailOutboxStatus(opts: { heldPage?: number } = {}) {
+  return cashierOutboxStatus(await getDb(), opts);
 }
 export async function requeueCashierEmailOutbox(id?: string): Promise<number> {
   return requeueCashierOutbox(await getDb(), id);

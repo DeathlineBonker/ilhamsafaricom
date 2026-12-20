@@ -19,6 +19,7 @@
 // the non-email sweeps. Actual throughput is min(batch, budget /
 // real Mailketing latency); the budget gate, not hope, enforces it.
 import { escapeHtml } from "./format";
+import { clampLimit, pageMeta } from "./pagination";
 
 export interface OutboxDb {
   prepare: (sql: string) => any;
@@ -37,10 +38,19 @@ export interface OutboxStatus {
   oldestPendingAt: string | null;
   oldestPendingAgeHours: number | null;
   lastDrain: { started_at: string; sent: number; failed: number; retried: number; stale: number } | null;
-  /** Parked rows (failed/stale), cap 50 — the exact held list. */
+  /** Parked rows (failed/stale), one page (default 50) — pair with
+   *  heldTotal/heldPage/heldPages, never read as the whole list. */
   held: { id: string; kind: string; email: string; status: string; attempts: number; created_at: string; last_error: string | null }[];
-  /** Pending >48h rows that stay relevant and send next drain. */
+  /** Exact held count + clamped page meta (pagination phase 3). */
+  heldTotal: number;
+  heldPage: number;
+  heldPages: number;
+  /** Pending >48h rows that stay relevant and send next drain,
+   *  one page; relevantOldTotal is the exact count. */
   relevantOld: { id: string; kind: string; email: string; created_at: string }[];
+  relevantOldTotal: number;
+  relevantOldPage: number;
+  relevantOldPages: number;
   /** Sent in the last 7 days per kind — where the credit goes. */
   sentLast7Days: { kind: string; n: number }[];
 }
@@ -352,10 +362,18 @@ export async function requeueOutboxRows(
 }
 
 /** Owner status surface data; counts are read from the table, so
- *  stale/failed numbers are always the real rows, never a copy. */
+ *  stale/failed numbers are always the real rows, never a copy.
+ *  held/relevantOld are paged (pagination phase 3): optional page
+ *  params, exact totals, clamped pages, stable (created_at, id)
+ *  order. Zero-arg callers keep page 1 of 50, as before — but now
+ *  with heldTotal/relevantOldTotal saying what page 1 leaves out. */
 export async function outboxStatus(
   db: OutboxDb, cfg: EmailOutboxConfig,
+  opts: {
+    heldPage?: number; relevantOldPage?: number; perPage?: number;
+  } = {},
 ): Promise<OutboxStatus> {
+  const perPage = clampLimit(opts.perPage, { default: 50, max: 100 });
   const table = ident(cfg.table);
   const recipient = ident(cfg.recipientColumn);
   const countRows = await db.prepare(
@@ -372,19 +390,32 @@ export async function outboxStatus(
     `SELECT started_at, sent, failed, retried, stale FROM ${ident(cfg.drainLogTable)}
       ORDER BY started_at DESC LIMIT 1`,
   ).first().catch(() => null);
+  // Held total is exact from the GROUP BY counts above; the page
+  // clamps against it, so page 999 is the last page, never empty.
+  const heldMeta = pageMeta(
+    (counts.failed ?? 0) + (counts.stale ?? 0), opts.heldPage ?? 1, perPage);
   const held = await db.prepare(
     `SELECT id, kind, ${recipient} AS email, status, attempts, created_at, last_error
        FROM ${table}
       WHERE ${scopeWhere(cfg)} AND status IN ('failed', 'stale')
-      ORDER BY created_at ASC LIMIT 50`,
-  ).bind(...scopeBinds(cfg)).all();
+      ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`,
+  ).bind(...scopeBinds(cfg), heldMeta.perPage, heldMeta.offset).all();
+  const relevantCutoff =
+    new Date(Date.now() - OUTBOX_STALE_AFTER_MS).toISOString();
+  const relevantCount = await db.prepare(
+    `SELECT COUNT(*) AS n FROM ${table}
+      WHERE ${scopeWhere(cfg)} AND status = 'pending'
+        AND (${cfg.relevantOldWhere ?? "1 = 1"}) AND created_at <= ?`,
+  ).bind(...scopeBinds(cfg), relevantCutoff).first();
+  const relevantMeta = pageMeta(
+    Number(relevantCount?.n ?? 0), opts.relevantOldPage ?? 1, perPage);
   const relevantOld = await db.prepare(
     `SELECT id, kind, ${recipient} AS email, created_at FROM ${table}
       WHERE ${scopeWhere(cfg)} AND status = 'pending'
         AND (${cfg.relevantOldWhere ?? "1 = 1"}) AND created_at <= ?
-      ORDER BY created_at ASC LIMIT 50`,
-  ).bind(...scopeBinds(cfg),
-    new Date(Date.now() - OUTBOX_STALE_AFTER_MS).toISOString()).all();
+      ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`,
+  ).bind(...scopeBinds(cfg), relevantCutoff,
+    relevantMeta.perPage, relevantMeta.offset).all();
   const sent7 = await db.prepare(
     `SELECT kind, COUNT(*) AS n FROM ${table}
       WHERE ${scopeWhere(cfg)} AND status = 'sent'
@@ -398,7 +429,13 @@ export async function outboxStatus(
     oldestPendingAgeHours: oldestPendingAt
       ? Math.round((Date.now() - new Date(oldestPendingAt).getTime()) / 360000) / 10 : null,
     lastDrain: lastDrain ?? null,
-    held: held.results ?? [], relevantOld: relevantOld.results ?? [],
+    held: held.results ?? [],
+    heldTotal: heldMeta.total, heldPage: heldMeta.page,
+    heldPages: heldMeta.pages,
+    relevantOld: relevantOld.results ?? [],
+    relevantOldTotal: relevantMeta.total,
+    relevantOldPage: relevantMeta.page,
+    relevantOldPages: relevantMeta.pages,
   };
 }
 

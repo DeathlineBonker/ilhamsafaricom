@@ -323,8 +323,10 @@ export async function handleManageRoute(
         let payment = null;
         let paymentError: string | null = null;
         const [community] = await Promise.all([
-          email.communityOutboxStatus(),
-          adapter.cashierEmailStatus()
+          email.communityOutboxStatus(undefined,
+            { heldPage: Number(body.community_held_page ?? 1) || 1 }),
+          adapter.cashierEmailStatus(
+            { heldPage: Number(body.payment_held_page ?? 1) || 1 })
             .then((s) => { payment = s; })
             .catch((e: unknown) => {
               paymentError = e instanceof Error ? e.message : String(e);
@@ -567,6 +569,7 @@ export async function handleManageRoute(
         "create-lesson": ["course_id", "title"], "delete-lesson": ["lesson_id"],
         "create-module": ["course_id", "title"],
         "list-modules": ["course_id"], "list-lessons": ["course_id"],
+        "get-lesson": ["lesson_id"],
         "update-lesson": ["lesson_id", "title"],
       };
       if (i.action in classroomFields) {
@@ -666,8 +669,15 @@ export async function handleManageRoute(
         await (await members()).logAdmin(user.id, "module.create", String((out as any)?.id ?? i.title), i.title, String((i as any).reason ?? ""));
         return out;
       }
-      if (i.action === "list-modules" && i.course_id) return c.listModules(i.course_id);
-      if (i.action === "list-lessons" && i.course_id) return c.listLessonsAdmin(i.course_id);
+      if (i.action === "get-lesson" && i.lesson_id) return c.getLessonAdmin(i.lesson_id);
+      if (i.action === "list-modules" && i.course_id)
+        return i.page || i.page_size || i.search
+          ? c.listModulesPage(i.course_id, { page: i.page, page_size: i.page_size, search: i.search })
+          : c.listModules(i.course_id);
+      if (i.action === "list-lessons" && i.course_id)
+        return i.page || i.page_size || i.search
+          ? c.listLessonsAdminPage(i.course_id, { page: i.page, page_size: i.page_size, search: i.search })
+          : c.listLessonsAdmin(i.course_id);
       if (i.action === "update-lesson" && i.lesson_id && i.title) {
         await c.updateLesson(i.lesson_id, { title: i.title, body_pt: i.body_pt, video_url: i.video_url, module_id: i.module_id });
         await (await members()).logAdmin(user.id, "lesson.update", i.lesson_id, i.title, String((i as any).reason ?? ""));
@@ -793,8 +803,8 @@ export async function handleManageRoute(
         requireManageFields(i, i.action, ["bulk_action"]);
         if (!i.all_filtered) requireManageFields(i, i.action, ["ids"]);
       }
-      else if (i.action !== "list" && i.action !== "moderators"
-        && i.action !== "export")
+      else if (i.action !== "list" && i.action !== "admin-list"
+        && i.action !== "moderators" && i.action !== "export")
         unknownManageAction("members", i.action);
       // Assigned moderators act on names, not emails: PII stays staff+.
       const redact = !isStaffActor(actor);
@@ -840,6 +850,10 @@ export async function handleManageRoute(
       }
       if (i.action === "bulk" && i.bulk_action)
         return m.bulkMembers(actorId, { ids: i.ids, allFiltered: i.all_filtered, query: { ...i, search_email: !redact }, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext: actor });
+      if (i.action === "admin-list") {
+        const admins = await at.listAdmins();
+        return { admins: redact ? admins.map((r) => ({ ...r, email: "" })) : admins };
+      }
       if (i.action !== "list") return unknownManageAction("members", i.action);
       const list = await m.listMembers({ ...i, search_email: !redact });
       return redact ? { ...list, members: list.members.map((r) => ({ ...r, email: "" })) } : list;
@@ -855,17 +869,19 @@ export async function handleManageRoute(
       if (i.action === "set") requireManageFields(i, i.action, ["kind", "id"]);
       else if (i.action === "bulk-set") requireManageFields(i, i.action, ["items"]);
       else if (i.action !== "list") unknownManageAction("resources", i.action);
+      const listOpts = { group: i.group, page: i.page, pages: i.pages,
+        page_size: i.page_size, q: i.q };
       if (i.action === "set" && i.kind && i.id) {
         await r.setResourceGate(i.kind, i.id,
           { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, String((i as any).reason ?? ""));
-        return r.listResources();
+        return r.listResources(listOpts);
       }
       if (i.action === "bulk-set" && i.items?.length) {
         const out = await r.bulkSetResourceGate(i.items,
           { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only }, actorId, String((i as any).reason ?? ""));
-        return { ...out, ...(await r.listResources()) };
+        return { ...out, ...(await r.listResources(listOpts)) };
       }
-      if (i.action === "list") return r.listResources();
+      if (i.action === "list") return r.listResources(listOpts);
       return unknownManageAction("resources", i.action);
     }
     case CATEGORIES_ROUTE: {

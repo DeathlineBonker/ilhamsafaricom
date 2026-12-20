@@ -148,7 +148,7 @@ export interface MemberDetail extends MemberRow {
 }
 
 export const membersInputSchema = z.object({
-  action: z.enum(["list", "detail", "trusted", "status", "export", "bulk", "transfer-owner", "sanction", "sanction-lift", "moderator", "moderators"]),
+  action: z.enum(["list", "admin-list", "detail", "trusted", "status", "export", "bulk", "transfer-owner", "sanction", "sanction-lift", "moderator", "moderators"]),
   search: z.string().trim().max(120).optional(),
   tier: z.enum(["standard", "premium", "vip"]).optional(),
   status: z.enum(["active", "banned", "removed"]).optional(),
@@ -1308,6 +1308,12 @@ export const resourceInputSchema = z.object({
   gate_tier: z.enum(["free", "member", "premium", "vip"]).nullable().optional(),
   gate_level: z.number().int().min(0).max(9).optional(),
   gate_read_only: z.boolean().optional(),
+  // Pagination phase 3: per-group pager/search (ResourcesTab).
+  group: z.enum(["course", "module", "lesson", "quest", "event", "category", "post"]).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
+  pages: z.record(z.string(), z.number().int().min(1).max(100000)).optional(),
+  page_size: z.number().int().min(1).max(100).optional(),
+  q: z.string().trim().max(200).optional(),
 });
 
 // ---------- Invites (Slice 4) ----------
@@ -1402,7 +1408,7 @@ export interface LessonRow extends GateFields {
 
 export const classroomInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set", "resource-search"]),
+  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "get-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set", "resource-search"]),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   description_pt: z.string().max(120000).optional(),

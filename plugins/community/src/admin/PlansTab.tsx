@@ -1,6 +1,6 @@
 // Plans & Invites tab (Admin Depth C): live plan preview, member counts,
 // structured benefits editor, dirty state; invites with copy/expiry/max-uses/filter.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { dateTime, formatIdr, longDate } from "../../../../src/lib/format";
 import { call } from "./api";
 import { BENEFIT_CATEGORIES, BENEFIT_CATEGORY_LABELS, TIER_LABELS, TIER_SLOTS, parseBenefitHidden, planBenefitLines, soldPlanSlots } from "../rules";
@@ -28,6 +28,8 @@ interface InviteResult {
   invites: InviteRow[];
   total: number;
   page: number;
+  pages?: number;
+  page_size?: number;
 }
 
 export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
@@ -53,6 +55,9 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   const [expiresDays, setExpiresDays] = useState("30");
   const [filterStatus, setFilterStatus] = useState(initial.get("status") ?? "");
   const [search, setSearch] = useState(initial.get("q") ?? "");
+  const [invitePage, setInvitePage] = useState(
+    Math.max(1, Number(initial.get("page")) || 1));
+  const inviteSeq = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [derivedError, setDerivedError] = useState("");
@@ -64,14 +69,16 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   const [offerDraft, setOfferDraft] = useState<OfferDraft[] | null>(null);
   const [offerDraftSlot, setOfferDraftSlot] = useState("");
   const [creatingInvite, setCreatingInvite] = useState(false);
-  // Invite filter state lives in the URL hash (shareable, refresh-safe).
+  // Invite filter + page state lives in the URL hash (shareable,
+  // refresh-safe; pagination phase 3).
   useEffect(() => {
     const p = new URLSearchParams();
     if (filterStatus) p.set("status", filterStatus);
     if (search.trim()) p.set("q", search.trim());
+    if (invitePage > 1) p.set("page", String(invitePage));
     const qs = p.toString();
     window.history.replaceState(null, "", `#plans${qs ? `?${qs}` : ""}`);
-  }, [filterStatus, search]);
+  }, [filterStatus, search, invitePage]);
   const ask = confirmDialog;
   const savedOffers = offers.filter((o) => o.tier === offerDraftSlot)
     .map((o) => ({ id: o.id, duration_days: o.duration_days, price_idr: o.price_idr, active: o.active }));
@@ -81,15 +88,22 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
   const loadInvites = useCallback(async (page = 1) => {
+    const mine = ++inviteSeq.current;
     try {
-      setInvites(await call<InviteResult>("invites", {
+      const out = await call<InviteResult>("invites", {
         action: "list",
         status: filterStatus || undefined,
         search: search.trim() || undefined,
         page,
-      }));
+      });
+      if (inviteSeq.current !== mine) return; // stale search response
+      setInvites(out);
+      // Server clamps: adopt its page so URL/pager never claim a
+      // page past the end (e.g. after revoking the last row).
+      if (out.page !== page) setInvitePage(out.page);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load invites.");
+      if (inviteSeq.current === mine)
+        setError(e instanceof Error ? e.message : "Could not load invites.");
     }
   }, [filterStatus, search]);
 
@@ -116,9 +130,9 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     void loadDerived();
   }, [loadDerived]);
   useEffect(() => {
-    const t = window.setTimeout(() => void loadInvites(), search ? 300 : 0);
+    const t = window.setTimeout(() => void loadInvites(invitePage), search ? 300 : 0);
     return () => window.clearTimeout(t);
-  }, [loadInvites, search]);
+  }, [loadInvites, search, invitePage]);
 
   const tierError = (tier: TierRow): string => {
     const lines = tier.benefits.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -463,9 +477,9 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
           <Label htmlFor="plans-invite-search">Search invites</Label>
           <Input id="plans-invite-search" placeholder="Search email or code" value={search}
             className="min-w-56 flex-1"
-            onChange={(e) => setSearch(e.target.value)} />
+            onChange={(e) => { setSearch(e.target.value); setInvitePage(1); }} />
           <Label htmlFor="plans-invite-status">Status</Label>
-          <NativeSelect id="plans-invite-status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+          <NativeSelect id="plans-invite-status" value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setInvitePage(1); }}>
             <option value="">All statuses</option>
             <option value="active">Active</option>
             <option value="revoked">Revoked</option>
@@ -556,13 +570,14 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
             />
           );
         })}
-        {invites && invites.total > 25 && (
+        {invites && invites.total > (invites.page_size ?? 25) && (
           <p className={pagerClass}>
             <Button type="button" variant="ghost" size="sm" disabled={invites.page <= 1}
-              onClick={() => void loadInvites(invites.page - 1)} aria-label="Previous page">‹</Button>
-            <span> Page {invites.page} </span>
-            <Button type="button" variant="ghost" size="sm" disabled={invites.page * 25 >= invites.total}
-              onClick={() => void loadInvites(invites.page + 1)} aria-label="Next page">›</Button>
+              onClick={() => setInvitePage(invites.page - 1)} aria-label="Previous page">‹</Button>
+            <span> Page {invites.page} of {invites.pages ?? Math.max(1, Math.ceil(invites.total / (invites.page_size ?? 25)))} · {formatNumber(invites.total)} invites </span>
+            <Button type="button" variant="ghost" size="sm"
+              disabled={invites.page >= (invites.pages ?? Math.ceil(invites.total / (invites.page_size ?? 25)))}
+              onClick={() => setInvitePage(invites.page + 1)} aria-label="Next page">›</Button>
           </p>
         )}
       </Card>

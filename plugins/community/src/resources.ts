@@ -3,10 +3,11 @@
 // opening each resource, and plan benefits derived from real gates.
 import { COMMUNITY_ID } from "./constants";
 import {
-  derivedBenefits, effectiveGate, gateForResource, gateTierRankSql, normalizeGateInput, postGate,
+  effectiveGate, gateForResource, gateTierRankSql, normalizeGateInput, postGate,
   type DerivedBenefits, type GateTier, type ResourceGateRow, type ResourceKind,
   type TierSlot,
 } from "./rules";
+import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { getDb, logAdmin } from "./store";
 import { purgeShared, sharedCached } from "./shared-cache";
 import { tierExperienceBenefits, type TierQuotas } from "./tier-experience";
@@ -17,7 +18,27 @@ const TABLES: Record<ResourceKind, string> = {
   post: "community_posts",
 };
 
-export interface ResourceList { resources: ResourceGateRow[]; benefits: Record<TierSlot, DerivedBenefits> }
+export interface ResourceGroupMeta {
+  total: number; page: number; pages: number; page_size: number;
+}
+export interface ResourceList {
+  resources: ResourceGateRow[];
+  benefits: Record<TierSlot, DerivedBenefits>;
+  /** Per-kind honest totals + clamped page (pagination phase 3). */
+  groups: Partial<Record<ResourceKind, ResourceGroupMeta>>;
+  /** Echo of the single-group request, null for the all-groups list. */
+  group: ResourceKind | null;
+}
+export interface ListResourcesOpts {
+  /** One kind only (its pager); omit for every kind, one page each. */
+  group?: ResourceKind | string;
+  page?: number;
+  /** Per-kind page map for the all-groups list. */
+  pages?: Partial<Record<ResourceKind, number>>;
+  page_size?: number;
+  q?: string;
+  search?: string;
+}
 
 
 /**
@@ -64,59 +85,105 @@ export function resourceGateRow(kind: ResourceKind, r: any): ResourceGateRow {
   } as ResourceGateRow;
 }
 
-export async function listResources(
-  dbOverride?: Awaited<ReturnType<typeof getDb>>,
-): Promise<ResourceList> {
-  const db = dbOverride ?? (await getDb());
-  const [courses, modules, lessons, quests, events, categories, posts, quotaRow] = await Promise.all([
-    db.prepare(`SELECT id, title, gate_tier, gate_level, gate_mode, status FROM community_courses
-      WHERE community_id = ? ORDER BY sort_order, created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status,
-        c.gate_tier AS course_gate_tier, c.gate_level AS course_gate_level, c.gate_mode AS course_gate_mode
-      FROM community_modules m JOIN community_courses c ON c.id = m.course_id
-      WHERE m.community_id = ? ORDER BY m.sort_order, m.created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status,
+// Per-kind matrix queries (pagination phase 3): every kind pages and
+// searches on the server — posts included, no latest-200 cap — with
+// an honest COUNT and a stable order ending in the unique id.
+const GROUP_QUERIES: Record<ResourceKind, {
+  select: string; from: string; title: string; order: string;
+}> = {
+  course: {
+    select: "id, title, gate_tier, gate_level, gate_mode, status",
+    from: "community_courses WHERE community_id = ?",
+    title: "title", order: "sort_order, created_at, id",
+  },
+  module: {
+    select: `m.id, m.title, m.gate_tier, m.gate_level, m.gate_mode, c.status,
+        c.gate_tier AS course_gate_tier, c.gate_level AS course_gate_level, c.gate_mode AS course_gate_mode`,
+    from: `community_modules m JOIN community_courses c ON c.id = m.course_id
+      WHERE m.community_id = ?`,
+    title: "m.title", order: "m.sort_order, m.created_at, m.id",
+  },
+  lesson: {
+    select: `l.id, l.title, l.gate_tier, l.gate_level, l.gate_mode, c.status,
         c.gate_tier AS course_gate_tier, c.gate_level AS course_gate_level, c.gate_mode AS course_gate_mode,
         m.gate_tier AS module_gate_tier, m.gate_level AS module_gate_level, m.gate_mode AS module_gate_mode,
-        l.module_id AS module_id
-      FROM community_lessons l JOIN community_courses c ON c.id = l.course_id
+        l.module_id AS module_id`,
+    from: `community_lessons l JOIN community_courses c ON c.id = l.course_id
       LEFT JOIN community_modules m ON m.id = l.module_id
-      WHERE l.community_id = ? ORDER BY l.sort_order, l.created_at`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level, status FROM community_quests
-      WHERE community_id = ? ORDER BY created_at DESC`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level, status, ends_at FROM community_events
-      WHERE community_id = ? ORDER BY starts_at DESC`).bind(COMMUNITY_ID).all<any>(),
-    db.prepare(`SELECT id, label AS title, gate_tier, gate_level, gate_read_only
-      FROM community_categories WHERE community_id = ? ORDER BY sort_order, label`)
-      .bind(COMMUNITY_ID).all<any>(),
-    // Posts: most recent 200 published (matrix is for scope-setting,
-    // not an archive browser); older posts keep their gate as set.
-    db.prepare(`SELECT p.id, p.title, p.gate_tier, p.gate_level, p.status,
-        c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
-      FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
-      WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
-      ORDER BY p.created_at DESC LIMIT 200`).bind(COMMUNITY_ID).all<any>(),
-    // Stage 4: quota config drives the derived quota/priority lines.
-    db.prepare("SELECT quota_standard, quota_premium, quota_vip FROM community WHERE id = ?")
-      .bind(COMMUNITY_ID).first<TierQuotas>().catch(() => null),
+      WHERE l.community_id = ?`,
+    title: "l.title", order: "l.sort_order, l.created_at, l.id",
+  },
+  quest: {
+    select: "id, title, gate_tier, gate_level, status",
+    from: "community_quests WHERE community_id = ?",
+    title: "title", order: "created_at DESC, id DESC",
+  },
+  event: {
+    select: "id, title, gate_tier, gate_level, status, ends_at",
+    from: "community_events WHERE community_id = ?",
+    title: "title", order: "starts_at DESC, id DESC",
+  },
+  category: {
+    select: "id, label AS title, gate_tier, gate_level, gate_read_only",
+    from: "community_categories WHERE community_id = ?",
+    title: "label", order: "sort_order, label, id",
+  },
+  post: {
+    select: `p.id, p.title, p.gate_tier, p.gate_level, p.status,
+        c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level`,
+    from: `community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL`,
+    title: "p.title", order: "p.created_at DESC, p.id DESC",
+  },
+};
+const RESOURCE_KINDS = Object.keys(GROUP_QUERIES) as ResourceKind[];
+
+/** Access matrix door. Zero-arg (manage-routes set/bulk/list today)
+ *  returns page 1 of every kind + per-kind totals; opts page/search
+ *  per kind on the server. Benefits always come from the planBenefits
+ *  aggregate over ALL resources, never from the loaded page. */
+export async function listResources(
+  arg?: Awaited<ReturnType<typeof getDb>> | ListResourcesOpts,
+  optsArg: ListResourcesOpts = {},
+): Promise<ResourceList> {
+  const dbOverride = arg && typeof (arg as { prepare?: unknown }).prepare === "function"
+    ? arg as Awaited<ReturnType<typeof getDb>> : undefined;
+  const opts: ListResourcesOpts = dbOverride ? optsArg : (arg as ListResourcesOpts) ?? {};
+  const db = dbOverride ?? (await getDb());
+  const pageSize = clampLimit(opts.page_size, { default: 25, max: 100 });
+  const q = (opts.q ?? opts.search ?? "").trim().toLowerCase().replace(/[%_]/g, "");
+  const only = RESOURCE_KINDS.includes(opts.group as ResourceKind)
+    ? opts.group as ResourceKind : null;
+  const kinds = only ? [only] : RESOURCE_KINDS;
+  const loadGroup = async (kind: ResourceKind) => {
+    const g = GROUP_QUERIES[kind];
+    const searchSql = q ? ` AND LOWER(${g.title}) LIKE ?` : "";
+    const binds: unknown[] = q ? [COMMUNITY_ID, `%${q}%`] : [COMMUNITY_ID];
+    const totalRow = await db
+      .prepare(`SELECT COUNT(*) AS n FROM ${g.from}${searchSql}`)
+      .bind(...binds).first<{ n: number }>();
+    const total = totalRow?.n ?? 0;
+    const meta = pageMeta(total, only ? opts.page : opts.pages?.[kind], pageSize);
+    const rows = await db
+      .prepare(`SELECT ${g.select} FROM ${g.from}${searchSql}
+        ORDER BY ${g.order} LIMIT ? OFFSET ?`)
+      .bind(...binds, pageSize, meta.offset).all<any>();
+    return {
+      kind,
+      rows: (rows.results ?? []).map((r) => resourceGateRow(kind, r)),
+      meta: { total, page: meta.page, pages: meta.pages, page_size: pageSize },
+    };
+  };
+  const [loaded, benefits] = await Promise.all([
+    Promise.all(kinds.map(loadGroup)),
+    planBenefits(db),
   ]);
-  const rows = (kind: ResourceKind, list: any[] | undefined): ResourceGateRow[] =>
-    (list ?? []).map((r) => resourceGateRow(kind, r));
-  const resources = [
-    ...rows("course", courses.results), ...rows("module", modules.results),
-    ...rows("lesson", lessons.results), ...rows("quest", quests.results),
-    ...rows("event", events.results), ...rows("category", categories.results),
-    ...rows("post", posts.results),
-  ];
-  // Benefits promise only published resources (categories always live).
-  const promised = resources.filter((r) => r.kind === "category" || r.status === "published");
-  const benefits = derivedBenefits(promised);
-  // Stage 4 honest lines from the real quota/priority behaviour —
-  // derived here so Plans, checkout, and the Access matrix all agree.
-  const extra = tierExperienceBenefits(quotaRow ?? {});
-  for (const slot of ["standard", "premium", "vip"] as const)
-    benefits[slot].experience = extra[slot];
-  return { resources, benefits };
+  return {
+    resources: loaded.flatMap((g) => g.rows),
+    benefits,
+    groups: Object.fromEntries(loaded.map((g) => [g.kind, g.meta])),
+    group: only,
+  };
 }
 
 export interface ResourceGateInput {
@@ -213,7 +280,7 @@ export async function bulkSetResourceGate(
  *  course/module/lesson/quest/event/category/post row into JS to
  *  count them. Bucket semantics replicate resourceGateRow +
  *  derivedBenefits exactly (custom-only module/lesson, parent-rank
- *  skip, post stricter-of + stored-null skip + recent-200 cap,
+ *  skip, post stricter-of + stored-null skip (no recent-200 cap),
  *  past-event skip, published-only); names stay empty because no
  *  benefit surface reads them (counts/levelGated/experience only).
  *  listResources() remains the Manage matrix door. */
@@ -283,12 +350,10 @@ async function loadPlanBenefits(
          SELECT 'post',
                 MAX(${AUDIENCE_RANK_SQL("p.gate_tier")}, ${AUDIENCE_RANK_SQL("c.gate_tier")}),
                 COALESCE(p.gate_level, 0)
-           FROM (SELECT * FROM community_posts
-                  WHERE community_id = ? AND status = 'published'
-                    AND deleted_at IS NULL
-                  ORDER BY created_at DESC LIMIT 200) p
+           FROM community_posts p
            LEFT JOIN community_categories c ON c.id = p.category_id
-          WHERE p.gate_tier IS NOT NULL
+          WHERE p.community_id = ? AND p.status = 'published'
+            AND p.deleted_at IS NULL AND p.gate_tier IS NOT NULL
        ) GROUP BY kind, rank
      ), quota AS (
        SELECT quota_standard, quota_premium, quota_vip

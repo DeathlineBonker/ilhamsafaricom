@@ -31,6 +31,8 @@ type ListedGroup = Omit<AccountGroup, "connections"> & { connections: ListedConn
 
 interface ConnectionsData {
   groups: ListedGroup[];
+  total?: number; page?: number; pages?: number;
+  per_page?: number; has_next?: boolean;
 }
 interface RenamedData {
   connection: ListedConnection;
@@ -63,6 +65,8 @@ function ConnectedAppsPage() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [groups, setGroups] = React.useState<ListedGroup[]>([]);
+  const [pageMeta, setPageMeta] = React.useState(
+    { page: 1, pages: 1, total: 0 });
   const [actionError, setActionError] = React.useState<string | null>(null);
 
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
@@ -84,26 +88,22 @@ function ConnectedAppsPage() {
       ? `${window.location.origin}/_emdash/api/mcp`
       : "/_emdash/api/mcp";
 
-  React.useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await apiFetch(API_PATH);
-        const data = await parseApiResponse<ConnectionsData>(response);
-        if (cancelled) return;
-        setGroups(data.groups ?? []);
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : "Failed to load connections");
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  const loadPage = React.useCallback(async (page: number) => {
+    setIsLoading(true);
+    try {
+      const response = await apiFetch(`${API_PATH}?page=${page}`);
+      const data = await parseApiResponse<ConnectionsData>(response);
+      setGroups(data.groups ?? []);
+      setPageMeta({ page: data.page ?? page, pages: data.pages ?? 1,
+        total: data.total ?? 0 });
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to load connections");
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
+  React.useEffect(() => { void loadPage(1); }, [loadPage]);
 
   const handleSaveRename = async (connection: ListedConnection) => {
     const label = normalizeLabel(renameValue);
@@ -372,6 +372,18 @@ function ConnectedAppsPage() {
             ))}
           </div>
         ))}
+
+      {!isLoading && !loadError && pageMeta.pages > 1 && (
+        <div className="flex items-center gap-3">
+          <Button type="button" disabled={pageMeta.page <= 1}
+            onClick={() => void loadPage(pageMeta.page - 1)}>Previous</Button>
+          <span className="text-muted-foreground text-sm">
+            Page {pageMeta.page} of {pageMeta.pages} · {pageMeta.total} connections
+          </span>
+          <Button type="button" disabled={pageMeta.page >= pageMeta.pages}
+            onClick={() => void loadPage(pageMeta.page + 1)}>Next</Button>
+        </div>
+      )}
     </div>
   );
 }
