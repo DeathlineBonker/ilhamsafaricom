@@ -297,13 +297,9 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     const toggle = new FakeEl() as any;
     toggle.attrs = {} as Record<string, string>;
     toggle.setAttribute = (k: string, v: string) => { toggle.attrs[k] = v; };
-    const modeBtns = ["light", "dark", "system"].map((mode) => {
-      const b = new FakeEl() as any;
-      b.attrs = { "data-theme-mode": mode } as Record<string, string>;
-      b.getAttribute = (k: string) => b.attrs[k] ?? null;
-      b.setAttribute = (k: string, v: string) => { b.attrs[k] = v; };
-      return b;
-    });
+    const cycleBtn = new FakeEl() as any;
+    cycleBtn.attrs = {} as Record<string, string>;
+    cycleBtn.setAttribute = (k: string, v: string) => { cycleBtn.attrs[k] = v; };
     let cookie = "theme=dark";
     const fakeDoc: any = {
       get cookie() { return cookie; },
@@ -317,7 +313,7 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
       },
       querySelectorAll: (sel: string) =>
         sel === ".theme-toggle" ? [toggle]
-        : sel === "[data-theme-mode]" ? modeBtns : [],
+        : sel === "[data-theme-cycle]" ? [cycleBtn] : [],
       addEventListener: (type: string, fn: Handler) =>
         listeners.set(type, [...(listeners.get(type) ?? []), fn]),
     };
@@ -340,15 +336,29 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     classes.delete("light");
     fire("astro:page-load");
     expect(classes.has("light")).toBe(true);
-    // Account-menu System: same owner deletes the cookie, no
-    // third stored value; pressed state follows the mode.
-    fire("click", { target: { closest: (sel: string) =>
-      sel === "[data-theme-mode]" ? modeBtns[2] : null } });
+    // Account-menu one icon: same owner cycles
+    // Light -> Dark -> System -> Light. System deletes the
+    // cookie (no third stored value); icon state + aria-label
+    // name the active mode and the next click's destination.
+    const cycleClick = () => fire("click", { target: { closest: (sel: string) =>
+      sel === "[data-theme-cycle]" ? cycleBtn : null } });
+    expect(cycleBtn.attrs["data-theme-current"]).toBe("light");
+    expect(cycleBtn.attrs["aria-label"]).toBe("Theme: Light. Switch to dark theme");
+    cycleClick();
+    expect(cookie).toBe("theme=dark");
+    expect(classes.has("dark")).toBe(true);
+    expect(cycleBtn.attrs["data-theme-current"]).toBe("dark");
+    expect(cycleBtn.attrs["aria-label"]).toBe("Theme: Dark. Switch to system theme");
+    cycleClick();
     expect(cookie).toBe("theme=");
     expect(classes.has("light")).toBe(false);
     expect(classes.has("dark")).toBe(false);
-    expect(modeBtns[2].attrs["aria-pressed"]).toBe("true");
-    expect(modeBtns[0].attrs["aria-pressed"]).toBe("false");
+    expect(cycleBtn.attrs["data-theme-current"]).toBe("system");
+    expect(cycleBtn.attrs["aria-label"]).toBe("Theme: System. Switch to light theme");
+    cycleClick();
+    expect(cookie).toBe("theme=light");
+    expect(classes.has("light")).toBe(true);
+    expect(cycleBtn.attrs["data-theme-current"]).toBe("light");
   });
 
   test("Escape cancels the edit layer only; dialog + scroll stay", () => {
@@ -384,7 +394,15 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     // Key = viewer + slug + extra; account change clears the cache.
     expect(/postCacheKey = \(slug: string, extra = ""\) =>\s*`\$\{postCacheViewer\}/.test(layout)).toBe(true);
     expect(layout.includes("postCache.clear()")).toBe(true);
-    expect(layout.includes('data-theme-mode="system"')).toBe(true);
+    // One theme icon in the account-menu footer: no mode buttons,
+    // no visible theme text, no tooltip on the cycle button.
+    expect(layout.includes("data-theme-cycle")).toBe(true);
+    expect(layout.includes("data-theme-mode")).toBe(false);
+    expect(layout.includes("cm__theme-row")).toBe(false);
+    const cycleSlice = layout.slice(layout.indexOf("data-theme-cycle") - 200,
+      layout.indexOf("data-theme-cycle") + 200);
+    expect(cycleSlice.includes("data-tooltip")).toBe(false);
+    expect(/>\s*(Theme|Light|Dark|System)\s*</.test(layout)).toBe(false);
   });
 
   test("upload preview is a decoration; bubble hides on media selection", () => {

@@ -217,9 +217,12 @@ const wordmarkLength = [...siteTitle].length;
 							dark ? "Switch to light mode" : "Switch to dark mode");
 					});
 					var mode = theme || "system";
-					document.querySelectorAll("[data-theme-mode]").forEach(function (b) {
-						b.setAttribute("aria-pressed",
-							String(b.getAttribute("data-theme-mode") === mode));
+					var next = mode === "light" ? "dark" : mode === "dark" ? "system" : "light";
+					var label = function (m) { return m.charAt(0).toUpperCase() + m.slice(1); };
+					document.querySelectorAll("[data-theme-cycle]").forEach(function (b) {
+						b.setAttribute("data-theme-current", mode);
+						b.setAttribute("aria-label",
+							"Theme: " + label(mode) + ". Switch to " + next + " theme");
 					});
 				}
 				window.__sdqTheme = { apply: apply };
@@ -228,8 +231,12 @@ const wordmarkLength = [...siteTitle].length;
 				document.addEventListener("astro:page-load", function () { apply(); });
 				document.addEventListener("click", function (e) {
 					if (!e.target.closest) return;
-					var modeBtn = e.target.closest("[data-theme-mode]");
-					if (modeBtn) { apply(modeBtn.getAttribute("data-theme-mode")); return; }
+					var cycleBtn = e.target.closest("[data-theme-cycle]");
+					if (cycleBtn) {
+						var cur = readTheme() || "system";
+						apply(cur === "light" ? "dark" : cur === "dark" ? "system" : "light");
+						return;
+					}
 					if (e.target.closest(".theme-toggle"))
 						apply(effectiveDark() ? "light" : "dark");
 				});
@@ -1553,40 +1560,6 @@ const wordmarkLength = [...siteTitle].length;
 		:global(html.dark) .theme-toggle__sun { display: block; }
 		:global(html.dark) .theme-toggle__moon { display: none; }
 		@media (prefers-color-scheme: dark) { :global(html:not(.light)) .theme-toggle__sun { display: block; } :global(html:not(.light)) .theme-toggle__moon { display: none; } }
-		.theme-switcher {
-				display: inline-flex;
-				padding: 3px;
-				border-radius: var(--radius-full);
-				background: var(--color-sunken);
-			}
-
-			.theme-btn {
-				height: 28px;
-				padding-block: 0;
-				padding-inline: 12px;
-				border: 0;
-				border-radius: var(--radius-full);
-				background: transparent;
-				color: var(--color-text-secondary);
-				font-family: inherit;
-				font-size: 12.5px;
-				cursor: pointer;
-				transition:
-					background-color var(--transition-fast),
-					color var(--transition-fast),
-					box-shadow var(--transition-fast);
-			}
-
-			.theme-btn:hover {
-				color: var(--color-text);
-			}
-
-			.theme-btn[aria-pressed="true"] {
-				background: var(--color-surface);
-				color: var(--color-text);
-				box-shadow: var(--shadow-card);
-			}
-
 			.footer__wordmark {
 				margin-top: 40px;
 				margin-bottom: -0.2em;
@@ -1646,7 +1619,6 @@ const wordmarkLength = [...siteTitle].length;
 					min-height: var(--tap-target);
 				}
 				.btn-sm,
-				.theme-btn,
 				.text-link {
 					min-height: var(--tap-target);
 				}
@@ -1663,9 +1635,6 @@ const wordmarkLength = [...siteTitle].length;
 			}
 
 			@media (forced-colors: active) {
-				.theme-btn[aria-pressed="true"] {
-					outline: 1px solid CanvasText;
-				}
 
 				.footer__wordmark {
 					display: none;
