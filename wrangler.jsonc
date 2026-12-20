@@ -1,21 +1,22 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
+	// Top level is the SHARED runtime shape only. Everything
+	// environment-specific (worker name, routes, vars, D1/R2/KV
+	// bindings, ratelimit namespaces) is owned by exactly one place:
+	// the env.staging / env.production blocks below, rewritten per
+	// copy by scripts/setup-copy.mjs. This name is a local-dev
+	// default; deploys always pass --env. Local dev against an
+	// environment's bindings: CLOUDFLARE_ENV=staging npm run dev.
 	"name": "ilhamsafaricom-staging",
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat"],
-	// Member auth (Better Auth) is ON in every environment — staging and
-	// production are the same system (docs/environment-manifest.md).
 	// Secret names (values live in GitHub Environment secrets, synced by
 	// the deploy workflows): BETTER_AUTH_SECRET, TURNSTILE_SITE_KEY,
 	// TURNSTILE_SECRET_KEY, EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (one
 	// Google client per environment; register both callbacks:
 	// <BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback and
 	// <BETTER_AUTH_URL>/api/auth/callback/google).
-	"vars": {
-		"MEMBER_AUTH_ENABLED": "1",
-		"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
-	},
 	// Workers Cache in front of the Worker (Astro route cache provider
 	// also writes this into generated config; explicit here because
 	// deploys use this file + custom src/worker.ts entrypoint).
@@ -26,43 +27,9 @@
 		"enabled": true,
 		"logs": { "enabled": true, "invocation_logs": true },
 	},
-	"ratelimits": [
-		{ "name": "RL_WRITE", "namespace_id": "731001", "simple": { "limit": 30, "period": 60 } },
-		{ "name": "RL_LIKE", "namespace_id": "731002", "simple": { "limit": 60, "period": 60 } },
-		{ "name": "RL_UPLOAD", "namespace_id": "731003", "simple": { "limit": 10, "period": 60 } },
-		{ "name": "RL_SEARCH", "namespace_id": "731004", "simple": { "limit": 60, "period": 60 } },
-		{ "name": "RL_JOIN", "namespace_id": "731005", "simple": { "limit": 10, "period": 60 } },
-		{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
-		{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
-		{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
-	],
-	// Top level = staging defaults. Production overrides name + bindings in env.production.
-	"d1_databases": [
-		{
-			"binding": "DB",
-			"database_name": "ilhamsafaricom-staging",
-			"database_id": "1e5a741b-0056-4590-b445-ca56f584d494",
-		},
-	],
-	"r2_buckets": [
-		{
-			"binding": "MEDIA",
-			"bucket_name": "ilhamsafaricom-staging-media",
-		},
-	],
-	// SSO tickets for mcp.ilhamsafari.com (src/pages/sso/[app].ts), staging
-	// namespace here. Separate from this site's own SESSION binding, which
-	// stays untouched; production points at the MCP worker's SESSION_KV.
-	"kv_namespaces": [
-		// Legacy Astro session KV, pinned explicitly: it used to exist only
-		// via adapter injection + wrangler provisioning, so a deploy could
-		// silently rebind sessions to an empty namespace. Sessions now live
-		// in D1 (src/lib/d1-session-driver.ts); this stays for rollback.
-		{ "binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1" },
-		{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
-		{ "binding": "SEARCH_CACHE_KV", "id": "93d23ec2b7564cea9ce7bf2201cba46c" },
-	],
-	// Co-editing rooms, one Durable Object per entry being edited
+	// Co-editing rooms, one Durable Object per entry being edited.
+	// Env blocks do not inherit durable_objects/exports/triggers, so
+	// each environment repeats them explicitly (Stage 0 lesson).
 	"durable_objects": {
 		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
 	},
@@ -123,8 +90,12 @@
 					"bucket_name": "ilhamsafaricom-staging-media",
 				},
 			],
-			// Staging SSO tickets go to the old staging session KV, never the
-			// production namespace the live MCP worker reads.
+			// SSO tickets for the optional external MCP worker
+			// (src/pages/sso/[app].ts). Staging tickets go to a staging-only
+			// namespace, never the production one an MCP worker reads.
+			// SESSION is the legacy Astro session KV, pinned explicitly so
+			// a deploy can never silently rebind it; sessions now live in
+			// D1 (src/lib/d1-session-driver.ts), this stays for rollback.
 			"kv_namespaces": [
 				{ "binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1" },
 				{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
@@ -133,7 +104,7 @@
 		},
 		"production": {
 			"name": "ilhamsafaricom-production",
-			// One canonical hostname (ilhamsafari.com, first route). www is a
+			// One canonical hostname (the apex, first route). www is a
 			// second declared custom domain only so the Worker can 301 it to
 			// apex (src/worker.ts) — no manual zone rule. workers.dev stays
 			// off so the host-only session cookie can never be minted on a
@@ -165,14 +136,14 @@
 				"logs": { "enabled": true, "invocation_logs": true },
 			},
 			"ratelimits": [
-				{ "name": "RL_WRITE", "namespace_id": "731001", "simple": { "limit": 30, "period": 60 } },
-				{ "name": "RL_LIKE", "namespace_id": "731002", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_UPLOAD", "namespace_id": "731003", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_SEARCH", "namespace_id": "731004", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_JOIN", "namespace_id": "731005", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
-				{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_WRITE", "namespace_id": "731101", "simple": { "limit": 30, "period": 60 } },
+				{ "name": "RL_LIKE", "namespace_id": "731102", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_UPLOAD", "namespace_id": "731103", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_SEARCH", "namespace_id": "731104", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_JOIN", "namespace_id": "731105", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_CHECK_ORDER", "namespace_id": "731106", "simple": { "limit": 6, "period": 60 } },
+				{ "name": "RL_CREATE_ORDER", "namespace_id": "731107", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_WEBHOOK", "namespace_id": "731108", "simple": { "limit": 60, "period": 60 } },
 			],
 			"d1_databases": [
 				{
@@ -187,8 +158,8 @@
 					"bucket_name": "ilhamsafaricom-production-media",
 				},
 			],
-			// Same namespace the github-mcp-worker reads as SESSION_KV
-			// (ilhamsafari-sessions-prod). Separate from this site's SESSION.
+			// MCP_SSO_KV is the namespace the optional external MCP worker
+			// reads for SSO tickets. Separate from this site's SESSION.
 			"kv_namespaces": [
 				{ "binding": "SESSION", "id": "663869ef2d97485197c8dfa473371b7c" },
 				{ "binding": "MCP_SSO_KV", "id": "76a0e969da1e4d80aff9873f0ecbe2bf" },

@@ -18,12 +18,31 @@ import { paymentDescriptor } from "./plugins/payment/src/index.ts";
 // build time). EmDash siteUrl pins OAuth/login redirects, CSRF origin and
 // passkey origin to one hostname; without it the request hostname decides,
 // and the host-only session cookie breaks across apex/www/workers.dev.
-const siteUrl =
-	process.env.SITE_ENV === "production"
-		? "https://ilhamsafari.com"
-		: process.env.SITE_ENV === "staging"
-			? "https://dev.ilhamsafari.com"
-			: undefined;
+// Single owner: wrangler.jsonc env.<env>.vars.BETTER_AUTH_URL — the same
+// declared value the deploy workflows read, rewritten per copy by
+// scripts/setup-copy.mjs. An unknown SITE_ENV fails the build loudly;
+// unset SITE_ENV is local dev only (no pinned origin).
+import { readFileSync } from "node:fs";
+
+function siteUrlForEnv() {
+	const env = process.env.SITE_ENV;
+	if (!env) return undefined;
+	if (env !== "staging" && env !== "production")
+		throw new Error(
+			`Unknown SITE_ENV "${env}": expected "staging" or "production" (unset = local dev).`,
+		);
+	const raw = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
+	const cfg = JSON.parse(
+		raw.replace(/(?<!:)\/\/[^\n]*/g, "").replace(/,(\s*[}\]])/g, "$1"),
+	);
+	const url = cfg.env?.[env]?.vars?.BETTER_AUTH_URL;
+	if (!url)
+		throw new Error(
+			`wrangler.jsonc env.${env}.vars.BETTER_AUTH_URL is missing; run scripts/setup-copy.mjs or declare it.`,
+		);
+	return url;
+}
+const siteUrl = siteUrlForEnv();
 
 export default defineConfig({
 	output: "server",

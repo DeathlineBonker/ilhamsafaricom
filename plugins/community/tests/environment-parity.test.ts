@@ -7,11 +7,14 @@ import { existsSync, readFileSync } from "node:fs";
  * production are the same system. The only allowed differences are the
  * manifest §4 list — worker name, custom domain (production also
  * declares the www alias route, 301 to apex in src/worker.ts),
- * BETTER_AUTH_URL hostname, resource names/IDs, secret values,
- * production workers_dev:false. This test reads wrangler.jsonc +
- * both workflows
- * and goes red on any other difference, on a missing required secret
- * in a workflow, or on a workflow that skips empty secrets silently.
+ * BETTER_AUTH_URL hostname, resource names/IDs, ratelimit namespace
+ * IDs, secret values. This test reads wrangler.jsonc + both
+ * workflows and goes red on any other difference, on a missing
+ * required secret in a workflow, on a workflow that skips empty
+ * secrets silently, or on a workflow that hardcodes this copy's
+ * repository/host/database instead of reading wrangler.jsonc
+ * (portable-copy contract, Fase A). No literal hostname or resource
+ * ID of this copy is pinned here: a fresh copy must pass unchanged.
  */
 const ROOT = new URL("../../../", import.meta.url).pathname;
 
@@ -61,14 +64,28 @@ function normalize(env: any): any {
 	}
 	for (const b of clone.r2_buckets ?? []) b.bucket_name = "<bucket>";
 	for (const kv of clone.kv_namespaces ?? []) kv.id = "<id>";
+	// Ratelimit namespace IDs are a declared difference (counters
+	// must not be shared); disjointness is asserted separately.
+	for (const rl of clone.ratelimits ?? []) rl.namespace_id = "<ns>";
 	return clone;
 }
 
 describe("environment parity (manifest)", () => {
 	test("member auth ON in every environment", () => {
-		expect(wrangler.vars.MEMBER_AUTH_ENABLED).toBe("1");
 		expect(staging.vars.MEMBER_AUTH_ENABLED).toBe("1");
 		expect(production.vars.MEMBER_AUTH_ENABLED).toBe("1");
+	});
+
+	test("ratelimit namespaces unique per env and disjoint across envs", () => {
+		const ids = (env: any) => env.ratelimits.map((r: any) => r.namespace_id);
+		const [s, prod] = [ids(staging), ids(production)];
+		expect(new Set(s).size).toBe(s.length);
+		expect(new Set(prod).size).toBe(prod.length);
+		expect(s.filter((id: string) => prod.includes(id))).toEqual([]);
+		// Same limiters, same limits — only the counters differ.
+		expect(staging.ratelimits.map((r: any) => [r.name, r.simple])).toEqual(
+			production.ratelimits.map((r: any) => [r.name, r.simple]),
+		);
 	});
 
 	test("BETTER_AUTH_URL hostname equals the custom domain route", () => {
@@ -81,21 +98,26 @@ describe("environment parity (manifest)", () => {
 
 	test("route shape: production apex + www alias, staging one route", () => {
 		const prod = production.routes.map((r: any) => r.pattern);
-		expect(prod).toEqual(["ilhamsafari.com", "www.ilhamsafari.com"]);
+		expect(prod).toHaveLength(2);
+		expect(prod[1]).toBe(`www.${prod[0]}`);
 		// Apex first: it is the canonical hostname (BETTER_AUTH_URL).
 		expect(production.vars.BETTER_AUTH_URL).toBe(`https://${prod[0]}`);
 		expect(staging.routes).toHaveLength(1);
 		expect(staging.routes[0].pattern.startsWith("www.")).toBe(false);
+		expect(staging.routes[0].pattern).not.toBe(prod[0]);
 	});
 
 	test("env blocks identical outside manifest-allowed differences", () => {
 		expect(normalize(production)).toEqual(normalize(staging));
 	});
 
-	test("top-level defaults match staging shape (no third system)", () => {
-		expect(wrangler.vars.MEMBER_AUTH_ENABLED).toBe(
-			staging.vars.MEMBER_AUTH_ENABLED,
-		);
+	test("top level is shared shape only (env blocks own the rest)", () => {
+		// No third, duplicated environment at the top level: vars,
+		// routes and resource bindings live only in env.* blocks,
+		// rewritten per copy by scripts/setup-copy.mjs.
+		for (const key of ["vars", "routes", "d1_databases", "r2_buckets",
+			"kv_namespaces", "ratelimits"])
+			expect(wrangler[key]).toBeUndefined();
 		expect(wrangler.triggers.crons).toEqual(staging.triggers.crons);
 		expect(wrangler.triggers.crons).toEqual(production.triggers.crons);
 	});
@@ -141,6 +163,20 @@ describe("environment parity (manifest)", () => {
 			expect(verifyAt).toBeGreaterThan(deployAt);
 		});
 	}
+
+	test(".env.example names exactly the required secrets, no values", () => {
+		const example = readFileSync(`${ROOT}.env.example`, "utf8");
+		const named = [...example.matchAll(/^([A-Z][A-Z_]+)=$/gm)].map((m) => m[1]);
+		expect(named.sort()).toEqual([...REQUIRED_SECRETS].sort());
+	});
+
+	test("copy setup door exists; manual deploy is only a pointer", () => {
+		expect(existsSync(`${ROOT}scripts/setup-copy.mjs`)).toBe(true);
+		const pkg = JSON.parse(readFileSync(`${ROOT}package.json`, "utf8"));
+		expect(pkg.scripts["setup:copy"]).toContain("scripts/setup-copy.mjs");
+		expect(pkg.scripts.deploy).not.toContain("wrangler deploy");
+		expect(pkg.scripts.deploy).toContain("GitHub Actions");
+	});
 
 	test("manifest declares every required secret", () => {
 		const manifest = readFileSync(

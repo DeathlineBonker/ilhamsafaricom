@@ -289,9 +289,22 @@ describe("login-loop config guards", () => {
 		expect(astro).not.toMatch(/cookie: \{[^}]*domain/);
 	});
 
-	test("SESSION KV binding pinned in staging + production (no silent rebind)", () => {
-		expect(wrangler).toContain('"binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1"');
-		expect(wrangler).toContain('"binding": "SESSION", "id": "663869ef2d97485197c8dfa473371b7c"');
+	test("SESSION KV binding declared in staging + production (no silent rebind)", () => {
+		// Behaviour, not this copy's namespace IDs: each environment
+		// declares its own SESSION namespace explicitly (a deploy can
+		// never silently rebind it), and the two differ. A fresh copy
+		// rewrites the IDs via scripts/setup-copy.mjs and must pass.
+		const cfg = JSON.parse(
+			wrangler.replace(/(?<!:)\/\/[^\n]*/g, "").replace(/,(\s*[}\]])/g, "$1"),
+		);
+		const ids = ["staging", "production"].map((env) => {
+			const kv = cfg.env[env].kv_namespaces.find(
+				(n: any) => n.binding === "SESSION",
+			);
+			expect(kv?.id).toBeTruthy();
+			return kv.id;
+		});
+		expect(ids[0]).not.toBe(ids[1]);
 	});
 
 	test("observability/logs enabled on staging as well as production", () => {

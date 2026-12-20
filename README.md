@@ -13,33 +13,46 @@ step in the system.
 
 ## Copy this system
 
-1. Clone the repo. Create the Cloudflare resources (Worker, D1, R2,
-   KV namespaces) and put their names/IDs + your custom domains in
-   `wrangler.jsonc` (staging and production blocks).
+Full checklist with exact values: [`docs/environment-manifest.md`](docs/environment-manifest.md) §5.
+Short version, in order:
+
+1. Clone the repo into the copy's own GitHub repo. In the copy's own
+   Cloudflare account (domain zone active, R2 activated), run
+   `npm run setup:copy -- --name <slug> --domain <apex-domain>`.
+   It creates or reuses the D1/R2/KV resources per environment and
+   writes their names/IDs + domains into `wrangler.jsonc` — commit
+   that file in the copy. (`--dry-run` prints the plan first.)
 2. Create GitHub Environments `staging` and `production`; fill every
-   required secret from the manifest §2 in both (values differ per
-   environment, names identical).
-3. External checklist (manifest §5): Cloudflare zone/DNS, one Google
-   OAuth client per environment with both redirect URIs, Turnstile
-   widget per hostname.
+   required secret named in `.env.example` in both (values differ
+   per environment, names identical; templates never copy secrets).
+3. External checklist (manifest §5): one Google OAuth client per
+   environment with both redirect URIs, Turnstile widget per
+   hostname, Mailketing sender DNS (MX/SPF/DKIM) + Email Routing
+   rule to the Worker.
 4. Run the **Deploy Staging** workflow (push to `main` also deploys
-   staging). It validates secrets, runs the test suite, applies the
-   `ba_*` + bootstrap migrations, deploys with secrets synced
-   atomically, and machine-verifies the result.
-5. First owner: the first EmDash admin who signs in to the community
-   claims ownership through the link ceremony in Manage. No email or
-   name is in code.
-6. Production: run **Deploy Production** manually. Same workflow
-   pattern, same system.
+   staging). It reads host/database from `wrangler.jsonc`, validates
+   secrets, runs the test suite, applies the `ba_*` migration,
+   deploys with secrets synced atomically, applies bootstrap data
+   once EmDash tables exist (on a fresh copy it defers with a loud
+   warning — rerun the workflow after step 5), and machine-verifies
+   the result.
+5. First admin + first owner, immediately: complete the EmDash
+   setup wizard at `/_emdash/admin` before announcing the address
+   (whoever reaches it first becomes admin), rerun the workflow so
+   bootstrap applies, and make the owner's member sign-in the first
+   one — the first member who signs in claims community ownership.
+   No email or name is in code.
+6. Production: run **Deploy Production** manually, then repeat the
+   wizard + first-owner steps on the production hostname. Same
+   workflow pattern, same system.
 
 ## Definition of green
 
 Workflow green + parity test green + post-deploy machine
 verification green + login matrix visually verified (anonymous,
 owner, member, staff, subscriber, both session-mismatch directions,
-switch account, sign-out both doors, reload persistence — identical
-list on staging and production). A page rendering alone is never
-green.
+sign-out both doors, reload persistence — identical list on staging
+and production). A page rendering alone is never green.
 
 ## Auth model
 
@@ -47,10 +60,11 @@ green.
   door; signing in makes someone a member.
 - Internal team / CMS admin: EmDash auth, hidden entry (footer Admin
   link). An EmDash session alone is **not** a community sign-in.
-- Staff rights in Manage come from a trusted identity link
-  (both-sessions ceremony), never from email alone.
-- Sign out closes both doors; Switch account closes the member door
-  only.
+- Staff rights in Manage come from the membership role, granted by
+  the owner in Manage, never from email alone. The two doors are
+  fully separate: an EmDash session never signs anyone into the
+  community, and vice versa.
+- Sign out is separate per door.
 
 ## Plugins
 
@@ -71,7 +85,8 @@ not code, and differs by design.
 ## Commands
 
 ```bash
-npm run dev        # dev server (http://localhost:4321)
+npm run dev        # dev server (http://localhost:4321; add CLOUDFLARE_ENV=staging for that environment's bindings)
+npm run setup:copy # one-time setup for a fresh copy (see above)
 npm run typecheck  # astro check
 bun test plugins/  # test suite (also the workflow gate)
 npm run build      # build (SITE_ENV + CLOUDFLARE_ENV select environment)
