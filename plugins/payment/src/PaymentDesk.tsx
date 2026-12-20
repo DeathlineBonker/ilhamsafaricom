@@ -320,8 +320,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
         ? <p className="py-6 text-sm text-muted-foreground">No orders match.</p>
         : (
           <div className="rounded-lg border">
-            <Table className="block sm:min-w-[960px] sm:table sm:table-fixed">
-              <colgroup className="hidden sm:table-column-group">
+            <Table className="block xl:table xl:table-fixed">
+              <colgroup className="hidden xl:table-column-group">
                 <col style={{ width: "24%" }} />
                 <col style={{ width: "20%" }} />
                 <col style={{ width: "11%" }} />
@@ -329,7 +329,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                 <col style={{ width: "15%" }} />
                 <col style={{ width: "19%" }} />
               </colgroup>
-              <TableHeader className="hidden sm:table-header-group">
+              <TableHeader className="hidden xl:table-header-group">
                 <TableRow>
                   <TableHead>Buyer</TableHead>
                   <TableHead>Product</TableHead>
@@ -339,11 +339,11 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody className="block sm:table-row-group">
+              <TableBody className="block xl:table-row-group">
                 {orders.map((o) => (
                   <Fragment key={o.id}>
-                    <TableRow className="block py-2 sm:table-row sm:py-0">
-                      <TableCell className="block sm:table-cell">
+                    <TableRow className="block py-2 xl:table-row xl:py-0">
+                      <TableCell className="block xl:table-cell">
                         <div className="truncate font-medium"
                           title={o.buyer_name || o.email || o.id}>
                           {o.buyer_name || o.email || o.id.slice(0, 8)}
@@ -353,7 +353,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                             title={o.email}>{o.email}</div>
                         )}
                       </TableCell>
-                      <TableCell className="block sm:table-cell">
+                      <TableCell className="block xl:table-cell">
                         <div className="truncate"
                           title={o.product_title || o.product_ref || "Purchase"}>
                           {o.product_title || o.product_ref || "Purchase"}
@@ -369,10 +369,10 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                             : `${methodLabel(o)} · ${o.source_plugin}${o.fulfillment_error ? ` · ${o.fulfillment_error}` : ""}`}
                         </div>
                       </TableCell>
-                      <TableCell className="block whitespace-nowrap font-medium tabular-nums sm:table-cell sm:text-right">
+                      <TableCell className="block whitespace-nowrap font-medium tabular-nums xl:table-cell xl:text-right">
                         {money(o)}
                       </TableCell>
-                      <TableCell className="block sm:table-cell">
+                      <TableCell className="block xl:table-cell">
                         <div className="flex flex-wrap gap-1">
                           <Badge variant={badgeVariant(o)}
                             className="whitespace-nowrap">{o.status}</Badge>
@@ -382,7 +382,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="block text-xs text-muted-foreground sm:table-cell">
+                      <TableCell className="block text-xs text-muted-foreground xl:table-cell">
                         <div className="truncate"
                           title={[
                             `order ${dateTime(o.created_at)}`,
@@ -396,8 +396,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                               : `order ${shortTime(o.created_at)}`}
                         </div>
                       </TableCell>
-                      <TableCell className="block sm:table-cell">
-                        <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:justify-end">
+                      <TableCell className="block xl:table-cell">
+                        <div className="flex flex-wrap items-center gap-1 xl:flex-nowrap xl:justify-end">
                           {o.proof_url && (
                             <Button type="button" variant="ghost" size="icon"
                               className="h-8 w-8 shrink-0" asChild>
@@ -470,8 +470,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
                       </TableCell>
                     </TableRow>
                     {audit[o.id] && (
-                      <TableRow key={`${o.id}-audit`} className="block sm:table-row">
-                        <TableCell colSpan={6} className="block sm:table-cell">
+                      <TableRow key={`${o.id}-audit`} className="block xl:table-row">
+                        <TableCell colSpan={6} className="block xl:table-cell">
                           {audit[o.id].length === 0
                             ? <span className="text-muted-foreground">No audit entries.</span>
                             : (

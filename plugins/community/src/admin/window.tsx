@@ -82,7 +82,7 @@ export function statusVariant(status: string): BadgeVariant {
 // Shared layout classes (one owner; tabs compose, never re-skin).
 export const mutedClass = "text-sm text-muted-foreground";
 export const cardClass = "mt-5 rounded-xl border bg-card p-5 text-card-foreground shadow-sm";
-export const formGridClass = "grid gap-4 sm:grid-cols-2";
+export const formGridClass = "mt-4 grid gap-4 first:mt-0 sm:grid-cols-2";
 export const fieldClass = "flex min-w-0 flex-col gap-1.5";
 export const fieldWideClass = "flex min-w-0 flex-col gap-1.5 sm:col-span-2";
 export const actionsClass = "flex flex-wrap items-center gap-2";
