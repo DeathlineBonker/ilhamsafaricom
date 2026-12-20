@@ -1,6 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { recognizeEmbed, renderMediaHtml, mediaPreview, mediaPlain, renderMediaEmailHtml } from "../src/media/registry";
+import { recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview, mediaPlain, renderMediaEmailHtml } from "../src/media/registry";
 import { validatePortableText, renderPortableHtml, legacyTextToPortable } from "../src/portable";
 
 describe("media registry R1", () => {
@@ -47,5 +47,59 @@ describe("media registry R1", () => {
       { _type: "media", _key: "2", kind: "image", src: "/api/community/media/community/b.png" },
     ] as any);
     expect(html.match(/data-media-group="g1"/g)).toHaveLength(2);
+  });
+});
+
+describe("phase E presentation embeds + rich files", () => {
+  const SLIDES = "https://docs.google.com/presentation/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit#slide=id.p";
+  const CANVA = "https://www.canva.com/design/DAGabc123_-x/view?utm_content=DAGabc123_-x";
+  test("slides/canva recognized as presentation, never header video", () => {
+    expect(recognizeEmbed(SLIDES)).toMatchObject({ provider: "slides" });
+    expect(recognizeEmbed(CANVA)).toMatchObject({ provider: "canva", providerId: "DAGabc123_-x" });
+    expect(recognizeVideoEmbed(SLIDES)).toBeNull();
+    expect(recognizeVideoEmbed(CANVA)).toBeNull();
+    expect(recognizeVideoEmbed("https://vimeo.com/123456789")?.provider).toBe("vimeo");
+    // Arbitrary hosts / wrong Google surface stay rejected.
+    expect(recognizeEmbed("https://docs.google.com/document/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit")).toBeNull();
+    expect(recognizeEmbed("https://canva.com.evil.example/design/DAGabc123_-x/view")).toBeNull();
+    expect(recognizeEmbed("https://www.canva.com/templates/")).toBeNull();
+  });
+  test("presentation renders direct lazy sandboxed iframe, no facade", () => {
+    const html = renderMediaHtml({ _type: "media", _key: "s", kind: "embed",
+      provider: "slides", providerId: "1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd" });
+    expect(html).toContain("<iframe"); expect(html).toContain('loading="lazy"');
+    expect(html).toContain("sandbox="); expect(html).toContain("/embed?");
+    expect(html).not.toContain("data-media-facade");
+    const canva = renderMediaHtml({ _type: "media", _key: "c", kind: "embed",
+      provider: "canva", providerId: "DAGabc123_-x" });
+    expect(canva).toContain("canva.com/design/DAGabc123_-x/view?embed");
+    expect(mediaPlain({ _type: "media", _key: "s", kind: "embed", provider: "slides",
+      providerId: "1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd" } as never))
+      .toContain("docs.google.com/presentation/d/");
+    expect(renderMediaEmailHtml({ _type: "media", _key: "s", kind: "embed",
+      provider: "canva", providerId: "DAGabc123_-x" } as never, "https://x.test"))
+      .toContain("Open presentation");
+  });
+  test("portable round-trip keeps slides/canva, old blocks still valid", () => {
+    const v = validatePortableText([
+      { _type: "media", _key: "s", kind: "embed", provider: "slides",
+        providerId: "1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd" },
+      { _type: "media", _key: "c", kind: "embed", provider: "canva", providerId: "DAGabc123_-x" },
+      { _type: "media", _key: "f", kind: "file",
+        src: "/api/community/media/community/abc123.pptx", name: "Materi.pptx" },
+    ], "lesson");
+    expect(v.ok).toBe(true);
+    const pt = legacyTextToPortable("materi\n" + SLIDES);
+    expect(pt.some((b) => b._type === "media" && (b as never as { provider?: string }).provider === "slides")).toBe(true);
+  });
+  test("PDF inline + download card; PPTX download-only, no fake viewer", () => {
+    const pdf = renderMediaHtml({ _type: "media", _key: "p", kind: "file",
+      src: "/api/community/media/community/abc123.pdf", name: "Materi.pdf", size: 2048 });
+    expect(pdf).toContain("<iframe"); expect(pdf).toContain("media__pdf");
+    expect(pdf).toContain("download"); expect(pdf).toContain("Materi.pdf");
+    const pptx = renderMediaHtml({ _type: "media", _key: "x", kind: "file",
+      src: "/api/community/media/community/abc123.pptx", name: "Materi.pptx", size: 4096 });
+    expect(pptx).not.toContain("<iframe"); expect(pptx).toContain("download");
+    expect(pptx).toContain("Materi.pptx");
   });
 });

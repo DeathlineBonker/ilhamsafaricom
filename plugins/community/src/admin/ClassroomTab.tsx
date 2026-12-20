@@ -15,7 +15,7 @@ import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateDiffersFromParent
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
-import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
+import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed } from "../media/registry";
 import type { BloomLevel, Category, CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -56,13 +56,14 @@ const lessonBodyPt = (lessonJson: string): string => {
   // overwrite the stored lesson with nothing (P0 data loss).
   return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson)));
 };
-// Lesson header video (media R4): empty, a provider link the media
-// registry recognizes (YouTube/Vimeo/Loom), or a video file uploaded
-// to our own media path — nothing else saves. Returns "" when valid,
-// else the human error to show.
+// Lesson header video (media R4): empty, a VIDEO provider link the
+// media registry recognizes (YouTube/Vimeo/Loom — Slides/Canva are
+// presentation embeds for the lesson body, never header video), or
+// a video file uploaded to our own media path — nothing else saves.
+// Returns "" when valid, else the human error to show.
 const lessonVideoError = (raw: string): string => {
   const value = raw.trim();
-  if (!value || recognizeEmbed(value)) return "";
+  if (!value || recognizeVideoEmbed(value)) return "";
   let path = value;
   try { path = new URL(value).pathname; } catch { /* relative path */ }
   if (MEDIA_PATH_RE.test(path) && kindFromSrc(path) === "video") return "";

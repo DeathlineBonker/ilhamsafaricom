@@ -66,7 +66,8 @@ import {
   uploadImages, validateUploadFile,
 } from "./media/upload-client";
 import {
-  MEDIA_PATH_RE, embedPageUrl, recognizeEmbed, renderMediaHtml, uploadAccept,
+  MEDIA_PATH_RE, embedPageUrl, kindFromSrc, recognizeEmbed, renderMediaHtml,
+  uploadAccept,
 } from "./media/registry";
 import type { MediaBlock, UploadKind, UploadedMedia } from "./media/model";
 import { ResourceMention, parseInternalUrl } from "./mention";
@@ -119,8 +120,8 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { id: "media", label: "Media", hint: "Image, audio, PDF", icon: "📎", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "file", "lampiran", "attach"] },
-  { id: "video", label: "Video", hint: "YouTube, Vimeo, Loom", icon: "▶", group: "Insert", keywords: ["video", "yt", "youtube", "vimeo", "loom", "embed"] },
+  { id: "media", label: "Media", hint: "Image, audio, PDF, PPT, ZIP", icon: "📎", group: "Insert", keywords: ["gambar", "foto", "picture", "upload", "photo", "image", "audio", "pdf", "ppt", "pptx", "presentasi", "file", "lampiran", "attach"] },
+  { id: "video", label: "Video", hint: "YouTube, Vimeo, Loom, Slides, Canva", icon: "▶", group: "Insert", keywords: ["video", "yt", "youtube", "vimeo", "loom", "embed", "slides", "canva", "presentasi", "presentation"] },
   { id: "link", label: "Link", hint: "", icon: "↗", group: "Insert", keywords: ["tautan", "url", "href"] },
   { id: "mention", label: "Mention member", hint: "", icon: "@", group: "Insert", keywords: ["member", "anggota", "sebut", "tag"] },
   { id: "bold", label: "Bold", hint: "", icon: "B", group: "Format", keywords: ["tebal", "strong"] },
@@ -206,13 +207,13 @@ export function validateInsertUrl(
   const v = raw.trim();
   if (!v) return { ok: false, error: "Paste a URL first." };
   if (kind === "video") {
+    // One embed door: video + presentation providers (Slides/Canva
+    // enter here, no second slash command). Header-video callers
+    // use recognizeVideoEmbed instead and stay video-only.
     const ref = recognizeEmbed(v) ?? recognizeEmbed(normalizeUrl(v) ?? "");
     if (!ref)
-      return { ok: false, error: "That is not a video link. Paste a YouTube, Vimeo or Loom URL." };
-    const url = ref.provider === "vimeo" ? `https://vimeo.com/${ref.providerId}`
-      : ref.provider === "loom" ? `https://www.loom.com/share/${ref.providerId}`
-      : `https://www.youtube.com/watch?v=${ref.providerId}`;
-    return { ok: true, url };
+      return { ok: false, error: "That is not a video or presentation link. Paste a YouTube, Vimeo, Loom, Google Slides or Canva URL." };
+    return { ok: true, url: embedPageUrl(ref as never) };
   }
   const url = normalizeUrl(v);
   if (!url)
@@ -484,7 +485,7 @@ function injectStyles() {
 .wys__sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wys__box mark{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 .wys__box img[data-uploading]{opacity:.55}.wys__upload-preview{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.wys__upload-preview img{max-width:100%;border-radius:10px}.wys__bubble[popover]{margin:0;inset:auto}
-.wys__box .media{margin:8px 0}.wys__box .media__img{margin:0}.wys__box .media__video{width:100%;border-radius:10px;background:#000}.wys__box .media__audio{width:100%}.wys__box .media--embed{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9}.wys__box .media--embed.media--vertical{aspect-ratio:9/16;max-width:320px}.wys__box .media__facade{display:block;height:100%}.wys__box .media__facade img{width:100%;height:100%;object-fit:cover;margin:0;border-radius:0}.wys__box .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:40px;text-shadow:0 2px 14px rgba(0,0,0,.65)}.wys__box .media__file{display:inline-flex;gap:8px;padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;text-decoration:none}
+.wys__box .media{margin:8px 0}.wys__box .media__img{margin:0}.wys__box .media__video{width:100%;border-radius:10px;background:#000}.wys__box .media__audio{width:100%}.wys__box .media--embed{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9}.wys__box .media--embed.media--vertical{aspect-ratio:9/16;max-width:320px}.wys__box .media__facade{display:block;height:100%}.wys__box .media__facade img{width:100%;height:100%;object-fit:cover;margin:0;border-radius:0}.wys__box .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:40px;text-shadow:0 2px 14px rgba(0,0,0,.65)}.wys__box .media__file{display:inline-flex;gap:8px;padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:10px;text-decoration:none}.wys__box .media--presentation .media__frame{display:block;width:100%;height:100%;border:0}.wys__box .media--pdf .media__pdf{display:block;width:100%;height:min(70dvh,560px);border:0;border-radius:10px;background:#fff}
 .wys__box [data-wys-media].ProseMirror-selectednode{outline:2px solid color-mix(in srgb,currentColor 55%,transparent);outline-offset:2px}
 [data-surface="comment"] .wys__box{padding-right:52px}
 .wys__meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px;font-size:12.5px}
@@ -1001,9 +1002,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
       if (recognizeEmbed(url)) { insertEmbed(url); return; }
       if (isOwnImageUrl(url)) { insertImage(url); return; }
       if (isOwnMediaUrl(url)) {
-        const ext = url.split(".").pop() ?? "";
-        const kind = ext === "mp4" || ext === "webm" ? "video"
-          : ext === "pdf" ? "file" : "audio";
+        const kind = kindFromSrc(url) ?? "file";
         editor.chain().focus().insertContent({
           type: "media", attrs: { kind, src: url },
         }).run();

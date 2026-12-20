@@ -12,7 +12,7 @@ import { currentOwnerId, getCommunityBySlug, getDb, membershipStatus } from "../
 import type { D1DatabaseLike } from "../schema";
 import { parsePortableText, type PortableText } from "../portable";
 import { gateContext, type GateContext } from "../tiers";
-import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed } from "../media/registry";
+import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed } from "../media/registry";
 import { sha256 } from "../../../../src/lib/format";
 
 export class McpToolError extends Error {
@@ -52,11 +52,12 @@ export function isOwnMediaImageUrl(value: string): boolean {
   return src === "" || (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "image");
 }
 
-/** Lesson video: a recognized YouTube/Vimeo/Loom embed link, or a
- *  video file uploaded to this community. Nothing else. */
+/** Lesson video: a recognized YouTube/Vimeo/Loom VIDEO embed link
+ *  (Slides/Canva presentation embeds belong in the lesson body),
+ *  or a video file uploaded to this community. Nothing else. */
 export function isLessonVideoUrl(value: string): boolean {
   const src = value.trim();
-  return src === "" || recognizeEmbed(src) !== null
+  return src === "" || recognizeVideoEmbed(src) !== null
     || (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "video");
 }
 
