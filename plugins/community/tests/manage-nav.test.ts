@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
-import { MANAGE_TABS, manageRoleLabel, visibleManageGroups } from "../src/manage-nav";
+import { MANAGE_TABS, MANAGE_TAB_ICONS, manageRoleLabel, visibleManageGroups } from "../src/manage-nav";
 
 describe("manage sidebar groups", () => {
   test("every tab appears in exactly one group, hash ids unchanged", () => {
@@ -25,6 +25,27 @@ describe("manage sidebar groups", () => {
     expect(groups.flatMap((g) => g.items.map((i) => i.id)))
       .toEqual(MANAGE_TABS.map(([id]) => id));
     for (const g of groups) if (g.items.length === 1) expect(g.label).toBe("");
+  });
+});
+
+describe("manage sidebar icons", () => {
+  test("every tab carries a distinct non-empty icon key", () => {
+    const items = visibleManageGroups(() => true).flatMap((g) => g.items);
+    expect(items.map((i) => i.id)).toEqual(MANAGE_TABS.map(([id]) => id));
+    for (const item of items) {
+      expect(item.icon).toBe(MANAGE_TAB_ICONS[item.id]);
+      expect(item.icon.length).toBeGreaterThan(0);
+    }
+    expect(new Set(items.map((i) => i.icon)).size).toBe(items.length);
+  });
+
+  test("labelled groups keep order/labels; restricted view keeps icons", () => {
+    const groups = visibleManageGroups(() => true);
+    expect(groups.filter((g) => g.label).map((g) => g.label))
+      .toEqual(["Feed", "Money & access"]);
+    const restricted = visibleManageGroups((id) => id === "overview" || id === "members");
+    expect(restricted.flatMap((g) => g.items.map((i) => i.icon)))
+      .toEqual([MANAGE_TAB_ICONS.overview, MANAGE_TAB_ICONS.members]);
   });
 });
 

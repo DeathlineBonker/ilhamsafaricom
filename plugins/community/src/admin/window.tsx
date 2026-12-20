@@ -16,7 +16,10 @@
 import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, MoreHorizontal, X } from "lucide-react";
+import {
+  ChevronDown, ChevronLeft, ChevronRight, GripVertical, MoreHorizontal,
+  Plus, X,
+} from "lucide-react";
 import { Alert } from "../../../../src/components/ui/alert";
 import { Badge as FoundationBadge } from "../../../../src/components/ui/badge";
 import { Button } from "../../../../src/components/ui/button";
@@ -155,6 +158,21 @@ export function SectionHeader({ title, action }: {
   );
 }
 
+/** The one drag handle (lucide grip, touch target for pointer drag). */
+export function DragHandle({ onPointerDown }: {
+  onPointerDown?: (e: React.PointerEvent) => void;
+}) {
+  return (
+    <span
+      className="flex min-h-11 min-w-8 shrink-0 cursor-grab touch-none select-none items-center justify-center text-muted-foreground"
+      title="Drag to reorder" aria-hidden="true"
+      onPointerDown={onPointerDown}
+    >
+      <GripVertical aria-hidden="true" className="size-4" />
+    </span>
+  );
+}
+
 /**
  * The one list-row pattern: bold title (+ badges), quiet meta line
  * below, actions right-aligned. Drag/keyboard reorder props pass
@@ -207,13 +225,7 @@ export function Row({
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 font-medium">
-          {draggable && (
-            <span
-              className="touch-none select-none px-1 py-2 text-muted-foreground"
-              title="Drag to reorder" aria-hidden="true"
-              onPointerDown={onHandlePointerDown}
-            >⠿</span>
-          )}
+          {draggable && <DragHandle onPointerDown={onHandlePointerDown} />}
           <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
           {badges}
         </div>
@@ -269,6 +281,111 @@ export function Disclosure({ title, hint, defaultOpen = false, bodyClassName, ch
       </CollapsibleContent>
     </Collapsible>
   );
+}
+
+/**
+ * The one outline-tree group (shadcn sidebar-11 file-tree pattern,
+ * Circle/Teachable curriculum): a Collapsible folder row — chevron,
+ * optional drag handle, title + meta + badges, row actions right —
+ * with children indented behind one guide line. No card-in-card:
+ * hierarchy reads from indent + guide, not nested borders. Content
+ * mounts only while open, same as Disclosure. Drag/drop props split
+ * in two on purpose: header* reorders the group itself, the root
+ * onDragOver/onDrop receives items dropped into the group.
+ */
+export function TreeGroup({
+  open, onOpenChange, toggleLabel, title, meta, badges, actions,
+  children, arrangeKey, draggable, dragging, dropTarget,
+  onDragStart, onDragOver, onDrop, onDragEnd, onHandlePointerDown,
+  onGroupDragOver, onGroupDrop,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  toggleLabel: string;
+  title: ReactNode;
+  meta?: ReactNode;
+  badges?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+  arrangeKey?: string;
+  draggable?: boolean;
+  dragging?: boolean;
+  dropTarget?: boolean;
+  onDragStart?: () => void;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDrop?: () => void;
+  onDragEnd?: () => void;
+  onHandlePointerDown?: (e: React.PointerEvent) => void;
+  onGroupDragOver?: (e: React.DragEvent) => void;
+  onGroupDrop?: (e: React.DragEvent) => void;
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange}
+      onDragOver={onGroupDragOver} onDrop={onGroupDrop}>
+      <div
+        className={cn(
+          "flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-1 py-1 hover:bg-muted/40",
+          dragging && "opacity-50",
+          dropTarget && "outline outline-2 outline-primary",
+        )}
+        data-arrange={arrangeKey}
+        draggable={draggable}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        onDragEnd={onDragEnd}
+      >
+        <CollapsibleTrigger asChild>
+          <Button
+            type="button" variant="ghost" size="icon"
+            aria-expanded={open} aria-label={toggleLabel}
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className={cn("size-4 transition-transform", open && "rotate-90")}
+            />
+          </Button>
+        </CollapsibleTrigger>
+        {draggable && <DragHandle onPointerDown={onHandlePointerDown} />}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{title}</span>
+          {meta && <span className="text-sm text-muted-foreground">{meta}</span>}
+          {badges}
+        </div>
+        {actions && (
+          <div className="flex shrink-0 items-center gap-1">{actions}</div>
+        )}
+      </div>
+      <CollapsibleContent>
+        <div className="ml-5 border-l border-border pl-3">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/**
+ * The one "+ Add …" action row (Circle curriculum): a quiet full-width
+ * row that reveals its input only when clicked — never an always-open
+ * toolbar/input. Caller owns open state and the revealed form.
+ */
+export function TreeAddRow({ label, open, onOpenChange, children }: {
+  label: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children?: ReactNode;
+}) {
+  if (!open) {
+    return (
+      <button
+        type="button" onClick={() => onOpenChange(true)}
+        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-medium text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Plus aria-hidden="true" className="size-4 shrink-0" />
+        {label}
+      </button>
+    );
+  }
+  return <div className="flex flex-wrap items-center gap-2 py-1">{children}</div>;
 }
 
 /** Overflow menu (⋯) for low-frequency / destructive row actions.
@@ -355,7 +472,7 @@ const guardOutside = (e: Event) => {
  * EditorWindow: one full-width list; editing opens a popup window
  * per entry — ~920px by default, Expand toggles fullscreen, own
  * scroll, close X / Escape / backdrop click. Nested levels REPLACE
- * window content: pass onBack for a "‹ Back" header action
+ * window content: pass onBack for a Back header action
  * (Escape/backdrop also go back first), footer for sticky actions,
  * initialExpanded for writing surfaces. onClose/onBack own the
  * dirty veto: the window stays open until the tab unmounts it.
@@ -392,7 +509,8 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
           <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <Button type="button" variant="ghost" size="sm" onClick={onBack}>
-                ‹ {backLabel}
+                <ChevronLeft aria-hidden="true" className="size-4" />
+                {backLabel}
               </Button>
             )}
             <DialogTitle className="truncate text-base">{title}</DialogTitle>

@@ -1,5 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { courseAdminWhere, escapeLike, fractionalOrder } from "../src/classroom";
 import { pageMeta } from "../../../src/lib/pagination";
 
@@ -141,5 +142,103 @@ describe("effective gate source label + audit detail", () => {
     expect(gateSetDetail("lesson",
       { gate_tier: null, gate_level: 0, gate_mode: "inherit" }))
       .toBe("lesson gate -> inherit");
+  });
+});
+
+// Phase B outline tree (shadcn sidebar-11 + Circle/Teachable):
+// presentation changed, behaviour did not. Source assertions pin
+// reachability/order/caps, not exact classes or sentences.
+describe("curriculum outline behaviour", () => {
+  const tab = readFileSync(
+    new URL("../src/admin/ClassroomTab.tsx", import.meta.url), "utf8");
+  const win = readFileSync(
+    new URL("../src/admin/window.tsx", import.meta.url), "utf8");
+  // One reachability assertion per behaviour (Kontrak I ratchet:
+  // grouped markers, not one source-lock per string).
+  const hasAll = (src: string, parts: string[]) =>
+    parts.every((part) => src.includes(part));
+
+  test("module and lesson stay reachable in the tree", () => {
+    // Module = Collapsible folder row, lesson = child row that
+    // opens the editor; ungrouped lessons keep their own group.
+    expect(hasAll(tab, [
+      "<TreeGroup",
+      "Ungrouped lessons",
+      "items.map(lessonRow)",
+      "onClick={() => void openLesson(l)}",
+    ])).toBe(true);
+    expect(win).toContain("CollapsibleTrigger");
+    expect(win).toContain("border-l"); // guide line owns the indent
+    // No card-in-card sections and no duplicate className bug.
+    expect(tab).not.toContain('<section className="mt-4 rounded-lg');
+    expect(tab).not.toContain("className={checkInputClass} className=");
+  });
+
+  test("quick-add and add-module are action rows, not open toolbars", () => {
+    expect(hasAll(tab, [
+      'label="Add lesson"',
+      'label="Add module"',
+    ])).toBe(true);
+    // Click reveals the input (open state), Enter still creates.
+    expect(hasAll(tab, [
+      "openQuickAdd === moduleId",
+      'action: "create-lesson"',
+      'action: "create-module"',
+    ])).toBe(true);
+    // "+ Add module" sits below the whole outline (after the
+    // ungrouped group), never as a toolbar above it.
+    expect(tab.indexOf('label="Add module"'))
+      .toBeGreaterThan(tab.indexOf("Ungrouped lessons"));
+    expect(tab).not.toContain('htmlFor="classroom-new-module"');
+  });
+
+  test("order, drag and move-between-modules behaviour unchanged", () => {
+    expect(hasAll(tab, [
+      'arrangeProps("course", c.id)',
+      'arrangeProps("module", m.id)',
+      'arrangeProps("lesson", l.id)',
+      'action: "reorder"',
+      'action: "move-lesson-module"',
+      "onGroupDrop",
+    ])).toBe(true);
+  });
+
+  test("no silent cap: render limits always offer Show more", () => {
+    expect(hasAll(tab, [
+      "Show more modules (",
+      "Show more lessons (",
+      "moduleRenderLimit",
+      "lessonRenderLimits",
+    ])).toBe(true);
+    // Arrange mode lifts the caps so reorder sees the full list.
+    expect(tab).toContain("arrange ? Infinity");
+  });
+
+  test("gate badge only when it differs from the parent gate", () => {
+    const course = { gate_tier: "premium", gate_level: 0, gate_mode: "custom" };
+    const inherit = { gate_tier: null, gate_level: 0, gate_mode: "inherit" };
+    const same = effectiveGateWithSource([course, inherit]);
+    const courseEff = effectiveGateWithSource([course]);
+    expect(same.tier).toBe(courseEff.tier);
+    expect(same.level).toBe(courseEff.level);
+    const stricter = effectiveGateWithSource([course,
+      { gate_tier: "vip", gate_level: 2, gate_mode: "custom" }]);
+    expect(stricter.tier).not.toBe(courseEff.tier);
+    // Both module and lesson rows gate their badge on that diff,
+    // while the gate itself stays reachable via the row menu.
+    expect(tab.match(/gateDiffers/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(tab).toContain(">Access gate</DropdownMenuItem>");
+  });
+
+  test("text glyphs are lucide icons now", () => {
+    for (const glyph of ["▸", "▾", "⠿", "‹", "›", "↑", "↓"]) {
+      expect(tab).not.toContain(glyph);
+      expect(win).not.toContain(glyph);
+    }
+    expect(hasAll(win, [
+      "GripVertical",
+      "ChevronRight",
+    ])).toBe(true);
+    expect(tab).toContain("ChevronLeft");
   });
 });

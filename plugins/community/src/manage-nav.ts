@@ -17,6 +17,21 @@ export const MANAGE_TABS = [
 
 export type ManageTabId = (typeof MANAGE_TABS)[number][0];
 
+/** Lucide icon key per tab (pure data; admin.tsx maps key -> icon
+ *  component). Separate map so the MANAGE_TABS tuple shape other
+ *  code destructures stays exactly [id, label]. */
+export const MANAGE_TAB_ICONS: Record<ManageTabId, string> = {
+  overview: "layout-dashboard",
+  members: "users",
+  classroom: "graduation-cap",
+  events: "calendar-days",
+  quests: "target",
+  plans: "ticket",
+  payment: "credit-card",
+  access: "key-round",
+  settings: "settings",
+};
+
 /** Sidebar groups. One-item groups carry no label (not rendered). */
 export const MANAGE_GROUPS: { label: string; tabs: ManageTabId[] }[] = [
   { label: "", tabs: ["overview"] },
@@ -36,7 +51,7 @@ export function visibleManageGroups(visible: (id: ManageTabId) => boolean) {
       label: group.label,
       items: group.tabs
         .filter(visible)
-        .map((id) => ({ id, label: LABELS.get(id) ?? id })),
+        .map((id) => ({ id, label: LABELS.get(id) ?? id, icon: MANAGE_TAB_ICONS[id] })),
     }))
     .filter((group) => group.items.length > 0);
 }

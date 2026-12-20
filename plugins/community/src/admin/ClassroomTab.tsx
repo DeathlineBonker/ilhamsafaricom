@@ -4,6 +4,9 @@
 // content (never an editor below the lesson list). Hash:
 // #classroom/<courseId>[/<lessonId>|/new].
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Minus, Plus,
+} from "lucide-react";
 import { call, gateSetBody, invalidateCache, type GateSetRequest } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
@@ -24,7 +27,8 @@ import { ToggleGroup, ToggleGroupItem } from "../../../../src/components/ui/togg
 import { confirmDialog } from "../confirm-dialog";
 import {
   Badge, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row,
-  SectionHeader, Skeleton, WindowTabs, bulkBarClass, checkInputClass,
+  SectionHeader, Skeleton, TreeAddRow, TreeGroup, WindowTabs, bulkBarClass,
+  checkInputClass,
   checkLabelClass, footNoteClass, formGridClass, formatNumber,
   inlineEditClass, listToolsClass, mutedClass, pagerClass, statusVariant,
   tierVariant,
@@ -129,11 +133,15 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
       <div className="flex items-center gap-2" role="group" aria-label="Minimum level">
         <Button type="button" variant="outline" size="icon" disabled={busy || eff.level <= 0}
           aria-label="Lower minimum level"
-          onClick={() => setCustom(effTier, eff.level - 1)}>−</Button>
+          onClick={() => setCustom(effTier, eff.level - 1)}>
+          <Minus aria-hidden="true" className="size-4" />
+        </Button>
         <span>Level {eff.level}</span>
         <Button type="button" variant="outline" size="icon" disabled={busy || eff.level >= 9}
           aria-label="Raise minimum level"
-          onClick={() => setCustom(effTier, eff.level + 1)}>+</Button>
+          onClick={() => setCustom(effTier, eff.level + 1)}>
+          <Plus aria-hidden="true" className="size-4" />
+        </Button>
       </div>
       {allowInherit && (
         <label className={checkLabelClass}>
@@ -203,6 +211,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [openGateCourse, setOpenGateCourse] = useState(false);
   const [openGateModule, setOpenGateModule] = useState("");
   const [quickLesson, setQuickLesson] = useState<Record<string, string>>({});
+  // Outline add rows reveal their input on click (Circle pattern):
+  // openQuickAdd = module id ("" = ungrouped), null = all closed.
+  const [openQuickAdd, setOpenQuickAdd] = useState<string | null>(null);
+  const [addingModule, setAddingModule] = useState(false);
   const [arrange, setArrange] = useState(false);
   const autosaving = useRef(false);
   const lessonCreatedId = useRef("");
@@ -578,8 +590,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     arrange ? { ...dragProps(target, id), arrangeKey: `${target}:${id}`,
       onHandlePointerDown: pointerDrag(target, id) } : {};
   const arrangeArrows = (target: string, id: string, title: string) => (<>
-    <Button type="button" variant="ghost" size="icon" aria-label={`Move ${title} up`} disabled={!!busy} onClick={() => move(target, id, "up")}>↑</Button>
-    <Button type="button" variant="ghost" size="icon" aria-label={`Move ${title} down`} disabled={!!busy} onClick={() => move(target, id, "down")}>↓</Button>
+    <Button type="button" variant="ghost" size="icon" aria-label={`Move ${title} up`} disabled={!!busy} onClick={() => move(target, id, "up")}>
+      <ArrowUp aria-hidden="true" className="size-4" />
+    </Button>
+    <Button type="button" variant="ghost" size="icon" aria-label={`Move ${title} down`} disabled={!!busy} onClick={() => move(target, id, "down")}>
+      <ArrowDown aria-hidden="true" className="size-4" />
+    </Button>
   </>);
   const arrangeToggle = (
     <Button type="button" variant="outline" size="sm" aria-pressed={arrange}
@@ -646,18 +662,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           onClick={() => void selectCourse(c.id)}
           {...arrangeProps("course", c.id)}
           title={<>
-            <input type="checkbox" className={checkInputClass} className={checkInputClass} checked={checked.has(c.id)}
+            <input type="checkbox" className={checkInputClass} checked={checked.has(c.id)}
               aria-label={`Select ${c.title}`}
               onClick={(e) => e.stopPropagation()}
               onChange={() => toggleChecked(c.id)} />
             {c.title}
           </>}
-          badges={<>
-            <Badge variant={tierVariant(effectiveGateWithSource([c]).tier)}>
-              {gateLabel(effectiveGateWithSource([c]))}
-            </Badge>
-            <Badge variant={statusVariant(c.status)}>{c.status}</Badge>
-          </>}
+          badges={<Badge variant={statusVariant(c.status)}>{c.status}</Badge>}
           meta={<>{formatNumber(c.lesson_count)} lessons · {formatNumber(c.completions)} completions</>}
           actions={<span onClick={(e) => e.stopPropagation()}>
             {arrange ? arrangeArrows("course", c.id, c.title) : null}
@@ -690,9 +701,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       ))}
       {pages > 1 && (
         <p className={pagerClass}>
-          <Button type="button" variant="ghost" size="sm" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</Button>
+          <Button type="button" variant="ghost" size="icon" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} aria-label="Previous page">
+            <ChevronLeft aria-hidden="true" className="size-4" />
+          </Button>
           <span> Page {formatNumber(page)} of {formatNumber(pages)} · {formatNumber(total)} courses </span>
-          <Button type="button" variant="ghost" size="sm" disabled={page >= pages || loading} onClick={() => setPage(page + 1)} aria-label="Next page">›</Button>
+          <Button type="button" variant="ghost" size="icon" disabled={page >= pages || loading} onClick={() => setPage(page + 1)} aria-label="Next page">
+            <ChevronRight aria-hidden="true" className="size-4" />
+          </Button>
         </p>
       )}
     </>
@@ -726,13 +741,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const lessonRow = (l: LessonRow) => {
     const { chain, names } = lessonChain(l);
     const eff = effectiveGateWithSource(chain);
+    const parentEff = effectiveGateWithSource(chain.slice(0, -1));
+    const gateDiffers = eff.tier !== parentEff.tier || eff.level !== parentEff.level;
     return (
-    <div className="ml-2 sm:ml-6" key={l.id}>
+    <div key={l.id}>
       <Row
         onClick={() => void openLesson(l)}
         {...(lessonSearch ? {} : arrangeProps("lesson", l.id))}
         title={l.title}
-        badges={<Badge variant={tierVariant(eff.tier)}>{gateLabel(eff)}</Badge>}
+        badges={gateDiffers
+          ? <Badge variant={tierVariant(eff.tier)}>{gateLabel(eff)}</Badge>
+          : undefined}
         actions={<span onClick={(e) => e.stopPropagation()}>
           {arrange ? arrangeArrows("lesson", l.id, l.title) : null}
           <OverflowMenu>
@@ -763,11 +782,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     );
   };
 
-  // Hierarchy 1:1 Skool: Course > Modules (sections) > Lessons nested
-  // inside their module. Ungrouped lessons sit in their own section.
+  // Curriculum outline (shadcn tree + Circle/Teachable): Course >
+  // Modules (folder rows) > Lessons nested behind the guide line.
+  // Ungrouped lessons sit in their own group. Quick-add is an
+  // "+ Add lesson" action row per module; the title input appears
+  // only after the click, Enter creates and keeps it open for the
+  // next title, Escape/Cancel closes it.
   const quickAdd = (moduleId: string) => (
-    <div className="py-2">
-      <Input value={quickLesson[moduleId] ?? ""} placeholder="+ Add lesson title, press Enter"
+    <TreeAddRow label="Add lesson" open={openQuickAdd === moduleId}
+      onOpenChange={(open) => setOpenQuickAdd(open ? moduleId : null)}>
+      <Input autoFocus value={quickLesson[moduleId] ?? ""}
+        placeholder="Lesson title, press Enter" className="min-w-48 flex-1"
         aria-label="Quick-add lesson title"
         onChange={(e) => setQuickLesson({ ...quickLesson, [moduleId]: e.target.value })}
         onKeyDown={(e) => {
@@ -777,8 +802,11 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               module_id: moduleId || undefined, title }, "Lesson created — click it to edit.");
             setQuickLesson({ ...quickLesson, [moduleId]: "" });
           }
+          if (e.key === "Escape") setOpenQuickAdd(null);
         }} />
-    </div>
+      <Button type="button" variant="ghost" size="sm"
+        onClick={() => setOpenQuickAdd(null)}>Cancel</Button>
+    </TreeAddRow>
   );
 
   const lessonLimitFor = (key: string) => arrange ? Infinity : (lessonRenderLimits[key] ?? 50);
@@ -809,28 +837,13 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           busy={!!busy || !isOwner} onSave={saveGate} />
       )}
       <div className={listToolsClass} style={{ marginTop: 0 }}>
-        <Label htmlFor="classroom-new-module">New module</Label>
-        <Input id="classroom-new-module" value={moduleTitle} placeholder="New module title" className="min-w-48 flex-1"
-          onChange={(e) => setModuleTitle(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && moduleTitle.trim()) {
-              void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
-              setModuleTitle("");
-            }
-          }} />
-        <Button type="button" variant="outline" size="sm" disabled={!moduleTitle.trim() || !!busy} onClick={() => {
-          void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
-          setModuleTitle("");
-        }}>Add module</Button>
-        {arrangeToggle}
-      </div>
-      {(modules.length > 10 || lessons.length > 10) && (
-        <div className={listToolsClass}>
+        {(modules.length > 10 || lessons.length > 10) && (<>
           <Label htmlFor="classroom-lesson-search">Search lessons</Label>
           <Input id="classroom-lesson-search" type="search" value={lessonSearch} placeholder="Search lessons…"
             className="min-w-48 flex-1" onChange={(e) => setLessonSearch(e.target.value)} />
-        </div>
-      )}
+        </>)}
+        <span className="ml-auto">{arrangeToggle}</span>
+      </div>
       {modules.length === 0 && lessons.length === 0 && (
         <EmptyState>No modules or lessons yet.</EmptyState>
       )}
@@ -839,10 +852,66 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
         const items = matched.slice(0, lessonLimitFor(m.id));
         const collapsed = collapsedModules.has(m.id) && !lessonSearch;
+        const eff = effectiveGateWithSource([selectedCourse, m]);
+        const courseEff = effectiveGateWithSource([selectedCourse]);
+        const gateDiffers = eff.tier !== courseEff.tier || eff.level !== courseEff.level;
+        const setCollapsed = (value: boolean) => setCollapsedModules((prev) => {
+          const next = new Set(prev);
+          value ? next.add(m.id) : next.delete(m.id);
+          return next;
+        });
         return (
-          <section className="mt-4 rounded-lg border border-border p-3" key={m.id}
-            onDragOver={(e) => { if (dragId && lessons.some((l) => l.id === dragId)) e.preventDefault(); }}
-            onDrop={(e) => {
+          <TreeGroup key={m.id}
+            open={!collapsed}
+            onOpenChange={(open) => setCollapsed(!open)}
+            toggleLabel={`${collapsed ? "Expand" : "Collapse"} module ${m.title}`}
+            title={renamingModule?.id === m.id ? (
+              <span className={inlineEditClass}>
+                <Input autoFocus value={renamingModule.title} aria-label="Module name" className="min-w-40 flex-1"
+                  onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && renamingModule.title.trim()) {
+                      void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
+                      setRenamingModule(null);
+                    }
+                    if (e.key === "Escape") setRenamingModule(null);
+                  }} />
+                <Button type="button" variant="ghost" size="sm" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
+                  void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
+                  setRenamingModule(null);
+                }}>Save</Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setRenamingModule(null)}>Cancel</Button>
+              </span>
+            ) : m.title}
+            meta={`${formatNumber(m.lesson_count ?? lessons.filter((l) => l.module_id === m.id).length)} lessons`}
+            badges={gateDiffers
+              ? <Badge variant={tierVariant(eff.tier)}>{gateLabel(eff)}</Badge>
+              : undefined}
+            actions={<span className="flex items-center" onClick={(e) => e.stopPropagation()}>
+              {arrange ? arrangeArrows("module", m.id, m.title) : null}
+              <OverflowMenu>
+                <DropdownMenuItem disabled={!!busy}
+                  onClick={() => void openLesson("new", m.id)}>Add lesson (full editor)</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void copyLink(modulePath(selected, m.id))}>Copy module link</DropdownMenuItem>
+                <DropdownMenuItem disabled={!!busy}
+                  aria-expanded={openGateModule === m.id}
+                  onClick={() => {
+                    setOpenGateModule(openGateModule === m.id ? "" : m.id);
+                    if (openGateModule !== m.id) setCollapsed(false);
+                  }}>Access gate</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</DropdownMenuItem>
+                <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!!busy} onSelect={async () => {
+                  if (await ask({
+                    title: `Delete module "${m.title}"?`,
+                    body: "Lessons stay, ungrouped.",
+                    confirmLabel: "Delete module", danger: true,
+                  })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
+                }}>Delete module</DropdownMenuItem>
+              </OverflowMenu>
+            </span>}
+            {...(lessonSearch || !arrange ? {} : arrangeProps("module", m.id))}
+            onGroupDragOver={(e) => { if (dragId && lessons.some((l) => l.id === dragId)) e.preventDefault(); }}
+            onGroupDrop={(e) => {
               const lesson = lessons.find((l) => l.id === dragId);
               if (lesson && lesson.module_id !== m.id) {
                 e.preventDefault();
@@ -850,72 +919,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
                 void act({ action: "move-lesson-module", lesson_id: lesson.id, module_id: m.id, course_id: selected }, "Lesson moved to module.");
               }
             }}>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" size="icon" aria-expanded={!collapsed}
-                aria-label={`${collapsed ? "Expand" : "Collapse"} module ${m.title}`}
-                onClick={() => setCollapsedModules((prev) => {
-                  const next = new Set(prev);
-                  next.has(m.id) ? next.delete(m.id) : next.add(m.id);
-                  return next;
-                })}>{collapsed ? "▸" : "▾"}</Button>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2" data-arrange={`module:${m.id}`}
-                {...(lessonSearch || !arrange ? {} : dragProps("module", m.id))}>
-                {arrange && !lessonSearch && (
-                  <span className="flex min-h-11 min-w-11 cursor-grab items-center justify-center text-muted-foreground" title="Drag to reorder" aria-hidden="true"
-                    onPointerDown={pointerDrag("module", m.id)}>⠿</span>
-                )}
-                {renamingModule?.id === m.id ? (
-                  <span className={inlineEditClass}>
-                    <Input autoFocus value={renamingModule.title} aria-label="Module name" className="min-w-40 flex-1"
-                      onChange={(e) => setRenamingModule({ id: m.id, title: e.target.value })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && renamingModule.title.trim()) {
-                          void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
-                          setRenamingModule(null);
-                        }
-                        if (e.key === "Escape") setRenamingModule(null);
-                      }} />
-                    <Button type="button" variant="ghost" size="sm" disabled={!!busy || !renamingModule.title.trim()} onClick={() => {
-                      void act({ action: "rename-module", module_id: m.id, course_id: selected, title: renamingModule.title.trim() }, "Module renamed.");
-                      setRenamingModule(null);
-                    }}>Save</Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setRenamingModule(null)}>Cancel</Button>
-                  </span>
-                ) : <strong>{m.title}</strong>}
-                <span className="text-sm text-muted-foreground">{formatNumber(m.lesson_count ?? lessons.filter((l) => l.module_id === m.id).length)} lessons</span>
-              </div>
-              <span className="flex items-center" onClick={(e) => e.stopPropagation()}>
-                {arrange ? arrangeArrows("module", m.id, m.title) : null}
-                <OverflowMenu>
-                  <DropdownMenuItem disabled={!!busy}
-                    onClick={() => void openLesson("new", m.id)}>Add lesson (full editor)</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void copyLink(modulePath(selected, m.id))}>Copy module link</DropdownMenuItem>
-                  <DropdownMenuItem disabled={!!busy}
-                    aria-expanded={openGateModule === m.id}
-                    onClick={() => setOpenGateModule(openGateModule === m.id ? "" : m.id)}>Access gate</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setRenamingModule({ id: m.id, title: m.title })}>Rename module</DropdownMenuItem>
-                  <DropdownMenuItem className="text-destructive focus:text-destructive" disabled={!!busy} onSelect={async () => {
-                    if (await ask({
-                      title: `Delete module "${m.title}"?`,
-                      body: "Lessons stay, ungrouped.",
-                      confirmLabel: "Delete module", danger: true,
-                    })) void act({ action: "delete-module", module_id: m.id, course_id: selected }, "Module deleted.");
-                  }}>Delete module</DropdownMenuItem>
-                </OverflowMenu>
-              </span>
-            </div>
             {openGateModule === m.id && (
               <GateControl target="module" id={m.id} own={m}
                 chain={[selectedCourse, m]} sourceNames={["course", "module"]}
                 busy={!!busy || !isOwner} onSave={saveGate} />
             )}
-            {!collapsed && (<>
-              {items.length > 0 ? items.map(lessonRow)
-                : <p className="py-2 text-sm text-muted-foreground">{lessonSearch ? "No lessons match." : "No lessons in this module yet."}</p>}
-              {showMoreLessons(m.id, items.length, matched.length)}
-              {quickAdd(m.id)}
-            </>)}
-          </section>
+            {items.length > 0 ? items.map(lessonRow)
+              : <p className="py-2 text-sm text-muted-foreground">{lessonSearch ? "No lessons match." : "No lessons in this module yet."}</p>}
+            {showMoreLessons(m.id, items.length, matched.length)}
+            {quickAdd(m.id)}
+          </TreeGroup>
         );
       })}
       {!arrange && modules.length > moduleRenderLimit && (
@@ -930,24 +943,46 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         const matched = lessons.filter((l) => !l.module_id &&
           (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
         const items = matched.slice(0, lessonLimitFor(""));
-        if (matched.length === 0 && modules.length > 0) return (
-          <section className="mt-4 rounded-lg border border-border p-3">{quickAdd("")}</section>
-        );
+        if (matched.length === 0) return quickAdd("");
+        const collapsed = collapsedModules.has("") && !lessonSearch;
         return (
-          <section className="mt-4 rounded-lg border border-border p-3">
-            <div className="flex items-center gap-2">
-              <span className="flex size-9 items-center justify-center" aria-hidden="true">▾</span>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                <strong>{modules.length > 0 ? "Ungrouped lessons" : "Lessons"}</strong>
-                <span className="text-sm text-muted-foreground">{formatNumber(lessons.filter((l) => !l.module_id).length)} lessons</span>
-              </div>
-            </div>
+          <TreeGroup
+            open={!collapsed}
+            onOpenChange={(open) => setCollapsedModules((prev) => {
+              const next = new Set(prev);
+              open ? next.delete("") : next.add("");
+              return next;
+            })}
+            toggleLabel={`${collapsed ? "Expand" : "Collapse"} ${modules.length > 0 ? "ungrouped lessons" : "lessons"}`}
+            title={modules.length > 0 ? "Ungrouped lessons" : "Lessons"}
+            meta={`${formatNumber(lessons.filter((l) => !l.module_id).length)} lessons`}>
             {items.map(lessonRow)}
             {showMoreLessons("", items.length, matched.length)}
             {quickAdd("")}
-          </section>
+          </TreeGroup>
         );
       })()}
+      <TreeAddRow label="Add module" open={addingModule} onOpenChange={setAddingModule}>
+        <Input id="classroom-new-module" autoFocus value={moduleTitle}
+          placeholder="New module title" aria-label="New module title"
+          className="min-w-48 flex-1"
+          onChange={(e) => setModuleTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && moduleTitle.trim()) {
+              void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
+              setModuleTitle("");
+              setAddingModule(false);
+            }
+            if (e.key === "Escape") setAddingModule(false);
+          }} />
+        <Button type="button" variant="outline" size="sm" disabled={!moduleTitle.trim() || !!busy} onClick={() => {
+          void act({ action: "create-module", course_id: selected, title: moduleTitle }, "Module created.");
+          setModuleTitle("");
+          setAddingModule(false);
+        }}>Add module</Button>
+        <Button type="button" variant="ghost" size="sm"
+          onClick={() => setAddingModule(false)}>Cancel</Button>
+      </TreeAddRow>
     </div>
   );
 
