@@ -12,6 +12,7 @@ import { formatNumber } from "../../../src/lib/format";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const manageCss = read("../../../src/styles/manage.css");
 const desk = read("../../payment/src/PaymentDesk.tsx");
+const windowTsx = read("../src/admin/window.tsx");
 const managePage = read("../../../src/pages/community/[slug]/manage.astro");
 const astroConfig = read("../../../astro.config.mjs");
 const pkg = JSON.parse(read("../../../package.json"));
@@ -66,8 +67,13 @@ describe("Manage design system pilot", () => {
   test("Payment table columns are fixed; Buyer cannot be squeezed", () => {
     // Pilot acceptance failed live: table-auto let nowrap Time/Actions
     // win width and crushed Buyer to a tall wrap (1 order/screen).
-    expect(desk).toContain("sm:table-fixed");
-    expect(desk).toContain("sm:min-w-[960px]");
+    // Table mode starts at xl only: below that the Manage content
+    // column is narrower than the table needs and Actions clipped.
+    // No forced min-width: the table is exactly column width.
+    // Source pins stay because the repo has no DOM/browser harness
+    // for layout unit tests; this guard is the automatic check.
+    expect(desk).toContain("xl:table-fixed");
+    expect(desk).not.toContain("min-w-[960px]");
     for (const w of ["24%", "20%", "11%", "15%", "19%"])
       expect(desk).toContain(`width: "${w}"`);
     expect(desk.match(/<col /g)).toHaveLength(6);
@@ -78,13 +84,17 @@ describe("Manage design system pilot", () => {
     expect(desk).not.toContain("<div>order {dateTime(o.created_at)}</div>");
     expect(desk).not.toContain("proof submitted {dateTime(o.claimed_at)}");
     expect(desk).toContain("shortTime(");
+    // Form grids carry top spacing unless first: a label below a
+    // textarea (Mention limit under Blocked domains) must not touch it.
+    expect(windowTsx).toContain(
+      'formGridClass = "mt-4 grid gap-4 first:mt-0 sm:grid-cols-2"');
   });
 
   test("Payment rows stay dense; Actions never wrap on desktop", () => {
     // Acceptance after PR #277: 5/9 orders per screen because legacy
     // 14px cell padding beat the design system p-2 and the long
     // "Mark paid (recovery)" label wrapped Actions onto extra lines.
-    expect(desk).toContain("flex flex-wrap items-center gap-1 sm:flex-nowrap sm:justify-end");
+    expect(desk).toContain("flex flex-wrap items-center gap-1 xl:flex-nowrap xl:justify-end");
     expect(desk).toContain('aria-label={o.status === "expired" || o.method === "unselected"');
     expect(desk).toContain('"Mark paid (recovery)"');
     expect(desk).toContain("\n                              Mark paid\n");
