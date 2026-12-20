@@ -24,14 +24,20 @@ describe("R4 slash Media/Video one door", () => {
     expect(filterSlashCommands("lampiran", false)[0]?.id).toBe("media");
     expect(filterSlashCommands("vimeo", false)[0]?.id).toBe("video");
     expect(filterSlashCommands("loom", false)[0]?.id).toBe("video");
+    expect(filterSlashCommands("slides", false)[0]?.id).toBe("video");
+    expect(filterSlashCommands("presentasi", false)[0]?.id).toBe("media");
   });
   test("accept comes from registry per role: member no video file, staff all kinds", () => {
     const member = uploadAccept(["image", "audio", "file"], false);
     expect(member).toContain("image/png"); expect(member).toContain("audio/mpeg");
     expect(member).toContain("application/pdf"); expect(member).not.toContain("video/");
     expect(member).not.toContain("image/svg+xml");
+    // Office/ZIP are staff lesson material, never member uploads.
+    expect(member).not.toContain("presentationml"); expect(member).not.toContain("application/zip");
     const staff = uploadAccept(["image", "video", "audio", "file"], true);
     expect(staff).toContain("video/mp4"); expect(staff).toContain("image/svg+xml");
+    expect(staff).toContain("presentationml.presentation");
+    expect(staff).toContain("application/zip");
   });
 });
 
@@ -40,9 +46,14 @@ describe("R4 insert validation reads registry, hotlink dead", () => {
     expect(validateInsertUrl("video", "https://vimeo.com/123456789").ok).toBe(true);
     expect(validateInsertUrl("video", "https://www.loom.com/share/abcdef0123456789").ok).toBe(true);
     expect(validateInsertUrl("video", "https://youtube.com/shorts/dQw4w9WgXcQ").ok).toBe(true);
+    // Presentation providers enter through the same embed door.
+    expect(validateInsertUrl("video",
+      "https://docs.google.com/presentation/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit").ok).toBe(true);
+    expect(validateInsertUrl("video",
+      "https://www.canva.com/design/DAGabc123_-x/view").ok).toBe(true);
     const bad = validateInsertUrl("video", "https://example.com/movie.mp4");
     expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toContain("YouTube, Vimeo or Loom");
+    if (!bad.ok) expect(bad.error).toContain("Google Slides or Canva");
   });
   test("media accepts own upload only, external hotlink rejected", () => {
     expect(validateInsertUrl("media", OWN).ok).toBe(true);
@@ -77,9 +88,15 @@ describe("R4 media node = publish markup, round-trips", () => {
     const pt = tiptapJsonToPortable({ type: "doc", content: [
       { type: "media", attrs: { kind: "file", src: OWN_PDF } },
       { type: "media", attrs: { kind: "embed", src: "https://vimeo.com/123456789" } },
+      { type: "media", attrs: { kind: "embed",
+        src: "https://docs.google.com/presentation/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit" } },
+      { type: "media", attrs: { kind: "file", src: "/api/community/media/community/abc123.pptx" } },
     ] });
     expect(pt[0]).toMatchObject({ _type: "media", kind: "file", src: OWN_PDF });
     expect(pt[1]).toMatchObject({ _type: "media", kind: "embed", provider: "vimeo" });
+    expect(pt[2]).toMatchObject({ _type: "media", kind: "embed", provider: "slides" });
+    expect(pt[3]).toMatchObject({ _type: "media", kind: "file",
+      src: "/api/community/media/community/abc123.pptx" });
   });
   test("published audio/file/embed blocks come back as media nodes", () => {
     const doc = portableToTiptapJson([
@@ -88,9 +105,18 @@ describe("R4 media node = publish markup, round-trips", () => {
     ] as never);
     expect(doc.content?.map((n) => n.type)).toEqual(["media", "media"]);
   });
-  test("file block renders download card with name+size", () => {
+  test("file block renders download card with name+size; PDF also inline", () => {
     const html = renderMediaHtml({ _type: "media", _key: "a", kind: "file", src: OWN_PDF, name: "Materi.pdf", size: 2048 });
     expect(html).toContain("Materi.pdf"); expect(html).toContain("download");
+    expect(html).toContain("<iframe");
+  });
+  test("header video stays video-only in Manage, MCP and course page", () => {
+    // Behavior (recognizeVideoEmbed) is proven in media-registry;
+    // this guard only locks the three header callers to that door.
+    for (const f of ["plugins/community/src/admin/ClassroomTab.tsx",
+      "plugins/community/src/mcp/guard.ts",
+      "src/pages/community/[slug]/classroom/[course].astro"])
+      expect(src(f)).not.toContain("recognizeEmbed(");
   });
 });
 
@@ -152,7 +178,7 @@ describe("R4 deletions cannot return", () => {
   test("MCP media validation via registry", () => {
     const guard = src("plugins/community/src/mcp/guard.ts");
     const tools = src("plugins/community/src/mcp/tools.ts");
-    expect(guard + tools).toContain("recognizeEmbed");
+    expect(guard + tools).toContain("recognizeVideoEmbed");
     expect(guard + tools).toContain("MEDIA_PATH_RE");
   });
 });

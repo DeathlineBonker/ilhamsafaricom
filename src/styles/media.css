@@ -15,6 +15,9 @@
 .media__audio{width:100%}
 .media__file{display:flex;gap:.75em;align-items:center;padding:.75em 1em;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:10px;text-decoration:none}
 .media__file-size{opacity:.65;font-size:.875em}
+.media--presentation{background:#000;border-radius:10px;overflow:hidden}
+.media--pdf .media__pdf{height:min(75dvh,640px);background:#fff}
+.media--pdf .media__file{margin-top:.5em}
 .media-viewer{position:fixed;inset:0;z-index:90;background:#000;display:grid;place-items:center}
 .media-viewer[hidden]{display:none}
 .media-viewer__img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;touch-action:none;user-select:none;-webkit-user-drag:none}

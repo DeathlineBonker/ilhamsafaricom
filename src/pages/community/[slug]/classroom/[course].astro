@@ -8,7 +8,7 @@ import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons } from "../../../../../plugins/community/src/classroom";
 import { gateLabel, parseLevelConfig, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
-import { MEDIA_PATH_RE, kindFromSrc, recognizeEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
+import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
   bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
   renderPortableHtml, truncatePortable,
@@ -59,13 +59,15 @@ const showLayout = lessons.length > 0 || currentGate.allowed;
 // Media R4: lesson video renders through the one media registry,
 // same data-media-* markup as body media (viewer in the layout
 // swaps the facade for the real embed on play; Shorts stay
-// vertical). A recognized YouTube/Vimeo/Loom link or our own
-// uploaded video file; anything else renders nothing. Gate
+// vertical). A recognized YouTube/Vimeo/Loom VIDEO link (Slides/
+// Canva presentation embeds render in the body, never as header
+// video) or our own uploaded video file; anything else renders
+// nothing. Gate
 // first: a locked lesson's video_url never enters the HTML.
 const lessonVideoHtml = (() => {
   if (!currentGate.allowed || !current?.video_url) return "";
   const src = current.video_url.trim();
-  const ref = recognizeEmbed(src);
+  const ref = recognizeVideoEmbed(src);
   if (ref) return renderMediaHtml({ _type: "media", _key: "", kind: "embed",
     provider: ref.provider, providerId: ref.providerId,
     ...(ref.vertical ? { width: 9, height: 16 } : {}) });

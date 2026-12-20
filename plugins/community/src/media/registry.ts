@@ -6,10 +6,11 @@ import { legacyToMedia } from "./model";
 import { escapeHtml } from "../../../../src/lib/format";
 
 export const MEDIA_PATH_RE =
-  /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif|mp4|webm|mp3|m4a|ogg|pdf)$/;
+  /^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.(?:png|jpg|webp|gif|mp4|webm|mp3|m4a|ogg|pdf|ppt|pptx|doc|docx|xls|xlsx|zip)$/;
 const EXT_KIND: Record<string, MediaKind> = {
   png:"image",jpg:"image",jpeg:"image",webp:"image",gif:"image",
   mp4:"video",webm:"video",mp3:"audio",m4a:"audio",ogg:"audio",pdf:"file",
+  ppt:"file",pptx:"file",doc:"file",docx:"file",xls:"file",xlsx:"file",zip:"file",
 };
 export function kindFromSrc(src: string): MediaKind | null {
   const ext = src.split(/[?#]/)[0].split(".").pop()?.toLowerCase() ?? "";
@@ -39,7 +40,27 @@ export function recognizeEmbed(url: string): EmbedRef | null {
     const id = u.pathname.match(/\/(?:share|embed)\/([A-Za-z0-9]{16,})/)?.[1] ?? "";
     return id ? { provider:"loom", providerId:id } : null;
   }
+  // Presentation embeds (phase E): same embed kind, direct iframe
+  // render — never the video facade, never a lesson header video.
+  if (host === "docs.google.com") {
+    const id = u.pathname.match(/^\/presentation\/d\/([\w-]{20,64})(?:\/|$)/)?.[1] ?? "";
+    return id ? { provider:"slides", providerId:id } : null;
+  }
+  if (host === "canva.com") {
+    const id = u.pathname.match(/^\/design\/([A-Za-z0-9_-]{8,32})(?:\/|$)/)?.[1] ?? "";
+    return id ? { provider:"canva", providerId:id } : null;
+  }
   return null;
+}
+/** Video vs presentation: the ONE category split every caller that
+ *  means "video" (lesson header, MCP guard, slash Video) must use,
+ *  so a Slides/Canva link can never pass as a header video. */
+export type EmbedCategory = "video" | "presentation";
+export const embedCategory = (provider: EmbedProvider): EmbedCategory =>
+  provider === "slides" || provider === "canva" ? "presentation" : "video";
+export function recognizeVideoEmbed(url: string): EmbedRef | null {
+  const ref = recognizeEmbed(url);
+  return ref && embedCategory(ref.provider) === "video" ? ref : null;
 }
 export const youtubeIdFromUrl = (url: string): string | null => {
   const r = recognizeEmbed(url); return r?.provider === "youtube" ? r.providerId : null;
@@ -47,12 +68,16 @@ export const youtubeIdFromUrl = (url: string): string | null => {
 export function embedPageUrl(b: MediaBlock): string {
   if (b.provider === "vimeo") return `https://vimeo.com/${b.providerId}`;
   if (b.provider === "loom") return `https://www.loom.com/share/${b.providerId}`;
+  if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/edit`;
+  if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view`;
   return `https://www.youtube.com/watch?v=${b.providerId}`;
 }
 export function embedSrc(b: MediaBlock, autoplay = false): string {
   const ap = autoplay ? "&autoplay=1" : "";
   if (b.provider === "vimeo") return `https://player.vimeo.com/video/${b.providerId}?dnt=1${autoplay?"&autoplay=1":""}`;
   if (b.provider === "loom") return `https://www.loom.com/embed/${b.providerId}${autoplay?"?autoplay=1":""}`;
+  if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/embed?start=false&loop=false&delayms=3000`;
+  if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view?embed`;
   return `https://www.youtube-nocookie.com/embed/${b.providerId}?rel=0${ap}`;
 }
 export function embedThumbnail(b: MediaBlock): string | null {
@@ -90,6 +115,12 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string } = {}): st
     }
     case "embed": {
       if (!b.provider || !b.providerId || !/^[\w-]{5,64}$/.test(b.providerId)) return "";
+      if (embedCategory(b.provider) === "presentation") {
+        // Direct lazy iframe, sandboxed; no facade (viewer only
+        // swaps video facades) and no autoplay machinery.
+        return `<figure class="media media--embed media--presentation" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}">` +
+          `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="Presentation" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>${caption(b)}</figure>`;
+      }
       const thumb = embedThumbnail(b);
       const vertical = b.height && b.width && b.height > b.width;
       return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>` +
@@ -110,9 +141,16 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string } = {}): st
     case "file": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
       const name = b.name || b.src.split("/").pop() || "Download file";
-      return `<p class="media media--file" data-media-kind="file"><a class="media__file" href="${escapeHtml(b.src.trim())}" download>` +
+      const card = `<a class="media__file" href="${escapeHtml(b.src.trim())}" download>` +
         `<span class="media__file-name">${escapeHtml(name)}</span>` +
-        (b.size ? `<span class="media__file-size">${fmtSize(b.size)}</span>` : "") + `</a></p>`;
+        (b.size ? `<span class="media__file-size">${fmtSize(b.size)}</span>` : "") + `</a>`;
+      // PDF reads inline (upload door serves it inline) with the
+      // download card kept below; office/ZIP stay download-only —
+      // no fake PPTX viewer (phase E decision).
+      if (b.mime === "application/pdf" || /\.pdf(?:[?#]|$)/i.test(b.src.trim()))
+        return `<figure class="media media--file media--pdf" data-media-kind="file">` +
+          `<iframe class="media__frame media__pdf" src="${escapeHtml(b.src.trim())}" title="${escapeHtml(name)}" loading="lazy"></iframe>${card}${caption(b)}</figure>`;
+      return `<p class="media media--file" data-media-kind="file">${card}</p>`;
     }
     case "link": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
@@ -138,9 +176,10 @@ export function renderMediaEmailHtml(raw: unknown, origin: string): string {
   const abs = (s: string) => s.startsWith("/") ? origin + s : s;
   if (b.kind === "image" && b.src && isSafeMediaSrc(b.src))
     return `<p style="margin:0 0 14px"><img src="${escapeHtml(abs(b.src.trim()))}" alt="${escapeHtml(b.alt ?? "")}" style="max-width:100%;height:auto;border-radius:8px"></p>`;
-  if (b.kind === "embed") { const t = embedThumbnail(b);
-    return t ? `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}"><img src="${escapeHtml(t)}" alt="Watch video" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`
-      : `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}">Watch video</a></p>`; }
+  if (b.kind === "embed" && b.provider) { const t = embedThumbnail(b);
+    const label = embedCategory(b.provider) === "presentation" ? "Open presentation" : "Watch video";
+    return t ? `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}"><img src="${escapeHtml(t)}" alt="${label}" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`
+      : `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}">${label}</a></p>`; }
   const plain = mediaPlain(b);
   return plain ? `<p style="margin:0 0 14px"><a href="${escapeHtml(abs(plain))}">${escapeHtml(b.name || plain)}</a></p>` : "";
 }
@@ -169,6 +208,16 @@ export const UPLOAD_SPECS: UploadSpec[] = [
   { mime: "audio/x-m4a", ext: "m4a", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
   { mime: "audio/ogg", ext: "ogg", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
   { mime: "application/pdf", ext: "pdf", kind: "file", memberBytes: 25 * MB, staffBytes: 50 * MB },
+  // Office/ZIP lesson material: staff-only (member file = PDF),
+  // served attachment + nosniff, never executed or previewed inline.
+  { mime: "application/vnd.ms-powerpoint", ext: "ppt", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ext: "pptx", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/msword", ext: "doc", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ext: "docx", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/vnd.ms-excel", ext: "xls", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ext: "xlsx", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/zip", ext: "zip", kind: "file", memberBytes: null, staffBytes: 50 * MB },
+  { mime: "application/x-zip-compressed", ext: "zip", kind: "file", memberBytes: null, staffBytes: 50 * MB },
 ];
 export const MEMBER_DAILY_UPLOADS = 20;
 export const MEMBER_DAILY_BYTES = 50 * MB;
@@ -181,7 +230,7 @@ export const uploadAccept = (kinds: UploadKind[], isStaff = false): string =>
     .map((s) => s.mime).join(",");
 export const UPLOAD_KIND_LABEL: Record<UploadKind, string> = {
   image: "Images (PNG, JPG, WebP, GIF)", video: "Video (MP4 or WebM)",
-  audio: "Audio (MP3, M4A, OGG)", file: "PDF files",
+  audio: "Audio (MP3, M4A, OGG)", file: "Files (PDF, PPT, Word, Excel, ZIP)",
 };
 
 /** Magic-byte check per kind: never trust the client-supplied MIME. */
@@ -204,6 +253,18 @@ export function matchesMagicBytes(head: Uint8Array, type: string): boolean {
       return ascii(0, "ID3") || (head[0] === 0xff && [0xfb, 0xf3, 0xf2].includes(head[1]));
     case "audio/ogg": return ascii(0, "OggS");
     case "application/pdf": return ascii(0, "%PDF-");
+    // ZIP container (pptx/docx/xlsx/zip) and OLE compound file
+    // (ppt/doc/xls): magic proves the container family, not which
+    // office format — honest limit, attachment serving contains it.
+    case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+    case "application/zip": case "application/x-zip-compressed":
+      return starts(0x50, 0x4b, 0x03, 0x04) || starts(0x50, 0x4b, 0x05, 0x06)
+        || starts(0x50, 0x4b, 0x07, 0x08);
+    case "application/vnd.ms-powerpoint": case "application/msword":
+    case "application/vnd.ms-excel":
+      return starts(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
     default: return false;
   }
 }

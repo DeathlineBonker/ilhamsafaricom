@@ -27,7 +27,19 @@ describe("R3 registry table is the one source", () => {
     expect(uploadCapBytes(uploadSpecForMime("application/pdf")!, false)).toBe(25 * MB);
     expect(uploadCapBytes(uploadSpecForMime("application/pdf")!, true)).toBe(50 * MB);
     expect(uploadCapBytes(uploadSpecForMime("image/svg+xml")!, false)).toBeNull();
-    expect(uploadSpecForMime("application/zip")).toBeNull();
+    // Phase E office/ZIP: staff-only 50 MB, member refused.
+    for (const mime of ["application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/zip"]) {
+      const spec = uploadSpecForMime(mime)!;
+      expect(spec.kind).toBe("file");
+      expect(uploadCapBytes(spec, false)).toBeNull();
+      expect(uploadCapBytes(spec, true)).toBe(50 * MB);
+    }
     expect(uploadSpecForMime("video/quicktime")).toBeNull();
   });
   test("accept strings derive from the table", () => {
@@ -44,6 +56,11 @@ describe("R3 registry table is the one source", () => {
     expect(validateUploadFile({ type: "application/pdf", size: MB }, { kinds: ["file"] }))
       .toBeNull();
     expect(validateUploadFile({ type: "application/zip", size: MB }, { kinds: ["file"] }))
+      .toContain("staff-only");
+    expect(validateUploadFile(
+      { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", size: MB },
+      { kinds: ["file"], isStaff: true })).toBeNull();
+    expect(validateUploadFile({ type: "application/x-msdownload", size: MB }, { kinds: ["file"] }))
       .toContain("PDF");
   });
 });
@@ -60,6 +77,16 @@ describe("R3 magic-byte per kind", () => {
     expect(matchesMagicBytes(ascii("%PDF-1.7"), "application/pdf")).toBe(true);
     expect(matchesMagicBytes(ascii("%PDF-1.7"), "image/png")).toBe(false);
     expect(matchesMagicBytes(ascii("MZ\x90\x00"), "application/pdf")).toBe(false);
+    // ZIP container + OLE compound signatures; fakes rejected.
+    const zipHead = bytes(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00);
+    expect(matchesMagicBytes(zipHead,
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation")).toBe(true);
+    expect(matchesMagicBytes(zipHead, "application/zip")).toBe(true);
+    expect(matchesMagicBytes(ascii("<html>evil"), "application/zip")).toBe(false);
+    const oleHead = bytes(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
+    expect(matchesMagicBytes(oleHead, "application/vnd.ms-powerpoint")).toBe(true);
+    expect(matchesMagicBytes(oleHead, "application/msword")).toBe(true);
+    expect(matchesMagicBytes(zipHead, "application/vnd.ms-powerpoint")).toBe(false);
   });
 });
 
@@ -120,6 +147,10 @@ describe("deleted duplicate systems stay dead", () => {
     expect(existsSync(src("../src/instrument.ts"))).toBe(false);
     const route = readFileSync(src("../../../src/pages/api/community/upload.ts"), "utf8");
     expect(route).toContain("uploadSpecForMime");
+    // PDF inline for reading, office/ZIP attachment (phase E).
+    expect(route).toContain('spec.ext === "pdf"');
+    expect(route).toContain("inline; filename=");
+    expect(route).toContain("attachment; filename=");
     expect(route).toContain("file.stream()");
     expect(route).not.toContain("matches the server caps");
     const serve = readFileSync(

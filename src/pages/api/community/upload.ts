@@ -1,8 +1,9 @@
-// The ONE upload door (media R3): image/video/audio/PDF per the
+// The ONE upload door (media R3): image/video/audio/file per the
 // registry table. Files land in R2 MEDIA under community/<uuid>.<ext>
-// and are served by /api/community/media/<key>. Video file = staff
-// only (member = embed); audio+PDF = member. Payment proof is the
-// payment plugin's own door, never accepted here.
+// and are served by /api/community/media/<key>. Video + office/ZIP
+// files = staff only (member = embed / PDF); audio+PDF = member.
+// PDF serves inline for reading; office/ZIP download as attachment.
+// Payment proof is the payment plugin's own door, never here.
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import type { APIRoute } from "astro";
 import { apiFail, apiOk, csrfGuard } from "../../../lib/api";
@@ -44,7 +45,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (!(file instanceof File)) return fail("No file", 400);
   const spec = uploadSpecForMime(file.type);
   if (!spec)
-    return fail("That file type is not supported — images, MP4/WebM video, MP3/M4A/OGG audio or PDF.", 400);
+    return fail("That file type is not supported — images, MP4/WebM video, MP3/M4A/OGG audio, PDF, PPT/Word/Excel or ZIP.", 400);
   const capBytes = uploadCapBytes(spec, isStaff);
   if (capBytes === null)
     return fail(spec.kind === "video"
@@ -71,7 +72,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
     httpMetadata: {
       contentType: file.type,
       ...(spec.kind === "file"
-        ? { contentDisposition: `attachment; filename="${name}"` } : {}),
+        ? { contentDisposition: spec.ext === "pdf"
+            ? `inline; filename="${name}"`
+            : `attachment; filename="${name}"` } : {}),
     },
   });
   const meta = {

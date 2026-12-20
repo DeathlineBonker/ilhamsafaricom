@@ -354,7 +354,7 @@ export function validatePortableText(
         if (!m || !MEDIA_KINDS.includes(m.kind)) return fail(p, "invalid media block");
         checkFields(b, ["_type","_key","kind","src","provider","providerId","videoId","width","height","alt","caption","poster","name","size","mime","duration"], p);
         if (m.kind === "embed") {
-          if (!m.provider || !["youtube","vimeo","loom"].includes(m.provider) ||
+          if (!m.provider || !["youtube","vimeo","loom","slides","canva"].includes(m.provider) ||
               !m.providerId || !/^[\w-]{5,64}$/.test(m.providerId))
             return fail(p, "invalid youtube videoId");
         } else if (!isSafeMediaSrc(m.src)) {

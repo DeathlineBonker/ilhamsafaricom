@@ -222,8 +222,8 @@ export function LessonEditor({
         {btn("table", "Insert table", !!editor?.isActive("table"), () => (chain() as any)?.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
         {btn("link", "Link", !!editor?.isActive("link"), () => wys?.command("link"))}
         {btn("mention", "Mention resource (@)", picker, () => setPicker(!picker))}
-        {btn("image", "Attach media (image, video, audio or PDF)", false, () => wys?.command("media"))}
-        {btn("video", "Embed video (YouTube, Vimeo or Loom)", false, () => wys?.command("video"))}
+        {btn("image", "Attach media (image, video, audio, PDF, PPT or ZIP)", false, () => wys?.command("media"))}
+        {btn("video", "Embed video or presentation (YouTube, Vimeo, Loom, Slides or Canva)", false, () => wys?.command("video"))}
         {sep}
         {btn("undo", "Undo", false, () => chain()?.undo().run())}
         {btn("redo", "Redo", false, () => chain()?.redo().run())}
