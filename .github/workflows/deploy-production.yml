@@ -9,7 +9,10 @@ concurrency:
 
 jobs:
   deploy:
-    if: endsWith(github.repository, '/ilhamsafaricom')
+    # No repository-name guard: any copy of this codebase deploys.
+    # The gate is the GitHub Environment below being filled — the
+    # validate step fails red before deploy when it is not
+    # (docs/environment-manifest.md §2/§5).
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -26,9 +29,33 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: npm ci
 
+      # Host, database name and origin are read from wrangler.jsonc
+      # (the one declared place, rewritten per copy by
+      # scripts/setup-copy.mjs) — never hardcoded in this workflow.
+      # TEAM_DOMAIN is the production canonical host: the team email
+      # domain is the apex, whichever environment is deploying.
+      - name: Read environment config from wrangler.jsonc
+        run: |
+          node <<'EOF'
+          const fs = require("fs");
+          const raw = fs.readFileSync("wrangler.jsonc", "utf8");
+          const cfg = JSON.parse(raw.replace(/(?<!:)\/\/[^\n]*/g, "").replace(/,(\s*[}\]])/g, "$1"));
+          const env = cfg.env["production"];
+          const db = env.d1_databases.find((d) => d.binding === "DB");
+          const host = env.routes.find((r) => r.custom_domain && !r.pattern.startsWith("www.")).pattern;
+          const team = cfg.env.production.routes.find((r) => r.custom_domain && !r.pattern.startsWith("www.")).pattern;
+          const origin = env.vars.BETTER_AUTH_URL;
+          if (!db || !host || !team || origin !== `https://${host}`)
+            throw new Error("wrangler.jsonc env.production incomplete or BETTER_AUTH_URL != https://<route>");
+          fs.appendFileSync(process.env.GITHUB_ENV,
+            `DB_NAME=${db.database_name}\nHOST=${host}\nTEAM_DOMAIN=${team}\nSITE_ORIGIN=${origin}\n`);
+          EOF
+
       # Environment manifest (docs/environment-manifest.md): every
       # required secret must exist in this GitHub Environment.
-      # Missing/empty = fail BEFORE deploy, never skip silently.
+      # Missing/empty = fail BEFORE deploy, never skip silently, and
+      # never pass on the strength of a secret already on the Worker
+      # (the GitHub Environment is the one declared source).
       - name: Validate required secrets
         env:
           EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
@@ -41,14 +68,9 @@ jobs:
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
           COMMUNITY_HASH_SECRET: ${{ secrets.COMMUNITY_HASH_SECRET }}
         run: |
-          # A required secret is satisfied by the GitHub Environment
-          # value (synced at deploy) or by the secret already on the
-          # Worker (names only are read). A fresh copy with neither
-          # fails here, before deploy.
-          existing=$(npx wrangler secret list --env production 2>/dev/null || echo '[]')
           missing=0
           for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID EMDASH_AUTH_SECRET EMDASH_ENCRYPTION_KEY EMDASH_PREVIEW_SECRET EMDASH_OAUTH_GOOGLE_CLIENT_ID EMDASH_OAUTH_GOOGLE_CLIENT_SECRET BETTER_AUTH_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY COMMUNITY_HASH_SECRET; do
-            if [ -z "${!k}" ] && ! echo "$existing" | grep -q "\"$k\""; then echo "missing required secret: $k"; missing=1; fi
+            if [ -z "${!k}" ]; then echo "missing required secret: $k"; missing=1; fi
           done
           if [ -n "$BETTER_AUTH_SECRET" ] && [ "${#BETTER_AUTH_SECRET}" -lt 32 ]; then echo "missing required secret: BETTER_AUTH_SECRET (>=32 chars)"; missing=1; fi
           exit $missing
@@ -58,7 +80,7 @@ jobs:
       # continue-on-error. Remove the exclusion when the count is
       # converted down to the ceiling; the guard still runs locally.
       - name: Test suite
-        run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts' 
+        run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
 
       - name: Typecheck + build
         run: |
@@ -68,14 +90,14 @@ jobs:
           CLOUDFLARE_ENV: production
           SITE_ENV: production
 
-      # Better Auth tables + bootstrap data, idempotent, applied to
-      # the target D1 from the codebase (manifest §3/§6).
-      - name: Apply database migrations
+      # Better Auth tables, idempotent, safe on an empty database,
+      # applied to the target D1 from the codebase (manifest §3/§6).
+      # Bootstrap data (0002) runs after deploy, below: it touches
+      # EmDash tables that only exist once the system has run.
+      - name: Apply member-auth migration (0001)
         run: |
-          npx wrangler d1 execute ilhamsafaricom-production --remote --env production --file=migrations/0001_member_auth_ba_tables.sql
-          sed -e 's/__SITE_STAGING__/false/g' -e 's/__TEAM_DOMAIN__/ilhamsafari.com/g' -e 's|__SITE_ORIGIN__|https://ilhamsafari.com|g' migrations/0002_bootstrap_system_data.sql > /tmp/bootstrap.sql
-          npx wrangler d1 execute ilhamsafaricom-production --remote --env production --file=/tmp/bootstrap.sql
-          count=$(npx wrangler d1 execute ilhamsafaricom-production --remote --env production --json --command "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name LIKE 'ba_%'" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d)[0].results[0].n))')
+          npx wrangler d1 execute "$DB_NAME" --remote --env production --file=migrations/0001_member_auth_ba_tables.sql
+          count=$(npx wrangler d1 execute "$DB_NAME" --remote --env production --json --command "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name LIKE 'ba_%'" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d)[0].results[0].n))')
           echo "ba_* tables: $count"
           [ "$count" = "5" ]
 
@@ -100,7 +122,7 @@ jobs:
               "EMDASH_OAUTH_GOOGLE_CLIENT_ID","EMDASH_OAUTH_GOOGLE_CLIENT_SECRET",
               "BETTER_AUTH_SECRET","TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY","COMMUNITY_HASH_SECRET"];
             const out = {};
-            for (const k of keys.filter((k) => process.env[k])) out[k] = process.env[k];
+            for (const k of keys) out[k] = process.env[k];
             require("fs").writeFileSync("/tmp/secrets.json", JSON.stringify(out));
           '
           for attempt in 1 2 3; do
@@ -110,21 +132,44 @@ jobs:
           done
           exit 1
 
+      # Bootstrap system data (0002): only when every table it
+      # touches already exists. On a fresh copy those EmDash tables
+      # are born at first run / setup wizard, so applying 0002
+      # earlier would kill the first deploy on an empty database.
+      # Deferred = loud warning + rerun this workflow after the
+      # wizard; never a silent skip (manifest §6).
+      - name: Apply bootstrap data (0002) when EmDash tables exist
+        run: |
+          tables=$(npx wrangler d1 execute "$DB_NAME" --remote --env production --json --command "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('allowed_domains','options','_emdash_collections','community')" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d)[0].results[0].n))')
+          echo "bootstrap tables present: $tables/4"
+          if [ "$tables" != "4" ]; then
+            echo "::warning::Bootstrap 0002 deferred: EmDash tables not created yet (fresh copy). Complete the first-admin setup wizard at https://$HOST/_emdash/admin, then rerun this workflow so bootstrap data applies."
+            exit 0
+          fi
+          sed -e 's/__SITE_STAGING__/false/g' -e "s/__TEAM_DOMAIN__/$TEAM_DOMAIN/g" -e "s|__SITE_ORIGIN__|$SITE_ORIGIN|g" migrations/0002_bootstrap_system_data.sql > /tmp/bootstrap.sql
+          npx wrangler d1 execute "$DB_NAME" --remote --env production --file=/tmp/bootstrap.sql
+
       # Machine verification (manifest §7): flag/auth endpoint honest,
       # surfaces answer, secret names present. Failing here = red,
       # never called green.
       - name: Verify deployed system
         run: |
-          host="ilhamsafari.com"
           for i in $(seq 1 12); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$host/api/auth/get-session" || echo 000)
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/api/auth/get-session" || echo 000)
             [ "$code" = "200" ] && break
             sleep 10
           done
           echo "get-session: $code"; [ "$code" = "200" ]
           for path in / /community/sdq /community/sdq/sign-in /_emdash/admin/login; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$host$path")
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
             echo "$path: $code"; [ "$code" = "200" ]
           done
-          curl -s "https://$host/community/sdq/sign-in" | grep -q "challenges.cloudflare.com" && echo "turnstile widget: present"
-          npx wrangler secret list --env production | grep -q BETTER_AUTH_SECRET && echo "BETTER_AUTH_SECRET: present"
+          if ! curl -s "https://$HOST/community/sdq/sign-in" | grep -q "challenges.cloudflare.com"; then
+            echo "turnstile widget: MISSING"; exit 1
+          fi
+          echo "turnstile widget: present"
+          secret_names=$(npx wrangler secret list --env production)
+          for k in EMDASH_AUTH_SECRET EMDASH_ENCRYPTION_KEY EMDASH_PREVIEW_SECRET EMDASH_OAUTH_GOOGLE_CLIENT_ID EMDASH_OAUTH_GOOGLE_CLIENT_SECRET BETTER_AUTH_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY COMMUNITY_HASH_SECRET; do
+            if ! echo "$secret_names" | grep -q "\"$k\""; then echo "worker secret missing: $k"; exit 1; fi
+          done
+          echo "worker secrets: all present"
