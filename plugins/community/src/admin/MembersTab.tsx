@@ -2,7 +2,7 @@
 // tier/trusted/status actions, CSV export. Loads only when the tab opens.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../../../../src/lib/format";
-import { call, callCached } from "./api";
+import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
 import { tierRank } from "../constants";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
@@ -62,7 +62,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   const grantDurationLabel = grantDuration === "lifetime" ? "lifetime" : `${grantDuration} days`;
   const [courseSearch, setCourseSearch] = useState("");
   const [granting, setGranting] = useState(false);
-  const [allCourses, setAllCourses] = useState<CourseRow[] | null>(null);
+  // Grant picker pages/searches on the server (classroom list-admin
+  // search) — no silent 100-course cap (pagination phase 3).
+  const [grantCourses, setGrantCourses] = useState<CourseRow[] | null>(null);
+  const [grantTotal, setGrantTotal] = useState(0);
+  const [grantPage, setGrantPage] = useState(1);
+  const grantSeq = useRef(0);
   const [grantPick, setGrantPick] = useState("");
   // One Remove action, choice inside the dialog (Stage 8): remove vs ban
   // was two confusing buttons. target: single member or bulk selection.
@@ -133,17 +138,27 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     [filter, page],
   );
 
+  // Stale-response guard (search abort equivalent: call() takes no
+  // AbortSignal, so only the latest request may write state).
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
     setLoading(true);
     try {
-      setResult(await call<MemberListResult>("members", query()));
+      const out = await call<MemberListResult>("members", query());
+      if (loadSeq.current !== mine) return;
+      setResult(out);
       setError("");
+      // Server clamps page: adopt it so a deep link ?page=999 lands
+      // on the real last page in state + URL, never an empty list.
+      if (out.page && out.page !== page) setPage(out.page);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load members.");
+      if (loadSeq.current === mine)
+        setError(e instanceof Error ? e.message : "Could not load members.");
     } finally {
-      setLoading(false);
+      if (loadSeq.current === mine) setLoading(false);
     }
-  }, [query]);
+  }, [query, page]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), search ? 300 : 0);
@@ -274,21 +289,41 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     }
   };
 
-  // Grant picker (Stage 8): list every course, pick one, click Grant.
-  // No search box unless the catalogue is large (>20). Cached read.
-  const openGrant = async () => {
+  // Grant picker: server search + paging via classroom list-admin
+  // (search forwarded by manage-routes). Every course is reachable:
+  // search narrows, "Show more courses" appends the next page.
+  const loadGrantCourses = useCallback(async (search: string, page: number) => {
+    const mine = ++grantSeq.current;
+    try {
+      const out = await call<{ courses: CourseRow[]; total: number; page: number }>(
+        "classroom",
+        { action: "list-admin", search: search.trim() || undefined, page, page_size: 25 },
+      );
+      if (grantSeq.current !== mine) return;
+      setGrantTotal(out.total);
+      setGrantPage(out.page);
+      setGrantCourses((prev) => page > 1 && prev
+        ? [...prev, ...out.courses.filter((c) => !prev.some((x) => x.id === c.id))]
+        : out.courses);
+    } catch (e) {
+      if (grantSeq.current === mine)
+        setError(e instanceof Error ? e.message : "Could not load courses.");
+    }
+  }, []);
+  const openGrant = () => {
     setGranting(true);
     setGrantPick("");
     setCourseSearch("");
-    if (allCourses) return;
-    try {
-      const out = await callCached<{ courses: CourseRow[]; total: number }>(
-        "courses:all", "classroom",
-        { action: "list-admin", page: 1, page_size: 100 },
-      );
-      setAllCourses(out.courses);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not load courses."); }
+    setGrantCourses(null);
+    void loadGrantCourses("", 1);
   };
+  useEffect(() => {
+    if (!granting) return;
+    const t = window.setTimeout(() => void loadGrantCourses(courseSearch, 1), 300);
+    return () => window.clearTimeout(t);
+    // openGrant already loaded page 1 for the empty search.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseSearch, granting]);
 
   const setOverride = async (courseId: string, grant: boolean, title?: string) => {
     if (!detail) return;
@@ -377,7 +412,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           <option value="banned">Banned</option>
         </NativeSelect>
         <Label htmlFor="members-sort">Sort</Label>
-        <NativeSelect id="members-sort" value={sort} onChange={(e) => setSort(e.target.value)}>
+        <NativeSelect id="members-sort" value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}>
           <option value="newest">Newest first</option>
           <option value="oldest">Oldest first</option>
           <option value="name">Name</option>
@@ -479,9 +514,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       )}
       {result && totalPages > 1 && (
         <p className={pagerClass}>
-          <Button type="button" variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page">‹</Button>
-          <span> Page {page} of {totalPages} </span>
-          <Button type="button" variant="ghost" size="sm" disabled={page >= totalPages} onClick={() => setPage(page + 1)} aria-label="Next page">›</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={(result.page ?? page) <= 1} onClick={() => setPage((result.page ?? page) - 1)} aria-label="Previous page">‹</Button>
+          <span> Page {result.page ?? page} of {totalPages} · {formatNumber(result.total)} members </span>
+          <Button type="button" variant="ghost" size="sm" disabled={(result.page ?? page) >= totalPages} onClick={() => setPage((result.page ?? page) + 1)} aria-label="Next page">›</Button>
         </p>
       )}
         </>
@@ -683,22 +718,18 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             <h4 className="mb-2 mt-6 text-sm font-semibold">Course overrides{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</h4>
             {granting ? (
               <div>
-                {allCourses && allCourses.length > 20 && (
-                  <div className={filtersClass}>
-                    <Label htmlFor="members-course-filter">Filter courses</Label>
-                    <Input id="members-course-filter" placeholder="Filter courses…" value={courseSearch} autoFocus
-                      className="min-w-56 flex-1"
-                      onChange={(e) => setCourseSearch(e.target.value)} />
-                  </div>
-                )}
-                {allCourses === null && !error && <Skeleton label="Loading courses…" />}
-                {allCourses !== null && allCourses.length === 0 && (
-                  <EmptyState>No courses yet.</EmptyState>
+                <div className={filtersClass}>
+                  <Label htmlFor="members-course-filter">Search courses</Label>
+                  <Input id="members-course-filter" placeholder="Search courses…" value={courseSearch} autoFocus
+                    className="min-w-56 flex-1"
+                    onChange={(e) => setCourseSearch(e.target.value)} />
+                </div>
+                {grantCourses === null && !error && <Skeleton label="Loading courses…" />}
+                {grantCourses !== null && grantCourses.length === 0 && (
+                  <EmptyState>{courseSearch.trim() ? "No courses match." : "No courses yet."}</EmptyState>
                 )}
                 <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label="Course to grant">
-                  {(allCourses ?? [])
-                    .filter((c) => !courseSearch.trim() ||
-                      c.title.toLowerCase().includes(courseSearch.trim().toLowerCase()))
+                  {(grantCourses ?? [])
                     .map((c) => {
                       const already = detail.overrides.some((o) => o.resource_id === c.id) ||
                         tierRank(detail.tier) >= tierRank(tierSlotForGate(c.gate_tier));
@@ -719,11 +750,17 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 <div className={actionsClass}>
                   <Button type="button" size="sm" disabled={!grantPick || !!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
                     onClick={() => {
-                      const c = (allCourses ?? []).find((x) => x.id === grantPick);
+                      const c = (grantCourses ?? []).find((x) => x.id === grantPick);
                       if (c) void setOverride(c.id, true, c.title);
                     }}>
                     Grant access
                   </Button>
+                  {(grantCourses?.length ?? 0) < grantTotal && (
+                    <Button type="button" variant="outline" size="sm"
+                      onClick={() => void loadGrantCourses(courseSearch, grantPage + 1)}>
+                      Show more courses ({formatNumber(grantCourses?.length ?? 0)} of {formatNumber(grantTotal)})
+                    </Button>
+                  )}
                   <Button type="button" variant="ghost" size="sm" onClick={() => setGranting(false)}>
                     Back to overrides
                   </Button>

@@ -299,7 +299,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 47;
+export const SCHEMA_VERSION = 48;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1663,6 +1663,29 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       if (await hasColumn("community", column))
         await db.prepare(`ALTER TABLE community DROP COLUMN ${column}`).run();
     }
+    // v48 (pagination phase 3): list indexes for the surfaces that
+    // had none or a truncated tail. Every index ends in the unique
+    // id tie-breaker the pagination ordering contract requires, so
+    // equal sort_order/created_at rows cannot swap between pages.
+    // - modules: per-course outline ORDER BY sort_order, created_at
+    //   (no index at all before).
+    // - categories: ORDER BY sort_order, label (only slug indexed).
+    // - notifications: the all-list ORDER BY created_at DESC, id
+    //   DESC; the old (user_id, read_at, created_at) index has
+    //   read_at mid-key and cannot serve that order (kept: it
+    //   still serves the unread filter).
+    // - courses/lessons: existing indexes stopped at sort_order;
+    //   the new ones add the created_at, id tail and replace them
+    //   (old names dropped, they are strict prefixes).
+    for (const statement of [
+      "CREATE INDEX IF NOT EXISTS idx_community_modules_course ON community_modules (course_id, sort_order, created_at, id)",
+      "CREATE INDEX IF NOT EXISTS idx_community_categories_list ON community_categories (community_id, sort_order, label, id)",
+      "CREATE INDEX IF NOT EXISTS idx_community_notifications_list ON community_notifications (community_id, user_id, created_at DESC, id DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_community_courses_list ON community_courses (community_id, status, sort_order, created_at, id)",
+      "CREATE INDEX IF NOT EXISTS idx_community_lessons_list ON community_lessons (course_id, sort_order, created_at, id)",
+      "DROP INDEX IF EXISTS idx_courses_search",
+      "DROP INDEX IF EXISTS idx_community_lessons_course",
+    ]) await db.prepare(statement).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

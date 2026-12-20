@@ -209,6 +209,34 @@ export async function actorContext(
   };
 }
 
+export interface AdminCandidate {
+  user_id: string; email: string; display_name: string;
+  role: string; is_owner: number; is_admin: number;
+}
+
+/** Transfer-ownership candidates / admin list in ONE query
+ *  (pagination phase 3): active members whose membership role is
+ *  admin, plus the owner — the same set the members list marks
+ *  is_admin. Replaces Settings paging through every member @100.
+ *  Needs a manage-routes action (members "admin-list") to be
+ *  reachable from Manage; see SettingsTab fallback. */
+export async function listAdmins(): Promise<AdminCandidate[]> {
+  const db = await getDb();
+  const rows = await db.prepare(
+    `SELECT m.user_id, m.email,
+            COALESCE(p.display_name, '') AS display_name, m.role,
+            (m.user_id = (SELECT owner_user_id FROM community WHERE id = m.community_id)) AS is_owner,
+            1 AS is_admin
+     FROM community_memberships m
+     LEFT JOIN community_profiles p ON p.user_id = m.user_id
+     WHERE m.community_id = ? AND m.status = 'active'
+       AND (m.role = 'admin' OR m.user_id = (SELECT owner_user_id FROM community WHERE id = m.community_id))
+     ORDER BY display_name ASC, m.email ASC, m.user_id ASC`,
+  ).bind(COMMUNITY_ID).all<AdminCandidate>();
+  return rows.results ?? [];
+}
+export const listTransferCandidates = listAdmins;
+
 export async function listModerators() {
   const db = await getDb();
   const rows = await db.prepare(

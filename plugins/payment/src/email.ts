@@ -237,9 +237,11 @@ export type CashierOutboxStatus = OutboxStatus;
 
 /** Status outbox payment untuk permukaan owner di Manage. Counts
  *  (termasuk stale) dibaca dari tabel — selalu angka baris nyata. */
-export async function cashierOutboxStatus(db: any): Promise<CashierOutboxStatus> {
+export async function cashierOutboxStatus(
+  db: any, opts: { heldPage?: number } = {},
+): Promise<CashierOutboxStatus> {
   await ensureCashierEmailTable(db);
-  return outboxStatus(db, cashierOutbox);
+  return outboxStatus(db, cashierOutbox, opts);
 }
 
 export async function listCashierEmails(db: any, orderId?: string, limit = 100) {

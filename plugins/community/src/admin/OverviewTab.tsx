@@ -66,6 +66,8 @@ interface OutboxStatusView {
   oldestPendingAgeHours: number | null;
   lastDrain: { started_at: string; sent: number; failed: number; retried: number; stale: number } | null;
   held: { id: string; kind: string; email: string; status: string; attempts: number; created_at: string; last_error: string | null }[];
+  heldTotal?: number; heldPage?: number; heldPages?: number;
+  relevantOldTotal?: number;
   relevantOld: { id: string; kind: string; email: string; created_at: string }[];
   sentLast7Days?: { kind: string; n: number }[];
 }
@@ -83,9 +85,14 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   const [status, setStatus] = useState<EmailStatusView | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
+  const heldPagesRef = useRef({ community: 1, payment: 1 });
+  const load = useCallback(async (held = heldPagesRef.current) => {
     try {
-      setStatus(await call<EmailStatusView>("overview", { action: "email-status" }));
+      setStatus(await call<EmailStatusView>("overview", {
+        action: "email-status",
+        community_held_page: held.community,
+        payment_held_page: held.payment,
+      }));
       setLoadError("");
     } catch (e) {
       // Batch 3: health errors are visible, never a silently
@@ -133,6 +140,32 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
         <p className={mutedClass}>
           Will send next drain:{" "}
           {s!.relevantOld.map((r) => `${r.kind} → ${r.email} (${dateTime(r.created_at)})`).join("; ")}
+        </p>
+      )}
+      {(s?.heldTotal ?? 0) > 0 && (
+        <p className={pagerClass}>
+          <span>
+            Showing {s!.held.length} of {formatNumber(s!.heldTotal!)} held
+            {" "}· Page {s!.heldPage ?? 1} of {s!.heldPages ?? 1}
+          </span>
+          {(s!.heldPages ?? 1) > 1 && (<>
+            <Button type="button" variant="ghost" size="sm"
+              disabled={(s!.heldPage ?? 1) <= 1}
+              aria-label={`Previous held page (${label})`}
+              onClick={() => {
+                const next = { ...heldPagesRef.current,
+                  [scope]: (s!.heldPage ?? 1) - 1 };
+                heldPagesRef.current = next; void load(next);
+              }}>‹</Button>
+            <Button type="button" variant="ghost" size="sm"
+              disabled={(s!.heldPage ?? 1) >= (s!.heldPages ?? 1)}
+              aria-label={`Next held page (${label})`}
+              onClick={() => {
+                const next = { ...heldPagesRef.current,
+                  [scope]: (s!.heldPage ?? 1) + 1 };
+                heldPagesRef.current = next; void load(next);
+              }}>›</Button>
+          </>)}
         </p>
       )}
       {(s?.held ?? []).map((r) => (

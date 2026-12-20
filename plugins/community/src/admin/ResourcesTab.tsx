@@ -1,7 +1,7 @@
 // Access matrix (v17): every resource x tier on one screen. Audience
 // + level per resource, bulk apply to a selection, and the derived
 // plan benefits that members will actually see on Plans.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, planBenefitLines, soldPlanSlots } from "../rules";
 import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
@@ -14,17 +14,22 @@ import { confirmDialog } from "../confirm-dialog";
 import {
   Badge, Disclosure, EmptyState, ErrorAlert, Row, SectionHeader, Skeleton,
   bulkBarClass, checkInputClass, checkLabelClass, filtersClass,
-  formatNumber, mutedClass,
+  formatNumber, mutedClass, pagerClass,
 } from "./window";
 
+interface ResourceGroupMeta {
+  total: number; page: number; pages: number; page_size: number;
+}
 interface ResourceList {
   resources: ResourceGateRow[];
   benefits: Record<TierSlot, DerivedBenefits>;
+  groups?: Partial<Record<ResourceKind, ResourceGroupMeta>>;
+  group?: ResourceKind | null;
 }
 
 const KIND_LABEL: Record<ResourceKind, string> = {
   course: "Courses", module: "Modules", lesson: "Lessons", quest: "Quests",
-  event: "Events", category: "Categories", post: "Posts (latest 200)",
+  event: "Events", category: "Categories", post: "Posts",
 };
 const AUDIENCES = [
   ["free", "Free (visitor)"], ["member", "Members (Standard+)"],
@@ -42,6 +47,8 @@ export function ResourcesTab({ notify, isOwner = false }: {
   const [error, setError] = useState("");
   const [tiersError, setTiersError] = useState("");
   const [search, setSearch] = useState("");
+  const [pages, setPages] = useState<Partial<Record<ResourceKind, number>>>({});
+  const loadSeq = useRef(0);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [bulkAudience, setBulkAudience] = useState("premium");
   const [bulkLevel, setBulkLevel] = useState(0);
@@ -59,24 +66,73 @@ export function ResourcesTab({ notify, isOwner = false }: {
     }
   }, []);
 
-  useEffect(() => {
-    void call<ResourceList>("resources", { action: "list" })
-      .then(setData)
-      .catch(() => setError("Could not load resources."));
-    void loadTiers();
-  }, [loadTiers]);
+  // Per-group server paging/search (pagination phase 3): sends
+  // q + pages (or group + page for one group's pager) through the
+  // existing resources list action. NOTE: manage-routes currently
+  // ignores these params and returns page 1 of every group; wiring
+  // listResources({group,page,pages,q}) there activates this.
+  const load = useCallback(async (
+    nextPages: Partial<Record<ResourceKind, number>>, q: string,
+  ) => {
+    const mine = ++loadSeq.current;
+    try {
+      const out = await call<ResourceList>("resources", {
+        action: "list", q: q.trim() || undefined, pages: nextPages, page_size: 25,
+      });
+      if (loadSeq.current !== mine) return;
+      setData(out);
+      setError("");
+    } catch {
+      if (loadSeq.current === mine) setError("Could not load resources.");
+    }
+  }, []);
 
-  const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return (data?.resources ?? []).filter((r) => !q || r.title.toLowerCase().includes(q));
-  }, [data, search]);
+  const loadGroup = async (kind: ResourceKind, page: number) => {
+    const nextPages = { ...pages, [kind]: page };
+    setPages(nextPages);
+    const mine = ++loadSeq.current;
+    try {
+      const out = await call<ResourceList>("resources", {
+        action: "list", group: kind, page,
+        q: search.trim() || undefined, page_size: 25,
+      });
+      if (loadSeq.current !== mine) return;
+      setData((prev) => {
+        // Route not wired yet: it returns every group page 1 with no
+        // group echo — take it whole instead of merging wrongly.
+        if (!prev || out.group !== kind) return out;
+        return {
+          ...out,
+          resources: [
+            ...prev.resources.filter((r) => r.kind !== kind),
+            ...out.resources,
+          ],
+          groups: { ...prev.groups, ...out.groups },
+        };
+      });
+    } catch {
+      if (loadSeq.current === mine) setError("Could not load resources.");
+    }
+  };
+
+  useEffect(() => { void loadTiers(); }, [loadTiers]);
+  useEffect(() => {
+    const t = window.setTimeout(() => void load(pages, search), search ? 300 : 0);
+    return () => window.clearTimeout(t);
+    // pages changes go through loadGroup; search resets them below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, load]);
+
+  const visible = data?.resources ?? [];
 
   const apply = async (body: Record<string, unknown>, msg: string) => {
     if (busy) return;
     setBusy(true);
     try {
-      const next = await call<ResourceList>("resources", body);
-      setData(next);
+      await call<ResourceList>("resources", body);
+      // Reload the current search/pages view (mutation response is
+      // page 1 of every group; benefits refresh with the reload).
+      await load(pages, search);
       notify(msg);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save gate.");
@@ -104,8 +160,12 @@ export function ResourcesTab({ notify, isOwner = false }: {
   });
 
   const groups = (Object.keys(KIND_LABEL) as ResourceKind[])
-    .map((kind) => ({ kind, rows: visible.filter((r) => r.kind === kind) }))
-    .filter((g) => g.rows.length > 0);
+    .map((kind) => ({
+      kind,
+      rows: visible.filter((r) => r.kind === kind),
+      meta: data?.groups?.[kind],
+    }))
+    .filter((g) => g.rows.length > 0 || (g.meta?.total ?? 0) > 0);
 
   // Opening a gate to Free is the owner's business decision: confirm
   // first, naming the consequence. Cancel = no API call and the
@@ -164,7 +224,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
               <Label htmlFor="resources-search">Search</Label>
               <Input id="resources-search" placeholder="Search resources" value={search}
                 className="min-w-56 flex-1"
-                onChange={(e) => setSearch(e.target.value)} />
+                onChange={(e) => { setSearch(e.target.value); setPages({}); }} />
             </div>
             {checked.size > 0 && (
               <div className={bulkBarClass}>
@@ -186,7 +246,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
                 </Button>
               </div>
             )}
-            {groups.map(({ kind, rows }) => {
+            {groups.map(({ kind, rows, meta }) => {
               const list = rows.map((r) => {
                     const key = `${r.kind}:${r.id}`;
                     const inheriting = INHERITABLE.includes(r.kind)
@@ -253,16 +313,28 @@ export function ResourcesTab({ notify, isOwner = false }: {
               });
               // One kind only: nothing to fold. Otherwise each kind
               // starts closed; an active search opens the matches.
+              const total = meta?.total ?? rows.length;
+              const pager = meta && meta.pages > 1 ? (
+                <p className={pagerClass}>
+                  <Button type="button" variant="ghost" size="sm" disabled={meta.page <= 1}
+                    onClick={() => void loadGroup(kind, meta.page - 1)} aria-label={`Previous ${KIND_LABEL[kind]} page`}>‹</Button>
+                  <span> Page {meta.page} of {meta.pages} · {formatNumber(total)} {KIND_LABEL[kind].toLowerCase()} </span>
+                  <Button type="button" variant="ghost" size="sm" disabled={meta.page >= meta.pages}
+                    onClick={() => void loadGroup(kind, meta.page + 1)} aria-label={`Next ${KIND_LABEL[kind]} page`}>›</Button>
+                </p>
+              ) : null;
               return groups.length === 1 ? (
                 <div key={kind}>
-                  <h4 className="mb-2 mt-4 text-sm font-semibold">{KIND_LABEL[kind]} ({formatNumber(rows.length)})</h4>
+                  <h4 className="mb-2 mt-4 text-sm font-semibold">{KIND_LABEL[kind]} ({formatNumber(total)})</h4>
                   {list}
+                  {pager}
                 </div>
               ) : (
                 <Disclosure key={`${kind}:${search.trim() ? "search" : "all"}`}
-                  title={`${KIND_LABEL[kind]} (${formatNumber(rows.length)})`}
+                  title={`${KIND_LABEL[kind]} (${formatNumber(total)})`}
                   defaultOpen={!!search.trim()}>
                   {list}
+                  {pager}
                 </Disclosure>
               );
             })}

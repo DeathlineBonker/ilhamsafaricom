@@ -571,9 +571,9 @@ export async function handlePaymentDesk(
 /** Slice B: status outbox payment + requeue owner lewat pintu publik
  *  payment (host door). Community tetap tidak membaca tabel payment;
  *  otorisasi owner ditegakkan pemanggil di manage-routes. */
-export async function cashierEmailStatus() {
+export async function cashierEmailStatus(opts: { heldPage?: number } = {}) {
   const desk = await import("../../payment/src/public");
-  return desk.cashierEmailOutboxStatus();
+  return desk.cashierEmailOutboxStatus(opts);
 }
 export async function requeueCashierEmail(id?: string): Promise<number> {
   const desk = await import("../../payment/src/public");

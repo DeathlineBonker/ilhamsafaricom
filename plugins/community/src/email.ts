@@ -651,9 +651,11 @@ export async function requeueCommunityOutbox(
   return requeueOutboxRows(db, communityOutbox(), opts.id);
 }
 
-export async function communityOutboxStatus(dbArg?: any): Promise<OutboxStatus> {
+export async function communityOutboxStatus(
+  dbArg?: any, opts: { heldPage?: number } = {},
+): Promise<OutboxStatus> {
   const db = dbArg ?? await getDb();
-  return outboxStatus(db, communityOutbox());
+  return outboxStatus(db, communityOutbox(), opts);
 }
 
 /** Plan expiry: H-7 bell (rides the daily summary), H-1 bell +

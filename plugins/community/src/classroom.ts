@@ -1,6 +1,9 @@
 // Classroom data door (Slice 5).
 import { COMMUNITY_ID } from "./constants";
-import { clampLimit, pageMeta } from "../../../src/lib/pagination";
+import {
+  clampLimit, cursorAfterAsc, decodeCursor, encodeCursor, pageMeta,
+  type PageResult,
+} from "../../../src/lib/pagination";
 import { canRoleNumber } from "./capability";
 import {
   gateForResource, gateLabel, isSafeUrl, normalizeGateInput, postGate,
@@ -53,11 +56,55 @@ export async function listCourses(userId: string | null): Promise<CourseRow[]> {
                 WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count
        FROM community_courses c
        WHERE c.community_id = ? AND c.status = 'published'
-       ORDER BY c.sort_order, c.created_at`,
+       ORDER BY c.sort_order, c.created_at, c.id`,
     )
     .bind(userId ?? "", COMMUNITY_ID)
     .all<CourseRow>();
   return rows.results ?? [];
+}
+
+/** Member classroom Load more (pagination phase 3): cursor over the
+ *  curated order (sort_order, created_at, id) — a course inserted or
+ *  reordered above the cursor never duplicates/skips the next slice.
+ *  Broken cursor = first page. Total is a real COUNT. */
+export async function listCoursesPage(
+  userId: string | null, opts: { cursor?: string | null; limit?: number } = {},
+): Promise<PageResult<CourseRow>> {
+  const db = await getDb();
+  const limit = clampLimit(opts.limit, { default: 24, max: 100 });
+  const cur = decodeCursor(opts.cursor);
+  const after = cur
+    ? cursorAfterAsc(["c.sort_order", "c.created_at", "c.id"],
+        [typeof cur.s === "number" ? cur.s : undefined,
+         typeof cur.t === "string" ? cur.t : undefined,
+         typeof cur.id === "string" ? cur.id : undefined])
+    : { sql: "", binds: [] as (string | number)[] };
+  const totalRow = await db.prepare(
+    "SELECT COUNT(*) AS n FROM community_courses c WHERE c.community_id = ? AND c.status = 'published'",
+  ).bind(COMMUNITY_ID).first<{ n: number }>();
+  const rows = await db.prepare(
+    `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order, c.created_at AS _created_at,
+            (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
+            (SELECT COUNT(*) FROM community_progress p
+               JOIN community_lessons l2 ON l2.id = p.lesson_id
+              WHERE l2.course_id = c.id AND p.user_id = ?) AS done_count,
+            (SELECT COUNT(*) FROM community_progress p3 JOIN community_lessons l3 ON l3.id = p3.lesson_id WHERE l3.course_id = c.id) AS completions
+     FROM community_courses c
+     WHERE c.community_id = ? AND c.status = 'published'${after.sql ? ` AND ${after.sql}` : ""}
+     ORDER BY c.sort_order, c.created_at, c.id LIMIT ?`,
+  ).bind(userId ?? "", COMMUNITY_ID, ...after.binds, limit + 1)
+    .all<CourseRow & { _created_at: string }>();
+  const all = rows.results ?? [];
+  const hasMore = all.length > limit;
+  const slice = hasMore ? all.slice(0, limit) : all;
+  const last = slice[slice.length - 1];
+  return {
+    items: slice.map(({ _created_at, ...row }) => row),
+    total: totalRow?.n ?? 0,
+    hasMore,
+    nextCursor: hasMore && last
+      ? encodeCursor({ s: last.sort_order, t: last._created_at, id: last.id }) : null,
+  };
 }
 
 /** Contract 4: FTS course search with pagination (was: load every course
@@ -145,32 +192,91 @@ export async function getCourse(id: string, userId: string | null): Promise<Cour
     .first<CourseRow>();
 }
 
-/** Admin lesson list: includes body_pt so the editor can prefill.
- *  Member listLessons stays slim (no body leak to locked readers). */
-export async function listLessonsAdmin(courseId: string): Promise<LessonRow[]> {
+export interface LessonListOptions {
+  /** Admin only: include body_pt. Default false — lists are summary
+   *  (pagination phase 3); the editor fetches ONE lesson via
+   *  getLessonAdmin. MCP staff shape must pass includeBody: true. */
+  includeBody?: boolean;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+const lessonSearchClause = (search?: string) => {
+  const q = (search ?? "").trim().toLowerCase();
+  return q
+    ? { sql: " AND LOWER(l.title) LIKE ? ESCAPE '\\'", binds: [`%${escapeLike(q)}%`] }
+    : { sql: "", binds: [] as string[] };
+};
+const limitClause = (opts: { limit?: number; offset?: number }) =>
+  opts.limit === undefined
+    ? { sql: "", binds: [] as number[] }
+    : { sql: " LIMIT ? OFFSET ?",
+        binds: [clampLimit(opts.limit, { default: 50, max: 500 }),
+                Math.max(0, Math.floor(opts.offset ?? 0) || 0)] };
+
+/** Admin lesson list: SUMMARY by default (no body_pt — a big course
+ *  no longer ships every lesson body to render its outline). */
+export async function listLessonsAdmin(
+  courseId: string, opts: LessonListOptions = {},
+): Promise<LessonRow[]> {
   const db = await getDb();
+  const search = lessonSearchClause(opts.search);
+  const limit = limitClause(opts);
   const rows = await db
     .prepare(
-      `SELECT l.id, l.course_id, l.module_id, l.title, l.body_pt, l.video_url, l.gate_tier, l.gate_level, l.gate_mode,
+      `SELECT l.id, l.course_id, l.module_id, l.title, ${opts.includeBody ? "l.body_pt, " : ""}l.video_url, l.gate_tier, l.gate_level, l.gate_mode,
               0 AS done
-       FROM community_lessons l WHERE l.course_id = ?
-       ORDER BY l.sort_order, l.created_at`,
+       FROM community_lessons l WHERE l.course_id = ?${search.sql}
+       ORDER BY l.sort_order, l.created_at, l.id${limit.sql}`,
     )
-    .bind(courseId)
+    .bind(courseId, ...search.binds, ...limit.binds)
     .all<LessonRow>();
   return rows.results ?? [];
 }
 
-export async function listLessons(courseId: string, userId: string | null): Promise<LessonRow[]> {
+/** Paged admin lessons (pattern B): clamped page + honest total. */
+export async function listLessonsAdminPage(
+  courseId: string, q: { page?: number; page_size?: number; search?: string } = {},
+): Promise<{ lessons: LessonRow[]; total: number; page: number; pages: number; page_size: number; hasMore: boolean }> {
   const db = await getDb();
+  const search = lessonSearchClause(q.search);
+  const totalRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_lessons l WHERE l.course_id = ?${search.sql}`,
+  ).bind(courseId, ...search.binds).first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const meta = pageMeta(total, q.page ?? 1, clampLimit(q.page_size, { default: 50, max: 100 }));
+  const lessons = await listLessonsAdmin(courseId,
+    { search: q.search, limit: meta.perPage, offset: meta.offset });
+  return { lessons, total, page: meta.page, pages: meta.pages,
+           page_size: meta.perPage, hasMore: meta.hasNext };
+}
+
+/** ONE lesson with body_pt, for the editor (never the whole list). */
+export async function getLessonAdmin(id: string): Promise<LessonRow | null> {
+  const db = await getDb();
+  const row = await db.prepare(
+    `SELECT l.id, l.course_id, l.module_id, l.title, l.body_pt, l.video_url,
+            l.gate_tier, l.gate_level, l.gate_mode, 0 AS done
+     FROM community_lessons l WHERE l.id = ? AND l.community_id = ?`,
+  ).bind(id, COMMUNITY_ID).first<LessonRow>();
+  return row ?? null;
+}
+
+export async function listLessons(
+  courseId: string, userId: string | null, opts: LessonListOptions = {},
+): Promise<LessonRow[]> {
+  const db = await getDb();
+  const search = lessonSearchClause(opts.search);
+  const limit = limitClause(opts);
   const rows = await db
     .prepare(
       `SELECT l.id, l.course_id, l.module_id, l.title, l.video_url, l.gate_tier, l.gate_level, l.gate_mode,
               EXISTS(SELECT 1 FROM community_progress p WHERE p.lesson_id = l.id AND p.user_id = ?) AS done
-       FROM community_lessons l WHERE l.course_id = ?
-       ORDER BY l.sort_order, l.created_at`,
+       FROM community_lessons l WHERE l.course_id = ?${search.sql}
+       ORDER BY l.sort_order, l.created_at, l.id${limit.sql}`,
     )
-    .bind(userId ?? "", courseId)
+    .bind(userId ?? "", courseId, ...search.binds, ...limit.binds)
     .all<LessonRow>();
   return rows.results ?? [];
 }
@@ -246,9 +352,14 @@ export async function deleteCourse(id: string): Promise<{ id: string; deleted: t
 // Admin list (Stage 3): server-side search + status/tier filter + pagination.
 export interface CourseAdminQuery {
   search?: string; status?: string; tier?: string; page?: number; page_size?: number;
+  /** Grant-picker summary: no description_pt payload (title/gate/
+   *  status/lesson_count only are rendered there). Server search +
+   *  page already apply, so course 101+ is reachable by searching. */
+  summary?: boolean;
 }
 export interface CourseAdminPage {
   courses: CourseRow[]; total: number; page: number; pages: number; page_size: number;
+  hasMore: boolean;
 }
 
 // Pure: escape LIKE wildcards in user search. Unit-tested.
@@ -274,15 +385,6 @@ export function courseAdminWhere(q: CourseAdminQuery): { where: string; binds: u
   return { where: clauses.join(" AND "), binds };
 }
 
-// Pure: clamp a requested page into [1, pages]. Thin wrapper over
-// the one pagination helper (phase 2); kept exported only because
-// classroom-admin.test.ts still imports it — deleting it is phase 3
-// scope, when that test moves to helper behavior.
-export function clampPage(total: number, page: number, pageSize: number): { page: number; pages: number } {
-  const { page: current, pages } = pageMeta(total, page, pageSize);
-  return { page: current, pages };
-}
-
 const ADMIN_SELECT = `SELECT c.id, c.title, c.description, c.description_pt, c.cover_url, c.gate_tier, c.gate_level, c.gate_mode, c.status, c.sort_order,
               (SELECT COUNT(*) FROM community_lessons l WHERE l.course_id = c.id) AS lesson_count,
               0 AS done_count,
@@ -301,11 +403,15 @@ export async function listCoursesAdminPage(q: CourseAdminQuery = {}): Promise<Co
     .first<{ n: number }>();
   const total = totalRow?.n ?? 0;
   const { page, pages, offset } = pageMeta(total, q.page ?? 1, pageSize);
+  const select = q.summary
+    ? ADMIN_SELECT.replace("c.description_pt", "'' AS description_pt")
+    : ADMIN_SELECT;
   const rows = await db
-    .prepare(`${ADMIN_SELECT} WHERE ${where} ORDER BY c.sort_order, c.created_at, c.id LIMIT ? OFFSET ?`)
+    .prepare(`${select} WHERE ${where} ORDER BY c.sort_order, c.created_at, c.id LIMIT ? OFFSET ?`)
     .bind(...binds, pageSize, offset)
     .all<CourseRow>();
-  return { courses: rows.results ?? [], total, page, pages, page_size: pageSize };
+  return { courses: rows.results ?? [], total, page, pages, page_size: pageSize,
+           hasMore: page < pages };
 }
 
 export async function getCourseAdmin(id: string): Promise<CourseRow | null> {
@@ -626,13 +732,45 @@ export async function toggleProgress(
   };
 }
 
-export async function listModules(courseId: string): Promise<ModuleRow[]> {
+export interface ModuleSummary extends ModuleRow { lesson_count: number }
+
+export async function listModules(
+  courseId: string, opts: { search?: string; limit?: number; offset?: number } = {},
+): Promise<ModuleSummary[]> {
   const db = await getDb();
+  const q = (opts.search ?? "").trim().toLowerCase();
+  const search = q
+    ? { sql: " AND LOWER(m.title) LIKE ? ESCAPE '\\'", binds: [`%${escapeLike(q)}%`] }
+    : { sql: "", binds: [] as string[] };
+  const limit = limitClause(opts);
   const rows = await db
-    .prepare("SELECT id, course_id, title, gate_tier, gate_level, gate_mode FROM community_modules WHERE course_id = ? ORDER BY sort_order, created_at")
-    .bind(courseId)
-    .all<ModuleRow>();
+    .prepare(
+      `SELECT m.id, m.course_id, m.title, m.gate_tier, m.gate_level, m.gate_mode,
+              (SELECT COUNT(*) FROM community_lessons l WHERE l.module_id = m.id) AS lesson_count
+       FROM community_modules m WHERE m.course_id = ?${search.sql}
+       ORDER BY m.sort_order, m.created_at, m.id${limit.sql}`,
+    )
+    .bind(courseId, ...search.binds, ...limit.binds)
+    .all<ModuleSummary>();
   return rows.results ?? [];
+}
+
+/** Paged modules (pattern B): clamped page + honest total. */
+export async function listModulesPage(
+  courseId: string, q: { page?: number; page_size?: number; search?: string } = {},
+): Promise<{ modules: ModuleSummary[]; total: number; page: number; pages: number; page_size: number; hasMore: boolean }> {
+  const db = await getDb();
+  const search = (q.search ?? "").trim().toLowerCase();
+  const clause = search ? " AND LOWER(m.title) LIKE ? ESCAPE '\\'" : "";
+  const totalRow = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_modules m WHERE m.course_id = ?${clause}`,
+  ).bind(courseId, ...(search ? [`%${escapeLike(search)}%`] : [])).first<{ n: number }>();
+  const total = totalRow?.n ?? 0;
+  const meta = pageMeta(total, q.page ?? 1, clampLimit(q.page_size, { default: 50, max: 100 }));
+  const modules = await listModules(courseId,
+    { search: q.search, limit: meta.perPage, offset: meta.offset });
+  return { modules, total, page: meta.page, pages: meta.pages,
+           page_size: meta.perPage, hasMore: meta.hasNext };
 }
 
 export async function createModule(courseId: string, title: string): Promise<{ id: string }> {
@@ -704,46 +842,68 @@ export async function duplicateLesson(id: string): Promise<{ id: string; course_
 }
 
 // Gate Stage 5: staff resource search for Tiptap mention picker.
-// Title/id LIKE across course/module/lesson/post/event/quest, limit 20.
-export interface ResourceHit { kind: string; id: string; title: string; href: string; gate: string }
-export async function searchResources(query: string): Promise<ResourceHit[]> {
+// Pagination phase 3: balanced per kind — each kind fetches limit+1,
+// hits interleave round-robin, so courses/modules/lessons can no
+// longer starve posts/events/quests out of the cap. `hasMore` on
+// every hit = more matches exist than shown ("refine search" hint);
+// it rides on hits because the return shape stays ResourceHit[]
+// (manage-routes returns it verbatim).
+export interface ResourceHit {
+  kind: string; id: string; title: string; href: string; gate: string;
+  hasMore?: boolean;
+}
+export async function searchResources(
+  query: string, opts: { limit?: number } = {},
+): Promise<ResourceHit[]> {
   const db = await getDb();
-  const q = `%${query.trim().replace(/[%_]/g, "")}%`;
-  const like = query.trim() ? q : "%";
-  const [courses, modules, lessons, posts, events, quests] = await Promise.all([
-    db.prepare(`SELECT id, title, gate_tier, gate_level FROM community_courses
-      WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY title LIMIT 8`)
-      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT m.id, m.title, m.course_id FROM community_modules m
+  const limit = clampLimit(opts.limit, { default: 20, max: 50 });
+  const raw = query.trim();
+  const like = raw ? `%${escapeLike(raw.toLowerCase())}%` : "%";
+  const fetchN = limit + 1; // +1 per kind detects "more" honestly
+  const kindQueries = [
+    `SELECT id, title, gate_tier, gate_level FROM community_courses
+      WHERE community_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR id = ?) ORDER BY title, id LIMIT ?`,
+    `SELECT m.id, m.title, m.course_id FROM community_modules m
       JOIN community_courses c ON c.id = m.course_id
-      WHERE c.community_id = ? AND (m.title LIKE ? OR m.id = ?) ORDER BY m.title LIMIT 6`)
-      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT l.id, l.title, l.course_id, l.gate_tier, l.gate_level FROM community_lessons l
+      WHERE c.community_id = ? AND (LOWER(m.title) LIKE ? ESCAPE '\\' OR m.id = ?) ORDER BY m.title, m.id LIMIT ?`,
+    `SELECT l.id, l.title, l.course_id, l.gate_tier, l.gate_level FROM community_lessons l
       JOIN community_courses c ON c.id = l.course_id
-      WHERE c.community_id = ? AND (l.title LIKE ? OR l.id = ?) ORDER BY l.title LIMIT 8`)
-      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT p.id, p.title, p.gate_tier, p.gate_level,
+      WHERE c.community_id = ? AND (LOWER(l.title) LIKE ? ESCAPE '\\' OR l.id = ?) ORDER BY l.title, l.id LIMIT ?`,
+    `SELECT p.id, p.title, p.gate_tier, p.gate_level,
         c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
       FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
-      WHERE p.community_id = ? AND p.status = 'published' AND (p.title LIKE ? OR p.id = ?)
-      ORDER BY p.created_at DESC LIMIT 5`).bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level FROM community_events
-      WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY starts_at DESC LIMIT 5`)
-      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-    db.prepare(`SELECT id, title, gate_tier, gate_level FROM community_quests
-      WHERE community_id = ? AND (title LIKE ? OR id = ?) ORDER BY created_at DESC LIMIT 5`)
-      .bind(COMMUNITY_ID, like, query.trim()).all<any>(),
-  ]);
-  const { coursePath, modulePath, lessonPath, COMMUNITY_PATH } = await import("./constants");
-  const hits: ResourceHit[] = [
-    ...(courses.results ?? []).map((r: any) => ({ kind: "course", id: r.id, title: r.title, href: coursePath(r.id), gate: gateLabel({ tier: r.gate_tier ?? "member", level: r.gate_level ?? 0 }) })),
-    ...(modules.results ?? []).map((r: any) => ({ kind: "module", id: r.id, title: r.title, href: modulePath(r.course_id, r.id), gate: "Module" })),
-    ...(lessons.results ?? []).map((r: any) => ({ kind: "lesson", id: r.id, title: r.title, href: lessonPath(r.course_id, r.id), gate: r.gate_tier ? gateLabel({ tier: r.gate_tier, level: r.gate_level ?? 0 }) : "Inherits" })),
-    ...(posts.results ?? []).map((r: any) => ({ kind: "post", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/feed/${encodeURIComponent(r.id)}`, gate: gateLabel(postGate(r)) })),
-    ...(events.results ?? []).map((r: any) => ({ kind: "event", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/calendar`, gate: gateLabel(gateForResource(r)) })),
-    ...(quests.results ?? []).map((r: any) => ({ kind: "quest", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/quests`, gate: gateLabel(gateForResource(r)) })),
+      WHERE p.community_id = ? AND p.status = 'published' AND (LOWER(p.title) LIKE ? ESCAPE '\\' OR p.id = ?)
+      ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+    `SELECT id, title, gate_tier, gate_level FROM community_events
+      WHERE community_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR id = ?) ORDER BY starts_at DESC, id DESC LIMIT ?`,
+    `SELECT id, title, gate_tier, gate_level FROM community_quests
+      WHERE community_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR id = ?) ORDER BY created_at DESC, id DESC LIMIT ?`,
   ];
-  return hits.slice(0, 20);
+  const [courses, modules, lessons, posts, events, quests] = await Promise.all(
+    kindQueries.map((sql) => db.prepare(sql).bind(COMMUNITY_ID, like, raw, fetchN).all<any>()),
+  );
+  const { coursePath, modulePath, lessonPath, COMMUNITY_PATH } = await import("./constants");
+  const byKind: ResourceHit[][] = [
+    (courses.results ?? []).map((r: any) => ({ kind: "course", id: r.id, title: r.title, href: coursePath(r.id), gate: gateLabel({ tier: r.gate_tier ?? "member", level: r.gate_level ?? 0 }) })),
+    (modules.results ?? []).map((r: any) => ({ kind: "module", id: r.id, title: r.title, href: modulePath(r.course_id, r.id), gate: "Module" })),
+    (lessons.results ?? []).map((r: any) => ({ kind: "lesson", id: r.id, title: r.title, href: lessonPath(r.course_id, r.id), gate: r.gate_tier ? gateLabel({ tier: r.gate_tier, level: r.gate_level ?? 0 }) : "Inherits" })),
+    (posts.results ?? []).map((r: any) => ({ kind: "post", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/feed/${encodeURIComponent(r.id)}`, gate: gateLabel(postGate(r)) })),
+    (events.results ?? []).map((r: any) => ({ kind: "event", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/calendar`, gate: gateLabel(gateForResource(r)) })),
+    (quests.results ?? []).map((r: any) => ({ kind: "quest", id: r.id, title: r.title, href: `${COMMUNITY_PATH}/quests`, gate: gateLabel(gateForResource(r)) })),
+  ];
+  const fetched = byKind.reduce((n, hits) => n + hits.length, 0);
+  // Round-robin: one hit per kind per round until the cap; a single
+  // matching kind still fills the whole cap.
+  const out: ResourceHit[] = [];
+  for (let round = 0; out.length < limit; round++) {
+    let added = false;
+    for (const hits of byKind) {
+      if (round < hits.length && out.length < limit) { out.push(hits[round]); added = true; }
+    }
+    if (!added) break;
+  }
+  const hasMore = fetched > out.length;
+  return hasMore ? out.map((h) => ({ ...h, hasMore: true })) : out;
 }
 
 // Which mention targets are locked for this reader? Unified gate for

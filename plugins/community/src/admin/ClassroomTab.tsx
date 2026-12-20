@@ -172,23 +172,30 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     try { await navigator.clipboard.writeText(url); notify("Link copied."); }
     catch { window.prompt("Copy this link:", url); }
   };
+  // Filter/page state in the URL hash query (#classroom/<id>?q=..),
+  // same pattern as MembersTab: refresh/share keeps place.
+  const initial = useRef(new URLSearchParams(window.location.hash.split("?")[1] ?? "")).current;
   const [courses, setCourses] = useState<CourseRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(Math.max(1, Number(initial.get("page")) || 1));
   const [pages, setPages] = useState(1);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [tierFilter, setTierFilter] = useState("");
+  const [search, setSearch] = useState(initial.get("q") ?? "");
+  const [statusFilter, setStatusFilter] = useState(initial.get("status") ?? "");
+  const [tierFilter, setTierFilter] = useState(initial.get("tier") ?? "");
   const [loading, setLoading] = useState(true);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [selectedCourse, setSelectedCourse] = useState<CourseRow | null>(null);
   const [dragId, setDragId] = useState("");
   const [dropId, setDropId] = useState("");
-  const [moduleSearch, setModuleSearch] = useState("");
   const [lessonSearch, setLessonSearch] = useState("");
+  // Render caps (phase 3): summary rows arrive slim; DOM stays bounded
+  // with an honest "Show more (X of Y)" per module. Arrange mode shows
+  // everything (reorder needs the full list).
+  const [moduleRenderLimit, setModuleRenderLimit] = useState(50);
+  const [lessonRenderLimits, setLessonRenderLimits] = useState<Record<string, number>>({});
   const [form, setForm] = useState<CourseForm | null>(null);
   const [formSaved, setFormSaved] = useState("");
-  const [modules, setModules] = useState<ModuleRow[]>([]);
+  const [modules, setModules] = useState<(ModuleRow & { lesson_count?: number })[]>([]);
   const [lessons, setLessons] = useState<LessonRow[]>([]);
   const [moduleTitle, setModuleTitle] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
@@ -214,6 +221,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [courseView, setCourseView] = useState<"lessons" | "settings">("lessons");
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (search) p.set("q", search);
+    if (statusFilter) p.set("status", statusFilter);
+    if (tierFilter) p.set("tier", tierFilter);
+    if (page > 1) p.set("page", String(page));
+    const qs = p.toString();
+    const base = `#classroom${selection ? `/${selection}` : ""}`;
+    window.history.replaceState(null, "", qs ? `${base}?${qs}` : base);
+  }, [search, statusFilter, tierFilter, page, selection]);
 
   const formDirty = !!form && JSON.stringify(form) !== formSaved;
   const lessonDirty = !!editingLesson &&
@@ -230,8 +247,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const queryRef = useRef({ search: "", status: "", tier: "", page: 1 });
   queryRef.current = { search, status: statusFilter, tier: tierFilter, page };
+  const loadSeq = useRef(0);
   const loadCourses = useCallback(async () => {
     const q = queryRef.current;
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const out = await call<{ courses: CourseRow[]; total: number; page: number; pages: number }>(
@@ -239,6 +258,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         { action: "list-admin", search: q.search || undefined, status: q.status || undefined,
           tier: q.tier || undefined, page: q.page, page_size: 25 },
       );
+      if (seq !== loadSeq.current) return; // stale response: a newer search owns the list
       setCourses(out.courses);
       setTotal(out.total);
       setPages(out.pages);
@@ -247,9 +267,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       const onPage = out.courses.find((c) => c.id === sel);
       if (onPage) setSelectedCourse(onPage);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load courses.");
+      if (seq === loadSeq.current)
+        setError(e instanceof Error ? e.message : "Could not load courses.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, []);
   // Debounced reload when search/filters/page change.
@@ -272,13 +293,24 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const loadDetail = useCallback(async (courseId: string) => {
     if (!courseId) { setModules([]); setLessons([]); return; }
-    const [mods, less] = await Promise.all([
-      call<ModuleRow[]>("classroom", { action: "list-modules", course_id: courseId }),
-      call<LessonRow[]>("classroom", { action: "list-lessons", course_id: courseId }),
-    ]);
-    if (selectedRef.current === courseId) { setModules(mods); setLessons(less); }
+    try {
+      // Summary rows only: lessons carry no body_pt (phase 3); the
+      // editor fetches the one lesson it opens (get-lesson).
+      const [mods, less] = await Promise.all([
+        call<(ModuleRow & { lesson_count?: number })[]>("classroom", { action: "list-modules", course_id: courseId }),
+        call<LessonRow[]>("classroom", { action: "list-lessons", course_id: courseId }),
+      ]);
+      if (selectedRef.current === courseId) { setModules(mods); setLessons(less); }
+    } catch (e) {
+      if (selectedRef.current === courseId)
+        setError(e instanceof Error ? e.message : "Could not load modules and lessons.");
+    }
   }, []);
-  useEffect(() => { void loadDetail(selected === "new" ? "" : selected); }, [selected, loadDetail]);
+  useEffect(() => {
+    setModuleRenderLimit(50);
+    setLessonRenderLimits({});
+    void loadDetail(selected === "new" ? "" : selected);
+  }, [selected, loadDetail]);
   // Deep link #classroom/new opens the new-course form (community button).
   const newOpened = useRef(false);
   useEffect(() => {
@@ -382,8 +414,26 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     return true;
   };
 
+  const lessonFetchRef = useRef("");
   const openLesson = async (lesson: LessonRow | "new", moduleId = "") => {
     if (!(await guardLesson())) return;
+    if (lesson !== "new" && lesson.body_pt === undefined) {
+      // Summary row: fetch this one lesson's body before opening.
+      // If the fetch fails the editor does NOT open — opening empty
+      // would autosave "" over the stored body (P0 data loss).
+      if (lessonFetchRef.current === lesson.id) return;
+      lessonFetchRef.current = lesson.id;
+      try {
+        const full = await call<LessonRow | null>("classroom",
+          { action: "get-lesson", lesson_id: lesson.id });
+        if (!full || full.body_pt === undefined) throw new Error("empty");
+        lesson = { ...lesson, body_pt: full.body_pt };
+      } catch {
+        lessonFetchRef.current = ""; // a later click may retry
+        setError("Could not load this lesson's content — it was not opened, so nothing was overwritten.");
+        return;
+      }
+    }
     openLessonState(lesson);
     if (lesson === "new" && moduleId) {
       setLessonModule(moduleId);
@@ -401,12 +451,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   // Restore lesson screen from hash (#classroom/<course>/<lesson>|new);
   // browser Back to the course hash closes it (shell dirty-guards first).
   useEffect(() => {
-    if (!lessonSel) { if (editingLesson) setEditingLesson(null); return; }
+    if (!lessonSel) {
+      lessonFetchRef.current = "";
+      if (editingLesson) setEditingLesson(null);
+      return;
+    }
     if (editingLesson || !selected) return;
     if (lessonSel === "new") openLessonState("new");
     else {
       const lesson = lessons.find((l) => l.id === lessonSel);
-      if (lesson) openLessonState(lesson);
+      if (lesson) void openLesson(lesson);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lessonSel, lessons, selected]);
@@ -727,6 +781,17 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     </div>
   );
 
+  const lessonLimitFor = (key: string) => arrange ? Infinity : (lessonRenderLimits[key] ?? 50);
+  const showMoreLessons = (key: string, shown: number, totalCount: number) =>
+    shown < totalCount ? (
+      <p className="py-2">
+        <Button type="button" variant="outline" size="sm"
+          onClick={() => setLessonRenderLimits((prev) => ({ ...prev, [key]: (prev[key] ?? 50) + 50 }))}>
+          Show more lessons ({formatNumber(shown)} of {formatNumber(totalCount)})
+        </Button>
+      </p>
+    ) : null;
+
   const lessonsScreen = selectedCourse && (
     <div>
       <p>
@@ -769,9 +834,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       {modules.length === 0 && lessons.length === 0 && (
         <EmptyState>No modules or lessons yet.</EmptyState>
       )}
-      {modules.map((m) => {
-        const items = lessons.filter((l) => l.module_id === m.id &&
+      {(arrange ? modules : modules.slice(0, moduleRenderLimit)).map((m) => {
+        const matched = lessons.filter((l) => l.module_id === m.id &&
           (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
+        const items = matched.slice(0, lessonLimitFor(m.id));
         const collapsed = collapsedModules.has(m.id) && !lessonSearch;
         return (
           <section className="mt-4 rounded-lg border border-border p-3" key={m.id}
@@ -816,7 +882,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
                     <Button type="button" variant="ghost" size="sm" onClick={() => setRenamingModule(null)}>Cancel</Button>
                   </span>
                 ) : <strong>{m.title}</strong>}
-                <span className="text-sm text-muted-foreground">{formatNumber(lessons.filter((l) => l.module_id === m.id).length)} lessons</span>
+                <span className="text-sm text-muted-foreground">{formatNumber(m.lesson_count ?? lessons.filter((l) => l.module_id === m.id).length)} lessons</span>
               </div>
               <span className="flex items-center" onClick={(e) => e.stopPropagation()}>
                 {arrange ? arrangeArrows("module", m.id, m.title) : null}
@@ -845,16 +911,26 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             )}
             {!collapsed && (<>
               {items.length > 0 ? items.map(lessonRow)
-                : <p className="py-2 text-sm text-muted-foreground">No lessons in this module yet.</p>}
+                : <p className="py-2 text-sm text-muted-foreground">{lessonSearch ? "No lessons match." : "No lessons in this module yet."}</p>}
+              {showMoreLessons(m.id, items.length, matched.length)}
               {quickAdd(m.id)}
             </>)}
           </section>
         );
       })}
+      {!arrange && modules.length > moduleRenderLimit && (
+        <p className="py-2">
+          <Button type="button" variant="outline" size="sm"
+            onClick={() => setModuleRenderLimit((n) => n + 50)}>
+            Show more modules ({formatNumber(moduleRenderLimit)} of {formatNumber(modules.length)})
+          </Button>
+        </p>
+      )}
       {(() => {
-        const items = lessons.filter((l) => !l.module_id &&
+        const matched = lessons.filter((l) => !l.module_id &&
           (!lessonSearch || l.title.toLowerCase().includes(lessonSearch.toLowerCase())));
-        if (items.length === 0 && modules.length > 0) return (
+        const items = matched.slice(0, lessonLimitFor(""));
+        if (matched.length === 0 && modules.length > 0) return (
           <section className="mt-4 rounded-lg border border-border p-3">{quickAdd("")}</section>
         );
         return (
@@ -863,10 +939,11 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               <span className="flex size-9 items-center justify-center" aria-hidden="true">▾</span>
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                 <strong>{modules.length > 0 ? "Ungrouped lessons" : "Lessons"}</strong>
-                <span className="text-sm text-muted-foreground">{formatNumber(items.length)} lessons</span>
+                <span className="text-sm text-muted-foreground">{formatNumber(lessons.filter((l) => !l.module_id).length)} lessons</span>
               </div>
             </div>
             {items.map(lessonRow)}
+            {showMoreLessons("", items.length, matched.length)}
             {quickAdd("")}
           </section>
         );

@@ -28,6 +28,20 @@ describe("search cache key", () => {
     expect(searchCacheKey("q", "members", 1, member)).not.toBe(searchCacheKey("q", "community", 1, member));
     expect(searchCacheKey("q", "community", 2, member)).not.toBe(searchCacheKey("q", "community", 1, member));
   });
+  test("page is clamped into the key: page 0/-3/1.9 share page 1", () => {
+    // Pagination contract: an out-of-range page must never mint a
+    // distinct cache entry for the same first page, and a fractional
+    // page floors instead of fragmenting the cache.
+    const first = searchCacheKey("q", "community", 1, member);
+    expect(searchCacheKey("q", "community", 0, member)).toBe(first);
+    expect(searchCacheKey("q", "community", -3, member)).toBe(first);
+    expect(searchCacheKey("q", "community", 1.9, member)).toBe(first);
+    expect(searchCacheKey("q", "community", 2.9, member))
+      .toBe(searchCacheKey("q", "community", 2, member));
+  });
+  test("key is versioned so a shape change cannot serve stale pages", () => {
+    expect(searchCacheKey("q", "community", 1, member)).toMatch(/^search:v\d+:/);
+  });
   test("staff and empty query bypass the cache entirely", () => {
     expect(searchCacheKey("q", "community", 1, { ...member, staff: true })).toBeNull();
     expect(searchCacheKey("   ", "community", 1, member)).toBeNull();
@@ -44,6 +58,17 @@ describe("search cache payload", () => {
     expect(parseCachedSearch(JSON.stringify({ ...payload, postIds: "p1" }))).toBeNull();
     expect(parseCachedSearch(JSON.stringify({ ...payload, feedTotal: -1 }))).toBeNull();
     expect(parseCachedSearch(JSON.stringify({ ...payload, memberIds: [42] }))).toBeNull();
+    // An unbounded id list is not a page; reject rather than hydrate it.
+    expect(parseCachedSearch(JSON.stringify({
+      ...payload, postIds: Array.from({ length: 101 }, (_, i) => `p${i}`),
+    }))).toBeNull();
+  });
+  test("feedHasMore only true when stored true (no invented next page)", () => {
+    expect(parseCachedSearch(JSON.stringify({ ...payload, feedHasMore: undefined }))
+      ?.feedHasMore).toBe(false);
+    expect(parseCachedSearch(JSON.stringify({ ...payload, feedHasMore: "yes" }))
+      ?.feedHasMore).toBe(false);
+    expect(parseCachedSearch(JSON.stringify(payload))?.feedHasMore).toBe(true);
   });
   test("KV read/write fail open, TTL at KV minimum 60s", async () => {
     const store = new Map<string, string>();

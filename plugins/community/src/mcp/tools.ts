@@ -24,11 +24,15 @@ import {
 const empty = z.object({}).strict();
 const id = z.string().trim().min(1).max(80);
 const page = z.number().int().min(1).max(100000).optional();
+// Pagination phase 3: formerly unbounded lists take page +
+// page_size (default 50, max 100) and return total/pages/has_next.
+const pageSize = z.number().int().min(1).max(100).optional();
+const paged = z.object({ page, page_size: pageSize }).strict();
 
 export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   get_my_profile: empty,
   get_my_level: empty,
-  list_categories: empty,
+  list_categories: paged,
   list_posts: z.object({
     category: z.string().trim().min(1).max(60).optional(),
     q: z.string().trim().max(100).optional(),
@@ -53,8 +57,8 @@ export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
     sort: z.enum(["top", "recent"]).optional(),
     page,
   }).strict(),
-  list_courses: empty,
-  get_course: z.object({ course_id: id }).strict(),
+  list_courses: paged,
+  get_course: z.object({ course_id: id, page, page_size: pageSize }).strict(),
   get_lesson: z.object({ lesson_id: id }).strict(),
   list_events: z.object({ page }).strict(),
   get_event: z.object({ event_id: id }).strict(),
@@ -88,7 +92,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_my_level:
     "Read the signed-in user's points and level progress (level 1-9, title, floor, ceiling, points to next level).",
   list_categories:
-    "List feed categories with slug, label, sort order, and post count.",
+    "List feed categories with slug, label, sort order, and post count. Paged: page + page_size (default 50, max 100), with exact total/pages/has_next.",
   list_posts:
     "List published community feed posts, 30 per page. Optional category slug, search query q (max 100 chars), sort default/new/top, and page starting at 1. Use page + has_next for the next page; there is no cursor.",
   get_post:
@@ -100,9 +104,9 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   list_reviews:
     "List visible community reviews, 20 per page, sorted top (default) or recent, with average rating, total count, pages and has_next.",
   list_courses:
-    "List published courses with tier/level gate, whether the signed-in user may open each course, lesson count, and the user's progress.",
+    "List published courses with tier/level gate, whether the signed-in user may open each course, lesson count, and the user's progress. Paged: page + page_size (default 50, max 100), with exact total/pages/has_next.",
   get_course:
-    "Read one course with its modules and lessons in reading order, progress, and prev/next lesson ids. Locked lessons never include video_url.",
+    "Read one course with its modules and lessons in reading order, progress, position, and prev/next lesson ids. Lessons are paged (page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next say what remains). Locked lessons never include video_url.",
   get_lesson:
     "Read one lesson. If the user's tier/level passes the gate, returns the full body and video_url. If denied, returns a short preview, deny_reason, and an upgrade/join call to action, without video_url.",
   list_events:
@@ -308,7 +312,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     page,
     page_size: z.number().int().min(1).max(100).optional(),
   }).strict(),
-  get_course_admin: z.object({ course_id: id }).strict(),
+  get_course_admin: z.object({ course_id: id, page, page_size: pageSize }).strict(),
   // P0-C: classroom writes (Editor 40+). Paid/level gate, paid-course
   // status change, and paid-content deletes are owner-confirm;
   // plain deletes are staff confirm (two-step, same tool).
@@ -505,7 +509,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   list_courses_admin:
     "Staff: list all courses including drafts, with gate, status, and lesson count. Optional search (or q), status draft/published, tier/gate_tier filter, page and page_size (max 100).",
   get_course_admin:
-    "Staff: read one course (draft or published) with full module + lesson structure in reading order, each gate explicit, lesson body_pt and video_url included.",
+    "Staff: read one course (draft or published) with module structure, complete reading_order_ids, and lessons in reading order (paged: page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next), each gate explicit, lesson body_pt and video_url included.",
   update_course:
     "Staff: update a course title, description (plain or description_pt Portable Text), cover_url/banner_url (existing media URL), and/or status draft/published; omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
   set_course_gate:

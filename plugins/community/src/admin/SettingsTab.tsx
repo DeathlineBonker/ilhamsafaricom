@@ -63,12 +63,21 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;is_admin?:number;is_owner?:number}[]>([]);
   // Transfer candidates: community admins by membership role
   // (server's LIVE is_admin field); no mirror decides this list.
-  // Transfer candidates must be complete: page through the whole
-  // member list (the members route has no admin-only list action;
-  // list-admin is the classroom course list), never just page one.
+  // Pagination phase 3: one server admin-list query
+  // (admin-team.listAdmins). That action is not wired in
+  // manage-routes yet, so until it is, fall back to paging the whole
+  // member list @100 — complete, never just page one. Delete the
+  // fallback in the same change that wires members "admin-list".
   useEffect(() => {
     let live = true;
     void (async () => {
+      try {
+        const r = await call<any>("members", { action: "admin-list" });
+        const rows = Array.isArray(r) ? r : r?.admins;
+        if (!Array.isArray(rows)) throw new Error("admin-list unavailable");
+        if (live) setAdmins(rows);
+        return;
+      } catch { /* route not wired yet: complete fallback below */ }
       const found: typeof admins = [];
       for (let page = 1; ; page++) {
         const r = await call<any>("members", { action: "list", page, page_size: 100 });

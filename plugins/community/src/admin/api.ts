@@ -6,13 +6,19 @@ import { apiJson } from "../../../../src/lib/api";
 
 const BASE = "/api/community/manage";
 
-export async function call<T>(route: string, body: unknown): Promise<T> {
+export async function call<T>(
+  route: string, body: unknown, signal?: AbortSignal,
+): Promise<T> {
   const out = await apiJson<T>(`${BASE}/${route}`, {
     credentials: "same-origin",
     method: "POST",
     body: JSON.stringify(body ?? {}),
+    signal,
   });
-  if (!out.ok) throw new Error(out.error || `Request failed (${out.status})`);
+  if (!out.ok) {
+    if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
+    throw new Error(out.error || `Request failed (${out.status})`);
+  }
   return out.data as T;
 }
 
