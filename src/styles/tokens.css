@@ -35,7 +35,7 @@
 		--color-sunken: light-dark(#f2f1ee, #1c1b19); /* features panel, icon tiles, toggles */
 		--color-text: light-dark(#141312, #f3f2ef);
 		--color-text-secondary: light-dark(#57534e, #b4afa8); /* leads, nav and footer links */
-		--color-muted: light-dark(#78716c, #8f8982); /* the muted half of a headline, meta text */
+		--color-muted: light-dark(#78716c, #8f8982); /* THE muted token: meta/helper text uses this, never opacity */
 		--color-border: light-dark(rgb(20 19 18 / 0.08), rgb(255 255 255 / 0.08)); /* card rings */
 		--color-border-strong: light-dark(rgb(20 19 18 / 0.16), rgb(255 255 255 / 0.16));
 		--color-brand: var(--color-text);
@@ -101,7 +101,11 @@
 		--font-size-h2: clamp(38px, 4.4vw, 60px); /* section headlines */
 
 		/* Type scale */
-		--font-size-xs: 0.75rem;
+		--font-size-xs: 0.75rem; /* 12px */
+		--font-size-ui-sm: 13px; /* Manage/plugin-admin small text */
+		--font-size-ui: 15px; /* Manage/plugin-admin body text */
+		/* Type scale is integer px/rem only: no half-pixel steps
+		   (13.5px & friends die in batch 2 surface migration). */
 		--font-size-sm: 0.875rem;
 		--font-size-base: 1rem;
 		--font-size-lg: 1.125rem;
@@ -122,16 +126,19 @@
 		--tracking-tight: -0.03em; /* hero headline */
 		--tracking-snug: -0.02em; /* serif headlines */
 
-		/* Spacing */
-		--spacing-xs: 0.25rem;
-		--spacing-sm: 0.5rem;
-		--spacing-md: 1rem;
-		--spacing-lg: 1.5rem;
-		--spacing-xl: 2rem;
-		--spacing-2xl: 3rem;
-		--spacing-3xl: 4rem;
-		--spacing-4xl: 6rem;
-		--spacing-5xl: 8rem;
+		/* Spacing: ONE numeric scale (UI batch 1, 2026-12-23).
+		   The t-shirt scale died here: zero consumers repo-wide.
+		   Surfaces use --spacing-N only, never literal px steps. */
+		--spacing-1: 0.25rem; /* 4px */
+		--spacing-2: 0.5rem; /* 8px */
+		--spacing-3: 0.75rem; /* 12px */
+		--spacing-4: 1rem; /* 16px */
+		--spacing-5: 1.25rem; /* 20px */
+		--spacing-6: 1.5rem; /* 24px */
+		--spacing-8: 2rem; /* 32px */
+		--spacing-10: 2.5rem; /* 40px */
+		--spacing-12: 3rem; /* 48px */
+		--spacing-16: 4rem; /* 64px */
 
 		/* Layout */
 		--max-width: 720px; /* reading column */
@@ -141,11 +148,18 @@
 		--sheet-max: 1680px;
 		--section-space: clamp(80px, 9vw, 128px); /* between two blocks */
 
-		/* Radius */
+		/* Radius: ONE vocabulary (UI batch 1, 2026-12-23).
+		   xs/btn/input/card are the control scale Manage and
+		   plugin-admin mirror; panel/sheet/media are marketing
+		   surfaces. --radius-lg/--radius-xl stay as aliases of
+		   panel/card-xl so existing consumers keep one meaning. */
+		--radius-xs: 6px;
 		--radius-sm: 8px;
 		--radius: 12px; /* icon tiles */
-		--radius-lg: 18px;
-		--radius-xl: 22px; /* cards */
+		--radius-panel: 18px;
+		--radius-lg: var(--radius-panel);
+		--radius-card-xl: 22px; /* marketing cards */
+		--radius-xl: var(--radius-card-xl);
 		--radius-media: 28px; /* photos */
 		--radius-sheet: clamp(20px, 2.2vw, 32px);
 		--radius-full: 9999px; /* pills: buttons, chips, the header */
@@ -218,6 +232,10 @@
 		   per surface). Distinct from the locked cover above. */
 		--scrim: rgb(20 18 16 / 0.5);
 	}
+
+	/* Hallmark floor: clip horizontal overflow on both roots
+	   (clip, never hidden: hidden kills sticky). */
+	html, body { overflow-x: clip; }
 
 	/* Shared locked treatment (N1): surfaces add these classes, they
 	   never restate filter/overlay values. Parent must be relative

@@ -32,6 +32,10 @@
   --color-border: var(--color-border);
   --color-input: var(--color-border-strong);
   --color-ring: var(--color-brand);
+  /* Mirrors the canonical control scale in tokens.css
+     (--radius-xs/btn/input/card); numeric because @theme
+     utilities inline these values. One vocabulary, no drift:
+     change the value in tokens.css and here together. */
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 10px;
@@ -95,7 +99,7 @@
   .manage-root input,
   .manage-root select,
   .manage-root textarea {
-    font-size: 16px;
+    font-size: 16px; /* = --input-font-touch; literal pinned by stage7 test */
   }
 }
 @media (max-width: 640px) {
@@ -123,9 +127,9 @@
   }
   .manage-root table[data-members-table] tr {
     border: 1px solid var(--color-border);
-    border-radius: 10px;
-    padding: 8px 12px;
-    margin-bottom: 10px;
+    border-radius: var(--radius-input);
+    padding: var(--spacing-2) var(--spacing-3);
+    margin-bottom: var(--spacing-3);
     background: var(--color-surface);
   }
   .manage-root table[data-members-table] tr[data-state="selected"] {
@@ -135,15 +139,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: var(--spacing-3);
     min-height: 44px;
-    padding: 6px 0;
+    padding: var(--spacing-1) 0;
     border: 0;
     text-align: right;
   }
   .manage-root table[data-members-table] td::before {
     content: attr(data-label);
-    font-size: 12px;
+    font-size: var(--font-size-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
