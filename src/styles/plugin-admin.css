@@ -20,23 +20,24 @@
   --pa-danger:var(--color-danger,light-dark(#c0392b,#e5735f));
   --pa-danger-solid:var(--color-danger-solid,var(--color-danger));
   --pa-on-danger:var(--color-on-danger,#fff);
-  --pa-radius-btn:8px;--pa-radius-input:10px;--pa-radius-card:14px;
-  font-size:15px;line-height:1.5;
+  --pa-radius-btn:var(--radius-btn,8px);--pa-radius-input:var(--radius-input,10px);--pa-radius-card:var(--radius-card,14px);
+  --pa-muted:var(--color-muted,var(--pa-graphite));
+  font-size:var(--font-size-ui,15px);line-height:1.5;
 }
 .pay-root,.mk-root{box-sizing:border-box}
 .pay-root *,.mk-root *,.ca-root *{box-sizing:border-box}
 .pay-root h1,.mk-root h1{font-size:20px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
 .ca-root h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
-.pay-card,.mk-card{border:1px solid var(--pa-hairline);border-radius:var(--pa-radius-card);padding:28px;margin-top:28px;background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}
+.pay-card,.mk-card{border:1px solid var(--pa-hairline);border-radius:var(--pa-radius-card);padding:var(--spacing-6,24px);margin-top:var(--spacing-8,32px);background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}
 .pay-card h2,.mk-card h2{font-size:16px;font-weight:650;margin:0 0 4px}
 .ca-root .rounded-lg{border-radius:var(--pa-radius-card)}
-.pay-muted,.mk-muted{color:var(--pa-graphite);font-size:13px}
-.pay-root label,.mk-root label{font-size:13px;font-weight:600}
+.pay-muted,.mk-muted{color:var(--pa-muted);font-size:var(--font-size-ui-sm,13px)}
+.pay-root label,.mk-root label{font-size:var(--font-size-ui-sm,13px);font-weight:600}
 .pay-root input:not([type=checkbox]),.mk-root input:not([type=checkbox]){
-  min-height:44px;padding:10px 12px;border-radius:var(--pa-radius-input);
+  min-height:44px;padding:var(--spacing-2,8px) var(--spacing-3,12px);border-radius:var(--pa-radius-input);
   border:1px solid var(--pa-hairline);background:transparent;color:inherit;
   font:inherit;font-size:14px;line-height:1.45}
-.pay-btn,.mk-btn{min-height:44px;padding:9px 18px;border-radius:var(--pa-radius-btn);border:1px solid transparent;cursor:pointer;font:inherit;font-size:14px;font-weight:600;background:var(--pa-sage);color:var(--pa-sage-ink)}
+.pay-btn,.mk-btn{min-height:44px;padding:var(--spacing-2,8px) var(--spacing-4,16px);border-radius:var(--pa-radius-btn);border:1px solid transparent;cursor:pointer;font:inherit;font-size:14px;font-weight:600;background:var(--pa-sage);color:var(--pa-sage-ink)}
 .pay-btn:hover:not(:disabled),.mk-btn:hover:not(:disabled){filter:brightness(1.08)}
 .pay-btn:disabled,.mk-btn:disabled{opacity:.45;cursor:not-allowed}
 .pay-ghost,.mk-btn--ghost{background:transparent;color:inherit;border-color:var(--pa-hairline)}
@@ -46,12 +47,12 @@
 .ei-root button:focus-visible,.ei-root input:focus-visible,
 .ca-root button:focus-visible,.ca-root input:focus-visible{
   outline:2px solid var(--pa-sage);outline-offset:2px}
-.pay-status,.mk-status{font-size:12px;font-weight:600;padding:5px 9px;border-radius:999px;border:1px solid var(--pa-hairline);color:var(--pa-graphite)}
+.pay-status,.mk-status{font-size:12px;font-weight:600;padding:var(--spacing-1,4px) var(--spacing-2,8px);border-radius:999px;border:1px solid var(--pa-hairline);color:var(--pa-graphite)}
 .pay-ok,.mk-status--ok{border-color:transparent;background:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));color:var(--pa-sage)}
 .pay-off,.mk-status--off{border-color:transparent;background:color-mix(in srgb,var(--color-danger) 12%,transparent);color:var(--pa-danger)}
 .pay-err,.mk-error{color:var(--pa-danger);font-size:13px}
 .mk-ok{color:var(--pa-sage);font-size:13px;font-weight:600}
-.pay-table th{font-size:12px;font-weight:600;color:var(--pa-graphite);border-bottom:1px solid var(--pa-hairline)}
+.pay-table th{font-size:var(--font-size-xs,12px);font-weight:600;color:var(--pa-muted);border-bottom:1px solid var(--pa-hairline)}
 .pay-table td{border-bottom:1px solid var(--pa-hairline)}
 /* Email inbox keeps its mail layout + Kumo surfaces; brand, radius
    and density join the shared skin. */
@@ -70,5 +71,5 @@
   .ca-root input[type=checkbox]{width:22px;height:22px}
 }
 @media(max-width:640px){
-  .pay-card,.mk-card{padding:18px 16px;margin-top:18px}
+  .pay-card,.mk-card{padding:var(--spacing-4,16px);margin-top:var(--spacing-4,16px)}
 }

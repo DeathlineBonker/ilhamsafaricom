@@ -53,18 +53,8 @@
 	--font-size-label: 0.75rem; /* mono uppercase labels */
 	--tracking-wider: 0.08em; /* mono uppercase labels */
 
-	/* Numeric spacing scale (blog components use --spacing-N, the
-	   marketing tokens use --spacing-xs/sm/md/lg/xl). Values match the
-	   blog template. */
-	--spacing-1: 0.25rem;
-	--spacing-2: 0.5rem;
-	--spacing-3: 0.75rem;
-	--spacing-4: 1rem;
-	--spacing-5: 1.25rem;
-	--spacing-6: 1.5rem;
-	--spacing-8: 2rem;
-	--spacing-10: 2.5rem;
-	--spacing-16: 4rem;
+	/* Spacing scale lives in tokens.css only (UI batch 1):
+	   the numeric copy that lived here was a second owner. */
 
 	--color-fill: var(--color-sunken); /* chips, code, hover fills */
 	--color-fill-strong: light-dark(#e9e7e2, #262522); /* hovered chips */
@@ -136,4 +126,25 @@
 	--color-on-night-muted: rgb(234 230 223 / 0.64);
 	--glow-daylight: none;
 	--glow-dusk: none;
+}
+
+/*
+ * Accent dark variant, calculated (UI batch 1, 2026-12-23).
+ * Owner accent arrives inline on .cm as --color-brand +
+ * --color-accent with ONE hex for both themes; a deep accent as
+ * text on dark measured 2.12:1. In dark, brand (the text/button
+ * voice) is derived from the untouched inline accent, lightened
+ * toward paper; on-brand flips to ink to match. !important is
+ * required to beat the inline custom property, and only here.
+ * Light mode and no-accent dark keep the theme pair above.
+ */
+html.dark .cm {
+	--color-brand: color-mix(in srgb, var(--color-accent) 45%, #fbf9f5) !important;
+	--color-on-brand: #181816 !important;
+}
+@media (prefers-color-scheme: dark) {
+	html:not(.light) .cm {
+		--color-brand: color-mix(in srgb, var(--color-accent) 45%, #fbf9f5) !important;
+		--color-on-brand: #181816 !important;
+	}
 }
