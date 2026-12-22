@@ -114,7 +114,7 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
     } finally { setBusy(false); }
   };
   if (!status) return (
-    <Card className="mt-5 p-5">
+    <Card>
       <SectionHeader title="Email outbox health" />
       {loadError
         ? <ErrorAlert>{loadError}{" "}
@@ -199,7 +199,7 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   const credit7 = (s: OutboxStatusView | null) =>
     (s?.sentLast7Days ?? []).reduce((a, r) => a + r.n, 0);
   return (
-    <Card className="mt-5 p-5">
+    <Card>
       <SectionHeader title="Email outbox health" />
       <p className={mutedClass}>
         Cron email-outbox-drain: {cronText("email-outbox-drain")} ·
@@ -349,7 +349,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   return (
     <>
       {error && !reviewing && <ErrorAlert>{error}</ErrorAlert>}
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Moderation queue{queue ? <span className={mutedClass}> ({formatNumber(queue.total)})</span> : ""}</>} />
         {!queue && <Skeleton label="Loading moderation queue…" />}
         {queue && queue.total === 0 && <EmptyState compact>Nothing waiting.</EmptyState>}
@@ -434,7 +434,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       </Card>
 
       {/* M4: moderation queue first; stats are secondary on mobile (and desktop). */}
-      {stats && <Card className="mt-5 p-5">
+      {stats && <Card>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
           {stat(stats.member_count, "Members", "members")}
           {stat(stats.joined_30d, "Joined (30d)", "members")}
@@ -457,7 +457,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       </Card>}
 
       {(queue?.signals?.length ?? 0) > 0 && (
-        <Card className="mt-5 p-5">
+        <Card>
           <SectionHeader title={<>Identity review<span className={mutedClass}> (showing {formatNumber(queue!.signals!.length)}{queue!.signals!.length >= 50 ? " — first 50, dismiss to reveal more" : ""})</span></>} />
           <p className={mutedClass}>Not banned — content holds until dismissed. Ban from Members.</p>
           {queue!.signals!.map((sig) => (
@@ -483,7 +483,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         </Card>
       )}
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Hidden content{hidden ? <span className={mutedClass}> ({formatNumber(hidden.total)})</span> : ""}</>} />
         {!hidden && <Skeleton label="Loading hidden content…" />}
         {hidden && hidden.total === 0 && <EmptyState compact>Nothing hidden.</EmptyState>}
@@ -568,7 +568,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         </SidePanel>
       )}
 
-      {stats && <Card className="mt-5 p-5">
+      {stats && <Card>
         <SectionHeader title="Recent members" />
         {stats.recent_members.length === 0 && <EmptyState compact>No members yet.</EmptyState>}
         {stats.recent_members.map((m) => (
@@ -586,7 +586,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
         <Disclosure title="System">
           <EmailHealthPanel notify={notify} />
       {!moderatorOnly && (
-        <Card className="mt-5 p-5">
+        <Card>
           <SectionHeader title={<>Member reviews{reviewsTotal > 0 && <span className={mutedClass}> ({formatNumber(reviewsTotal)})</span>}</>} />
           {reviews.length === 0 && <EmptyState compact>No reviews yet.</EmptyState>}
           {reviews.map((r) => (
@@ -612,7 +612,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       )}
 
       {!moderatorOnly && (
-        <Card className="mt-5 p-5">
+        <Card>
           <SectionHeader title="Storage" />
           <p className={mutedClass}>Unused uploads older than 7 days.</p>
           <Button type="button" variant="outline" size="sm" disabled={busy}
@@ -637,7 +637,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       )}
 
       {!moderatorOnly && (
-        <Card className="mt-5 p-5">
+        <Card>
           <SectionHeader title={<>Admin actions{log ? <span className={mutedClass}> ({formatNumber(log.total)})</span> : ""}</>} />
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <Label htmlFor="overview-log-filter">Filter by action</Label>

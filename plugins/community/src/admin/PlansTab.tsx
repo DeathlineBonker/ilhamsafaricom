@@ -252,7 +252,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
 
   return (
     <>
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Plans{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         {error && !editingSlot && !creatingInvite && <ErrorAlert>{error}</ErrorAlert>}
         {derivedError && <ErrorAlert>{derivedError}{" "}
@@ -417,7 +417,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
         );
       })()}
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader
           title={<>Invites{invites ? <span className={mutedClass}> ({formatNumber(invites.total)})</span> : ""}</>}
           action={(

@@ -201,7 +201,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     && (!topicFilter || (q.topics ?? []).some((t) => t.id === topicFilter));
 
   return (
-    <Card className="mt-5 p-5">
+    <Card>
       <SectionHeader title="Quests" action={canManageQuests
         ? <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
         : undefined} />

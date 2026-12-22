@@ -211,7 +211,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
 
   return (
     <>
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Access — resource × tier{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <p className={mutedClass}>One gate per resource. Saves immediately; Plans benefits follow.</p>
         {error && <ErrorAlert>{error}</ErrorAlert>}
@@ -343,7 +343,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
         )}
       </Card>
       {data && (
-        <Card className="mt-5 p-5">
+        <Card>
           <Disclosure title="What Plans will promise">
           {TIER_SLOTS.map((slot) => {
             const tier = tiers.find((t) => t.slot === slot);

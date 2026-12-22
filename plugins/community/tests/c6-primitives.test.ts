@@ -19,7 +19,7 @@ describe("C6 safe core primitives", () => {
   });
 
   test(".cm-empty adopted everywhere; only calendar keeps its margin (D4)", () => {
-    expect(layout).toContain(":global(.cm .cm-empty:not(.cm-root *)){color:var(--color-muted);");
+    expect(layout).toContain(":global(.cm .cm-empty:not(.cm-root *)){color:var(--color-muted);border:1px dashed");
     expect(layout).not.toContain(":global(.cm .empty)");
     for (const p of ["index.astro", "members.astro", "leaderboard.astro", "quests.astro",
       "calendar.astro", "classroom/index.astro", "classroom/[course].astro"]) {
@@ -119,5 +119,18 @@ describe("batch 1 token owner", () => {
       ["#1C1A18", "#B7791F"], ["#1C1A18", "#C99A2B"], // on-highlight
     ];
     for (const [fg, bg] of pairs) expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("batch 2 primitives one owner", () => {
+  test("Manage card spacing lives in ui/card; tabs repeat nothing", () => {
+    const card = read("../../../src/components/ui/card.tsx");
+    expect(/mt-5 rounded-xl border bg-card p-5/.test(card)).toBe(true);
+    for (const t of ["ClassroomTab", "EventsTab", "MembersTab", "OverviewTab",
+      "PlansTab", "QuestsTab", "ResourcesTab", "SettingsTab"]) {
+      expect(read(`../src/admin/${t}.tsx`)).not.toContain('className="mt-5 p-5"');
+    }
+    expect(read("../src/admin/window.tsx")).not.toContain("cardClass");
+    expect(read("../../../src/components/ui/tabs.tsx")).not.toContain("transition-all");
   });
 });
