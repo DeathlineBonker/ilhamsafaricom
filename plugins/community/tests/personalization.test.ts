@@ -18,7 +18,13 @@ describe("personalization phase 1", () => {
   test("tagline capped, logo URL safe", () => {
     expect(updateInputSchema.safeParse({ ...base, tagline: "x".repeat(151) }).success).toBe(false);
     expect(updateInputSchema.safeParse({ ...base, logo_url: "javascript:alert(1)" }).success).toBe(false);
-    expect(updateInputSchema.safeParse({ ...base, logo_url: "/logo.png", tagline: "Short" }).success).toBe(true);
+    // Media contract 2026-12-22: logo/cover upload-only server-side;
+    // arbitrary paths and external/SVG/WebP logos are rejected.
+    expect(updateInputSchema.safeParse({ ...base, logo_url: "/logo.png", tagline: "Short" }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, logo_url: "https://evil.test/logo.png" }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, logo_url: "/api/community/media/community/abc.svg" }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, logo_url: "/api/community/media/community/abc.webp" }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, logo_url: "/api/community/media/community/abc.png", tagline: "Short" }).success).toBe(true);
   });
   test("identity fields are owner business settings", () => {
     for (const f of ["logo_url", "tagline", "accent_color"]) expect(BUSINESS_SETTING_FIELDS).toContain(f as never);
@@ -27,7 +33,8 @@ describe("personalization phase 1", () => {
   });
   test("JSON-LD logo separate from cover image, tagline description", () => {
     const ld = communityJsonLd({ name: "Renamed", description: "Tag", url: "https://x.test/community/sdq/about", image: "/cover.jpg", logo: "/logo.png", memberCount: 3 });
-    expect(ld.logo).toBe("/logo.png"); expect(ld.image).toBe("/cover.jpg"); expect(ld.description).toBe("Tag");
+    // OG/JSON-LD URLs absolute https (media contract 2026-12-22).
+    expect(ld.logo).toBe("https://x.test/logo.png"); expect(ld.image).toBe("https://x.test/cover.jpg"); expect(ld.description).toBe("Tag");
   });
   test("ICS carries renamed community", () => {
     const links = addToCalendarLinks({ communityName: "Renamed", id: "e1", title: "Live", description: "", starts_at: "2026-12-21T10:00:00Z", ends_at: "2026-12-21T11:00:00Z", location: "", join_url: "" });

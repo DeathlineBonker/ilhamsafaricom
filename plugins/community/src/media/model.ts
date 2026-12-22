@@ -31,3 +31,270 @@ export interface UploadedMedia {
   url: string; kind: UploadKind; mime: string; size: number; name: string;
   width?: number; height?: number; duration?: number;
 }
+
+/** ── Per-object media access (media contract 2026-12-22) ──────────
+ * Three classes, decided by what REFERENCES the file, not its folder:
+ *  - brand:  community logo/cover — always public, even when the
+ *            community is private (sign-in page, email, OG scrapers
+ *            have no session).
+ *  - member: ordinary post/comment/course/event/quest media — public
+ *            in a public community, active-member/staff in a private
+ *            one. Also the fallback when nothing references the file
+ *            yet (fresh upload being composed, avatar, rules image).
+ *  - gated:  referenced by tier/level-gated lesson/post/quest content — served only to a viewer who
+ *            passes that content's own gate, 404 otherwise.
+ * A file referenced from several places is as public as its most
+ * permissive legitimate reference: the same image in a free post and
+ * a Premium lesson is already public via the post, so any context
+ * the viewer passes allows the serve; only when NO referencing
+ * context passes is it denied. Unpublished content (draft course/
+ * quest/event, pending/deleted post) never widens access — it counts
+ * for staff (and the author) only, so a draft Premium lesson's media
+ * cannot leak through the member fallback. Quest submissions are
+ * author/staff only, matching who can read them.
+ * Imports are dynamic: model.ts is read by portable/wysiwyg, and a
+ * static store/tiers import would cycle (store -> portable -> model)
+ * and drag server code toward the client bundle. */
+export type MediaAccessClass = "brand" | "member" | "gated";
+export interface MediaViewer { id: string; role: number }
+export interface MediaCommunityRef {
+  id: string; visibility: string;
+  logo_url?: string | null; cover_url?: string | null;
+}
+export interface MediaAccessDecision {
+  accessClass: MediaAccessClass;
+  allowed: boolean;
+  /** True only when a visitor could legitimately see the file, so a
+   *  shared cache may keep it. Anything member/gated/private is
+   *  private-cached even when this viewer is allowed. */
+  cachePublic: boolean;
+}
+
+interface GateFieldsLike {
+  gate_tier?: string | null; gate_level?: number | null;
+  gate_mode?: string | null;
+}
+interface RefContext {
+  kind: string; ref_id: string; course_id: string | null;
+  author_id: string | null; published: number;
+  // Gate chain slots, normalized per kind in SQL below:
+  // lesson = [course, module, lesson], course/quest/event = [self],
+  // post/comment = post gate in slot 1 + category gate in cat_*.
+  g1_tier: string | null; g1_level: number | null; g1_mode: string | null;
+  g2_tier: string | null; g2_level: number | null; g2_mode: string | null;
+  g3_tier: string | null; g3_level: number | null; g3_mode: string | null;
+  cat_tier: string | null; cat_level: number | null;
+}
+
+/** Every row that can reference an uploaded file, with its gate.
+ *  One UNION query (one D1 round trip); the key is a server UUID, so
+ *  the LIKE scan is exact-object, and wildcards are escaped anyway.
+ *  Adding a rich-content column without adding it here reopens the
+ *  gated-media leak — same rule as ORPHAN_REFERENCE_QUERIES. */
+const REFERENCE_SQL = `
+SELECT 'lesson' AS kind, l.id AS ref_id, l.course_id AS course_id,
+  NULL AS author_id, (c.status = 'published') AS published,
+  c.gate_tier AS g1_tier, c.gate_level AS g1_level, c.gate_mode AS g1_mode,
+  m.gate_tier AS g2_tier, m.gate_level AS g2_level, m.gate_mode AS g2_mode,
+  l.gate_tier AS g3_tier, l.gate_level AS g3_level, l.gate_mode AS g3_mode,
+  NULL AS cat_tier, NULL AS cat_level
+FROM community_lessons l
+JOIN community_courses c ON c.id = l.course_id
+LEFT JOIN community_modules m ON m.id = l.module_id
+WHERE l.community_id = ? AND (l.body LIKE ? ESCAPE '\\' OR l.body_pt LIKE ? ESCAPE '\\'
+  OR l.video_url LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'course', c.id, c.id, NULL, (c.status = 'published'),
+  c.gate_tier, c.gate_level, c.gate_mode,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_courses c
+WHERE c.community_id = ? AND (c.cover_url LIKE ? ESCAPE '\\'
+  OR c.description LIKE ? ESCAPE '\\' OR c.description_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'post', p.id, NULL, p.author_id,
+  (p.status = 'published' AND p.deleted_at IS NULL),
+  p.gate_tier, p.gate_level, NULL,
+  NULL, NULL, NULL, NULL, NULL, NULL, cat.gate_tier, cat.gate_level
+FROM community_posts p
+LEFT JOIN community_categories cat ON cat.id = p.category_id
+WHERE p.community_id = ? AND (p.image_url LIKE ? ESCAPE '\\'
+  OR p.body LIKE ? ESCAPE '\\' OR p.body_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'comment', cm.id, NULL, cm.author_id,
+  (cm.status = 'published' AND cm.deleted_at IS NULL
+    AND p.status = 'published' AND p.deleted_at IS NULL),
+  p.gate_tier, p.gate_level, NULL,
+  NULL, NULL, NULL, NULL, NULL, NULL, cat.gate_tier, cat.gate_level
+FROM community_comments cm
+JOIN community_posts p ON p.id = cm.post_id
+LEFT JOIN community_categories cat ON cat.id = p.category_id
+WHERE cm.community_id = ? AND (cm.body LIKE ? ESCAPE '\\' OR cm.body_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'quest', q.id, NULL, NULL, (q.status = 'published'),
+  q.gate_tier, q.gate_level, NULL,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_quests q
+WHERE q.community_id = ? AND (q.description LIKE ? ESCAPE '\\'
+  OR q.description_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'event', e.id, NULL, NULL, (e.status = 'published'),
+  e.gate_tier, e.gate_level, NULL,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_events e
+WHERE e.community_id = ? AND (e.cover_url LIKE ? ESCAPE '\\'
+  OR e.description LIKE ? ESCAPE '\\' OR e.description_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'submission', s.id, NULL, s.user_id, 0,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_quest_submissions s
+WHERE s.community_id = ? AND (s.body LIKE ? ESCAPE '\\' OR s.body_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'review', r.id, NULL, r.user_id, (r.status = 'visible'),
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_reviews r
+WHERE r.community_id = ? AND (r.body LIKE ? ESCAPE '\\' OR r.body_pt LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'community', com.id, NULL, NULL, 1,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community com
+WHERE com.id = ? AND (com.description LIKE ? ESCAPE '\\'
+  OR com.description_pt LIKE ? ESCAPE '\\' OR com.rules_pt LIKE ? ESCAPE '\\'
+  OR com.welcome_message LIKE ? ESCAPE '\\')`;
+// LIKE placeholders per UNION branch, in order (community_id + patterns).
+const REFERENCE_LIKES = [3, 3, 3, 2, 2, 3, 2, 2, 4];
+
+/** The serve route injects the server doors (store/tiers/rules/
+ *  capability); shapes are the real functions' contracts, narrowed
+ *  to what the decision below consumes. */
+export interface MediaAccessDeps {
+  getDb: () => Promise<{
+    prepare: (sql: string) => {
+      bind: (...values: unknown[]) => {
+        all: <T>() => Promise<{ results?: T[] }>;
+      };
+    };
+  }>;
+  gateContext: (userId: string | null) => Promise<{
+    activeMember: boolean; tier: string; level: number;
+    overrides: ReadonlySet<string>;
+  }>;
+  canRoleNumber: (role: number, capability: "gate.view") => boolean;
+  effectiveGate: (chain: GateFieldsLike[]) => { tier: string; level: number };
+  gateForResource: (row: { gate_tier?: string | null; gate_level?: number | null })
+    => { tier: string; level: number };
+  postGate: (post: {
+    gate_tier?: string | null; gate_level?: number | null;
+    category_gate_tier?: string | null; category_gate_level?: number | null;
+  }) => { tier: string; level: number };
+  resolveEffectiveGate: (
+    gate: { tier: "free" | "member" | "standard" | "premium" | "vip"; level: number },
+    actor: {
+      loggedIn: boolean; activeMember: boolean; tier: string;
+      level: number; staff: boolean; override: boolean;
+    },
+  ) => { allowed: boolean };
+  gateTierRank: (tier: string | null | undefined) => number;
+}
+
+export async function mediaAccessForKey(
+  key: string, community: MediaCommunityRef, viewer: MediaViewer | null,
+  deps: MediaAccessDeps,
+): Promise<MediaAccessDecision> {
+  const isPrivateCommunity = community.visibility === "private";
+  // Brand first, before any DB work: logo/cover stay public (and
+  // keep working) even if the reference scan below would fail.
+  const brand = [community.logo_url, community.cover_url]
+    .some((u) => !!u && u.includes(key));
+  if (brand) return { accessClass: "brand", allowed: true, cachePublic: true };
+
+  const staff = !!viewer && deps.canRoleNumber(viewer.role, "gate.view");
+  const ctx = await deps.gateContext(viewer?.id ?? null);
+  const actor = {
+    loggedIn: !!viewer, activeMember: ctx.activeMember,
+    tier: ctx.tier, level: ctx.level, staff,
+  };
+  // Member-class answer for this viewer (private community overlay).
+  const memberAllowed = !isPrivateCommunity || staff || ctx.activeMember;
+
+  const db = await deps.getDb();
+  const pattern = `%${key.replace(/[\\%_]/g, "\\$&")}%`;
+  const binds: string[] = [];
+  for (const likes of REFERENCE_LIKES) {
+    binds.push(community.id, ...Array(likes).fill(pattern));
+  }
+  const rows = (await db.prepare(REFERENCE_SQL).bind(...binds)
+    .all<RefContext>()).results ?? [];
+
+  if (!rows.length) {
+    // Nothing references it (yet): member class, per contract.
+    return {
+      accessClass: "member", allowed: memberAllowed,
+      cachePublic: !isPrivateCommunity,
+    };
+  }
+
+  let sawGated = false;
+  let allowed = false;
+  let cachePublic = false;
+  for (const row of rows) {
+    const isAuthor = !!viewer && row.author_id === viewer.id;
+    // Effective gate for gated kinds; null = plain member context.
+    let gate: { tier: string; level: number } | null = null;
+    if (row.kind === "lesson") {
+      const chain: GateFieldsLike[] = [
+        { gate_tier: row.g1_tier, gate_level: row.g1_level, gate_mode: row.g1_mode },
+        { gate_tier: row.g2_tier, gate_level: row.g2_level, gate_mode: row.g2_mode },
+        { gate_tier: row.g3_tier, gate_level: row.g3_level, gate_mode: row.g3_mode },
+      ];
+      gate = deps.effectiveGate(chain);
+    } else if (row.kind === "quest") {
+      // Course/event cover+description are teaser surfaces shown to
+      // visitors (locked cover, meta excerpt), so they stay member
+      // class below; the gated content inside them (lessons) carries
+      // its own gate. Quest description is gated content per contract.
+      gate = deps.gateForResource(
+        { gate_tier: row.g1_tier, gate_level: row.g1_level });
+    } else if (row.kind === "post" || row.kind === "comment") {
+      gate = deps.postGate({
+        gate_tier: row.g1_tier, gate_level: row.g1_level,
+        category_gate_tier: row.cat_tier, category_gate_level: row.cat_level,
+      });
+    }
+    // A gate above visitor level (member/premium/vip or a level
+    // floor) makes this a gated context; a free gate in a public
+    // community is plain member-class-public. In a private
+    // community even free content is member-only.
+    const gatedContext = !!gate
+      && (deps.gateTierRank(gate.tier) > 0 || gate.level > 0);
+    if (gatedContext) sawGated = true;
+
+    let contextAllowed: boolean;
+    let contextPublic = false;
+    if (row.kind === "submission") {
+      contextAllowed = staff || isAuthor;
+      sawGated = true; // private by nature, never shared-cached
+    } else if (!row.published) {
+      // Draft/pending/deleted content widens nothing.
+      contextAllowed = staff || isAuthor;
+    } else if (gate) {
+      const override = ctx.overrides.has(`${row.kind}:${row.ref_id}`)
+        || (!!row.course_id && ctx.overrides.has(`course:${row.course_id}`));
+      contextAllowed = deps.resolveEffectiveGate(gate as { tier: "free" | "member" | "standard" | "premium" | "vip"; level: number },
+        { ...actor, override }).allowed && memberAllowed;
+      contextPublic = !isPrivateCommunity
+        && gate.tier === "free" && gate.level === 0;
+    } else {
+      // Review / community description / rules: member class.
+      contextAllowed = memberAllowed;
+      contextPublic = !isPrivateCommunity;
+    }
+    if (contextAllowed) {
+      allowed = true;
+      if (contextPublic) cachePublic = true;
+    }
+  }
+  return {
+    accessClass: sawGated ? "gated" : "member",
+    allowed, cachePublic: allowed && cachePublic,
+  };
+}

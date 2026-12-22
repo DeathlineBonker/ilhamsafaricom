@@ -12,6 +12,7 @@ import PayPage from "../../../plugins/payment/src/PayPage.astro";
 import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../plugins/community/src/constants";
 import { getCommunityBySlug } from "../../../plugins/community/src/store";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
+import { accentStyleVars, brandInitials, brandLogoSrc } from "../../lib/email-outbox";
 
 const user = viewerUser(Astro.locals);
 const brandCommunity = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
@@ -21,8 +22,13 @@ const guestToken = Astro.url.searchParams.get("t") ?? "";
 const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`;
 ---
 <Base title="Payment" chrome={false} cacheHints={false} robots="noindex, nofollow">
-  {brandCommunity && <header style={`display:flex;align-items:center;gap:12px;justify-content:center;padding:24px 16px 0;${brandCommunity.accent_color ? `--color-brand:${brandCommunity.accent_color}` : ""}`}>
-    {(brandCommunity.logo_url || brandCommunity.cover_url) && <img src={brandCommunity.logo_url || brandCommunity.cover_url} alt="" width="44" height="44" style="border-radius:10px;object-fit:cover" />}
+  {/* Accent paints the whole pay surface (header + PayPage):
+      accentStyleVars sets brand/highlight vars with
+      contrast-computed on-* text. Logo only over its monogram —
+      empty logo shows the initial, a broken file reveals it. */}
+  <div style={accentStyleVars(brandCommunity?.accent_color) || undefined}>
+  {brandCommunity && <header style="display:flex;align-items:center;gap:12px;justify-content:center;padding:24px 16px 0">
+    <span class="pay-logo" aria-hidden="true">{brandInitials(brandCommunity.name)}{brandLogoSrc(brandCommunity.logo_url) && <img src={brandLogoSrc(brandCommunity.logo_url)} alt="" width="44" height="44" onerror="this.remove()" />}</span>
     <div><p style="margin:0;font-weight:700">{brandCommunity.name}</p>{brandCommunity.tagline && <p style="margin:2px 0 0;opacity:.75">{brandCommunity.tagline}</p>}</div>
   </header>}
   <PayPage
@@ -32,4 +38,13 @@ const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astr
     origin={Astro.url.origin}
     signInHref={signInHref}
   />
+  </div>
+  <style is:global>
+    .pay-logo{position:relative;display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:10px;overflow:hidden;background:var(--color-highlight);color:var(--color-on-highlight);font-size:15px;font-weight:750}
+    .pay-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+    /* PayPage's primary button paints --color-highlight but pins
+       dark text; the host owns the accent, so it also owns the
+       contrast-computed text color on that accent. */
+    div .chk-btn[class]{color:var(--color-on-highlight)}
+  </style>
 </Base>

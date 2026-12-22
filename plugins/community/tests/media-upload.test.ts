@@ -26,7 +26,9 @@ describe("R3 registry table is the one source", () => {
     expect(uploadCapBytes(uploadSpecForMime("audio/mpeg")!, false)).toBe(25 * MB);
     expect(uploadCapBytes(uploadSpecForMime("application/pdf")!, false)).toBe(25 * MB);
     expect(uploadCapBytes(uploadSpecForMime("application/pdf")!, true)).toBe(50 * MB);
-    expect(uploadCapBytes(uploadSpecForMime("image/svg+xml")!, false)).toBeNull();
+    // Media contract 2026-12-22: SVG upload rejected outright
+    // (accepted-then-broken before); no spec exists for it.
+    expect(uploadSpecForMime("image/svg+xml")).toBeNull();
     // Phase E office/ZIP: staff-only 50 MB, member refused.
     for (const mime of ["application/vnd.ms-powerpoint",
       "application/vnd.openxmlformats-officedocument.presentationml.presentation",

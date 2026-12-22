@@ -15,7 +15,7 @@ import {
   type NotificationKind, type Recipient,
 } from "./notifications";
 import {
-  OUTBOX_DRAIN_BATCH, backoffMinutes, classifyEmailError, drainOutboxRows,
+  OUTBOX_DRAIN_BATCH, absoluteBrandUrl, backoffMinutes, brandLogoSrc, classifyEmailError, drainOutboxRows,
   enqueueOutboxRow, extractMessageId, outboxStatus,
   renderEmailTemplate, requeueOutboxRows,
   type DrainResult, type EmailErrorClass, type EmailOutboxConfig,
@@ -142,14 +142,21 @@ export async function resolveOrigin(origin?: string): Promise<string> {
   return pinned ?? `https://${siteConfig.domain.replace(/^www\./, "")}`;
 }
 
-/** Brand name for email: the Manage-edited DB community name wins;
- *  site.config is the default when the row is missing/blank. */
-export async function communityBrand(): Promise<{ name: string; logo: string; accent: string }> {
+/** THE one brand reader (media contract 2026-12-22): community
+ *  email, payment cashier email, magic link and the Mailketing
+ *  test all read name/logo/accent here — payment passes its own
+ *  db handle, the rest use the community door. The Manage-edited
+ *  DB name wins, site.config is the default, and the logo is the
+ *  logo ONLY: the cover never doubles as the logo (empty logo =
+ *  monogram at render). */
+export async function communityBrand(
+  dbOverride?: { prepare: (sql: string) => any },
+): Promise<{ name: string; logo: string; accent: string }> {
   try {
-    const db = await getDb();
-    const row = await db.prepare("SELECT name, logo_url, cover_url, accent_color FROM community WHERE id = ?")
-      .bind(COMMUNITY_ID).first<{ name: string; logo_url: string; cover_url: string; accent_color: string }>().catch(() => null);
-    return { name: row?.name?.trim() || COMMUNITY_NAME, logo: row?.logo_url || row?.cover_url || "", accent: row?.accent_color || "" };
+    const db = dbOverride ?? (await getDb());
+    const row = await (db.prepare("SELECT name, logo_url, accent_color FROM community WHERE id = ?")
+      .bind(COMMUNITY_ID).first() as Promise<{ name: string; logo_url: string; accent_color: string } | null>).catch(() => null);
+    return { name: row?.name?.trim() || COMMUNITY_NAME, logo: brandLogoSrc(row?.logo_url), accent: row?.accent_color || "" };
   } catch { return { name: COMMUNITY_NAME, logo: "", accent: "" }; }
 }
 export async function communityBrandName(): Promise<string> {
@@ -320,18 +327,6 @@ function paragraphHtml(text: string): string {
   return (out + escapeHtml(text.slice(last))).replace(/\n/g, "<br>");
 }
 
-/** Logo/cover stored as a relative media path must reach the inbox
- *  absolute https; empty or unsafe values render no image at all. */
-export function absoluteBrandLogo(logo: string, origin: string): string {
-  const raw = (logo ?? "").trim();
-  if (!raw) return "";
-  if (/^https:\/\//i.test(raw)) return raw;
-  if (/^http:\/\//i.test(raw)) return `https://${raw.slice(7)}`;
-  if (raw.startsWith("//")) return `https:${raw}`;
-  if (raw.startsWith("/")) return `${origin.replace(/\/$/, "")}${raw}`;
-  return "";
-}
-
 export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null, brand: string = COMMUNITY_NAME, brandLogo = "", accentColor = "") {
   const subject = cleanEmailSubject(content.subject);
   const cta = /^https?:\/\//i.test(content.ctaPath)
@@ -369,7 +364,7 @@ export function renderEmail(content: EmailContent, origin: string, unsubscribeUr
     ?? content.body.replace(/\s+/g, " ").trim().slice(0, 120)
     ?? subject;
   const html = renderEmailTemplate({
-    brand, brandLogo: absoluteBrandLogo(brandLogo, origin) || undefined,
+    brand, brandLogo: absoluteBrandUrl(brandLogo, origin) || undefined,
     brandUrl: `${origin}${COMMUNITY_PATH}`,
     accentColor: accentColor || undefined,
     heading, preheader: preheader || subject, bodyHtml,

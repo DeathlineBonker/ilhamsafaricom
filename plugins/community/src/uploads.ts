@@ -57,6 +57,9 @@ export const ORPHAN_REFERENCE_QUERIES: string[] = [
   mediaLike("community_quest_submissions", "body_pt"),
   mediaLike("community_lessons", "body"),
   mediaLike("community_lessons", "body_pt"),
+  // Lesson header video: an uploaded file referenced only here was
+  // invisible to the scan and deletable as an "orphan".
+  mediaLike("community_lessons", "video_url"),
   "SELECT cover_url AS u FROM community_courses WHERE cover_url != ''",
   mediaLike("community_courses", "description"),
   mediaLike("community_courses", "description_pt"),
@@ -69,6 +72,11 @@ export const ORPHAN_REFERENCE_QUERIES: string[] = [
   "SELECT logo_url AS u FROM community WHERE logo_url != ''",
   mediaLike("community", "description"),
   mediaLike("community", "description_pt"),
+  // Group rules + welcome message hold rich content too (contract
+  // 2026-12-22: rules_pt was missing, its images were deletable).
+  mediaLike("community", "rules_pt"),
+  mediaLike("community", "welcome_message"),
+  "SELECT avatar_url AS u FROM community_profiles WHERE avatar_url != ''",
 ];
 
 /** Member daily envelope across image+audio+file (legacy kind NULL
@@ -101,6 +109,18 @@ export async function recordUpload(
     meta.width ?? null, meta.height ?? null, meta.duration ?? null).run();
 }
 
+/** Recorded size/dimensions for a brand logo/cover key, or null
+ *  for a pre-registry upload (format check only then). */
+export async function uploadMetaForKey(key: string): Promise<
+  { bytes: number; width: number | null; height: number | null } | null
+> {
+  const db = await getDb();
+  return await db.prepare(
+    "SELECT bytes, width, height FROM community_uploads WHERE key = ?",
+  ).bind(key).first<{ bytes: number; width: number | null; height: number | null }>()
+    .catch(() => null);
+}
+
 interface R2Like {
   list(opts: { prefix: string; cursor?: string }): Promise<{
     objects: { key: string; uploaded: Date }[]; truncated: boolean; cursor?: string;
@@ -108,7 +128,10 @@ interface R2Like {
   delete(key: string): Promise<void>;
 }
 
-/** Admin-triggered (no cron hook in EmDash plugins): scan, delete orphans. */
+/** Scan + delete orphans. Runs daily from the community cron
+ *  (plugin.ts) and on demand from Manage; idempotent — the 7-day
+ *  grace and the reference scan above are the safety, and a run
+ *  cut short simply leaves the rest for the next one. */
 export async function cleanupOrphanUploads(dryRun = false): Promise<{
   scanned: number; orphans: number; deleted: number; dry_run: boolean;
 }> {

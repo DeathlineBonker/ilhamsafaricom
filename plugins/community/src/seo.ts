@@ -1,4 +1,18 @@
 import { siteConfig } from "../../../site.config";
+import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
+
+/** OG/JSON-LD absolutizing is the one brand door
+ *  (absoluteBrandUrl in src/lib/email-outbox.ts): scrapers cannot
+ *  use relative URLs, so every image/logo/url field below leaves
+ *  as absolute https or is omitted. Origin defaults to the
+ *  canonical site domain when the page URL carries none. */
+export function absoluteSeoUrl(
+  value: string | null | undefined, origin?: string | null,
+): string {
+  return absoluteBrandUrl(value, origin || `https://${siteConfig.domain}`);
+}
+const seoUrl = (value: string, origin?: string | null): string =>
+  absoluteSeoUrl(value, origin);
 
 // Slice 8: visibility-driven SEO decisions, pure + tested.
 // Visibility switch timing: origin checks visibility on every request
@@ -47,15 +61,19 @@ export function communityJsonLd(o: {
 }) {
   const sameAs = [...new Set((o.sameAs ?? [])
     .map((u) => u.trim()).filter((u) => u.startsWith("https://")))];
+  const url = seoUrl(o.url);
+  const image = absoluteSeoUrl(o.image, url);
+  // Logo only: the cover (image) never doubles as the logo.
+  const logo = absoluteSeoUrl(o.logo, url);
   const ld: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": "Organization",
     name: o.name,
     description: cleanText(o.description, 300),
-    url: o.url,
-    mainEntityOfPage: o.url,
-    ...(o.image ? { image: o.image } : {}),
-    ...((o.logo || o.image) ? { logo: o.logo || o.image } : {}),
+    url,
+    mainEntityOfPage: url,
+    ...(image ? { image } : {}),
+    ...(logo ? { logo } : {}),
     ...(sameAs.length ? { sameAs } : {}),
     ...(o.founderName?.trim()
       ? { founder: { "@type": "Person", name: o.founderName.trim() } } : {}),
@@ -64,7 +82,7 @@ export function communityJsonLd(o: {
       interactionType: "https://schema.org/JoinAction",
       userInteractionCount: o.memberCount,
     },
-    potentialAction: { "@type": "JoinAction", target: `${o.url.replace(/\/about$/, "")}/join` },
+    potentialAction: { "@type": "JoinAction", target: `${url.replace(/\/about$/, "")}/join` },
   };
   if (o.rating && o.rating.count > 0) {
     ld.aggregateRating = {
@@ -91,12 +109,12 @@ export function feedJsonLd(o: {
 }) {
   return {
     "@context": "https://schema.org", "@type": "CollectionPage",
-    name: o.name, description: cleanText(o.description, 300), url: o.url,
+    name: o.name, description: cleanText(o.description, 300), url: seoUrl(o.url),
     mainEntity: {
       "@type": "ItemList",
       numberOfItems: o.posts.length,
       itemListElement: o.posts.map((p, i) => ({
-        "@type": "ListItem", position: i + 1, name: p.title, url: p.url,
+        "@type": "ListItem", position: i + 1, name: p.title, url: seoUrl(p.url, o.url),
       })),
     },
   };
@@ -107,7 +125,7 @@ export function breadcrumbJsonLd(items: { name: string; url: string }[]) {
   return {
     "@context": "https://schema.org", "@type": "BreadcrumbList",
     itemListElement: items.map((item, i) => ({
-      "@type": "ListItem", position: i + 1, name: item.name, item: item.url,
+      "@type": "ListItem", position: i + 1, name: item.name, item: seoUrl(item.url),
     })),
   };
 }
@@ -116,9 +134,9 @@ export function itemListJsonLd(o: {
 }) {
   return {
     "@context": "https://schema.org", "@type": "ItemList",
-    name: o.name, url: o.url, numberOfItems: o.items.length,
+    name: o.name, url: seoUrl(o.url), numberOfItems: o.items.length,
     itemListElement: o.items.map((item, i) => ({
-      "@type": "ListItem", position: i + 1, name: item.name, url: item.url,
+      "@type": "ListItem", position: i + 1, name: item.name, url: seoUrl(item.url, o.url),
     })),
   };
 }
@@ -132,9 +150,9 @@ export function courseJsonLd(o: {
 }) {
   return {
     "@context": "https://schema.org", "@type": "Course",
-    name: o.name, description: cleanText(o.description, 300), url: o.url,
-    provider: { "@type": "Organization", name: o.providerName, url: o.providerUrl },
-    ...(o.image ? { image: o.image } : {}),
+    name: o.name, description: cleanText(o.description, 300), url: seoUrl(o.url),
+    provider: { "@type": "Organization", name: o.providerName, url: seoUrl(o.providerUrl, o.url) },
+    ...(absoluteSeoUrl(o.image, o.url) ? { image: absoluteSeoUrl(o.image, o.url) } : {}),
     ...(o.outcome ? { teaches: cleanText(o.outcome, 300) } : {}),
     ...(o.educationalLevel ? { educationalLevel: o.educationalLevel } : {}),
     ...(o.topics?.length ? { about: o.topics } : {}),
@@ -165,15 +183,15 @@ export function eventJsonLd(o: {
     name: o.name,
     ...(o.description?.trim()
       ? { description: cleanText(o.description, 300) } : {}),
-    url: o.url, startDate: o.startDate, endDate: o.endDate,
+    url: seoUrl(o.url), startDate: o.startDate, endDate: o.endDate,
     ...(location ? {
       location: /^https?:\/\//.test(location)
         ? { "@type": "VirtualLocation", url: location }
         : { "@type": "Place", name: location },
     } : {}),
-    ...(o.image ? { image: o.image } : {}),
+    ...(absoluteSeoUrl(o.image, o.url) ? { image: absoluteSeoUrl(o.image, o.url) } : {}),
     organizer: {
-      "@type": "Organization", name: o.organizerName, url: o.organizerUrl,
+      "@type": "Organization", name: o.organizerName, url: seoUrl(o.organizerUrl, o.url),
     },
     ...(o.isAccessibleForFree ? { isAccessibleForFree: true } : {}),
   };
@@ -188,14 +206,14 @@ export function plansJsonLd(o: {
 }) {
   return {
     "@context": "https://schema.org", "@type": "ItemList",
-    name: o.name, url: o.url,
+    name: o.name, url: seoUrl(o.url),
     ...(o.description?.trim()
       ? { description: cleanText(o.description, 300) } : {}),
     numberOfItems: o.offers.length,
     itemListElement: o.offers.map((offer, i) => ({
       "@type": "ListItem", position: i + 1,
       item: {
-        "@type": "Offer", name: offer.name, url: offer.url,
+        "@type": "Offer", name: offer.name, url: seoUrl(offer.url, o.url),
         price: offer.priceIdr, priceCurrency: "IDR",
         availability: "https://schema.org/InStock",
         ...(offer.durationDays
@@ -214,9 +232,9 @@ export function videoObjectJsonLd(o: {
     name: o.name,
     ...(o.description?.trim()
       ? { description: cleanText(o.description, 300) } : {}),
-    ...(o.thumbnailUrl ? { thumbnailUrl: o.thumbnailUrl } : {}),
-    ...(o.contentUrl ? { contentUrl: o.contentUrl } : {}),
-    ...(o.embedUrl ? { embedUrl: o.embedUrl } : {}),
+    ...(absoluteSeoUrl(o.thumbnailUrl) ? { thumbnailUrl: absoluteSeoUrl(o.thumbnailUrl) } : {}),
+    ...(absoluteSeoUrl(o.contentUrl) ? { contentUrl: absoluteSeoUrl(o.contentUrl) } : {}),
+    ...(absoluteSeoUrl(o.embedUrl) ? { embedUrl: absoluteSeoUrl(o.embedUrl) } : {}),
   };
 }
 // P1: HTTP cache for public pages. Only anonymous public renders are

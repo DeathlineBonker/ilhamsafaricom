@@ -5,6 +5,7 @@
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
 import { siteConfig } from "../../../site.config";
 import { sha256 } from "../../../src/lib/format";
+import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
 import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
@@ -540,20 +541,21 @@ async function enqueueCashier(
         || kind === "proof-rejected"))
       guestToken = await issueGuestToken(db, order).catch(() => undefined);
     let payUrl = await cashierPayUrl(order, guestToken);
-    const brandRow = await db.prepare("SELECT name, logo_url, cover_url, accent_color FROM community LIMIT 1").first().catch(() => null) as any;
-    // Brand always present (DB name wins, site.config default), and a
-    // relative logo path becomes an absolute https URL — email
-    // clients cannot resolve site-relative images (acceptance 10).
+    // One brand door (media contract 2026-12-22): the community
+    // brand reader, dynamically imported like member-auth /
+    // mailketing-settings do (no static plugin-to-plugin cycle),
+    // fed this door's db handle. Logo only — the cover never
+    // doubles as the logo; empty logo renders the monogram.
+    // Absolutizing is the shared absoluteBrandUrl, never a copy.
     let origin = coreDeps.origin ?? "";
     if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
-    const rawLogo = brandRow?.logo_url || brandRow?.cover_url || "";
-    const brandLogo = rawLogo && rawLogo.startsWith("/") && origin
-      ? `${origin.replace(/\/$/, "")}${rawLogo}`
-      : rawLogo || undefined;
+    const brandInfo = await import("../../community/src/email")
+      .then((m) => m.communityBrand(db))
+      .catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
     const brand = {
-      brand: brandRow?.name || siteConfig.community.name,
-      brandLogo,
-      accentColor: brandRow?.accent_color || undefined,
+      brand: brandInfo.name?.trim() || siteConfig.community.name,
+      brandLogo: absoluteBrandUrl(brandInfo.logo, origin || payUrl) || undefined,
+      accentColor: brandInfo.accent?.trim() || undefined,
     };
     if (opts.toAlerts) {
       // Alert CTA goes to the seller desk (payment admin), never the

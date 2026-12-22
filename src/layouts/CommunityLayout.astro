@@ -14,7 +14,8 @@ import { actionLevelAllowed, canReadInside, joinPricePromise, parseCommunityLink
 import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
-import { indexableForTab, robotsFor } from "../../plugins/community/src/seo";
+import { absoluteSeoUrl, indexableForTab, robotsFor } from "../../plugins/community/src/seo";
+import { accentStyleVars, brandInitials, brandLogoSrc } from "../lib/email-outbox";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { isModeratorActor } from "../../plugins/community/src/admin-team";
 import { longDate } from "../lib/format";
@@ -125,8 +126,6 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
 // stale page prop).
 const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole);
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
-const initialsOf = (name: string) =>
-  (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 const base = `/community/${community.slug}`;
 // One persona entry for visitors: the single Sign in door, and
 // returnTo brings them back to the surface they acted from. Sign-in
@@ -170,15 +169,13 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={isPrivate ? null : image || community.cover_url || null} robots={robotsFor(community.visibility, effectiveIndexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
+<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url || community.logo_url, Astro.url.origin) || null} robots={robotsFor(community.visibility, effectiveIndexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
-  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={community.accent_color ? `--color-brand:${community.accent_color};--color-accent:${community.accent_color}` : undefined} data-tab={activeTab} data-editor-account={personId ?? "anon"} data-community-base={base}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={accentStyleVars(community.accent_color) || undefined} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
-        {(community.logo_url || community.cover_url)
-          ? <img class="cm__logo" src={community.logo_url || community.cover_url} alt="" width="40" height="40" />
-          : <span class="cm__logo cm__logo--initials" aria-hidden="true">{initialsOf(community.name)}</span>}
+        <span class="cm__logo cm__logo--initials" aria-hidden="true">{brandInitials(community.name)}{brandLogoSrc(community.logo_url) && <img class="cm__logo-img" src={brandLogoSrc(community.logo_url)} alt="" width="40" height="40" onerror="this.remove()" />}</span>
         <span class="cm__identity-text">
           <span class="cm__name">{community.name}</span>
         </span>
@@ -258,7 +255,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
-            {!railPrivate && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" />}
+            {!railPrivate && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" onerror="this.remove()" />}
             <div class="cm__card-body">
             <p class="cm__card-name">{community.name}</p>
             <p class="cm__card-url">{siteConfig.domain}{base}</p>
@@ -1146,7 +1143,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__head{display:flex;align-items:center;gap:16px}
   .cm__identity{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;min-width:0;flex:none}
   .cm__logo{width:40px;height:40px;border-radius:10px;object-fit:cover;flex:none}
-  .cm__logo--initials{display:grid;place-items:center;background:color-mix(in srgb,currentColor 12%,transparent);font-size:13px;font-weight:750}
+  .cm__logo--initials{position:relative;display:grid;place-items:center;background:color-mix(in srgb,currentColor 12%,transparent);font-size:13px;font-weight:750;overflow:hidden}
+  .cm__logo-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   .cm__identity-text{display:flex;flex-direction:column;min-width:0}
   .cm__name{font-size:19px;font-weight:700;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cm__identity:hover .cm__name{text-decoration:underline}

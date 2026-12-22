@@ -37,7 +37,7 @@
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { captcha, magicLink } from "better-auth/plugins";
 import { siteConfig } from "../../site.config";
-import { renderEmailTemplate } from "./email-outbox";
+import { absoluteBrandUrl, renderEmailTemplate } from "./email-outbox";
 import { escapeHtml, fullDateTime } from "./format";
 import { hashedSessionDatabase } from "./member-auth-session-hash";
 
@@ -156,11 +156,9 @@ export async function sendMagicLinkViaMailketing(
 		.then((m) => m.communityBrand())
 		.catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
 	const brand = brandInfo.name?.trim() || siteConfig.community.name;
-	let brandLogo = brandInfo.logo?.trim() || undefined;
-	if (brandLogo?.startsWith("/")) {
-		try { brandLogo = new URL(brandLogo, data.url).toString(); }
-		catch { brandLogo = undefined; }
-	}
+	// One brand door: shared absolutize against the sign-in origin;
+	// empty/unsafe logo renders the monogram in the template.
+	const brandLogo = absoluteBrandUrl(brandInfo.logo, data.url) || undefined;
 	// Concrete expiry clock: the token was minted moments ago with a
 	// 15-minute life, so "until about HH:MM WITA" is honest and more
 	// useful than a bare duration. The URL itself (and its token)

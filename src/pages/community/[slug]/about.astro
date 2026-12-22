@@ -9,7 +9,7 @@ import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { communityOwner, countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviewsCursor, type ReviewSort } from "../../../../plugins/community/src/reviews";
-import { communityJsonLd, videoObjectJsonLd } from "../../../../plugins/community/src/seo";
+import { absoluteSeoUrl, communityJsonLd, videoObjectJsonLd } from "../../../../plugins/community/src/seo";
 import { joinPricePromise, parseCommunityLinks } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt, parsePortableText } from "../../../../plugins/community/src/portable";
 import { legacyToMedia } from "../../../../plugins/community/src/media/model";
@@ -48,7 +48,9 @@ const joinLabel = privateGate ? "Join"
 // canva presentations are not videos). Nothing is invented: name is
 // the block caption or the community name, thumbnail the poster/
 // embed thumb/cover already on the page. Private gate: no JSON-LD.
-const absUrl = (u: string) => u.startsWith("/") ? `${Astro.url.origin}${u}` : u;
+// One absolutize door (seo.ts -> absoluteBrandUrl): OG/JSON-LD
+// values leave absolute https or not at all.
+const absUrl = (u: string) => absoluteSeoUrl(u, Astro.url.origin);
 const firstVideo = privateGate ? null
   : (parsePortableText(community.description_pt) ?? [])
       .map((b) => legacyToMedia(b))
@@ -63,7 +65,7 @@ const aboutJsonLd = privateGate ? null : {
       description: community.tagline || community.description,
       url: `${Astro.url.origin}${COMMUNITY_PATH}/about`,
       image: community.cover_url,
-      logo: community.logo_url || community.cover_url,
+      logo: community.logo_url || null,
       memberCount,
       sameAs: communityLinks.map((l) => l.url),
       founderName: owner?.display_name ?? null,
@@ -78,7 +80,7 @@ const aboutJsonLd = privateGate ? null : {
         ? absUrl(firstVideo.src) : null,
       embedUrl: firstVideo.kind === "embed" ? embedSrc(firstVideo) : null,
       thumbnailUrl: absUrl(firstVideo.poster || embedThumbnail(firstVideo)
-        || community.cover_url || community.logo_url || "") || null,
+        || community.cover_url || "") || null,
     })] : []),
   ],
 };
@@ -104,7 +106,7 @@ const aboutJsonLd = privateGate ? null : {
     {!privateGate && reviewData.count > 0 && (
       <p class="about-rating"><span aria-hidden="true" set:html={stars(Math.round(reviewData.average))}></span> {reviewData.average.toFixed(1)} · {reviewData.count} review{reviewData.count === 1 ? "" : "s"}</p>
     )}
-    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" />}
+    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" onerror="this.remove()" />}
     <p class="about-meta">
       {community.visibility === "private" ? "Private" : "Public"}{!privateGate && ` · ${memberCount} member${memberCount === 1 ? "" : "s"} · ${priceLine}`}
     </p>

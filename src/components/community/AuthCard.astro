@@ -12,6 +12,7 @@ import BackButton from "./BackButton.astro";
 // suspended, paused) with no auth form.
 import { siteConfig } from "../../../site.config";
 import { COMMUNITY_PATH } from "../../../plugins/community/src/constants";
+import { accentStyleVars, brandInitials, brandLogoSrc } from "../../lib/email-outbox";
 interface Props {
   community: Community; heading?: string; notice?: string;
   memberAuth?: boolean; turnstileSiteKey?: string | null;
@@ -21,11 +22,11 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
 <Base title={`${heading} | ${siteConfig.domain}`} chrome={false} robots="noindex, nofollow">
   <p class="auth__back"><BackButton href="/" label={`Back to ${siteConfig.domain}`} /></p>
-  <section class="auth">
+  <section class="auth" style={accentStyleVars(community.accent_color) || undefined}>
     <div class="auth__card">
-      {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" />}
+      {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" onerror="this.remove()" />}
       <div style="display:flex;align-items:center;gap:12px;padding:20px 24px 0">
-        {(community.logo_url || community.cover_url) && <img src={community.logo_url || community.cover_url} alt="" width="48" height="48" style="border-radius:10px;object-fit:cover" />}
+        <span class="auth__logo" aria-hidden="true">{brandInitials(community.name)}{brandLogoSrc(community.logo_url) && <img src={brandLogoSrc(community.logo_url)} alt="" width="48" height="48" onerror="this.remove()" />}</span>
         <div><p style="margin:0;font-weight:700">{community.name}</p>{community.tagline && <p style="margin:2px 0 0;opacity:.75">{community.tagline}</p>}</div>
       </div>
       <div class="auth__body">
@@ -141,6 +142,12 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
   .auth{display:grid;place-items:center;padding:12px 20px 20px;box-sizing:border-box;color:var(--color-text)}
   .auth__card{width:100%;max-width:min(400px,calc(100vw - 24px));box-sizing:border-box;border:1px solid var(--color-border);border-radius:16px;overflow:hidden;background:var(--color-surface);color:var(--color-text)}
   .auth__cover{width:100%;height:96px;object-fit:cover;display:block}
+  /* Logo only over its monogram: empty logo shows the initial,
+     a broken logo file removes itself and reveals it. Accent
+     vars (accentStyleVars) paint the monogram + primary button
+     with contrast-computed text. */
+  .auth__logo{position:relative;display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:10px;overflow:hidden;background:var(--color-highlight);color:var(--color-on-highlight);font-size:16px;font-weight:750}
+  .auth__logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   .auth__body{display:flex;flex-direction:column;gap:10px;padding:20px 24px}
   .auth__brand{margin:0;font-size:11.5px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;opacity:.55}
   .auth__heading{margin:-4px 0 0;font-size:26px;font-weight:650;letter-spacing:-.02em;overflow-wrap:anywhere}

@@ -1,7 +1,8 @@
 // Media registry: the ONE owner of recognize/validate/render/preview/
 // email/plain for every media kind + embed provider (R1). Adding a
 // kind/provider = one entry here, not six files.
-import type { EmbedProvider, MediaBlock, MediaKind } from "./model";
+import type { EmbedProvider, MediaAccessClass, MediaBlock, MediaKind } from "./model";
+export type { MediaAccessClass } from "./model";
 import { legacyToMedia } from "./model";
 import { escapeHtml } from "../../../../src/lib/format";
 
@@ -230,7 +231,6 @@ export const UPLOAD_SPECS: UploadSpec[] = [
   { mime: "image/jpeg", ext: "jpg", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
   { mime: "image/webp", ext: "webp", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
   { mime: "image/gif", ext: "gif", kind: "image", memberBytes: 5 * MB, staffBytes: 10 * MB },
-  { mime: "image/svg+xml", ext: "svg", kind: "image", memberBytes: null, staffBytes: 10 * MB },
   { mime: "video/mp4", ext: "mp4", kind: "video", memberBytes: null, staffBytes: 200 * MB },
   { mime: "video/webm", ext: "webm", kind: "video", memberBytes: null, staffBytes: 200 * MB },
   { mime: "audio/mpeg", ext: "mp3", kind: "audio", memberBytes: 25 * MB, staffBytes: 50 * MB },
@@ -311,21 +311,162 @@ export function sanitizeDownloadName(name: string): string {
   const clean = name.replace(/[\\/\u0000-\u001f\u007f"]/g, "_").trim().slice(0, 180);
   return clean || "download";
 }
-/** Serve headers (R3): public UUID files immutable; private never
- *  shared-cached; CSP sandbox neutralises script in a navigated SVG. */
+
+/** Three access classes (media contract 2026-12-22): brand is always
+ *  public, member follows community visibility, gated follows the
+ *  referencing content's gate. The class is decided per object in
+ *  model.ts (mediaAccessForKey); this table only owns its caching. */
+export const MEDIA_CACHE_CONTROL: Record<MediaAccessClass, string> = {
+  // UUID keys are immutable content: brand + public member media.
+  brand: "public, max-age=31536000, immutable",
+  member: "public, max-age=31536000, immutable",
+  // Gated bytes must never enter a shared cache; a short private
+  // cache with revalidation keeps video seek usable without letting
+  // a downgraded member keep serving themselves from cache forever.
+  gated: "private, max-age=300, must-revalidate",
+};
+/** Serve headers: cache follows the access class (member media in a
+ *  private community passes isPrivate for the private variant);
+ *  CSP sandbox neutralises script in a navigated legacy SVG. */
 export function mediaHeaders(
   contentType: string, isPrivate: boolean, disposition?: string | null,
+  opts: { accessClass?: MediaAccessClass; etag?: string } = {},
 ): Record<string, string> {
+  // isPrivate=false means a visitor-public context legitimately
+  // references the file (brand, free post) even if a gated context
+  // also does — the public cache wins, the bytes are already public.
+  const cache = !isPrivate
+    ? MEDIA_CACHE_CONTROL.brand
+    : opts.accessClass === "gated"
+      ? MEDIA_CACHE_CONTROL.gated
+      : "private, max-age=300";
   return {
     "Content-Type": contentType,
-    "Cache-Control": isPrivate
-      ? "private, max-age=300"
-      : "public, max-age=31536000, immutable",
+    "Cache-Control": cache,
+    ...(opts.etag ? { ETag: opts.etag } : {}),
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "sandbox",
     "Content-Disposition": disposition || "inline",
     "Accept-Ranges": "bytes",
   };
+}
+
+/** Content-Type from magic bytes, never from client metadata.
+ *  Returns null when the signature is a container family that cannot
+ *  name one format (ZIP-based office, OLE) — callers then fall back
+ *  to the server-generated extension, still never the stored
+ *  client-supplied type. SVG is recognised so legacy staff SVGs in
+ *  R2 keep serving (sandboxed) even though new SVG uploads are
+ *  rejected at the door. */
+export function sniffContentType(head: Uint8Array): string | null {
+  const starts = (...sig: number[]) => sig.every((b, i) => head[i] === b);
+  const ascii = (off: number, s: string) =>
+    [...s].every((c, i) => head[off + i] === c.charCodeAt(0));
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (ascii(0, "GIF8")) return "image/gif";
+  if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "image/webp";
+  if (ascii(4, "ftyp")) {
+    // ISO-BMFF: the major brand separates M4A audio from MP4 video.
+    const brand = String.fromCharCode(...head.slice(8, 12));
+    return brand.startsWith("M4A") || brand.startsWith("M4B")
+      ? "audio/mp4" : "video/mp4";
+  }
+  if (starts(0x1a, 0x45, 0xdf, 0xa3)) return "video/webm";
+  if (ascii(0, "ID3") || (head[0] === 0xff && [0xfb, 0xf3, 0xf2].includes(head[1])))
+    return "audio/mpeg";
+  if (ascii(0, "OggS")) return "audio/ogg";
+  if (ascii(0, "%PDF-")) return "application/pdf";
+  const text = new TextDecoder().decode(head.slice(0, 512))
+    .replace(/^\uFEFF/, "").trimStart().toLowerCase();
+  if (text.startsWith("<svg") || (text.startsWith("<?xml") && text.includes("<svg")))
+    return "image/svg+xml";
+  return null;
+}
+const EXT_CONTENT_TYPE: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  webp: "image/webp", gif: "image/gif", svg: "image/svg+xml",
+  mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg",
+  m4a: "audio/mp4", ogg: "audio/ogg", pdf: "application/pdf",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  zip: "application/zip",
+};
+/** Serve-time type: magic bytes win; the server-generated extension
+ *  is the fallback for container formats magic cannot separate. */
+export function serveContentType(head: Uint8Array, key: string): string {
+  const sniffed = sniffContentType(head);
+  if (sniffed) return sniffed;
+  const ext = key.split(".").pop()?.toLowerCase() ?? "";
+  return EXT_CONTENT_TYPE[ext] ?? "application/octet-stream";
+}
+/** Upload-time stored type: canonical, from the bytes. The client
+ *  MIME only chose the spec (cap/kind); aliases (audio/x-m4a) and
+ *  container formats (pptx vs zip) resolve to the spec's canonical
+ *  type, everything else to what the magic bytes prove. */
+export function canonicalUploadMime(spec: UploadSpec, head: Uint8Array): string {
+  const sniffed = sniffContentType(head);
+  if (!sniffed) return EXT_CONTENT_TYPE[spec.ext] ?? spec.mime;
+  if (spec.kind === "audio" && sniffed === "video/mp4") return "audio/mp4";
+  return sniffed;
+}
+
+/** Image dimensions parsed from the bytes (PNG/JPEG/WebP/GIF), never
+ *  trusted from the client. Null when the header is truncated or the
+ *  format carries no cheap dimension (caller omits width/height). */
+export function imageDimensions(
+  head: Uint8Array, mime: string,
+): { width: number; height: number } | null {
+  const be32 = (o: number) =>
+    ((head[o] << 24) | (head[o + 1] << 16) | (head[o + 2] << 8) | head[o + 3]) >>> 0;
+  const le16 = (o: number) => head[o] | (head[o + 1] << 8);
+  const ok = (width: number, height: number) =>
+    width > 0 && height > 0 && width <= 100000 && height <= 100000
+      ? { width, height } : null;
+  try {
+    if (mime === "image/png" && head.length >= 24)
+      return ok(be32(16), be32(20)); // IHDR width/height
+    if (mime === "image/gif" && head.length >= 10)
+      return ok(le16(6), le16(8)); // logical screen descriptor
+    if (mime === "image/webp" && head.length >= 30) {
+      const fourcc = String.fromCharCode(...head.slice(12, 16));
+      if (fourcc === "VP8X") { // 24-bit LE canvas-1 at 24/27
+        const le24 = (o: number) => head[o] | (head[o + 1] << 8) | (head[o + 2] << 16);
+        return ok(le24(24) + 1, le24(27) + 1);
+      }
+      if (fourcc === "VP8L" && head[20] === 0x2f) { // 14-bit packed dims
+        const bits = head[21] | (head[22] << 8) | (head[23] << 16) | (head[24] << 24);
+        return ok((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1);
+      }
+      if (fourcc === "VP8 ") // lossy: 14-bit dims after the frame tag
+        return ok(le16(26) & 0x3fff, le16(28) & 0x3fff);
+      return null;
+    }
+    if (mime === "image/jpeg") {
+      // Walk marker segments to a Start-Of-Frame (C0-CF except the
+      // DHT/JPG/DAC markers C4/C8/CC); SOF carries height then width.
+      let o = 2;
+      while (o + 9 < head.length) {
+        if (head[o] !== 0xff) return null;
+        const marker = head[o + 1];
+        if (marker >= 0xc0 && marker <= 0xcf
+          && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
+          return ok((head[o + 7] << 8) | head[o + 8],
+            (head[o + 5] << 8) | head[o + 6]);
+        if (marker === 0xd8 || marker === 0x01
+          || (marker >= 0xd0 && marker <= 0xd7)) { o += 2; continue; }
+        const len = (head[o + 2] << 8) | head[o + 3];
+        if (len < 2) return null;
+        o += 2 + len;
+      }
+      return null;
+    }
+  } catch { return null; }
+  return null;
 }
 /** Parse a single Range header. null = no range; "invalid" = 416. */
 export function parseRange(

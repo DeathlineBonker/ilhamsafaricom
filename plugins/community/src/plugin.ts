@@ -89,6 +89,20 @@ export function createPlugin() {
             });
             if (pruned) console.log(JSON.stringify({ event: "retention", scope: "community", pruned }));
           }
+          // Orphan media cleanup (contract 2026-12-22): daily at
+          // 19:00 UTC (03:00 Asia/Makassar), after the retention
+          // sweep. Idempotent and grace-protected (uploads.ts:
+          // 7 days + full reference scan incl. rules_pt), so a run
+          // cut by the cron timeout leaves the rest for tomorrow
+          // instead of deleting anything referenced.
+          const now = new Date();
+          if (now.getUTCHours() === 19 && now.getUTCMinutes() === 0) {
+            await sweepLoud("orphan-media-cleanup", async () => {
+              const out = await (await import("./uploads")).cleanupOrphanUploads();
+              console.log(JSON.stringify(
+                { event: "orphan-media-cleanup", scope: "community", ...out }));
+            });
+          }
         },
       },
     },

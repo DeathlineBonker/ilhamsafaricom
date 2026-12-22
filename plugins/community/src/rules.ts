@@ -1,5 +1,6 @@
 import { siteConfig } from "../../../site.config";
 import { formatIdr, longDate } from "../../../src/lib/format";
+import { brandMediaExt } from "../../../src/lib/email-outbox";
 import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
 export { TIER_SLOTS, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
@@ -237,14 +238,57 @@ export function renderWelcomeMessage(template: string, name: string, community: 
     .replaceAll("{community}", community).replaceAll("#GROUPNAME#", community)
     .trim();
 }
+/** Brand media (media contract 2026-12-22): logo/cover are
+ *  upload-only — the stored value is empty or a path this system
+ *  uploaded (`/api/community/media/community/<id>.<ext>`), never
+ *  an external/hotlinked URL, so email/OG can never carry a
+ *  tracking pixel or mixed content. Logo is PNG/JPG only (WebP
+ *  fails Outlook Windows, SVG/GIF fail most inboxes); cover also
+ *  allows WebP. No derivative/resize exists (no Images binding),
+ *  so the upload itself must be email-sized: logo max 512 KB and
+ *  1024x1024 (512x512 recommended, shown at 44px), cover max
+ *  2 MB and 2560x1440 (1200x630 recommended for OG). Byte/dimension
+ *  limits are enforced at save against the upload registry
+ *  (store.updateCommunity); format/path are enforced here. */
+export const BRAND_LOGO_MAX_BYTES = 512 * 1024;
+export const BRAND_LOGO_MAX_DIMENSION = 1024;
+export const BRAND_COVER_MAX_BYTES = 2 * 1024 * 1024;
+export const BRAND_COVER_MAX_WIDTH = 2560;
+export const BRAND_COVER_MAX_HEIGHT = 1440;
+function brandMediaError(
+  raw: string, label: "Logo" | "Cover", allowed: string[],
+): string | null {
+  const value = (raw ?? "").trim();
+  if (!value) return null;
+  const ext = brandMediaExt(value);
+  if (!ext)
+    return `${label} must be uploaded here — external image URLs are not accepted. Upload a ${allowed.map((e) => e.toUpperCase()).join(" or ")} file, or leave it empty.`;
+  if (!allowed.includes(ext))
+    return label === "Logo"
+      ? `Logo must be a PNG or JPG upload — ${ext.toUpperCase()} does not render in email inboxes.`
+      : `Cover must be a PNG, JPG or WebP upload — ${ext.toUpperCase()} is not accepted.`;
+  return null;
+}
+export function brandLogoError(raw: string): string | null {
+  return brandMediaError(raw, "Logo", ["png", "jpg"]);
+}
+export function brandCoverError(raw: string): string | null {
+  return brandMediaError(raw, "Cover", ["png", "jpg", "webp"]);
+}
+const brandField = (check: (v: string) => string | null) =>
+  z.string().trim().max(500).superRefine((v, ctx) => {
+    const error = check(v);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional();
+
 export const updateInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(2000),
   description_pt: z.string().max(120000).optional(),
   visibility: z.enum(["public", "private"]).optional(),
-  cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
-  logo_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Logo must be an http(s) or site-relative URL").optional(),
+  cover_url: brandField(brandCoverError),
+  logo_url: brandField(brandLogoError),
   tagline: z.string().trim().max(150).optional(),
   accent_color: z.string().trim().refine((v) => v === "" || accentContrastOk(v), "Accent color needs at least 3:1 contrast against white and black").optional(),
   links: z.array(z.object({
