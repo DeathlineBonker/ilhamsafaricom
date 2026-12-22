@@ -242,7 +242,7 @@ const jsonLd = courses.length ? itemListJsonLd({
   .badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; }
   .badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 9%, transparent); }
   .badge--preview { background: var(--color-brand); color: var(--color-on-brand); }
-  .course__upgrade { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; font-size: 13.5px; font-weight: 700; color: var(--color-brand); }
+  .course__upgrade { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; font-size: 13.5px; font-weight: 700; color: var(--color-brand); }
   .course__lessons { margin: 0; font-size: 13px; color: var(--color-muted); font-weight: 600; }
   .cover:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
 </style>

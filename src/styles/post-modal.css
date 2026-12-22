@@ -40,7 +40,13 @@
   .cm-postmodal-content .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
   .cm-postmodal-content .edit-post__row button[type="submit"] { background: var(--color-brand); color: var(--color-on-brand); border: 0; }
   .cm-postmodal-content .edit-post__note { font-size: 13px; color: var(--color-danger); }
-  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; }
+  /* Henry 2026-12-23: readable measure, balanced margins.
+     Text + comments share one centered 68ch column (margin
+     split evenly left/right, never piled on the right);
+     media (.post-image) keeps the full modal width. On
+     phone the column is naturally full-width. */
+  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; max-width: 68ch; margin-inline: auto; width: 100%; }
+  .cm-postmodal-content .comments__head, .cm-postmodal-content .comment-list { max-width: 68ch; margin-inline: auto; width: 100%; box-sizing: border-box; }
   .cm-postmodal-content .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
   .cm-postmodal-content .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .cm-postmodal-content .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
@@ -409,8 +415,9 @@
 
 
   /* Skool structure pass (Henry 2026-12-17): modal is 1120px
-     full-height (CommunityLayout owns that geometry) and the
-     body/comments use the full column — no empty right space.
+     full-height (CommunityLayout owns that geometry). Body/
+     comments: centered 68ch column, balanced margins
+     (Henry 2026-12-23, supersedes full-width body).
      Comments are clean bubbles (avatar outside, name+time+body in a
      sunken bubble, Like/Reply below it, replies indented under the
      parent). The comment input sits in flow at the very bottom,

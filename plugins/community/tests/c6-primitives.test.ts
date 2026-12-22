@@ -134,3 +134,30 @@ describe("batch 2 primitives one owner", () => {
     expect(read("../../../src/components/ui/tabs.tsx")).not.toContain("transition-all");
   });
 });
+
+describe("batch 3 P1 functional, one owner each", () => {
+  const has = (text: string, needle: string) => expect(text.includes(needle)).toBe(true);
+  test("email dark remap lives only in the template owner", () => {
+    const tpl = read("../../../src/lib/email-outbox.ts");
+    has(tpl, '.e-body [style*="color:#1c1a18"]');
+    has(tpl, 'class="e-text e-body"');
+    for (const f of ["../src/email.ts", "../../payment/src/email.ts"])
+      expect(read(f)).not.toContain("prefers-color-scheme");
+  });
+  test("confirm-setting uses cm primitives, human labels, no Admin", () => {
+    const page = read("../../../src/pages/community/[slug]/confirm-setting.astro");
+    has(page, 'class="cm-card confirm"');
+    has(page, 'class="cm-btn"');
+    expect(page).not.toContain("(Admin)");
+    expect(page).not.toContain("Object.entries(pending.changes)");
+  });
+  test("upgrade, measure, pinned head and nav phone rules", () => {
+    has(read("../../../src/pages/community/[slug]/classroom/index.astro"),
+      ".course__upgrade { position: relative; z-index: 1;");
+    has(read("../../../src/styles/post-modal.css"), "max-width: 68ch; margin-inline: auto");
+    has(read("../../../src/components/community/PostCard.astro"),
+      ".post--pinned .post__head{padding-right:88px}");
+    has(read("../../../src/layouts/Base.astro"),
+      ".nav__logo { flex: 1 1 auto; font-size: 22px; }");
+  });
+});

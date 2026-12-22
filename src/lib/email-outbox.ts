@@ -275,6 +275,14 @@ export function renderEmailTemplate(opts: {
   .e-brand { color:#d8cfc0 !important; }
   .e-border { border-color:#3a352e !important; }
   .e-link { color:#cfe0d2 !important; }
+  /* Producer body copy carries light inline colors; the template
+     owner remaps that one palette in dark instead of every
+     producer growing its own dark classes. Scoped to the body
+     cell so the CTA button text is never remapped. */
+  .e-body [style*="color:#1c1a18"] { color:#f0ebe2 !important; }
+  .e-body [style*="color:#5e5953"] { color:#b8b0a2 !important; }
+  .e-body [style*="color:#3f5244"] { color:#cfe0d2 !important; }
+  .e-muted a { color:#b8b0a2 !important; }
 }
 a { text-decoration: underline; }
 </style>
@@ -285,7 +293,7 @@ a { text-decoration: underline; }
 <tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" class="e-card e-text" style="width:100%;max-width:560px;background:#fbf9f5;color:#1c1a18;font-family:Georgia,'Times New Roman',serif;border-radius:12px">
 ${brandCell}<tr><td style="padding:${opts.brand ? "18px" : "32px"} 32px 0"><h1 class="e-text" style="font-size:26px;line-height:1.25;margin:0;color:#1c1a18">${escapeHtml(opts.heading)}</h1></td></tr>
-<tr><td class="e-text" style="padding:16px 32px 0;font-size:16px;line-height:1.6;color:#1c1a18">${opts.bodyHtml}</td></tr>
+<tr><td class="e-text e-body" style="padding:16px 32px 0;font-size:16px;line-height:1.6;color:#1c1a18">${opts.bodyHtml}</td></tr>
 <tr><td style="padding:24px 32px 28px">
 <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${escapeHtml(opts.ctaUrl)}" style="width:240px;height:46px;v-text-anchor:middle" arcsize="10%" fillcolor="${accent}" strokecolor="${accent}"><v:textbox inset="0,0,0,0"><center style="font-family:Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:${buttonText}">${escapeHtml(opts.ctaLabel)}</center></v:textbox></v:roundrect><![endif]-->
 <!--[if !mso]><!--><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="${accent}" style="border-radius:6px"><a href="${escapeHtml(opts.ctaUrl)}" style="display:inline-block;padding:13px 26px;font-family:Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:${buttonText};text-decoration:none;border-radius:6px">${escapeHtml(opts.ctaLabel)}</a></td></tr></table><!--<![endif]-->

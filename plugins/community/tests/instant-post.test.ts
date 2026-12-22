@@ -162,13 +162,17 @@ describe("composer fill contract", () => {
 });
 
 describe("skool modal structure (Henry 2026-12-17)", () => {
-  test("bigger full-height modal, full-width body, no empty right space", () => {
+  test("bigger full-height modal, centered 68ch text column", () => {
     // Henry 2026-12-17 evening: 1120px, viewport-tall column.
+    // Henry 2026-12-23 supersedes the full-width body: readable
+    // 68ch measure centered with balanced left/right margins
+    // (space split evenly, never piled on the right); media
+    // keeps full modal width. Reason: full-width lines were
+    // ~2x comfortable reading width.
     expect(layout).toContain("width:min(1120px,100vw)");
     // Full-height --vvh guarded in mobile-n3.test.ts.
     expect(layout).not.toContain("width:min(800px");
-    expect(modalCss).not.toContain("max-width: 68ch");
-    expect(modalCss).not.toContain("max-width:min(68ch,100%)");
+    expect(modalCss.includes("max-width: 68ch; margin-inline: auto")).toBe(true);
   });
   test("comments are bubbles, actions below, builder matches", () => {
     const bubbleClasses = new Set([...comment.matchAll(/class="([^"]+)"/g)]
