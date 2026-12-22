@@ -16,6 +16,12 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
 const token = Astro.url.searchParams.get("token") ?? "";
+const visibilityLabel = (v: string) => v === "private" ? "Private (members only)" : "Public (anyone can see it)";
+const joinLabel = (v: string) => v === "invite" ? "Invite only" : "Open (anyone can join)";
+const changeLines = (changes: Record<string, string>) => [
+  ...(changes.visibility ? [`Community visibility: ${visibilityLabel(community.visibility)} \u2192 ${visibilityLabel(changes.visibility)}`] : []),
+  ...(changes.join_mode ? [`Joining: ${joinLabel(community.join_mode)} \u2192 ${joinLabel(changes.join_mode)}`] : []),
+];
 let message = "";
 let pending = token ? await peekSettingConfirmation(token) : null;
 // Bound to requester + current owner: anyone else sees no change
@@ -28,28 +34,40 @@ if (pending && !isRequesterOwner) {
 }
 if (Astro.request.method === "POST" && !message) {
   // Critical business setting: owner-only (business.decide row).
-  if (!canRoleNumber(user.role, "business.decide", { isOwner: community.owner_user_id === user.id })) message = "Only the community owner (Admin) can confirm this change.";
+  if (!canRoleNumber(user.role, "business.decide", { isOwner: community.owner_user_id === user.id })) message = "Only the community owner can confirm this change.";
   else {
     const applied = await applySettingConfirmation(token, user.id);
     message = applied
-      ? `Applied: ${Object.entries(applied).map(([k, v]) => `${k} → ${v}`).join(", ")}.`
+      ? `Applied. ${changeLines(applied).join(" ")}`
       : "This confirmation link is expired, already used, or not yours to confirm.";
     pending = null;
   }
 }
 ---
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} title="Confirm setting change" community={community} isMember={true} role={user.role ?? 0} activeTab="none" rail={false} router={false}>
-  <h2>Confirm setting change</h2>
-  {message && <p>{message}</p>}
-  {!message && !pending && <p>This confirmation link is expired or already used. Request the change again in Manage settings.</p>}
-  {pending && (
-    <>
-      <p>Requested change: <strong>{Object.entries(pending.changes).map(([k, v]) => `${k} → ${v}`).join(", ")}</strong></p>
-      <p>Current: visibility {community.visibility}, joining {community.join_mode}. This affects everyone immediately once confirmed.</p>
-      <form method="POST">
-        <button type="submit">Confirm change</button>
-      </form>
-    </>
-  )}
-  <p><a href={`/community/${community.slug}/manage#settings`} data-astro-reload>Manage settings</a></p>
+  <section class="cm-card confirm">
+    <h1 class="confirm__title">Confirm setting change</h1>
+    {message && <p class="confirm__text">{message}</p>}
+    {!message && !pending && <p class="confirm__text">This confirmation link is expired or already used. Request the change again in Manage settings.</p>}
+    {pending && (
+      <>
+        <ul class="confirm__changes">
+          {changeLines(pending.changes).map((line) => <li>{line}</li>)}
+        </ul>
+        <p class="confirm__text">This affects everyone immediately once confirmed.</p>
+        <form method="POST">
+          <button type="submit" class="cm-btn">Confirm change</button>
+        </form>
+      </>
+    )}
+    <p class="confirm__back"><a href={`/community/${community.slug}/manage#settings`} data-astro-reload>Manage settings</a></p>
+  </section>
 </CommunityLayout>
+
+<style>
+  .confirm { max-width: 560px; margin: 32px auto; padding: 24px; }
+  .confirm__title { margin: 0 0 12px; font-size: 24px; }
+  .confirm__text { margin: 0 0 16px; line-height: 1.55; color: var(--color-muted); }
+  .confirm__changes { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; font-weight: 650; }
+  .confirm__back { margin: 20px 0 0; }
+</style>
