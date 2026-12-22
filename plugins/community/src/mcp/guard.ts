@@ -4,7 +4,7 @@
 import { ADMIN_ROLE, COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "../constants";
 import { canRoleNumber, isOwnerPerson, type Capability } from "../capability";
 import {
-  canReadInside, canReadPublic, gateForResource, postGate, resolveEffectiveGate, resolveGate, safeErrorMessage,
+  canReadInside, canReadPublic, gateForResource, isPaidTier, postGate, resolveEffectiveGate, resolveGate, safeErrorMessage,
   type Community, type CourseRow, type EventRow, type GateActor,
   type LessonRow, type ModuleRow, type PostRow, type CommentRow,
 } from "../rules";
@@ -178,8 +178,7 @@ export interface GateLike {
   gate_mode?: string | null;
 }
 
-export const isPaidGateTier = (tier: string | null | undefined): boolean =>
-  tier === "premium" || tier === "vip";
+export const isPaidGateTier = isPaidTier;
 
 /** Paid/level gate = owner-class (name kept for callers/tests). Inherit carries no gate of
  *  its own (tier null, level 0), so it never triggers this alone;

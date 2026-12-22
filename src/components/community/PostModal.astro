@@ -10,7 +10,7 @@ import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/c
 import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
 import "../../styles/post-modal.css";
 import RichBody from "./RichBody.astro";
-import { actionLevelAllowed, gateLabel, parseLevelConfig, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
+import { actionLevelAllowed, gateLabel, isPaidTier, isPrivateCommunity, isPublicGate, parseLevelConfig, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
 import { checkoutPath } from "../../../plugins/community/src/intent";
 
@@ -59,7 +59,7 @@ const commentLock = levelBlocked && viewerLevel
 // out — those have their own UI), say why above the thread.
 const commentReadOnlyNote = user && !postLocked && !canComment && !levelBlocked
   ? ctx.read_only
-    ? { text: "Your current plan is read-only, so you can't comment or reply right now.", href: ctx.tier === "premium" || ctx.tier === "vip" ? checkoutPath(ctx.tier) : `${COMMUNITY_PATH}/plans`, link: "Renew plan" }
+    ? { text: "Your current plan is read-only, so you can't comment or reply right now.", href: isPaidTier(ctx.tier) ? checkoutPath(ctx.tier as "premium" | "vip") : `${COMMUNITY_PATH}/plans`, link: "Renew plan" }
     : post.category_read_only === 1
       ? { text: "This category is read-only, so comments and replies are turned off here.", href: null, link: null }
       : null
@@ -77,7 +77,7 @@ const date = displayDate(post.created_at);
       <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
     </div>
   )}
-  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span>{community.visibility !== "private" && post.status === "published" && gate.tier === "free" && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" label="Share post" iconOnly />}</p>
+  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span>{!isPrivateCommunity(community) && post.status === "published" && isPublicGate(gate) && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" label="Share post" iconOnly />}</p>
   <div class="title-row">
     <h2 class="title">{display.title}</h2>
   </div>
@@ -86,7 +86,7 @@ const date = displayDate(post.created_at);
       <p><strong><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gate)} only.</strong></p>
       {gateResult.denyReason === "tier:premium" || gateResult.denyReason === "tier:vip"
         ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")} data-astro-reload>Upgrade to {gateResult.denyReason === "tier:vip" ? "VIP" : "Premium"}</a>
-        : !user && (gate.tier === "premium" || gate.tier === "vip")
+        : !user && isPaidTier(gate.tier)
           ? <a href={`${COMMUNITY_PATH}/sign-in?plan=${gate.tier}`} data-astro-reload>Upgrade to {gate.tier === "vip" ? "VIP" : "Premium"}</a>
           : <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload={user ? undefined : true}>{user ? "Upgrade" : "Join free"}</a>}
     </section>

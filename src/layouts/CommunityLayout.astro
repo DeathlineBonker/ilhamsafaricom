@@ -10,7 +10,7 @@ import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
-import { actionLevelAllowed, canReadInside, joinPricePromise, parseCommunityLinks } from "../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, isPrivateCommunity, joinPricePromise, parseCommunityLinks } from "../../plugins/community/src/rules";
 import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
@@ -68,7 +68,7 @@ const identity = Astro.locals.viewer;
 const shellUser = viewerUser(Astro.locals);
 const personId = shellUser?.id ?? null;
 const effectiveRole = shellUser?.role ?? role;
-const isPrivate = community.visibility === "private";
+const isPrivate = isPrivateCommunity(community);
 // Phase H1: indexable default per tab (seo.ts owns the list);
 // explicit page prop wins, private visibility always closes.
 const effectiveIndexable = indexable ?? indexableForTab(activeTab);

@@ -1,4 +1,5 @@
 // One media model for every surface (media redesign R1). Legacy
+import { isPrivateCommunity as isPrivateCommunityOwner } from "../rules";
 // image/youtube blocks are read forever as media; new writes are media.
 export type MediaKind = "image" | "video" | "audio" | "file" | "embed" | "link";
 export type EmbedProvider = "youtube" | "vimeo" | "loom" | "slides" | "canva";
@@ -200,7 +201,7 @@ export async function mediaAccessForKey(
   key: string, community: MediaCommunityRef, viewer: MediaViewer | null,
   deps: MediaAccessDeps,
 ): Promise<MediaAccessDecision> {
-  const isPrivateCommunity = community.visibility === "private";
+  const isPrivateCommunity = isPrivateCommunityOwner(community);
   // Brand first, before any DB work: logo/cover stay public (and
   // keep working) even if the reference scan below would fail.
   const brand = [community.logo_url, community.cover_url]
@@ -281,8 +282,11 @@ export async function mediaAccessForKey(
         || (!!row.course_id && ctx.overrides.has(`course:${row.course_id}`));
       contextAllowed = deps.resolveEffectiveGate(gate as { tier: "free" | "member" | "standard" | "premium" | "vip"; level: number },
         { ...actor, override }).allowed && memberAllowed;
+      // Public = the gate owner opens it for a visitor.
       contextPublic = !isPrivateCommunity
-        && gate.tier === "free" && gate.level === 0;
+        && deps.resolveEffectiveGate(gate as { tier: "free" | "member" | "standard" | "premium" | "vip"; level: number },
+          { loggedIn: false, activeMember: false, tier: "standard",
+            level: 0, staff: false, override: false }).allowed;
     } else {
       // Review / community description / rules: member class.
       contextAllowed = memberAllowed;

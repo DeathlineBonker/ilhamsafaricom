@@ -11,7 +11,7 @@ import { call, gateSetBody, invalidateCache, type GateSetRequest } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { LessonEditor } from "../LessonEditor";
-import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateDiffersFromParent, gateLabel } from "../rules";
+import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateDiffersFromParent, gateLabel, normalizeGateTierAlias } from "../rules";
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
@@ -102,7 +102,7 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
   const shown = optimistic ?? own;
   const eff = effectiveGateWithSource([...chain.slice(0, -1), shown]);
   const inherited = allowInherit && shown.gate_mode !== "custom";
-  const effTier = eff.tier === "standard" ? "member" : eff.tier;
+  const effTier = normalizeGateTierAlias(eff.tier);
   const source = eff.sourceIndex < chain.length - 1
     ? ` (from ${sourceNames[eff.sourceIndex]})`
     : allowInherit ? " (custom)" : "";
@@ -397,7 +397,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const saveGate = async (req: GateSetRequest): Promise<boolean> => {
     const label = req.gate_mode === "inherit" ? "inherited"
       : gateLabel({
-          tier: (req.gate_tier === "standard" ? "member" : req.gate_tier ?? "member") as never,
+          tier: (normalizeGateTierAlias(req.gate_tier) ?? "member") as never,
           level: req.gate_level ?? 0,
         });
     const out = await act(gateSetBody(req),

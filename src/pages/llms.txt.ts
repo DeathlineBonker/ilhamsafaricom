@@ -5,10 +5,11 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../plugins/community/src/cons
 import { getCommunityBySlug } from "../../plugins/community/src/store";
 import { listCourses } from "../../plugins/community/src/classroom";
 import { DISCOVERY_CACHE_CONTROL, llmsTxt } from "../../plugins/community/src/seo";
+import { isPrivateCommunity } from "../../plugins/community/src/rules";
 export const prerender = false;
 export const GET: APIRoute = async ({ url }) => {
   const community = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
-  const isPublic = community && community.visibility !== "private";
+  const isPublic = community && !isPrivateCommunity(community);
   // Published courses only. Post /feed/<slug> URLs are redirect
   // stubs (no post page), so no discussion links are listed.
   const courses = isPublic

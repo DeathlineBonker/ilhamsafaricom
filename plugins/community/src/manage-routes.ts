@@ -48,6 +48,8 @@ import {
 import {
   categoryInputSchema,
   classroomInputSchema,
+  normalizeGateTierAlias,
+  resolveGate,
   criticalChanges,
   eventInputSchema,
   inviteInputSchema,
@@ -642,8 +644,27 @@ export async function handleManageRoute(
           requireManageFields(i, i.action, ["direction"]);
       } else if (i.action !== "list-admin" && i.action !== "resource-search")
         unknownManageAction("classroom", i.action);
-      if (i.action === "list-admin")
-        return c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
+      if (i.action === "list-admin") {
+        const page = await c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
+        // Grant picker: the access answer comes from the gate owner
+        // on the server (effective tier incl. grace/pending, level,
+        // staff, override) — the browser never ranks raw tier.
+        if (i.user_id) {
+          const t = await tiers();
+          const ctx = await t.gateContext(i.user_id);
+          const staffRoles = await (await import("./identity"))
+            .membershipStaffRoles().catch(() => new Map<string, number>());
+          const staff = canRoleNumber(staffRoles.get(i.user_id) ?? 0, "gate.view");
+          for (const course of page.courses) {
+            course.member_has_access = resolveGate([course], {
+              loggedIn: true, activeMember: ctx.activeMember,
+              tier: ctx.tier, level: ctx.level, staff,
+              override: ctx.overrides.has(`course:${course.id}`),
+            }).allowed;
+          }
+        }
+        return page;
+      }
       if (i.action === "get-course" && i.course_id) return c.getCourseAdmin(i.course_id);
       if (i.action === "create-course" && i.title) {
         // Gate = value authority: staff create member-gated, owner gates.
@@ -655,7 +676,7 @@ export async function handleManageRoute(
       }
       if (i.action === "update-course" && i.course_id && i.title) {
         const existing = await c.getCourseAdmin(i.course_id) as { gate_tier?: string | null } | null;
-        const wantedGate = !i.gate_tier || i.gate_tier === "standard" ? "member" : i.gate_tier;
+        const wantedGate = normalizeGateTierAlias(i.gate_tier) ?? "member";
         if (existing && wantedGate !== (existing.gate_tier ?? "member") && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");
         const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, cover_url: i.cover_url, status: i.status, outcome: i.outcome, prerequisite_course_id: i.prerequisite_course_id, bloom: i.bloom, category_ids: i.category_ids });

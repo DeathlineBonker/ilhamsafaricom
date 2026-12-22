@@ -253,3 +253,29 @@ describe("Kontrak E mirrors stay dead (inventory)", () => {
     expect(hits).toEqual([]);
   });
 });
+
+describe("Manage grant-picker answer = resolveGate (server, not browser)", () => {
+  test("member_has_access is computed in manage-routes via resolveGate", () => {
+    const routes = readFileSync(
+      new URL("../src/manage-routes.ts", import.meta.url), "utf8");
+    expect(routes.includes("member_has_access = resolveGate([course]")).toBe(true);
+    expect(routes.includes("gateContext(i.user_id)")).toBe(true);
+    const tab = readFileSync(
+      new URL("../src/admin/MembersTab.tsx", import.meta.url), "utf8");
+    expect(tab.includes("c.member_has_access === true")).toBe(true);
+    expect(tab).not.toContain("tierRank(");
+  });
+  test("grace/pending/level/staff/override matrix matches classroom", () => {
+    const courseRow = { gate_tier: "premium", gate_level: 3, gate_mode: "custom" };
+    const member = (over: Partial<GateActor>): GateActor =>
+      ({ loggedIn: true, activeMember: true, tier: "premium", level: 3, ...over });
+    // Effective tier premium (grace or pending downgrade): opens.
+    expect(resolveGate([courseRow], member({})).allowed).toBe(true);
+    // Same tier below the level floor: closed, like classroom.
+    expect(resolveGate([courseRow], member({ level: 1 })).allowed).toBe(false);
+    // Staff and override open; inactive member does not.
+    expect(resolveGate([courseRow], member({ tier: "standard", level: 1, staff: true })).allowed).toBe(true);
+    expect(resolveGate([courseRow], member({ tier: "standard", level: 1, override: true })).allowed).toBe(true);
+    expect(resolveGate([courseRow], member({ activeMember: false })).allowed).toBe(false);
+  });
+});

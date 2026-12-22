@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../../../../src/lib/format";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
-import { tierRank } from "../constants";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -295,7 +294,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     try {
       const out = await call<{ courses: CourseRow[]; total: number; page: number }>(
         "classroom",
-        { action: "list-admin", search: search.trim() || undefined, page, page_size: 25 },
+        { action: "list-admin", search: search.trim() || undefined, page, page_size: 25,
+          // Server gate answer for this member (member_has_access).
+          user_id: detail?.user_id },
       );
       if (grantSeq.current !== mine) return;
       setGrantTotal(out.total);
@@ -307,7 +308,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       if (grantSeq.current === mine)
         setError(e instanceof Error ? e.message : "Could not load courses.");
     }
-  }, []);
+  }, [detail?.user_id]);
   const openGrant = () => {
     setGranting(true);
     setGrantPick("");
@@ -729,7 +730,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                   {(grantCourses ?? [])
                     .map((c) => {
                       const already = detail.overrides.some((o) => o.resource_id === c.id) ||
-                        tierRank(detail.tier) >= tierRank(tierSlotForGate(c.gate_tier));
+                        c.member_has_access === true;
                       return (
                         <label key={c.id}
                           className={pickRowClass(grantPick === c.id, already)}>
