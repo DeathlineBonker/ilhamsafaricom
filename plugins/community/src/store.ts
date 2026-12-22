@@ -2,7 +2,7 @@
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "./constants";
 import { canRoleNumber } from "./capability";
-import { autoJoinAllowed, avatarUrlFromIdentity, communityLinksJson, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
+import { BRAND_COVER_MAX_BYTES, BRAND_COVER_MAX_HEIGHT, BRAND_COVER_MAX_WIDTH, BRAND_LOGO_MAX_BYTES, BRAND_LOGO_MAX_DIMENSION, autoJoinAllowed, avatarUrlFromIdentity, brandCoverError, brandLogoError, communityLinksJson, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 import { purgeShared, sharedCached } from "./shared-cache";
@@ -477,6 +477,36 @@ export async function getSummary(): Promise<CommunitySummary> {
 export async function updateCommunity(update: CommunityUpdate, actor = "admin", reason = ""): Promise<CommunitySummary> {
   const db = await getDb();
   const before = (await getSummary()).community as unknown as Record<string, unknown>;
+  // Brand media save path (media contract 2026-12-22): a CHANGED
+  // logo/cover must pass the same upload-only format rules as the
+  // schema (callers that bypass the schema cannot smuggle an
+  // external/SVG/WebP logo in), and its recorded upload size /
+  // dimensions must fit the email/OG limits in rules.ts. There is
+  // no derivative generation — the uploaded file IS what email,
+  // OG and web serve, so it must arrive the right size. An
+  // unchanged legacy value is left alone (clearing/replacing it
+  // is the owner's move, not a blocker on unrelated saves); a
+  // path with no registry row (pre-registry upload) is checked
+  // for format only.
+  for (const field of ["logo_url", "cover_url"] as const) {
+    const next = update[field];
+    if (next === undefined || next === String(before[field] ?? "")) continue;
+    const formatError = field === "logo_url" ? brandLogoError(next) : brandCoverError(next);
+    if (formatError) throw new Error(formatError);
+    if (!next) continue;
+    const key = next.replace(/^\/api\/community\/media\//, "");
+    const { uploadMetaForKey } = await import("./uploads");
+    const row = await uploadMetaForKey(key);
+    if (!row) continue;
+    const label = field === "logo_url" ? "Logo" : "Cover";
+    const maxBytes = field === "logo_url" ? BRAND_LOGO_MAX_BYTES : BRAND_COVER_MAX_BYTES;
+    const maxWidth = field === "logo_url" ? BRAND_LOGO_MAX_DIMENSION : BRAND_COVER_MAX_WIDTH;
+    const maxHeight = field === "logo_url" ? BRAND_LOGO_MAX_DIMENSION : BRAND_COVER_MAX_HEIGHT;
+    if (row.bytes > maxBytes)
+      throw new Error(`${label} file is too large (${Math.round(row.bytes / 1024)} KB) — max ${Math.round(maxBytes / 1024)} KB. Upload a smaller ${label.toLowerCase()}.`);
+    if ((row.width ?? 0) > maxWidth || (row.height ?? 0) > maxHeight)
+      throw new Error(`${label} image is too large (${row.width}x${row.height}) — max ${maxWidth}x${maxHeight}. Upload a smaller ${label.toLowerCase()}.`);
+  }
   // D7: description is rich (TipTap/Portable Text) like every other
   // description; plain `description` is its projection for rail/meta.
   // A save that does not touch the description (e.g. a level-gate tap

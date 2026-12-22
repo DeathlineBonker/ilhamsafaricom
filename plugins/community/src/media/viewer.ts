@@ -1,11 +1,163 @@
 // Media viewer client (R2): ONE handler reading data-media-* markup.
 // Images open the viewer (zoom/pan/swipe gallery); video/embed play
 // INLINE everywhere with player controls — no forced fullscreen/landscape.
-import { embedSrc } from "./registry";
+import { embedCategory, embedSrc } from "./registry";
 import type { EmbedProvider } from "./model";
 import { pushEscape } from "../escape-stack";
 
+// Watermark penonton (kontrak media 2026-12-22, keputusan Henry):
+// nama member sebagai lapisan samar di atas player video — embed
+// maupun file R2 — berpindah posisi berkala antar sudut dan tengah,
+// fullscreen wadah kita supaya lapisan ikut tampil, tanpa tombol
+// unduh. Bukan DRM: file asli bersih dan rekam layar tetap bisa;
+// fungsinya jejak bocoran ke penontonnya. Markup tidak membawa
+// penanda gated (konten terkunci tidak dirender sama sekali), jadi
+// semua video komunitas yang ditonton member bertanda namanya;
+// pengunjung anonim tidak punya nama, tidak ada watermark.
+// Nama penonton = nama sesi Better Auth (identity.ts menetapkan
+// viewer.name persis dari baUser.name): dibaca dari
+// [data-viewer-name] yang dirender CommunityLayout dari sesi
+// server (satu pintu fetch tetap terjaga: tidak ada fetch baru).
+const WM_POSITIONS = ["tl", "tr", "br", "bl", "c"] as const;
+const WM_CYCLE_MS = 18_000;
+function resolveViewerName(root: Document): Promise<string> {
+  const attr = root.querySelector<HTMLElement>("[data-viewer-name]")
+    ?.dataset.viewerName?.trim();
+  return Promise.resolve(attr ? attr.slice(0, 80) : "");
+}
+
+// Satu timer untuk semua watermark di halaman; stage yang sudah
+// lepas dari DOM (router swap, modal tutup) dibuang saat tick.
+const wmStages = new Set<HTMLElement>();
+let wmTick = 0, wmOffsetSeq = 0;
+let wmTimer: ReturnType<typeof setInterval> | null = null;
+function placeWatermark(stage: HTMLElement) {
+  const mark = stage.querySelector<HTMLElement>(".media__watermark");
+  if (!mark) return;
+  const offset = Number(stage.dataset.wmOffset ?? 0);
+  mark.dataset.pos = WM_POSITIONS[(wmTick + offset) % WM_POSITIONS.length];
+}
+function ensureWatermarkTimer() {
+  if (wmTimer) return;
+  wmTimer = setInterval(() => {
+    wmTick++;
+    for (const stage of wmStages) {
+      if (!stage.isConnected) { wmStages.delete(stage); continue; }
+      placeWatermark(stage);
+    }
+    if (!wmStages.size && wmTimer) { clearInterval(wmTimer); wmTimer = null; }
+  }, WM_CYCLE_MS);
+}
+
+// Fullscreen native elemen (tombol bawaan Safari untuk <video>,
+// controlsList diabaikan di sana) kehilangan watermark: tukar ke
+// fullscreen wadah stage. Iframe embed tidak diberi izin
+// fullscreen sama sekali (lihat handler facade), jadi jalurnya
+// tombol fullscreen kita.
+let fsGuardInstalled = false;
+function installFullscreenGuard() {
+  if (fsGuardInstalled) return;
+  fsGuardInstalled = true;
+  document.addEventListener("fullscreenchange", () => {
+    const el = document.fullscreenElement as HTMLElement | null;
+    if (!el || el.classList.contains("media__stage")) return;
+    const stage = el.closest<HTMLElement>(".media__stage");
+    if (!stage) return;
+    void document.exitFullscreen()
+      .then(() => stage.requestFullscreen())
+      .catch(() => { /* aktivasi habis: member tetap bisa pakai tombol kita */ });
+  });
+}
+
+const FS_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>`;
+
+/** Bungkus player (facade/video/iframe) dalam stage kita: lapisan
+ *  watermark + tombol fullscreen wadah + tanpa unduh/PiP. Idempoten. */
+function enhanceVideoFigure(fig: HTMLElement, root: Document) {
+  if (fig.dataset.wmStage) return;
+  const player = fig.querySelector<HTMLElement>(
+    ":scope > .media__facade, :scope > .media__video, :scope > .media__frame");
+  if (!player) return;
+  fig.dataset.wmStage = "1";
+  const stage = document.createElement("div");
+  stage.className = "media__stage";
+  stage.dataset.wmOffset = String(wmOffsetSeq++ % WM_POSITIONS.length);
+  player.replaceWith(stage);
+  stage.appendChild(player);
+  if (player instanceof HTMLVideoElement) {
+    // Tanpa tombol unduh dan tanpa fullscreen elemen (watermark
+    // hilang di sana); PiP dan remote playback juga melewati
+    // lapisan, jadi dimatikan untuk video komunitas.
+    (player as HTMLVideoElement & { controlsList?: { add: (...t: string[]) => void } }).controlsList?.add("nodownload", "nofullscreen");
+    player.disablePictureInPicture = true;
+    player.disableRemotePlayback = true;
+  }
+  const mark = document.createElement("span");
+  mark.className = "media__watermark";
+  mark.setAttribute("aria-hidden", "true");
+  stage.appendChild(mark);
+  const fs = document.createElement("button");
+  fs.type = "button";
+  fs.className = "media__fs";
+  fs.setAttribute("aria-label", "Fullscreen");
+  fs.title = "Fullscreen";
+  fs.innerHTML = FS_ICON;
+  fs.addEventListener("click", () => {
+    if (document.fullscreenElement) { void document.exitFullscreen().catch(() => {}); return; }
+    // iPhone Safari tidak punya fullscreen elemen: satu-satunya
+    // jalan video native, watermark tidak ikut (batas jujur).
+    const video = stage.querySelector<HTMLVideoElement>("video.media__video");
+    const webkitEnter = (video as unknown as
+      { webkitEnterFullscreen?: () => void } | null)?.webkitEnterFullscreen;
+    if (typeof stage.requestFullscreen === "function") {
+      stage.requestFullscreen().catch(() => webkitEnter?.call(video));
+    } else webkitEnter?.call(video);
+  });
+  stage.appendChild(fs);
+  // Klik kanan ringan: cegah menu "Save video as" di atas player.
+  stage.addEventListener("contextmenu", (e) => e.preventDefault());
+  wmStages.add(stage);
+  placeWatermark(stage);
+  ensureWatermarkTimer();
+  installFullscreenGuard();
+  void resolveViewerName(root).then((name) => {
+    if (name && stage.isConnected) mark.textContent = name;
+  });
+}
+
+const VIDEO_FIGURE = "[data-media-kind='video'], [data-media-kind='embed']";
+function enhanceVideoFigures(scope: ParentNode, root: Document) {
+  scope.querySelectorAll<HTMLElement>(VIDEO_FIGURE).forEach((fig) => {
+    // Presentasi (Slides/Canva) bukan video: tanpa watermark.
+    const provider = fig.dataset.mediaProvider as EmbedProvider | undefined;
+    if (provider && embedCategory(provider) !== "video") return;
+    enhanceVideoFigure(fig, root);
+  });
+}
+
+// Konten yang datang belakangan (modal post, feed lanjutan) tetap
+// dapat stage: observer hanya memindai node yang baru masuk.
+let stageObserver: MutationObserver | null = null;
+function observeVideoFigures(root: Document) {
+  stageObserver?.disconnect();
+  if (!root.body) return;
+  stageObserver = new MutationObserver((records) => {
+    for (const record of records) {
+      record.addedNodes.forEach((node) => {
+        if (!(node instanceof HTMLElement)) return;
+        if (node.matches(VIDEO_FIGURE)) enhanceVideoFigures((node.parentNode as ParentNode | null) ?? root, root);
+        else if (node.querySelector(VIDEO_FIGURE)) enhanceVideoFigures(node as unknown as ParentNode, root);
+      });
+    }
+  });
+  stageObserver.observe(root.body, { childList: true, subtree: true });
+}
+
 export function installMediaViewer(root: Document = document) {
+  // Stage watermark untuk semua player video di halaman, termasuk
+  // yang masuk belakangan; berjalan walau viewer gambar absen.
+  enhanceVideoFigures(root, root);
+  observeVideoFigures(root);
   const viewer = root.querySelector<HTMLElement>("[data-media-viewer]");
   if (!viewer || viewer.dataset.installed) return;
   viewer.dataset.installed = "1";
@@ -57,10 +209,15 @@ export function installMediaViewer(root: Document = document) {
       const providerId = fig?.dataset.mediaProviderId;
       if (!fig || !provider || !providerId) return;
       e.preventDefault();
+      // Stage harus ada sebelum facade diganti iframe, supaya
+      // watermark + tombol fullscreen wadah membungkus playernya.
+      enhanceVideoFigure(fig, root);
       const frame = document.createElement("iframe");
       frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
-      frame.title = "Video"; frame.allowFullscreen = true;
-      frame.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen";
+      frame.title = "Video";
+      // Tanpa izin fullscreen iframe: fullscreen embed membuang
+      // watermark; jalurnya tombol fullscreen stage kita.
+      frame.allow = "accelerometer; autoplay; encrypted-media";
       frame.referrerPolicy = "strict-origin-when-cross-origin";
       frame.className = "media__frame";
       facade.replaceWith(frame);

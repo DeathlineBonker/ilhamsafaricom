@@ -19,10 +19,14 @@ describe("media viewer R2 (old lightbox destroyed)", () => {
     expect(css).toContain("env(safe-area-inset-top)");
     expect(css).toContain("width:48px;height:48px");
   });
-  test("one handler on data-media-*, video inline no forced fullscreen/landscape, zoom/swipe/keyboard", () => {
+  test("one handler on data-media-*, watermark stage fullscreen, zoom/swipe/keyboard", () => {
     expect(viewer).toContain("[data-media-open]");
     expect(viewer).toContain("[data-media-facade]");
-    expect(viewer).not.toContain("requestFullscreen");
+    // Media contract 2026-12-22 (Henry): viewer-name watermark
+    // moves over gated video; fullscreen is our stage container
+    // so the watermark stays; no download affordance.
+    for (const marker of ["media__watermark", "data-viewer-name", "stage.requestFullscreen", "nodownload"])
+      expect(viewer.includes(marker)).toBe(true);
     expect(viewer).not.toContain("orientation");
     // Post modal mobile: work-class rule must be a valid rule
     // (missing "{" once dropped it -> sheet geometry, top gap).

@@ -35,7 +35,7 @@ describe("R4 slash Media/Video one door", () => {
     // Office/ZIP are staff lesson material, never member uploads.
     expect(member).not.toContain("presentationml"); expect(member).not.toContain("application/zip");
     const staff = uploadAccept(["image", "video", "audio", "file"], true);
-    expect(staff).toContain("video/mp4"); expect(staff).toContain("image/svg+xml");
+    expect(staff).toContain("video/mp4"); expect(staff).not.toContain("image/svg+xml");
     expect(staff).toContain("presentationml.presentation");
     expect(staff).toContain("application/zip");
   });

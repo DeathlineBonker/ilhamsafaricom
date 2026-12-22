@@ -6,7 +6,7 @@ import {
   SiteEmailNotConfiguredError,
 } from "../../../plugins/mailketing/src/door";
 import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings";
-import { renderEmailTemplate } from "../../lib/email-outbox";
+import { absoluteBrandUrl, renderEmailTemplate } from "../../lib/email-outbox";
 import { escapeHtml, fullDateTime } from "../../lib/format";
 
 // The shared template may grow optional preheader/footerReason
@@ -59,8 +59,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
     .catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
   const brand = brandInfo.name?.trim() || siteConfig.community.name;
   const siteUrl = `https://${siteConfig.domain}`;
-  let brandLogo = brandInfo.logo?.trim() || undefined;
-  if (brandLogo?.startsWith("/")) brandLogo = `${siteUrl}${brandLogo}`;
+  // One brand door: shared absolutize; empty logo = monogram.
+  const brandLogo = absoluteBrandUrl(brandInfo.logo, siteUrl) || undefined;
   const sender = user as { name?: unknown; email?: unknown };
   const sentBy = (typeof sender.name === "string" && sender.name.trim())
     || (typeof sender.email === "string" && sender.email.trim())

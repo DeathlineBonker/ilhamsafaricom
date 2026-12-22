@@ -12,6 +12,22 @@
 .media__facade-blank{display:block;width:100%;height:100%;background:#111}
 .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:44px;text-shadow:0 2px 14px rgb(0 0 0/.65)}
 .media__frame,.media__video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
+/* Watermark penonton (kontrak media 2026-12-22): stage adalah wadah
+   player kita — lapisan nama samar berpindah antar sudut dan tengah
+   (viewer.ts menggerakkan data-pos tiap 18 detik), fullscreen stage
+   supaya lapisan ikut tampil. Lapisan tidak bisa diklik dan tidak
+   mengganggu kontrol player; posisi bawah menyisakan ruang kontrol. */
+.media__stage{position:relative;width:100%;height:100%;background:#000;border-radius:10px;overflow:hidden}
+.media__stage:fullscreen{border-radius:0}
+.media__stage:fullscreen .media__frame,.media__stage:fullscreen .media__video,.media__stage:fullscreen .media__facade{border-radius:0}
+.media__watermark{position:absolute;z-index:3;top:10px;left:12px;pointer-events:none;color:#fff;opacity:.34;font-size:clamp(12px,2.2vw,17px);font-weight:600;letter-spacing:.02em;text-shadow:0 1px 6px rgb(0 0 0/.85);max-width:70%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none;transition:top .8s ease,left .8s ease,transform .8s ease}
+.media__watermark:empty{display:none}
+.media__watermark[data-pos="tr"]{top:10px;left:calc(100% - 12px);transform:translateX(-100%)}
+.media__watermark[data-pos="br"]{top:calc(100% - 52px);left:calc(100% - 12px);transform:translate(-100%,-100%)}
+.media__watermark[data-pos="bl"]{top:calc(100% - 52px);left:12px;transform:translateY(-100%)}
+.media__watermark[data-pos="c"]{top:50%;left:50%;transform:translate(-50%,-50%)}
+.media__fs{position:absolute;top:8px;right:8px;z-index:4;width:36px;height:36px;border:0;border-radius:8px;background:rgb(0 0 0/.45);color:#fff;display:grid;place-items:center;cursor:pointer;opacity:.55}
+.media__stage:hover .media__fs,.media__fs:focus-visible{opacity:1}
 .media__audio{width:100%}
 .media__file{display:flex;gap:.75em;align-items:center;padding:.75em 1em;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:10px;text-decoration:none}
 .media__file-size{opacity:.65;font-size:.875em}
@@ -27,4 +43,4 @@
 .media-viewer__next{right:max(12px,env(safe-area-inset-right));top:50%;transform:translateY(-50%)}
 .media-viewer__caption{position:absolute;left:0;right:0;bottom:max(16px,env(safe-area-inset-bottom));text-align:center;color:#fff;padding:0 64px}
 .media-viewer__counter{position:absolute;top:max(16px,env(safe-area-inset-top));left:16px;color:#fff;font-size:.875em}
-@media (prefers-reduced-motion:reduce){.media-viewer__img{transition:none}}
+@media (prefers-reduced-motion:reduce){.media-viewer__img,.media__watermark{transition:none}}

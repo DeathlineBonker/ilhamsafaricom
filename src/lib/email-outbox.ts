@@ -122,19 +122,73 @@ export function accentTextColor(accent: string): string {
     ? "#ffffff" : "#1c1a18";
 }
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
-/** Logo must reach the inbox as an absolute https URL: a relative
- *  path is absolutized against the brand/CTA origin, http upgrades
- *  to https, anything else (empty, javascript:, data:) drops the
- *  image entirely instead of rendering a broken <img>. */
-function absoluteLogo(logo: string | undefined, base: string): string {
-  const raw = (logo ?? "").trim();
-  if (!raw) return "";
+/** THE one brand door (media contract 2026-12-22): every surface
+ *  that must absolutize a stored brand/SEO media value — community
+ *  email, payment cashier email, magic link, Mailketing test,
+ *  OG/JSON-LD — calls this, never a local copy. It lives in this
+ *  shared lib because community, payment and src/ already import
+ *  it; neither plugin imports the other for it. A relative path is
+ *  absolutized against the given origin/URL, http upgrades to
+ *  https (localhost stays http for dev), anything else (empty,
+ *  javascript:, data:, bare relative) yields "" so callers render
+ *  the monogram / omit the field instead of a broken <img>. */
+export function absoluteBrandUrl(
+  value: string | null | undefined, origin?: string | null,
+): string {
+  const raw = (value ?? "").trim();
+  if (!raw || /[\s<>"'`\\]/.test(raw)) return "";
   if (/^https:\/\//i.test(raw)) return raw;
-  if (/^http:\/\//i.test(raw)) return `https://${raw.slice(7)}`;
+  if (/^http:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return raw;
+    } catch { return ""; }
+    return `https://${raw.slice(7)}`;
+  }
   if (raw.startsWith("//")) return `https:${raw}`;
-  if (raw.startsWith("/") && /^https?:\/\/[^/]+/i.test(base))
-    return `${base.replace(/^(https?:\/\/[^/]+).*$/i, "$1").replace(/^http:/i, "https:")}${raw}`;
+  if (raw.startsWith("/") && origin) {
+    try {
+      const u = new URL(origin);
+      const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+      return `${local ? u.protocol : "https:"}//${u.host}${raw}`;
+    } catch { return ""; }
+  }
   return "";
+}
+/** The one brand-media path shape: a file this system uploaded.
+ *  Returns its extension, or null for empty/external/foreign
+ *  values. Save-time validation (rules.ts) builds its errors on
+ *  this; renderers use brandLogoSrc so a legacy external or
+ *  WebP/SVG logo already in the DB renders as the monogram
+ *  instead of a hotlinked / inbox-broken image. */
+export function brandMediaExt(value: string | null | undefined): string | null {
+  const m = (value ?? "").trim()
+    .match(/^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.([a-z0-9]+)$/);
+  return m ? m[1].toLowerCase() : null;
+}
+/** Renderable logo src: uploaded PNG/JPG only, else "" (monogram). */
+export function brandLogoSrc(value: string | null | undefined): string {
+  const ext = brandMediaExt(value);
+  return ext === "png" || ext === "jpg" ? (value ?? "").trim() : "";
+}
+/** Monogram for a brand with no (or a broken) logo: up to two
+ *  initials, same derivation on email and web surfaces. */
+export function brandInitials(name: string | null | undefined): string {
+  const initials = (name ?? "").trim().split(/\s+/)
+    .map((w) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
+  return initials || "?";
+}
+/** Accent as CSS variables for web surfaces (sign-in/join, pay,
+ *  community shell): the accent paints brand/highlight surfaces
+ *  and the on-* text is contrast-computed from it, never assumed.
+ *  Invalid/empty accent yields "" — theme defaults stay. */
+export function accentStyleVars(accent: string | null | undefined): string {
+  const value = (accent ?? "").trim();
+  if (!HEX6.test(value)) return "";
+  const on = accentTextColor(value);
+  return `--color-brand:${value};--color-accent:${value};`
+    + `--color-highlight:${value};--color-on-brand:${on};`
+    + `--color-on-highlight:${on}`;
 }
 
 /** The one warm-paper template wrapper for every queued email.
@@ -177,13 +231,18 @@ export function renderEmailTemplate(opts: {
   const eyebrow = contrastRatio(accent, "#fbf9f5") >= 4.5 ? accent : "#5e5953";
   const brandUrl = opts.brandUrl
     || opts.ctaUrl.replace(/^(https?:\/\/[^/]+).*$/i, "$1");
-  const logo = absoluteLogo(opts.brandLogo, brandUrl);
+  const logo = absoluteBrandUrl(opts.brandLogo, brandUrl);
   const preheader = (opts.preheader ?? opts.heading).replace(/\s+/g, " ").trim().slice(0, 140);
+  // Logo only — the cover never doubles as the logo. No logo (or an
+  // unsafe value) renders the monogram initial cell instead of a
+  // broken image; alt="" because the brand name text follows and
+  // must not be duplicated by screen readers / blocked-image alt.
+  const brandMark = logo
+    ? `<img src="${escapeHtml(logo)}" alt="" width="44" height="44" style="border:0;border-radius:10px;vertical-align:middle;width:44px;height:44px;max-width:44px;max-height:44px;object-fit:cover" />&nbsp;&nbsp;`
+    : `<span aria-hidden="true" style="display:inline-block;width:44px;height:44px;line-height:44px;text-align:center;border-radius:10px;background:${accent};color:${buttonText};font-family:Helvetica,Arial,sans-serif;font-size:16px;font-weight:bold;letter-spacing:.05em;vertical-align:middle">${escapeHtml(brandInitials(opts.brand))}</span>&nbsp;&nbsp;`;
   const brandCell = opts.brand
     ? `<tr><td style="padding:28px 32px 0"><a href="${escapeHtml(brandUrl)}" style="text-decoration:none">` +
-      (logo
-        ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(opts.brand)}" width="44" height="44" style="border:0;border-radius:10px;vertical-align:middle" />&nbsp;&nbsp;`
-        : "") +
+      brandMark +
       `<span class="e-brand" style="letter-spacing:.14em;font-size:12px;font-weight:bold;text-transform:uppercase;color:${eyebrow};font-family:Helvetica,Arial,sans-serif;vertical-align:middle">${escapeHtml(opts.brand)}</span></a></td></tr>\n`
     : "";
   const footerBits: string[] = [];
