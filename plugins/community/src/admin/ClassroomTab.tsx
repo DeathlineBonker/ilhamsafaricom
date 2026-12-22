@@ -1163,7 +1163,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
 
   return (
-    <Card className="mt-5 p-5">
+    <Card>
       <SectionHeader
         title="Classroom"
         action={!form && (<>

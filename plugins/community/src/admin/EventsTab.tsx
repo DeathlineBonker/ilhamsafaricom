@@ -159,7 +159,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   };
 
   return (
-    <Card className="mt-5 p-5">
+    <Card>
       <SectionHeader title="Events" action={
         <Button type="button" size="sm" onClick={() => onSelect("new")}>New event</Button>
       } />

@@ -381,7 +381,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   ].filter(Boolean);
 
   return (
-    <Card className="mt-5 p-5">
+    <Card>
       <SectionHeader title={<>Members{result ? <span className={mutedClass}> ({formatNumber(result.total)})</span> : ""}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Label htmlFor="members-search">Search</Label>

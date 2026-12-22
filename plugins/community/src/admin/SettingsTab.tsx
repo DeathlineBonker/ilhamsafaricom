@@ -257,7 +257,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         active={subtab} onChange={setSubtab} />
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {subtab === "general" && (<>
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Community settings{dirty && <> <Badge variant="gold">Unsaved</Badge></>}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         {!summary && !error && <p className={mutedClass} role="status">Loading settings…</p>}
         {summary && (
@@ -335,7 +335,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         {isOwner && <p className={mutedClass}>Visibility/joining apply after email confirmation.</p>}
       </Card>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title="Broadcast email" />
         <div className={formGridClass}>
           <Field label="Broadcast email interval" htmlFor="settings-broadcast">
@@ -344,7 +344,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         </div>
       </Card>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Daily post quota{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <p className={mutedClass}>Posts/day per plan (Asia/Makassar). 0 = unlimited. Staff exempt; comments not counted.</p>
         <div className={formGridClass}>
@@ -357,7 +357,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         </div>
       </Card>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Referral reward{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <p className={mutedClass}>Referrer gets free days when a referred member first pays. No payout; self-referral excluded.</p>
         <label className={checkLabelClass}>
@@ -370,7 +370,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             onChange={(e)=>setReferralDays(Math.max(1,Math.min(365,Math.floor(Number(e.target.value)||30))))} /></Field>
       </Card>
       {isOwner && (
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title="Ownership" />
         <p className={mutedClass}>Transfer to an admin; you stay admin.</p>
         {admins.filter(a=>!a.is_owner).map(a=>(
@@ -385,7 +385,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </Card>)}
       </>)}
       {subtab === "moderation" && (<>
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title="Watched words" />
         <Field label="Watched words (held for review)" htmlFor="settings-watched-words">
           <Textarea id="settings-watched-words" value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
@@ -393,7 +393,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         </Field>
       </Card>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title="AutoMod" />
         <p className={mutedClass}>Holds for review — never deletes/bans. Blocked domains hold everyone; other holds spare trusted. Staff publish.</p>
         <label className={checkLabelClass}>
@@ -441,7 +441,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         </Disclosure>
       </Card>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title="Who can post" />
         <p className={mutedClass}>Until trusted (3 approvals) or Level 2: max 1 link, 2 @mentions. Staff/trusted publish immediately.</p>
         {POSTING_GATES.map((g) => (
@@ -460,7 +460,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </>)}
       {subtab === "levels" && (<>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title="Level gates" />
         <p className={mutedClass}>Minimum level per surface. Off = everyone. Staff bypass.{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</p>
         {([
@@ -482,7 +482,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         ))}
       </Card>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>Levels{levelsDirty && <> <Badge variant="gold">Unsaved</Badge></>}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <p className={mutedClass}>Thresholds must rise. Saving re-levels members immediately.</p>
         {levels.titles.map((title, i) => (
@@ -503,7 +503,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </>)}
       {subtab === "categories" && (<>
 
-      <Card className="mt-5 p-5">
+      <Card>
         <SectionHeader title={<>{catKind === "feed" ? "Feed categories" : catKind === "course" ? "Course topics" : "Quest topics"}<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
         <WindowTabs
           tabs={[["feed", "Feed categories"], ["course", "Course topics"], ["quest", "Quest topics"]]}
