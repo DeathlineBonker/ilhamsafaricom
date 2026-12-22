@@ -37,7 +37,17 @@
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { captcha, magicLink } from "better-auth/plugins";
 import { siteConfig } from "../../site.config";
+import { renderEmailTemplate } from "./email-outbox";
+import { escapeHtml, fullDateTime } from "./format";
 import { hashedSessionDatabase } from "./member-auth-session-hash";
+
+// The shared template may grow optional preheader/footerReason fields
+// (email contract 2026-12-22); pass them defensively so this file
+// typechecks against either signature.
+const renderTemplate = renderEmailTemplate as (
+	opts: Parameters<typeof renderEmailTemplate>[0]
+		& { preheader?: string; footerReason?: string; brandUrl?: string },
+) => string;
 
 export const MEMBER_AUTH_FLAG = "MEMBER_AUTH_ENABLED";
 export const SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 14; // 14 days sliding
@@ -139,34 +149,57 @@ export async function sendMagicLinkViaMailketing(
 	const { sendSiteEmail, SiteEmailNotConfiguredError } = await import(
 		"../../plugins/mailketing/src/door"
 	);
-	// Brand: Manage-edited DB community name wins, config is default.
-	const brand = await import("../../plugins/community/src/email")
-		.then((m) => m.communityBrandName())
-		.catch(() => siteConfig.community.name);
+	// Brand: Manage-edited DB community name/logo/accent win, config
+	// is the default. A relative logo path is absolutized against
+	// the sign-in origin — email clients cannot resolve it otherwise.
+	const brandInfo = await import("../../plugins/community/src/email")
+		.then((m) => m.communityBrand())
+		.catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
+	const brand = brandInfo.name?.trim() || siteConfig.community.name;
+	let brandLogo = brandInfo.logo?.trim() || undefined;
+	if (brandLogo?.startsWith("/")) {
+		try { brandLogo = new URL(brandLogo, data.url).toString(); }
+		catch { brandLogo = undefined; }
+	}
+	// Concrete expiry clock: the token was minted moments ago with a
+	// 15-minute life, so "until about HH:MM WITA" is honest and more
+	// useful than a bare duration. The URL itself (and its token)
+	// appears exactly once in the HTML — inside the button href —
+	// and once in the text fallback; never in logs or errors.
+	const expiresAt = fullDateTime(
+		new Date(Date.now() + MAGIC_LINK_EXPIRES_IN_SECONDS * 1000).toISOString(),
+	);
+	const reason = `You received this because a sign-in link for ${brand} was requested for this email address.`;
+	const html = renderTemplate({
+		brand,
+		brandLogo,
+		accentColor: brandInfo.accent?.trim() || undefined,
+		heading: `Sign in to ${brand}`,
+		preheader: `Your one-time sign-in link for ${brand}, valid 15 minutes.`,
+		footerReason: reason,
+		bodyHtml:
+			`<p style="font-size:16px;line-height:1.6;margin:0 0 8px">Use the button below to sign in. The link works once and expires in 15 minutes${expiresAt ? ` (until about ${escapeHtml(expiresAt)})` : ""}.</p>`
+			+ `<p style="font-size:16px;line-height:1.6;margin:0 0 8px">Klik tombol di bawah untuk masuk. Tautan ini hanya bisa dipakai sekali dan kedaluwarsa dalam 15 menit${expiresAt ? ` (sampai sekitar ${escapeHtml(expiresAt)})` : ""}.</p>`
+			+ `<p style="font-size:14px;line-height:1.6;margin:0">If the link says it was already used, request a new one from the sign-in page — some email scanners open links automatically. You can also sign in with Google. <strong>If you did not request this, ignore this email</strong> — nobody can sign in without the link.</p>`,
+		ctaLabel: "Sign in / Masuk",
+		ctaUrl: data.url,
+	});
 	try {
 		await sendSiteEmail(
 			locals,
 			{
 				to: data.email,
-				subject: `Your ${brand} sign-in link / Tautan masuk ${brand}`,
+				subject: `${brand} — your sign-in link / tautan masuk kamu`,
+				html,
 				text: [
-					`Sign in to ${brand} with this link (valid 15 minutes, one use only):`,
+					`Sign in to ${brand} with this link (valid 15 minutes${expiresAt ? `, until about ${expiresAt}` : ""}, one use only):`,
 					"",
 					data.url,
 					"",
+					"Masuk ke " + brand + " dengan tautan yang sama di atas (berlaku 15 menit, hanya sekali pakai).",
 					"If the link says it was already used, request a new one from the sign-in page —",
 					"some email scanners open links automatically. You can also sign in with Google.",
 					"If you did not request this, ignore this email.",
-					"",
-					"—",
-					"",
-					`Masuk ke ${brand} dengan tautan ini (berlaku 15 menit, hanya sekali pakai):`,
-					"",
-					data.url,
-					"",
-					"Kalau tautan disebut sudah terpakai, minta tautan baru dari halaman masuk —",
-					"sebagian pemindai email membuka tautan otomatis. Kamu juga bisa masuk dengan Google.",
-					"Kalau kamu tidak meminta ini, abaikan email ini.",
 				].join("\n"),
 			},
 			"system",

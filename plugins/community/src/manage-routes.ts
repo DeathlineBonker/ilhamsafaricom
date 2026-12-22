@@ -57,7 +57,9 @@ import {
   resourceInputSchema,
   safeErrorMessage,
   summaryInputSchema,
+  TIER_LABELS,
   tierInputSchema,
+  type TierSlot,
   updateInputSchema,
 } from "./rules";
 import {
@@ -73,7 +75,7 @@ import {
   isStaffActor,
   type ActorContext,
 } from "./admin-team";
-import { sha256 } from "../../../src/lib/format";
+import { longDate, sha256 } from "../../../src/lib/format";
 
 const store = () => import("./store");
 const feed = () => import("./feed");
@@ -88,6 +90,57 @@ function emailPath(link: string): string {
 }
 function emailOrigin(link: string): string | undefined {
   try { return new URL(link).origin; } catch { return undefined; }
+}
+/** Display name of the acting inviter, "" when unknown (never invented). */
+async function actorDisplayName(userId: string): Promise<string> {
+  try {
+    const st = await store();
+    const db = await st.getDb();
+    const row = await db.prepare(
+      "SELECT display_name FROM community_profiles WHERE user_id = ?",
+    ).bind(userId).first<{ display_name: string }>();
+    return row?.display_name?.trim() ?? "";
+  } catch { return ""; }
+}
+/** Invite email body: who invited, which plan, how long, link expiry.
+ *  Only facts the invite row actually carries. */
+function inviteEmailBody(opts: {
+  brand: string; inviterName: string; resent?: boolean;
+  tier: string; durationDays: number | null; expiresAt: string | null;
+}): string {
+  const plan = TIER_LABELS[opts.tier as TierSlot] ?? opts.tier;
+  const lines: string[] = [];
+  lines.push(opts.inviterName
+    ? `${opts.inviterName} ${opts.resent ? "resent your invitation" : "invited you"} to join ${opts.brand}.`
+    : `You have been invited to join ${opts.brand}.`);
+  if (opts.tier === "standard") {
+    lines.push(`Plan: ${plan} (free).`);
+  } else {
+    const duration = opts.durationDays === null ? "lifetime access"
+      : opts.durationDays === 365 ? "1 year of access"
+      : `${opts.durationDays} days of access`;
+    lines.push(`Plan: ${plan}, with ${duration} included when you join.`);
+  }
+  lines.push(opts.expiresAt
+    ? `This invitation link expires on ${longDate(opts.expiresAt)}.`
+    : "This invitation link has no expiry date.");
+  return lines.join("\n\n");
+}
+/** Human description of a critical setting change, old -> new. */
+function criticalChangeLines(
+  current: { visibility: string; join_mode: string },
+  critical: Record<string, string>,
+): string[] {
+  const visibility = (v: string) => v === "private"
+    ? "Private (members only)" : "Public (anyone can see it)";
+  const joinMode = (v: string) => v === "invite"
+    ? "Invite only" : "Open (anyone can join)";
+  const lines: string[] = [];
+  if (critical.visibility)
+    lines.push(`Community visibility: ${visibility(current.visibility)} -> ${visibility(critical.visibility)}`);
+  if (critical.join_mode)
+    lines.push(`Joining: ${joinMode(current.join_mode)} -> ${joinMode(critical.join_mode)}`);
+  return lines;
 }
 const classroom = () => import("./classroom");
 const members = () => import("./members");
@@ -382,7 +435,7 @@ export async function handleManageRoute(
       if (!email) throw new Error("Your account has no email for confirmation.");
       const token = await st.createSettingConfirmation(critical, user.id, email);
       const link = url(`${COMMUNITY_PATH}/confirm-setting?token=${token}`);
-      const desc = Object.entries(critical).map(([k, v]) => `${k} -> ${v}`).join(", ");
+      const desc = criticalChangeLines(current, critical).join("\n");
       // Outbox + shared template (Batch 3): recorded, retried,
       // escaped — never a direct send. Dedupe hashes the token.
       const dedupe = (await sha256(token)).slice(0, 32);
@@ -390,7 +443,7 @@ export async function handleManageRoute(
         to: email, userId: user.id, kind: "setting-confirm",
         subject: "Confirm community setting change",
         heading: "Confirm community setting change",
-        body: `Confirm this change (${desc}) within 30 minutes.\n\nIf you did not request it, ignore this email.`,
+        body: `Please confirm this community setting change:\n\n${desc}\n\nThe confirmation link works for 30 minutes. Nothing changes until you confirm.\n\nIf you did not request it, ignore this email.`,
         ctaLabel: "Confirm change", ctaPath: emailPath(link),
         dedupeKey: `setting-confirm:${dedupe}`, origin: emailOrigin(link),
       });
@@ -511,7 +564,10 @@ export async function handleManageRoute(
           to: existing.email, userId: `invite:${existing.id}`, kind: "invite",
           subject: `You're invited to ${brand}`,
           heading: `You're invited to ${brand}`,
-          body: `You have been invited to join ${brand}.`,
+          body: inviteEmailBody({ brand, resent: true,
+            inviterName: await actorDisplayName(actorId),
+            tier: existing.tier, durationDays: existing.duration_days,
+            expiresAt: existing.expires_at }),
           ctaLabel: "Join now", ctaPath: emailPath(link),
           // Resend is intentional: a fresh dedupe key per resend.
           dedupeKey: `invite-resend:${existing.id}:${Date.now()}`,
@@ -539,7 +595,10 @@ export async function handleManageRoute(
               to: i.email, userId: `invite:${created.id}`, kind: "invite",
               subject: `You're invited to ${brand}`,
               heading: `You're invited to ${brand}`,
-              body: `You have been invited to join ${brand}.`,
+              body: inviteEmailBody({ brand,
+                inviterName: await actorDisplayName(actorId),
+                tier: created.tier, durationDays: created.duration_days,
+                expiresAt: created.expires_at }),
               ctaLabel: "Join now", ctaPath: emailPath(link),
               dedupeKey: `invite:${created.id}`, origin: emailOrigin(link),
             });

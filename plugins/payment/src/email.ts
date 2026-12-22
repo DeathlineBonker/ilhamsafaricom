@@ -5,12 +5,21 @@
 // payment never builds its own transport, and enqueueing never blocks
 // a money transition. Sellers never send money email: onPaid only
 // returns one declarative outcome line for payment's receipt.
+import { siteConfig } from "../../../site.config";
 import { escapeHtml, formatIdr, fullDateTime } from "../../../src/lib/format";
 import {
   drainOutboxRows, enqueueOutboxRow, ensureOutboxTables,
   outboxStatus, renderEmailTemplate, requeueOutboxRows,
   type EmailOutboxConfig, type OutboxStatus,
 } from "../../../src/lib/email-outbox";
+
+// The shared template may grow optional preheader/footerReason fields
+// (email contract 2026-12-22); pass them defensively so this file
+// typechecks against either signature. footerHtml already exists.
+const renderTemplate = renderEmailTemplate as (
+  opts: Parameters<typeof renderEmailTemplate>[0]
+    & { preheader?: string; footerReason?: string; brandUrl?: string },
+) => string;
 
 export type CashierEmailKind =
   | "order-created" | "proof-received" | "proof-alert" | "proof-rejected"
@@ -22,6 +31,7 @@ export interface CashierOrderInfo {
   product_title?: string | null;
   total: number;
   amount_idr?: number;
+  unique_code?: number | null;
   method?: string | null;
   email?: string | null;
   buyer_name?: string | null;
@@ -31,6 +41,26 @@ export interface CashierOrderInfo {
   proof_reject_reason?: string | null;
   /** Seller-declared outcome sentence for the paid receipt. */
   outcome_line?: string | null;
+}
+
+/** Bank destination shown in the order-created email so the buyer
+ *  can pay without clicking first (acceptance 14). Supplied by
+ *  orders.ts from cashier settings; never invented here. */
+export interface CashierBankInfo {
+  bankName?: string | null;
+  accountNumber?: string | null;
+  accountName?: string | null;
+}
+
+export interface CashierRenderOpts {
+  payUrl: string;
+  brand?: string;
+  brandLogo?: string;
+  accentColor?: string;
+  bank?: CashierBankInfo | null;
+  /** Contact address for cancelled/refund help copy; defaults to
+   *  site.config contactEmail when the caller has none. */
+  contactEmail?: string | null;
 }
 
 export interface CashierMessage { to: string; subject: string; html: string; text: string }
@@ -57,95 +87,228 @@ export function cashierEmailPriority(kind: CashierEmailKind): number {
 export const MANUAL_REFUND_COPY =
   "It is processed manually, not automatically by the payment provider.";
 
-// Copy budget (rebuild contract §2.2): every body is at most two
-// sentences — total/status + the one next fact; the link below the
-// body is the action. No system explanation, no method choice copy.
-const COPY: Record<CashierEmailKind, { subject: (t: string) => string; heading: string; body: (o: CashierOrderInfo) => string; cta: string }> = {
+// Copy rules (email contract 2026-12-22): subject carries the brand
+// once, no [Payment] bracket; body is at most two sentences — the
+// structured detail rows below it carry product/total/method/deadline
+// so nothing important hides inside a sentence. Buyer mail never
+// shows the order UUID or the raw seller plugin id; staff alerts
+// name the buyer (name + email) and keep the order id the desk
+// search needs. Greeting uses the buyer's first name when known.
+const STAFF_KINDS: ReadonlySet<CashierEmailKind> = new Set([
+  "proof-alert", "paid-alert", "fulfillment-failed",
+]);
+
+const firstName = (o: CashierOrderInfo): string =>
+  (o.buyer_name ?? "").trim().split(/\s+/)[0] ?? "";
+
+const buyerLabel = (o: CashierOrderInfo): string =>
+  (o.buyer_name ?? "").trim() || (o.email ?? "").trim() || "A buyer";
+
+const methodLabel = (o: CashierOrderInfo): string => {
+  if (o.method === "bank-transfer") return "Bank transfer";
+  if (o.method === "unselected") return "Not chosen yet";
+  return o.method?.trim() ? "Bank transfer" : "";
+};
+
+interface DetailRow { label: string; value: string; href?: string }
+
+function detailRows(
+  kind: CashierEmailKind, o: CashierOrderInfo, opts: CashierRenderOpts, title: string,
+): DetailRow[] {
+  const staff = STAFF_KINDS.has(kind);
+  const rows: DetailRow[] = [];
+  if (staff) {
+    rows.push({ label: "Buyer", value: buyerLabel(o) });
+    if (o.email?.trim() && o.email.trim() !== buyerLabel(o))
+      rows.push({ label: "Buyer email", value: o.email.trim(), href: `mailto:${o.email.trim()}` });
+  }
+  rows.push({ label: "Product", value: title });
+  const showBreakdown = (kind === "order-created" || kind === "expiry-warning")
+    && typeof o.amount_idr === "number" && (o.unique_code ?? 0) > 0
+    && o.amount_idr !== o.total;
+  if (showBreakdown) {
+    rows.push({ label: "Price", value: formatIdr(o.amount_idr!) });
+    rows.push({ label: "Unique code", value: `+${formatIdr(o.unique_code!)}` });
+  }
+  rows.push({
+    label: kind === "order-created" || kind === "expiry-warning"
+      ? "Total to transfer"
+      : kind === "refund" ? "Refund amount" : "Total",
+    value: formatIdr(o.total),
+  });
+  const method = methodLabel(o);
+  if (method) rows.push({ label: "Payment method", value: method });
+  if ((kind === "order-created" || kind === "expiry-warning") && opts.bank?.accountNumber?.trim()) {
+    if (opts.bank.bankName?.trim())
+      rows.push({ label: "Transfer to", value: opts.bank.bankName.trim() });
+    rows.push({ label: "Account number", value: opts.bank.accountNumber.trim() });
+    if (opts.bank.accountName?.trim())
+      rows.push({ label: "Account name", value: opts.bank.accountName.trim() });
+  }
+  if ((kind === "order-created" || kind === "expiry-warning") && o.expires_at)
+    rows.push({ label: "Pay before", value: fullDateTime(o.expires_at) });
+  if (kind === "expired" && o.expires_at)
+    rows.push({ label: "Expired at", value: fullDateTime(o.expires_at) });
+  if ((kind === "paid" || kind === "paid-alert") && o.paid_at)
+    rows.push({ label: "Paid on", value: fullDateTime(o.paid_at) });
+  if (kind === "proof-received")
+    rows.push({ label: "Status", value: "Waiting for confirmation" });
+  if (kind === "proof-rejected" && o.proof_reject_reason?.trim())
+    rows.push({ label: "Reason", value: o.proof_reject_reason.trim() });
+  if (staff) rows.push({ label: "Order ID", value: o.id });
+  return rows;
+}
+
+const rowsHtml = (rows: DetailRow[]): string =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:20px 0;font-family:Helvetica,Arial,sans-serif;font-size:14px">`
+  + rows.map((r) => {
+      const value = r.href
+        ? `<a href="${escapeHtml(r.href)}" style="color:#3f5244;text-decoration:underline">${escapeHtml(r.value)}</a>`
+        : escapeHtml(r.value);
+      return `<tr><td style="padding:7px 12px 7px 0;color:#5e5953;vertical-align:top;white-space:nowrap">${escapeHtml(r.label)}</td>`
+        + `<td style="padding:7px 0;color:#1c1a18;vertical-align:top"><strong>${value}</strong></td></tr>`;
+    }).join("")
+  + `</table>`;
+
+const rowsText = (rows: DetailRow[]): string =>
+  rows.map((r) => `${r.label}: ${r.value}`).join("\n");
+
+interface CashierCopy {
+  subject: (title: string, brand: string) => string;
+  heading: string;
+  body: (o: CashierOrderInfo, ctx: { title: string; contactEmail: string; hasBank: boolean }) => string;
+  cta: string;
+}
+
+const COPY: Record<CashierEmailKind, CashierCopy> = {
   "order-created": {
-    subject: (t) => `Complete your payment — ${t}`,
+    subject: (t, b) => `${b} — complete your payment for ${t}`,
     heading: "Complete your payment",
-    body: (o) => `Total ${formatIdr(o.total)}.${o.expires_at ? ` Pay before ${fullDateTime(o.expires_at)}.` : " Open the link below to pay."}`,
+    body: (o, ctx) => ctx.hasBank
+      ? `Transfer exactly ${formatIdr(o.total)} to the account below${o.expires_at ? ` before ${fullDateTime(o.expires_at)}` : ""} — the unique code in the total identifies your payment.`
+      : `Pay ${formatIdr(o.total)}${o.expires_at ? ` before ${fullDateTime(o.expires_at)}` : ""} using the payment page below.`,
     cta: "Open payment page",
   },
   "proof-received": {
-    subject: (t) => `Payment proof received — ${t}`,
+    subject: (t, b) => `${b} — payment proof received for ${t}`,
     heading: "Payment proof received",
-    body: (o) => `Proof for ${formatIdr(o.total)} received — do not pay again. We will email you once it is confirmed.`,
+    body: () => `We received your transfer proof — please do not pay again. We will email you once it is confirmed.`,
     cta: "View order",
   },
   "proof-alert": {
-    subject: (t) => `[Payment] Proof submitted — ${t}`,
-    heading: "Transfer proof submitted",
-    body: (o) => `Proof for ${formatIdr(o.total)} submitted (order ${o.id}${o.source_plugin ? `, seller ${o.source_plugin}` : ""}). Mark paid or reject it in Payment admin.`,
+    subject: (t, b) => `${b} — transfer proof waiting: ${t}`,
+    heading: "Transfer proof waiting",
+    body: (o) => `${buyerLabel(o)} submitted transfer proof for ${formatIdr(o.total)}. Mark it paid or reject it in the payment admin.`,
     cta: "Open payment admin",
   },
   "proof-rejected": {
-    subject: (t) => `Payment proof not accepted — ${t}`,
+    subject: (t, b) => `${b} — payment proof not accepted for ${t}`,
     heading: "Payment proof not accepted",
-    body: (o) => `Proof for ${formatIdr(o.total)} was not accepted.${o.proof_reject_reason ? ` ${o.proof_reject_reason}` : " Upload a clear proof of the exact total."}`,
+    body: (o) => o.proof_reject_reason?.trim()
+      ? `Your proof was not accepted for the reason below. Upload a new proof of the exact total ${formatIdr(o.total)}.`
+      : `Your proof was not accepted. Upload a clear proof showing the exact total ${formatIdr(o.total)}.`,
     cta: "Upload new proof",
   },
   paid: {
-    subject: (t) => `Payment received — ${t}`,
+    subject: (t, b) => `${b} — Payment received for ${t}`,
     heading: "Payment received",
-    body: (o) => `Received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. ${o.outcome_line?.trim() || "This email is your receipt."}`,
+    body: (o) => `Thank you — we received ${formatIdr(o.total)}${o.paid_at ? ` on ${fullDateTime(o.paid_at)}` : ""}. ${o.outcome_line?.trim() || "This email is your receipt."}`,
     cta: "View order",
   },
   "paid-alert": {
-    subject: (t) => `[Payment] Paid — ${t}`,
+    subject: (t, b) => `${b} — paid: ${t}`,
     heading: "Order paid",
-    body: (o) => `Received ${formatIdr(o.total)} (order ${o.id}${o.source_plugin ? `, seller ${o.source_plugin}` : ""}).`,
+    body: (o) => `${buyerLabel(o)} paid ${formatIdr(o.total)}. Fulfillment runs automatically; open the payment admin only if something looks wrong.`,
     cta: "Open payment admin",
   },
   refund: {
-    subject: (t) => `Refund processed — ${t}`,
-    heading: "Refund processed",
-    body: (o) => `Refunded ${formatIdr(o.total)}; access removed. ${MANUAL_REFUND_COPY}`,
+    // Honest copy (acceptance 14): the money is NOT back yet when
+    // this sends — refund is manual bookkeeping + revoke, so the
+    // subject/heading say "in progress", never "processed/refunded".
+    subject: (t, b) => `${b} — refund in progress for ${t}`,
+    heading: "Refund in progress",
+    body: (o) => `Access for this purchase has been removed and a refund of ${formatIdr(o.total)} is being returned to you. ${MANUAL_REFUND_COPY.replace(/\.$/, "")}, so please allow time for it to reach your account.`,
     cta: "View order",
   },
   "expiry-warning": {
-    subject: (t) => `Your payment expires soon — ${t}`,
+    subject: (t, b) => `${b} — your payment for ${t} expires soon`,
     heading: "Your payment expires soon",
-    body: (o) => `${formatIdr(o.total)} expires${o.expires_at ? ` ${fullDateTime(o.expires_at)}` : " soon"}. Pay before then.`,
+    body: (o) => `Your order of ${formatIdr(o.total)} expires${o.expires_at ? ` ${fullDateTime(o.expires_at)}` : " soon"}. Pay before then so the order stays open.`,
     cta: "Complete payment",
   },
   expired: {
-    subject: (t) => `Order expired — ${t}`,
+    subject: (t, b) => `${b} — order expired: ${t}`,
     heading: "Order expired",
-    body: (o) => `Order of ${formatIdr(o.total)} expired — already transferred? Upload proof, do not pay again.`,
-    cta: "View order",
+    body: () => `This order has expired, so please do not pay it now. If you already transferred, upload your payment proof below instead of paying again.`,
+    cta: "Upload payment proof",
   },
   cancelled: {
-    subject: (t) => `Order cancelled — ${t}`,
+    subject: (t, b) => `${b} — order cancelled: ${t}`,
     heading: "Order cancelled",
-    body: (o) => `Order of ${formatIdr(o.total)} cancelled; nothing to pay — already transferred? Contact the admin.`,
+    body: (o, ctx) => ctx.contactEmail
+      ? `This order was cancelled and there is nothing to pay. If you already transferred, contact us at ${ctx.contactEmail} and we will help.`
+      : `This order was cancelled and there is nothing to pay. If you already transferred, contact the admin and we will help.`,
     cta: "View order",
   },
   "fulfillment-failed": {
-    subject: (t) => `[Payment] Fulfillment failed — ${t}`,
+    subject: (t, b) => `${b} — fulfillment failed: ${t}`,
     heading: "Fulfillment failed",
-    body: (o) => `Order ${o.id} is paid (${formatIdr(o.total)}) but fulfillment keeps failing. Retry it from Payment admin.`,
-    cta: "View order",
+    body: (o) => `${buyerLabel(o)} paid ${formatIdr(o.total)}, but fulfillment keeps failing. Retry it from the payment admin.`,
+    cta: "Open payment admin",
   },
 };
 
 export function renderCashierEmail(
   kind: CashierEmailKind, order: CashierOrderInfo,
-  opts: { payUrl: string; brand?: string; brandLogo?: string; accentColor?: string },
+  opts: CashierRenderOpts,
 ): { subject: string; html: string; text: string } {
   const title = order.product_title?.trim() || "Purchase";
+  const brand = opts.brand?.trim() || siteConfig.community.name;
+  const contactEmail = opts.contactEmail?.trim() || siteConfig.contactEmail;
   const c = COPY[kind];
-  const body = c.body(order);
-  const html = renderEmailTemplate({
-    brand: opts.brand, brandLogo: opts.brandLogo, accentColor: opts.accentColor,
+  const body = c.body(order, {
+    title, contactEmail, hasBank: !!opts.bank?.accountNumber?.trim(),
+  });
+  const rows = detailRows(kind, order, opts, title);
+  const staff = STAFF_KINDS.has(kind);
+  const greeting = !staff && firstName(order) ? `Hi ${firstName(order)},` : "";
+  // Cancelled help address is a mailto hyperlink in HTML, never a
+  // bare address the reader must copy (body text keeps it readable).
+  const bodyHtmlText = kind === "cancelled" && contactEmail
+    ? escapeHtml(body).replace(
+        escapeHtml(contactEmail),
+        `<a href="mailto:${escapeHtml(contactEmail)}" style="color:#3f5244;text-decoration:underline">${escapeHtml(contactEmail)}</a>`,
+      )
+    : escapeHtml(body);
+  const reason = staff
+    ? `You received this because you handle payments for ${brand}.`
+    : `You received this because of a purchase at ${brand}.`;
+  const html = renderTemplate({
+    brand, brandLogo: opts.brandLogo, accentColor: opts.accentColor,
     heading: c.heading,
-    bodyHtml: `<p style="font-size:16px;line-height:1.6">${escapeHtml(body)}</p>`,
+    preheader: body,
+    footerReason: reason,
+    bodyHtml: (greeting
+      ? `<p style="font-size:16px;line-height:1.6;margin:0 0 8px">${escapeHtml(greeting)}</p>`
+      : "")
+      + `<p style="font-size:16px;line-height:1.6;margin:0">${bodyHtmlText}</p>`
+      + rowsHtml(rows),
     ctaLabel: c.cta,
     ctaUrl: opts.payUrl,
-    afterCtaHtml: `<p style="font-size:12px;color:#5e5953">Order ${escapeHtml(order.id)}</p>`,
+    brandUrl: /^https?:\/\//.test(opts.payUrl)
+      ? opts.payUrl.replace(/^(https?:\/\/[^/]+).*$/, "$1")
+      : `https://${siteConfig.domain}`,
   });
-  const text = `${c.heading}\n\n${body}\n\n${c.cta}: ${opts.payUrl}\n\nOrder ${order.id}`;
-  return { subject: c.subject(title), html, text };
+  // Text structure: block 1 heading (+ greeting), block 2 the
+  // ≤2-sentence body, then detail rows, CTA link, footer reason.
+  const text = [
+    greeting ? `${c.heading}\n${greeting}` : c.heading,
+    body,
+    rowsText(rows),
+    `${c.cta}: ${opts.payUrl}`,
+    reason,
+  ].join("\n\n");
+  return { subject: c.subject(title, brand), html, text };
 }
 
 // --- Outbox -------------------------------------------------------------
@@ -194,13 +357,16 @@ export async function enqueueCashierEmail(db: any, input: {
   /** Seller outcome line, loaded into the paid receipt body. */
   outcomeLine?: string;
   brand?: string; brandLogo?: string; accentColor?: string;
+  bank?: CashierBankInfo | null;
+  contactEmail?: string | null;
 }): Promise<boolean> {
   const recipient = (input.recipient ?? "").trim();
   if (!recipient || !recipient.includes("@")) return false;
   await ensureCashierEmailTable(db);
   const rendered = renderCashierEmail(input.kind,
     input.outcomeLine ? { ...input.order, outcome_line: input.outcomeLine } : input.order,
-    { payUrl: input.payUrl, brand: input.brand, brandLogo: input.brandLogo, accentColor: input.accentColor });
+    { payUrl: input.payUrl, brand: input.brand, brandLogo: input.brandLogo,
+      accentColor: input.accentColor, bank: input.bank, contactEmail: input.contactEmail });
   const dedupe = `${input.kind}:${input.order.id}:${recipient.toLowerCase()}`
     + (input.dedupeSuffix ? `:${input.dedupeSuffix}` : "");
   return enqueueOutboxRow(db, cashierOutbox, {

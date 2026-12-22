@@ -1,6 +1,6 @@
 import { siteConfig } from "../../../site.config";
 import { PLUGIN_ID, SETTINGS_KEYS } from "./constants";
-import { sendViaMailketing, takeLastDeliveryMessageId } from "./mailer";
+import { sanitizeSubject, sendViaMailketing, takeLastDeliveryMessageId } from "./mailer";
 
 // Runtime-safe site door: NEVER import ./index at runtime — the
 // descriptor there evaluates new URL(..., import.meta.url), which is
@@ -62,6 +62,10 @@ export async function sendSiteEmail(
   source: string,
   options: { requirePipeline?: boolean } = {},
 ): Promise<SiteEmailResult> {
+  // Sanitize once at this door so the subject the pipeline delivers
+  // is byte-identical to the one takeLastDeliveryMessageId matches
+  // on; the mailer sanitizes again as the final gate (idempotent).
+  const cleanMessage: SiteEmailMessage = { ...message, subject: sanitizeSubject(message.subject) };
   const pipeline = (locals as { emdash?: { email?: EmailPipelineLike | null } } | null | undefined)
     ?.emdash?.email;
   if (pipeline && typeof pipeline.send === "function") {
@@ -70,8 +74,8 @@ export async function sendSiteEmail(
         "No email provider is selected. Select Mailketing in Settings > Email.",
       );
     }
-    await pipeline.send(message, source);
-    return { via: "pipeline", messageId: takeLastDeliveryMessageId(message.to, message.subject) };
+    await pipeline.send(cleanMessage, source);
+    return { via: "pipeline", messageId: takeLastDeliveryMessageId(cleanMessage.to, cleanMessage.subject) };
   }
   if (options.requirePipeline) {
     throw new SiteEmailNotConfiguredError(
@@ -95,10 +99,20 @@ export async function sendSiteEmail(
       "Mailketing is not configured. Set the API token and from email in the Mailketing dashboard in the admin.",
     );
   }
-  const result = await sendViaMailketing(message, {
+  // One sender identity (acceptance 13): the community brand name
+  // members recognize wins when it can be read; the saved plugin
+  // from-name and the site.config default are fallbacks only. The
+  // from email stays the configured sender on the site domain.
+  // Dynamic import: community email pulls the store graph, and this
+  // door must stay importable from anonymous host routes.
+  const brandName = await import("../../community/src/email")
+    .then((m) => m.communityBrandName())
+    .catch(() => "");
+  const result = await sendViaMailketing(cleanMessage, {
     apiToken,
     defaultFromEmail: fromEmail,
-    defaultFromName: typeof fromName === "string" && fromName.trim() ? fromName : siteConfig.mailFromName,
+    defaultFromName: brandName.trim()
+      || (typeof fromName === "string" && fromName.trim() ? fromName : siteConfig.mailFromName),
   });
   return { via: "direct", messageId: result.messageId };
 }

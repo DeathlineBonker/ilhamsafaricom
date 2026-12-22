@@ -3,8 +3,8 @@
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { canRoleNumber } from "./capability";
 import { getDb, assertActiveMember, logAdmin, type DeferFn } from "./store";
-import { notify } from "./notifications";
-import { notifyEvent } from "./email";
+import { emailForUser, notifyEvent } from "./email";
+import { bodyExcerpt } from "./portable";
 
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -13,6 +13,13 @@ export const REPORT_REASONS = [
   "spam", "harassment", "hate", "sexual", "violence", "misinformation", "other",
 ] as const;
 export const AUTO_HIDE_WEIGHT = 5;
+
+/** Human label for a report reason key; never show the raw key. */
+export const REPORT_REASON_LABELS: Record<string, string> = {
+  spam: "Spam", harassment: "Harassment", hate: "Hateful content",
+  sexual: "Sexual content", violence: "Violence",
+  misinformation: "Misinformation", other: "Other",
+};
 
 /** Pure: reporter weight. Staff report alone can auto-hide; trusted and
  *  established members count more; a fresh account counts least. */
@@ -38,10 +45,19 @@ export async function reportContent(
   const cleanReason = (REPORT_REASONS as readonly string[]).includes(reason) ? reason : "other";
   const activeP = assertActiveMember(reporter);
   const targetP = targetType === "post"
-    ? db.prepare("SELECT author_id, status, slug, category_id FROM community_posts WHERE id = ? AND community_id = ? AND deleted_at IS NULL")
-        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; status: string; slug: string | null; category_id: string | null }>()
-    : db.prepare("SELECT c.author_id, c.post_id, c.status, p.category_id FROM community_comments c LEFT JOIN community_posts p ON p.id = c.post_id WHERE c.id = ? AND c.community_id = ? AND c.deleted_at IS NULL")
-        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; post_id: string; status: string; category_id: string | null }>();
+    ? db.prepare(`SELECT p.author_id, p.status, p.slug, p.category_id, p.title, p.body,
+                    c.label AS category_label
+                  FROM community_posts p
+                  LEFT JOIN community_categories c ON c.id = p.category_id
+                  WHERE p.id = ? AND p.community_id = ? AND p.deleted_at IS NULL`)
+        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; status: string; slug: string | null; category_id: string | null; title: string; body: string; category_label: string | null }>()
+    : db.prepare(`SELECT c.author_id, c.post_id, c.status, c.body, p.category_id,
+                    p.title AS post_title, p.slug, cat.label AS category_label
+                  FROM community_comments c
+                  LEFT JOIN community_posts p ON p.id = c.post_id
+                  LEFT JOIN community_categories cat ON cat.id = p.category_id
+                  WHERE c.id = ? AND c.community_id = ? AND c.deleted_at IS NULL`)
+        .bind(targetId, COMMUNITY_ID).first<{ author_id: string; post_id: string; status: string; body: string; category_id: string | null; post_title: string | null; slug: string | null; category_label: string | null }>();
   const existingP = db.prepare(
     `SELECT id FROM community_reports WHERE community_id = ? AND reporter_id = ?
        AND target_type = ? AND target_id = ? AND status = 'open'`,
@@ -69,6 +85,21 @@ export async function reportContent(
     `SELECT COALESCE(SUM(weight), 0) AS w FROM community_reports
      WHERE community_id = ? AND target_type = ? AND target_id = ? AND status = 'open'`,
   ).bind(COMMUNITY_ID, targetType, targetId).first<{ w: number }>();
+  // Accurate copy data: what was reported, by whom, for what.
+  const reasonLabel = REPORT_REASON_LABELS[cleanReason] ?? "Other";
+  const postTitle = ((target as { title?: string; post_title?: string | null }).title
+    ?? (target as { post_title?: string | null }).post_title ?? "")
+    .replace(/https?:\/\/\S+/g, "").trim();
+  const excerpt = bodyExcerpt(target.body ?? "", null, 180)
+    .replace(/https?:\/\/\S+/g, "[link]");
+  const what = targetType === "post"
+    ? `post "${postTitle || "Untitled post"}"`
+    : `comment on "${postTitle || "a post"}"`;
+  const reporterRow = await db.prepare(
+    "SELECT display_name FROM community_profiles WHERE user_id = ?",
+  ).bind(reporter.id).first<{ display_name: string }>().catch(() => null);
+  const reporterName = reporterRow?.display_name?.trim() || "A member";
+  const category = target.category_label ? ` in ${target.category_label}` : "";
   let autoHidden = false;
   if (shouldAutoHide(total?.w ?? 0) && target.status === "published") {
     const table = targetType === "post" ? "community_posts" : "community_comments";
@@ -79,22 +110,49 @@ export async function reportContent(
       `weight ${total?.w ?? 0}`, cleanReason);
     const href = targetType === "post"
       ? `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? targetId}`
-      : `${COMMUNITY_PATH}/feed/${(target as { post_id?: string }).post_id ?? ""}?comment=${targetId}`;
-    const note = notify(target.author_id, reporter.id, "moderation",
-      `Your ${targetType} was hidden after member reports and is waiting for moderator review.`, href);
-    if (opts.defer) opts.defer(note); else await note;
+      : `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? (target as { post_id?: string }).post_id ?? ""}?comment=${targetId}`;
+    // Author hears it realtime (mandatory moderation lane), not bell
+    // only: their content just disappeared. Dedupe carries the
+    // transition moment — a later restore + second auto-hide is a
+    // new event, while this transition itself can only fire once
+    // (the content is no longer published afterwards).
+    const note = (async () => notifyEvent({
+      kind: "moderation", actorId: "system",
+      recipients: [{ user_id: target.author_id,
+        email: await emailForUser(target.author_id).catch(() => "") }],
+      text: `Your ${what} was hidden after member reports and is waiting for moderator review.`,
+      href,
+      email: {
+        subject: `Your ${targetType} was hidden pending review: "${postTitle || "Untitled"}"`,
+        body: `Your ${what}${category} was hidden after member reports and is waiting for moderator review. This is not a final decision — a moderator will review it and it can be restored.${excerpt ? `\n\n"${excerpt}"` : ""}`,
+        ctaLabel: targetType === "post" ? "View your post" : "View your comment",
+        ctaPath: href,
+      },
+      emailKind: "moderation_auto_hidden",
+      dedupeKey: `report-auto-hidden:${targetType}:${targetId}:${now()}`,
+    }))();
+    if (opts.defer) opts.defer(note); else await note.catch(() => {});
   }
   // Alert the team on the first open report and again if it auto-hides;
-  // intermediate reports just join the queue (no flood).
+  // intermediate reports just join the queue (no flood). The auto-hide
+  // alert is an escalation with different copy, not a repeat.
   if ((total?.w ?? 0) === weight || autoHidden) {
+    const subject = autoHidden
+      ? `Auto-hidden after reports: ${what}`
+      : `Reported ${targetType}: "${postTitle || "Untitled"}"`;
+    const body = autoHidden
+      ? `${reporterName} reported the ${what}${category} (${reasonLabel}). Member reports have now hidden it automatically, so it is no longer visible and needs moderator review.${excerpt ? `\n\n"${excerpt}"` : ""}`
+      : `${reporterName} reported the ${what}${category} (${reasonLabel}). It is still visible; review it in the moderation queue.${excerpt ? `\n\n"${excerpt}"` : ""}`;
     const alert = notifyEvent({
       kind: "team", actorId: reporter.id, audience: "moderators",
       categoryId: target.category_id ?? null, excludeUserId: reporter.id,
-      text: `A member reported a ${targetType}. Open the moderation queue to review it.`,
+      // Fragment: bell UI/summary prefixes the reporter's name.
+      text: autoHidden
+        ? `reported the ${what}${category} (${reasonLabel}) — auto-hidden after reports, needs moderator review`
+        : `reported the ${what}${category} (${reasonLabel}) — needs moderator review`,
       href: `${COMMUNITY_PATH}/manage#overview`,
       email: {
-        subject: "Content reported",
-        body: `A member reported a ${targetType}. Open the moderation queue to review it.`,
+        subject, body,
         ctaLabel: "Open moderation", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
       },
       dedupeKey: `report:${targetType}:${targetId}:${autoHidden ? "hidden" : "open"}:${now().slice(0, 10)}`,

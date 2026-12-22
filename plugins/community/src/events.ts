@@ -10,6 +10,7 @@ import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { eventFull } from "./tier-experience";
+import { validTimeZone } from "../../../src/lib/format";
 
 const SELECT = `SELECT e.id, e.title, e.description, e.description_pt, e.starts_at, e.ends_at,
   e.timezone, e.location, e.join_url, e.cover_url, e.gate_tier, e.gate_level, e.status, e.capacity,
@@ -174,21 +175,30 @@ async function notifyEventChange(
   if (!cancelled && !changed) return;
   const recipients = await goingRecipients(id);
   if (!recipients.length) return;
-  const when = after
-    ? new Date(after.starts_at).toLocaleString("en-GB",
-        { timeZone: after.timezone || "Asia/Makassar", dateStyle: "medium", timeStyle: "short" })
+  const fmt = (iso: string, tz: string) => new Date(iso).toLocaleString("en-GB",
+    { timeZone: validTimeZone(tz), dateStyle: "medium", timeStyle: "short" });
+  const tz = validTimeZone(after?.timezone || before.timezone);
+  const oldWhen = `${fmt(before.starts_at, before.timezone)} to ${fmt(before.ends_at, before.timezone)} (${validTimeZone(before.timezone)})`;
+  const newWhen = after
+    ? `${fmt(after.starts_at, after.timezone)} to ${fmt(after.ends_at, after.timezone)} (${tz})`
     : "";
   const title = after?.title ?? before.title;
+  // Join link is a labelled hyperlink (email links), never a raw
+  // URL in the body; the text version carries it labelled.
   await notifyEvent({
     kind: "event", actorId: "system", recipients, lane: "mandatory",
-    text: cancelled ? `${title} was cancelled` : `${title} changed: now ${when}`,
+    text: cancelled
+      ? `${title} was cancelled (was ${oldWhen})`
+      : `${title} changed: was ${oldWhen}, now ${newWhen}`,
     href: `${COMMUNITY_PATH}/calendar`,
     email: cancelled
       ? { subject: `Cancelled: ${title}`,
-          body: `The event "${title}" was cancelled. You no longer need to attend.`,
+          body: `The event "${title}" was cancelled. It was scheduled for ${oldWhen}${before.location ? ` at ${before.location}` : ""}. You no longer need to attend.`,
           ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` }
       : { subject: `Changed: ${title}`,
-          body: `"${title}" now starts ${when} (${after!.timezone || "Asia/Makassar"}).${after!.location ? ` Location: ${after!.location}.` : ""}${after!.join_url ? ` Join: ${after!.join_url}` : ""}`,
+          body: `"${title}" moved from ${oldWhen} to ${newWhen}.${after!.location ? ` Location: ${after!.location}.` : ""}`,
+          links: after!.join_url
+            ? [{ label: "Join the event", url: after!.join_url }] : undefined,
           ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` },
     emailKind: cancelled ? "event_cancelled" : "event_changed",
     dedupeKey: cancelled
@@ -225,12 +235,15 @@ export async function deleteEvent(id: string): Promise<{ id: string; deleted: tr
     .bind(id, COMMUNITY_ID).run();
   // RSVPs are gone; notify the captured going list directly.
   if (before && recipients.length) {
+    const fmt = (iso: string) => new Date(iso).toLocaleString("en-GB",
+      { timeZone: validTimeZone(before.timezone), dateStyle: "medium", timeStyle: "short" });
+    const was = `${fmt(before.starts_at)} to ${fmt(before.ends_at)} (${validTimeZone(before.timezone)})`;
     await notifyEvent({
       kind: "event", actorId: "system", recipients, lane: "mandatory",
-      text: `${before.title} was cancelled`,
+      text: `${before.title} was cancelled (was ${was})`,
       href: `${COMMUNITY_PATH}/calendar`,
       email: { subject: `Cancelled: ${before.title}`,
-        body: `The event "${before.title}" was cancelled. You no longer need to attend.`,
+        body: `The event "${before.title}" was cancelled. It was scheduled for ${was}${before.location ? ` at ${before.location}` : ""}. You no longer need to attend.`,
         ctaLabel: "Open calendar", ctaPath: `${COMMUNITY_PATH}/calendar` },
       emailKind: "event_cancelled",
       dedupeKey: `event-cancelled:${id}:${before.starts_at}`,

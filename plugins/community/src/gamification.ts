@@ -6,7 +6,7 @@ import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { canRoleNumber } from "./capability";
 import { membershipStaffRoles } from "./identity";
 import { effectiveTierSql, ownerUserIdSql } from "./schema";
-import { normalizeRichBody } from "./portable";
+import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   gateForResource, normalizeBloom,
   isSafeUrl,
@@ -56,15 +56,25 @@ export async function awardPoints(
     const newLevel = levelForPoints((before?.points_total ?? 0) + points, levelConfig);
     if (newLevel > oldLevel) {
       const title = levelTitle(newLevel, levelConfig);
+      const totalPoints = (before?.points_total ?? 0) + points;
+      // Accurate claim only: the level check now passes for content
+      // gated at this level; a plan gate on the same content still
+      // applies. Name the actual unlocks when there are any.
+      const unlocks = (await levelUnlocks().catch(() => ({} as Record<number, string[]>)))
+        [newLevel] ?? [];
+      const unlockLine = unlocks.length
+        ? ` That includes ${unlocks.join(", ")} gated at Level ${newLevel}.`
+        : "";
+      const body = `You reached Level ${newLevel} - ${title}, with ${totalPoints} points. Content gated at Level ${newLevel} or below now passes the level check for you (a plan gate on the same content still applies).${unlockLine} Keep creating — progress here is earned, never bought.`;
       await notifyEvent({
         kind: "level_up", actorId: "system",
         recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
-        text: `You reached Level ${newLevel}. Level-gated content is now open.`,
+        text: `You reached Level ${newLevel} - ${title} (${totalPoints} points).${unlockLine}`,
         href: `${COMMUNITY_PATH}/leaderboard`,
         email: {
-          subject: `You reached Level ${newLevel}`,
-          body: `You reached Level ${newLevel} - ${title}. Anything gated at this level is now open to you. Keep creating — progress here is earned, never bought.`,
-          ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH,
+          subject: `You reached Level ${newLevel} - ${title}`,
+          body,
+          ctaLabel: "See the leaderboard", ctaPath: `${COMMUNITY_PATH}/leaderboard`,
         },
         emailKind: "level_up",
         dedupeKey: `level-up:${userId}:${newLevel}`,
@@ -650,13 +660,18 @@ export async function submitQuest(
     "SELECT display_name FROM community_profiles WHERE user_id = ?",
   ).bind(user.id).first<{ display_name: string }>().catch(() => null);
   const memberName = profile?.display_name ?? "";
+  const questTitle = quest.title.replace(/https?:\/\/\S+/g, "").trim() || "Untitled quest";
+  const excerpt = bodyExcerpt(body, rich.body_pt, 180)
+    .replace(/https?:\/\/\S+/g, "[link]");
+  const submissionBody = `${memberName || "A member"} submitted work for the quest "${questTitle}" (${quest.points} points on approval).${excerpt ? `\n\n"${excerpt}"` : ""}${linkUrl.trim() ? "\n\nThe submission includes a link." : ""}\n\nReview it in Manage or the Quests tab.`;
   await notifyEvent({
     kind: "team", actorId: user.id, audience: "team", excludeUserId: user.id,
-    text: `${memberName || "A member"} submitted work for "${quest.title}" — quest submission waiting for review`,
+    // Fragment: bell UI/summary prefixes the actor name.
+    text: `submitted work for "${questTitle}" (${quest.points} points) — quest submission waiting for review${excerpt ? `: "${excerpt}"` : ""}`,
     href: `${COMMUNITY_PATH}/quests`,
     email: {
-      subject: "Quest submission waiting for review",
-      body: `${memberName || "A member"} submitted work for "${quest.title}". Review it in Manage or the Quests tab.`,
+      subject: `Quest submission to review: "${questTitle}" by ${memberName || "a member"}`,
+      body: submissionBody,
       ctaLabel: "Review submissions", ctaPath: `${COMMUNITY_PATH}/quests`,
     },
     emailKind: "quest_submission",
@@ -687,12 +702,12 @@ export async function reviewSubmission(
 ): Promise<{ id: string; status: string }> {
   const db = await getDb();
   const sub = await db.prepare(
-    `SELECT s.quest_id, s.user_id, s.status,
+    `SELECT s.quest_id, s.user_id, s.status, q.title AS quest_title,
             COALESCE(s.points_snapshot, q.points) AS points
        FROM community_quest_submissions s
      JOIN community_quests q ON q.id = s.quest_id WHERE s.id = ? AND s.community_id = ?`,
   ).bind(submissionId, COMMUNITY_ID)
-    .first<{ quest_id: string; user_id: string; status: string; points: number }>();
+    .first<{ quest_id: string; user_id: string; status: string; quest_title: string; points: number }>();
   if (!sub) throw new Error("Submission not found");
   // Stage 7: nobody reviews their own submission — a staff/mentor
   // member must not approve themself and mint quest points. Checked
@@ -712,17 +727,31 @@ export async function reviewSubmission(
   if (!claim.meta?.changes) throw new Error("Submission already reviewed");
   if (decision === "approved")
     await awardPoints(sub.user_id, "quest", sub.points, `quest:${sub.quest_id}:${sub.user_id}`);
+  const reviewer = reviewerId ? await db.prepare(
+    "SELECT display_name FROM community_profiles WHERE user_id = ?",
+  ).bind(reviewerId).first<{ display_name: string }>().catch(() => null) : null;
+  const mentorName = reviewer?.display_name?.trim();
+  const questTitle = (sub.quest_title ?? "").replace(/https?:\/\/\S+/g, "").trim() || "your quest";
+  const noteLine = note.trim()
+    ? `\n\n${mentorName ? `${mentorName}'s note` : "Mentor note"}: "${note.trim()}"`
+    : "";
+  const decisionBody = decision === "approved"
+    ? `Your submission for "${questTitle}" was approved${mentorName ? ` by ${mentorName}` : ""}. ${sub.points} ${sub.points === 1 ? "point was" : "points were"} added to your total.${noteLine}`
+    : `Your submission for "${questTitle}" was sent back for revision${mentorName ? ` by ${mentorName}` : ""}. No points were added yet — update your submission in Quests and send it again.${noteLine || "\n\nNo mentor note was left with this decision."}`;
   await notifyEvent({
     kind: "quest_review", actorId: reviewerId,
     recipients: [{ user_id: sub.user_id, email: await emailForUser(sub.user_id).catch(() => "") }],
+    // Fragment when the mentor is named (bell UI/summary prefixes
+    // the actor name); "A mentor" fallback only when unnamed.
     text: decision === "approved"
-      ? `quest approved (+${sub.points} pts)` : "quest sent back for revision",
+      ? `${mentorName ? "" : "A mentor "}approved your quest "${questTitle}" (+${sub.points} pts)${note.trim() ? `: "${note.trim()}"` : ""}`
+      : `${mentorName ? "" : "A mentor "}sent your quest "${questTitle}" back for revision${note.trim() ? `: "${note.trim()}"` : ""}`,
     href: `${COMMUNITY_PATH}/quests`,
     email: {
-      subject: decision === "approved" ? "Quest approved" : "Quest sent back for revision",
-      body: decision === "approved"
-        ? "Your quest submission was approved and points were added."
-        : "Your quest submission needs another pass. Open Quests to see the review.",
+      subject: decision === "approved"
+        ? `Quest approved: "${questTitle}" (+${sub.points} pts)`
+        : `Quest sent back for revision: "${questTitle}"`,
+      body: decisionBody,
       ctaLabel: "Open Quests", ctaPath: `${COMMUNITY_PATH}/quests`,
     },
     emailKind: "quest_decision",

@@ -107,9 +107,12 @@ describe("stage 4 price promise", () => {
 
 describe("stage 5 notification/email", () => {
   const email = src("plugins/community/src/email.ts");
-  test("unsubscribe token stable, never rotated on enqueue", () => {
-    expect(email).toContain("unsubscribe_token IS NULL");
-    expect(email).not.toContain("ON CONFLICT(community_id, user_id) DO UPDATE SET unsubscribe_token_hash");
+  test("unsubscribe token hash-only and rotatable (email contract 2026-12-22)", () => {
+    // Behaviour: plaintext column is only ever nulled, never written
+    // with a token; rotation replaces the hash so old links die.
+    expect(email).toContain("unsubscribe_token = NULL");
+    expect(email).not.toMatch(/unsubscribe_token\s*=\s*(?!NULL)[?a-z]/);
+    expect(email).toContain("unsubscribe_token_hash = excluded.unsubscribe_token_hash");
     expect(src("plugins/community/src/schema.ts")).toContain('"unsubscribe_token", "unsubscribe_token TEXT"');
   });
   test("outbox stuck sending is reclaimed with a claim stamp", () => {

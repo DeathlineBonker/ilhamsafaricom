@@ -171,17 +171,47 @@ export function mediaPlain(raw: unknown): string {
   if (b.kind === "embed") return embedPageUrl(b);
   return b.src && isSafeMediaSrc(b.src) ? b.src.trim() : "";
 }
+/** Email media: absolute https URLs only, images capped at the
+ *  template's inner width (512px) with a meaningful alt (author
+ *  alt, else caption, else a plain description — never empty,
+ *  never a filename), and every non-image kind as a labeled
+ *  underlined hyperlink, never a visible raw URL. */
 export function renderMediaEmailHtml(raw: unknown, origin: string): string {
   const b = legacyToMedia(raw); if (!b) return "";
-  const abs = (s: string) => s.startsWith("/") ? origin + s : s;
-  if (b.kind === "image" && b.src && isSafeMediaSrc(b.src))
-    return `<p style="margin:0 0 14px"><img src="${escapeHtml(abs(b.src.trim()))}" alt="${escapeHtml(b.alt ?? "")}" style="max-width:100%;height:auto;border-radius:8px"></p>`;
-  if (b.kind === "embed" && b.provider) { const t = embedThumbnail(b);
-    const label = embedCategory(b.provider) === "presentation" ? "Open presentation" : "Watch video";
-    return t ? `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}"><img src="${escapeHtml(t)}" alt="${label}" width="480" height="360" style="max-width:100%;height:auto;border-radius:8px"></a></p>`
-      : `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}">${label}</a></p>`; }
-  const plain = mediaPlain(b);
-  return plain ? `<p style="margin:0 0 14px"><a href="${escapeHtml(abs(plain))}">${escapeHtml(b.name || plain)}</a></p>` : "";
+  const base = origin.replace(/\/$/, "");
+  const abs = (s: string) => s.startsWith("//") ? `https:${s}`
+    : s.startsWith("/") ? base + s
+    : s.replace(/^http:\/\//i, "https://");
+  const link = (href: string, label: string) =>
+    `<p style="margin:0 0 14px"><a href="${escapeHtml(abs(href))}" style="color:#3f5244;text-decoration:underline">${escapeHtml(label)}</a></p>`;
+  if (b.kind === "image" && b.src && isSafeMediaSrc(b.src)) {
+    const width = Math.min(512, Math.max(1, Math.round(b.width ?? 512)));
+    const alt = (b.alt ?? "").trim() || (b.caption ?? "").trim()
+      || "Image shared in the community";
+    return `<p style="margin:0 0 14px"><img src="${escapeHtml(abs(b.src.trim()))}" alt="${escapeHtml(alt)}" width="${width}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;border-radius:8px"></p>` +
+      (b.caption && b.caption.trim() !== alt
+        ? `<p style="margin:-8px 0 14px;font-size:13px;color:#5e5953">${escapeHtml(b.caption)}</p>` : "");
+  }
+  if (b.kind === "embed" && b.provider) {
+    const t = embedThumbnail(b);
+    const label = embedCategory(b.provider) === "presentation"
+      ? "Open presentation" : "Watch video";
+    const alt = (b.caption ?? "").trim() || label;
+    return t
+      ? `<p style="margin:0 0 14px"><a href="${escapeHtml(embedPageUrl(b))}" style="text-decoration:underline"><img src="${escapeHtml(abs(t))}" alt="${escapeHtml(alt)}" width="512" style="display:block;width:100%;max-width:512px;height:auto;border:0;border-radius:8px"></a></p>`
+      : link(embedPageUrl(b), label);
+  }
+  if (!b.src || !isSafeMediaSrc(b.src)) return "";
+  const fallback = b.kind === "video" ? "Watch video"
+    : b.kind === "audio" ? "Listen to audio"
+    : b.kind === "link" ? "Open link"
+    : /\.pdf(?:[?#]|$)/i.test(b.src) ? "Open PDF document" : "Download file";
+  let label = (b.name ?? "").trim() || (b.caption ?? "").trim() || fallback;
+  if (/^https?:\/\//i.test(label)) {
+    try { label = new URL(label).hostname.replace(/^www\./, ""); }
+    catch { label = fallback; }
+  }
+  return link(b.src.trim(), label);
 }
 
 // ── Upload + serve spec (R3): ONE table client and server both read.

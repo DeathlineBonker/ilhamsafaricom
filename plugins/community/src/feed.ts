@@ -47,6 +47,7 @@ import {
 import {
   collectMemberMentions, mentionNamesRecord, notifyMentions, resolveMemberMentions,
 } from "./member-mentions";
+import { displayNameOf } from "./notifications";
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
@@ -846,12 +847,37 @@ async function mentionRecipients(
   return checks.filter((id): id is string => !!id);
 }
 
+/** Copy helpers for notifications/email: a title/excerpt that never
+ *  carries a raw URL into a bell or an email body. */
+const cleanTitle = (t: string | null | undefined): string =>
+  (t ?? "").replace(/https?:\/\/\S+/g, "").trim();
+const excerptOf = (body: string | null | undefined, max = 180): string =>
+  body ? bodyExcerpt(body, null, max).replace(/https?:\/\/\S+/g, "[link]") : "";
+/** Human sentence for a system hold_reason; the raw key never shows. */
+function humanHoldReason(raw: string): string {
+  const reason = (raw ?? "").trim();
+  if (!reason) return "it needs moderator approval before it is visible";
+  if (reason.startsWith("raid mode"))
+    return "approval is required for all new content right now";
+  if (reason.startsWith("evasion review"))
+    return "the author's account needs a moderator identity check";
+  if (reason.startsWith("moderation:"))
+    return "first posts from new members are reviewed before they are visible";
+  if (reason.startsWith("edit:"))
+    return "the edit added links and needs moderator approval";
+  return reason.split(";").map((part) => part.trim()
+    .replace(/^(spam|automod|sandbox):\s*/, "")
+    .replace(/_/g, " ")).filter(Boolean).join("; ")
+    || "it needs moderator approval before it is visible";
+}
+
 /** Notify mentions stored in a body_pt that just became published
  *  (moderation approve / trust / restore). Deduped in notifyMentions. */
 async function notifyStoredMentions(opts: {
   actorId: string; body_pt: string | null; kind: "post" | "comment";
   href: string; contentKey: string; gate: { tier: string; level: number };
   postId?: string; defer?: DeferFn; excludeIds?: string[];
+  title?: string; excerpt?: string;
 }): Promise<void> {
   // With a defer context the whole resolve+notify chain leaves the
   // response path; without one it is awaited as before.
@@ -869,7 +895,8 @@ async function notifyStoredMentions(opts: {
   const recipients = await mentionRecipients(
     [...new Set(ids)].filter((id) => !exclude.has(id)), opts.gate, opts.postId);
   await notifyMentions({ actorId: opts.actorId, memberIds: recipients,
-    kind: opts.kind, href: opts.href, contentKey: opts.contentKey });
+    kind: opts.kind, href: opts.href, contentKey: opts.contentKey,
+    title: opts.title, excerpt: opts.excerpt });
 }
 
 /** Pure: who gets a bell for a comment that just became visible.
@@ -879,15 +906,23 @@ async function notifyStoredMentions(opts: {
 export function commentRecipientBells(input: {
   authorId: string; postAuthorId: string;
   parentAuthorId?: string | null; hasParent?: boolean;
+  authorName?: string; postTitle?: string; excerpt?: string;
 }): { userId: string; text: string }[] {
   const out: { userId: string; text: string }[] = [];
+  // Bell text is a fragment: the bell UI renders actor_name before
+  // it and the daily summary prefixes the actor name, so the name
+  // must not lead the text (it would show twice). Title/excerpt
+  // stay; subject/body email still name the actor in full.
+  const title = cleanTitle(input.postTitle);
+  const excerpt = input.excerpt ? `: "${input.excerpt}"` : "";
   if (input.postAuthorId && input.postAuthorId !== input.authorId)
     out.push({ userId: input.postAuthorId,
-      text: input.hasParent ? "replied in your post" : "commented on your post" });
+      text: `${input.hasParent ? "replied in" : "commented on"} your post${title ? ` "${title}"` : ""}${excerpt}` });
   if (input.hasParent && input.parentAuthorId
     && input.parentAuthorId !== input.authorId
     && input.parentAuthorId !== input.postAuthorId)
-    out.push({ userId: input.parentAuthorId, text: "replied to your comment" });
+    out.push({ userId: input.parentAuthorId,
+      text: `replied to your comment${title ? ` on "${title}"` : ""}${excerpt}` });
   return out;
 }
 
@@ -900,26 +935,34 @@ export function commentRecipientBells(input: {
 async function notifyCommentRecipients(opts: {
   commentId: string; authorId: string; postId: string; postSlug?: string | null;
   postAuthorId: string; parentAuthorId?: string | null; hasParent?: boolean;
-  defer?: DeferFn;
+  defer?: DeferFn; postTitle?: string; commentBody?: string;
 }): Promise<void> {
   const href = `${COMMUNITY_PATH}/feed/${opts.postSlug ?? opts.postId}?comment=${opts.commentId}`;
-  const bells = commentRecipientBells(opts);
-  if (!bells.length) return;
+  if (!commentRecipientBells(opts).length) return;
   await sideEffect(opts, (async () => {
-    for (const b of bells)
+    const authorName = await displayNameOf(opts.authorId);
+    const postTitle = cleanTitle(opts.postTitle);
+    const excerpt = excerptOf(opts.commentBody);
+    const bells = commentRecipientBells({ ...opts, authorName, postTitle, excerpt });
+    for (const b of bells) {
+      const onOwnPost = b.userId === opts.postAuthorId;
+      const subject = onOwnPost
+        ? `${authorName} ${opts.hasParent ? "replied in" : "commented on"} your post${postTitle ? ` "${postTitle}"` : ""}`
+        : `${authorName} replied to your comment${postTitle ? ` on "${postTitle}"` : ""}`;
       await notifyEvent({
         kind: "comment", actorId: opts.authorId,
         recipients: [{ user_id: b.userId, email: await emailForUser(b.userId).catch(() => "") }],
         text: b.text, href,
-        email: b.userId === opts.postAuthorId
-          ? { subject: "New comment on your post", body: "Someone commented on your post.",
-              ctaLabel: "Read it", ctaPath: `${COMMUNITY_PATH}/feed/${opts.postId}` }
-          : { subject: "New reply to your comment", body: "Someone replied to your comment.",
-              ctaLabel: "Read it", ctaPath: href },
+        email: {
+          subject,
+          body: `${subject}.${excerpt ? `\n\n"${excerpt}"` : ""}`,
+          ctaLabel: "Read the comment", ctaPath: href,
+        },
         emailKind: "comment",
         dedupeKey: `comment-recipient:${opts.commentId}:${b.userId}`,
         groupKey: `comment:${opts.postId}`,
       });
+    }
   })());
 }
 
@@ -975,9 +1018,9 @@ export async function createPost(
   const richP = resolveMemberMentions(
     normalizeRichBody(input.body, input.body_pt, "member"));
   const catP = db
-    .prepare("SELECT id, gate_tier, gate_level, gate_read_only, slowmode_seconds FROM community_categories WHERE community_id = ? AND slug = ? AND kind = 'feed'")
+    .prepare("SELECT id, label, gate_tier, gate_level, gate_read_only, slowmode_seconds FROM community_categories WHERE community_id = ? AND slug = ? AND kind = 'feed'")
     .bind(COMMUNITY_ID, input.category_slug)
-    .first<{ id: string; gate_tier: string | null; gate_level: number;
+    .first<{ id: string; label: string; gate_tier: string | null; gate_level: number;
       gate_read_only: number; slowmode_seconds: number | null }>();
   for (const p of [ctxP, richP, catP]) p.catch(() => {});
   await canWrite;
@@ -1062,23 +1105,31 @@ export async function createPost(
       const recipients = await mentionRecipients(rich.memberIds, {
         tier: categoryGateTier ?? "free", level: categoryGateLevel }, id);
       await notifyMentions({ actorId: author.id, memberIds: recipients,
-        kind: "post", href: `${COMMUNITY_PATH}/feed/${slug}`, contentKey: `post:${id}` });
+        kind: "post", href: `${COMMUNITY_PATH}/feed/${slug}`, contentKey: `post:${id}`,
+        title: input.title, excerpt: rich.body });
     })());
   }
   if (status === "pending")
-    await sideEffect(opts, notifyEvent({
-      kind: "team", actorId: author.id, audience: "moderators",
-      categoryId, excludeUserId: author.id,
-      text: "Post waiting for approval",
-      href: `${COMMUNITY_PATH}/manage#overview`,
-      email: {
-        subject: "Post waiting for approval",
-        body: `A post is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
-        ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
-      },
-      emailKind: "queue_pending",
-      dedupeKey: `queue-post:${id}`,
-    }).catch(() => {}));
+    await sideEffect(opts, (async () => {
+      const authorName = await displayNameOf(author.id);
+      const title = cleanTitle(input.title) || "Untitled post";
+      const excerpt = excerptOf(rich.body);
+      const subject = `Post waiting for approval: "${title}" by ${authorName}`;
+      await notifyEvent({
+        kind: "team", actorId: author.id, audience: "moderators",
+        categoryId, excludeUserId: author.id,
+        // Fragment: bell UI/summary prefixes the actor name.
+        text: `posted "${title}" in ${cat.label} — waiting for approval`,
+        href: `${COMMUNITY_PATH}/manage#overview`,
+        email: {
+          subject,
+          body: `${authorName} posted "${title}" in ${cat.label}. It is waiting in the moderation queue because ${humanHoldReason(verdict.hold_reason)}.${excerpt ? `\n\n"${excerpt}"` : ""}`,
+          ctaLabel: "Review in Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
+        },
+        emailKind: "queue_pending",
+        dedupeKey: `queue-post:${id}`,
+      });
+    })().catch(() => {}));
   return { id, slug, status, broadcast, broadcast_queued: broadcastQueued,
     body: rich.body, body_pt: rich.body_pt, mention_names: rich.mentionNames };
 }
@@ -1120,11 +1171,13 @@ export async function createComment(
           top_author_id: string }>()
     : Promise.resolve(null);
   const postCatP = db.prepare(
-    `SELECT p.category_id, c.slowmode_seconds FROM community_posts p
+    `SELECT p.category_id, c.slowmode_seconds, c.label AS category_label
+       FROM community_posts p
       LEFT JOIN community_categories c ON c.id = p.category_id
       WHERE p.id = ?`,
   ).bind(input.post_id)
-    .first<{ category_id: string | null; slowmode_seconds: number | null }>();
+    .first<{ category_id: string | null; slowmode_seconds: number | null;
+      category_label: string | null }>();
   for (const p of [ctxP, postP, richP, parentP, postCatP]) p.catch(() => {});
   await canWrite;
   const ctx = await ctxP;
@@ -1185,7 +1238,8 @@ export async function createComment(
     const commentHref = `${COMMUNITY_PATH}/feed/${post.slug ?? input.post_id}?comment=${id}`;
     await notifyCommentRecipients({ commentId: id, authorId: author.id,
       postId: input.post_id, postSlug: post.slug, postAuthorId: post.author_id,
-      parentAuthorId: replyToAuthorId, hasParent: !!parentId, defer: opts.defer });
+      parentAuthorId: replyToAuthorId, hasParent: !!parentId, defer: opts.defer,
+      postTitle: post.title, commentBody: rich.body });
     await sideEffect(opts, (async () => {
       if (rich.memberIds.length) {
         const gate = postGate(post);
@@ -1197,24 +1251,32 @@ export async function createComment(
         const recipients = await mentionRecipients(mentionIds, gate, input.post_id);
         await notifyMentions({ actorId: author.id, memberIds: recipients,
           kind: "comment", href: commentHref,
-          contentKey: `comment:${id}` });
+          contentKey: `comment:${id}`,
+          title: post.title, excerpt: rich.body });
       }
     })());
   }
   if (status === "pending")
-    await sideEffect(opts, notifyEvent({
-      kind: "team", actorId: author.id, audience: "moderators",
-      categoryId: postCat?.category_id ?? null, excludeUserId: author.id,
-      text: "Comment waiting for approval",
-      href: `${COMMUNITY_PATH}/manage#overview`,
-      email: {
-        subject: "Comment waiting for approval",
-        body: `A comment is waiting in the moderation queue (${verdict.hold_reason || "approval required"}).`,
-        ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
-      },
-      emailKind: "queue_pending",
-      dedupeKey: `queue-comment:${id}`,
-    }).catch(() => {}));
+    await sideEffect(opts, (async () => {
+      const authorName = await displayNameOf(author.id);
+      const title = cleanTitle(post.title) || "a post";
+      const excerpt = excerptOf(rich.body);
+      const category = postCat?.category_label ? ` in ${postCat.category_label}` : "";
+      await notifyEvent({
+        kind: "team", actorId: author.id, audience: "moderators",
+        categoryId: postCat?.category_id ?? null, excludeUserId: author.id,
+        // Fragment: bell UI/summary prefixes the actor name.
+        text: `commented on "${title}"${category} — waiting for approval`,
+        href: `${COMMUNITY_PATH}/manage#overview`,
+        email: {
+          subject: `Comment waiting for approval on "${title}" by ${authorName}`,
+          body: `${authorName} commented on "${title}"${category}. The comment is waiting in the moderation queue because ${humanHoldReason(verdict.hold_reason)}.${excerpt ? `\n\n"${excerpt}"` : ""}`,
+          ctaLabel: "Review in Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
+        },
+        emailKind: "queue_pending",
+        dedupeKey: `queue-comment:${id}`,
+      });
+    })().catch(() => {}));
   return { id, status, body: rich.body, body_pt: rich.body_pt,
     parent_id: parentId, reply_to_id: input.reply_to_id ?? null,
     mention_names: rich.mentionNames };
@@ -1241,12 +1303,12 @@ export async function toggleLike(
     ? gateContext(userId) : Promise.resolve<GateContext | null>(null);
   const targetP = targetType === "post"
     ? db.prepare(
-        `SELECT p.author_id AS x, p.id AS post_id, ${gateCols} FROM community_posts p
+        `SELECT p.author_id AS x, p.id AS post_id, p.title AS post_title, ${gateCols} FROM community_posts p
          LEFT JOIN community_categories c ON c.id = p.category_id
          WHERE p.id = ? AND p.community_id = ? AND p.status = 'published' AND p.deleted_at IS NULL`,
       ).bind(targetId, COMMUNITY_ID).first<any>()
     : db.prepare(
-        `SELECT cm.author_id AS x, p.id AS post_id, ${gateCols} FROM community_comments cm
+        `SELECT cm.author_id AS x, p.id AS post_id, p.title AS post_title, ${gateCols} FROM community_comments cm
          JOIN community_posts p ON p.id = cm.post_id
          LEFT JOIN community_categories c ON c.id = p.category_id
          WHERE cm.id = ? AND cm.community_id = ? AND cm.status = 'published'
@@ -1304,15 +1366,21 @@ export async function toggleLike(
     // Bell only (summary reads the bell), aggregated per target:
     // 100 likes = 1 row. C8 deep link: a liked comment opens its
     // post at the comment.
-    await sideEffect(opts, notifyEvent({
+    await sideEffect(opts, (async () => {
+      const title = cleanTitle(target.post_title);
+      await notifyEvent({
       kind: "like", actorId: userId,
       recipients: [{ user_id: target.x, email: "" }],
-      text: targetType === "post" ? "liked your post" : "liked your comment",
+      // Fragment: bell UI/summary prefixes the actor name.
+      text: targetType === "post"
+        ? `liked your post${title ? ` "${title}"` : ""}`
+        : `liked your comment${title ? ` on "${title}"` : ""}`,
       href: targetType === "post" ? `${COMMUNITY_PATH}/feed/${targetId}`
         : `${COMMUNITY_PATH}/feed/${target.post_id}?comment=${targetId}`,
       dedupeKey: `like:${targetType}:${targetId}:${userId}`,
       groupKey: `like:${targetId}`,
-    }).catch(() => {}));
+      });
+    })().catch(() => {}));
   }
   return { liked: !existing, like_count: count?.n ?? 0 };
 }
@@ -1560,7 +1628,7 @@ export async function moderationQueue(page = 1, actor?: ActorContext): Promise<M
 async function resolveReports(
   actor: string, targetType: "post" | "comment", targetId: string,
   resolution: "actioned" | "dismissed", href: string,
-  opts: MutationOpts = {},
+  opts: MutationOpts = {}, title?: string,
 ): Promise<void> {
   const db = await getDb();
   const open = (await db.prepare(
@@ -1573,9 +1641,13 @@ async function resolveReports(
        resolved_by = ?, resolved_at = ?
      WHERE community_id = ? AND target_type = ? AND target_id = ? AND status = 'open'`,
   ).bind(resolution, actor, now(), COMMUNITY_ID, targetType, targetId).run();
+  const what = title
+    ? targetType === "post"
+      ? `the post "${cleanTitle(title)}"` : `the comment on "${cleanTitle(title)}"`
+    : `that ${targetType}`;
   const text = resolution === "actioned"
-    ? `Thanks for reporting — a moderator reviewed that ${targetType} and took action.`
-    : `Thanks for reporting — a moderator reviewed that ${targetType} and kept it.`;
+    ? `Thanks for reporting — a moderator reviewed ${what} and took action.`
+    : `Thanks for reporting — a moderator reviewed ${what} and kept it.`;
   const reporterIds = [...new Set(open.map((r) => r.reporter_id))];
   await sideEffect(opts, (async () => {
     for (const reporterId of reporterIds)
@@ -1610,15 +1682,15 @@ export async function moderate(
     // but never resurrects auto-hidden reported content. Held mentions
     // notify only now that the content is published (ED-19).
     const heldPosts = (await db.prepare(
-      `SELECT p.id, p.slug, p.title, p.body_pt, p.gate_tier, p.gate_level,
+      `SELECT p.id, p.slug, p.title, p.body, p.body_pt, p.gate_tier, p.gate_level,
               c.slug AS category_slug,
               c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
          FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
         WHERE p.community_id = ? AND p.author_id = ? AND p.status = 'pending'`,
     ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
     const heldComments = (await db.prepare(
-      `SELECT cm.id, cm.post_id, cm.parent_id, cm.body_pt, p.gate_tier, p.gate_level,
-              p.author_id AS post_author_id, p.slug AS post_slug,
+      `SELECT cm.id, cm.post_id, cm.parent_id, cm.body, cm.body_pt, p.gate_tier, p.gate_level,
+              p.author_id AS post_author_id, p.slug AS post_slug, p.title AS post_title,
               (SELECT author_id FROM community_comments WHERE id = cm.parent_id) AS parent_author_id,
               c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
          FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
@@ -1631,20 +1703,22 @@ export async function moderate(
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
         kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
         contentKey: `post:${held.id}`, defer: opts.defer, postId: held.id,
-        gate: postGate(held) });
+        gate: postGate(held), title: held.title, excerpt: held.body });
       // Category-subscriber mail deleted in Batch 2 — nothing here.
     }
     for (const held of heldComments) {
       await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
-        kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_id}?comment=${held.id}`,
+        kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_slug ?? held.post_id}?comment=${held.id}`,
         contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer,
-        excludeIds: [held.post_author_id, held.parent_author_id].filter(Boolean) });
+        excludeIds: [held.post_author_id, held.parent_author_id].filter(Boolean),
+        title: held.post_title, excerpt: held.body });
       // Stage 7: pending comment approved via trust — post/parent
       // authors get the bell + email they missed while it was held.
       await notifyCommentRecipients({ commentId: held.id, authorId: targetId,
         postId: held.post_id, postSlug: held.post_slug,
         postAuthorId: held.post_author_id, parentAuthorId: held.parent_author_id,
-        hasParent: !!held.parent_id, defer: opts.defer });
+        hasParent: !!held.parent_id, defer: opts.defer,
+        postTitle: held.post_title, commentBody: held.body });
     }
     // Stage 7: the author themself hears their queued content was
     // approved (single approve already bells + emails the author;
@@ -1652,13 +1726,23 @@ export async function moderate(
     const heldCount = heldPosts.length + heldComments.length;
     if (heldCount) {
       const firstHeldId = heldPosts[0]?.id ?? heldComments[0]?.id;
-      const text = `You are now a trusted member — your queued ${heldCount === 1 ? "item was" : `${heldCount} items were`} approved and ${heldCount === 1 ? "is" : "are"} now visible.`;
+      const titles = [
+        ...heldPosts.map((h: any) => `post "${cleanTitle(h.title) || "Untitled post"}"`),
+        ...heldComments.map((h: any) => `comment on "${cleanTitle(h.post_title) || "a post"}"`),
+      ];
+      const shown = titles.slice(0, 5).join(", ")
+        + (titles.length > 5 ? `, and ${titles.length - 5} more` : "");
+      const firstHref = heldPosts[0]
+        ? `${COMMUNITY_PATH}/feed/${heldPosts[0].slug ?? heldPosts[0].id}`
+        : `${COMMUNITY_PATH}/feed/${heldComments[0].post_slug ?? heldComments[0].post_id}?comment=${heldComments[0].id}`;
+      const text = `You are now a trusted member — your queued ${heldCount === 1 ? "item was" : `${heldCount} items were`} approved and ${heldCount === 1 ? "is" : "are"} now visible: ${shown}.`;
+      const body = `${text} Your future posts publish immediately.${opts.reason?.trim() ? ` Reason: ${opts.reason.trim()}` : ""}`;
       await sideEffect(opts, (async () => notifyEvent({
         kind: "moderation", actorId: actor,
         recipients: [{ user_id: targetId, email: await emailForUser(targetId).catch(() => "") }],
-        text, href: `${COMMUNITY_PATH}/feed`,
-        email: { subject: "Moderation update", body: text,
-          ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+        text, href: firstHref,
+        email: { subject: `Approved and now visible: ${shown}`,
+          body, ctaLabel: "View your content", ctaPath: firstHref },
         emailKind: "moderation_decision",
         dedupeKey: `trust-approve:${firstHeldId}:${heldCount}`,
       }))().catch(() => {}));
@@ -1668,13 +1752,13 @@ export async function moderate(
     const table = targetType === "post" ? "community_posts" : "community_comments";
     const row = await db.prepare(
       targetType === "post"
-        ? `SELECT p.author_id, p.status, p.slug, p.title, p.id AS post_id, p.category_id,
-                  p.body_pt, p.gate_tier, p.gate_level, c.slug AS category_slug,
+        ? `SELECT p.author_id, p.status, p.slug, p.title, p.title AS post_title, p.body, p.id AS post_id, p.category_id,
+                  p.body_pt, p.gate_tier, p.gate_level, c.slug AS category_slug, c.label AS category_label,
                   c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
              FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
             WHERE p.id = ?`
-        : `SELECT cm.author_id, cm.status, cm.post_id, cm.parent_id, p.category_id, cm.body_pt,
-                  p.author_id AS post_author_id, p.slug,
+        : `SELECT cm.author_id, cm.status, cm.post_id, cm.parent_id, p.category_id, cm.body, cm.body_pt,
+                  p.author_id AS post_author_id, p.slug, p.title AS post_title, c.label AS category_label,
                   (SELECT author_id FROM community_comments WHERE id = cm.parent_id) AS parent_author_id,
                   p.gate_tier, p.gate_level,
                   c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
@@ -1682,7 +1766,8 @@ export async function moderate(
              LEFT JOIN community_categories c ON c.id = p.category_id
             WHERE cm.id = ?`,
     ).bind(targetId).first<{ author_id: string; status: string; slug?: string | null;
-      title?: string | null; category_slug?: string | null;
+      title?: string | null; post_title?: string | null; body?: string | null;
+      category_slug?: string | null; category_label?: string | null;
       parent_id?: string | null; post_author_id?: string | null;
       parent_author_id?: string | null;
       post_id: string; category_id?: string | null; body_pt?: string | null;
@@ -1690,36 +1775,43 @@ export async function moderate(
       category_gate_tier?: string | null; category_gate_level?: number | null }>();
     if (opts.actorContext && !canModerateCategory(opts.actorContext, row?.category_id ?? null))
       throw new Error("This content is outside your moderator category.");
-    const href = `${COMMUNITY_PATH}/feed/${row?.slug ?? row?.post_id ?? targetId}`;
+    const href = targetType === "comment"
+      ? `${COMMUNITY_PATH}/feed/${row?.slug ?? row?.post_id ?? targetId}?comment=${targetId}`
+      : `${COMMUNITY_PATH}/feed/${row?.slug ?? row?.post_id ?? targetId}`;
+    const contentTitle = cleanTitle(row?.post_title ?? row?.title);
+    const what = targetType === "post"
+      ? `post "${contentTitle || "Untitled post"}"`
+      : `comment on "${contentTitle || "a post"}"`;
     if (action === "restore") {
       // Deliberate restore of hidden content: back to published, no
       // trust farming, reports resolved as dismissed (kept).
       const extra = targetType === "post" ? ", updated_at = ?" : "";
       const binds = targetType === "post" ? [now(), targetId] : [targetId];
       await db.prepare(`UPDATE ${table} SET status = 'published', hold_reason = '', deleted_at = NULL${extra} WHERE id = ? AND status = 'hidden'`).bind(...binds).run();
-      await resolveReports(actor, targetType, targetId, "dismissed", href, opts);
+      await resolveReports(actor, targetType, targetId, "dismissed", href, opts, contentTitle);
       if (row) {
         await sideEffect(opts, notifyEvent({
           kind: "moderation", actorId: actor,
           recipients: [{ user_id: row.author_id, email: "" }],
-          text: `Your ${targetType} was restored and is visible again.`, href,
+          text: `Your ${what} was restored and is visible again.${opts.reason?.trim() ? ` Reason: ${opts.reason.trim()}` : ""}`, href,
           dedupeKey: `moderation-restore:${targetType}:${targetId}:${new Date().toISOString().slice(0, 10)}`,
         }).catch(() => {}));
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
           gate: postGate(row), postId: row.post_id, defer: opts.defer,
-          excludeIds: [row.post_author_id, row.parent_author_id].filter(Boolean) as string[] });
+          excludeIds: [row.post_author_id, row.parent_author_id].filter(Boolean) as string[],
+          title: contentTitle, excerpt: row.body ?? undefined });
       }
     } else if (action === "dismiss") {
       // Keep content as-is; reports are reviewed and closed.
-      await resolveReports(actor, targetType, targetId, "dismissed", href, opts);
+      await resolveReports(actor, targetType, targetId, "dismissed", href, opts, contentTitle);
     } else if (action === "approve" || action === "hide") {
       const status = action === "approve" ? "published" : "hidden";
       const extra = targetType === "post" ? ", updated_at = ?" : "";
       const binds = targetType === "post" ? [status, now(), targetId] : [status, targetId];
       await db.prepare(`UPDATE ${table} SET status = ?, hold_reason = ''${extra} WHERE id = ?`).bind(...binds).run();
       await resolveReports(actor, targetType, targetId,
-        action === "hide" ? "actioned" : "dismissed", href, opts);
+        action === "hide" ? "actioned" : "dismissed", href, opts, contentTitle);
       // Gradual trust: each approval counts; 3 approvals -> trusted.
       // Only pending->published counts (re-approving reported published
       // content must not farm trust).
@@ -1735,7 +1827,7 @@ export async function moderate(
           if (next.trusted) await sideEffect(opts, notifyEvent({
             kind: "moderation", actorId: actor,
             recipients: [{ user_id: row.author_id, email: "" }],
-            text: "You are now a trusted member — your posts publish immediately.", href,
+            text: `You are now a trusted member — your ${what} was approved and your posts publish immediately.`, href,
             dedupeKey: `trusted:${row.author_id}`,
           }).catch(() => {}));
         }
@@ -1749,23 +1841,31 @@ export async function moderate(
         await notifyStoredMentions({ actorId: row.author_id, body_pt: row.body_pt ?? null,
           kind: targetType, href, contentKey: `${targetType}:${targetId}`,
           gate: postGate(row), postId: row.post_id, defer: opts.defer,
-          excludeIds: [row.post_author_id, row.parent_author_id].filter(Boolean) as string[] });
+          excludeIds: [row.post_author_id, row.parent_author_id].filter(Boolean) as string[],
+          title: contentTitle, excerpt: row.body ?? undefined });
         if (targetType === "comment" && row.post_author_id)
           await notifyCommentRecipients({ commentId: targetId, authorId: row.author_id,
             postId: row.post_id, postSlug: row.slug,
             postAuthorId: row.post_author_id, parentAuthorId: row.parent_author_id,
-            hasParent: !!row.parent_id, defer: opts.defer });
+            hasParent: !!row.parent_id, defer: opts.defer,
+            postTitle: contentTitle, commentBody: row.body ?? undefined });
       }
       if (row && row.status !== status) {
+        const category = row.category_label ? ` in ${row.category_label}` : "";
+        const reasonLine = opts.reason?.trim() ? ` Reason: ${opts.reason.trim()}` : "";
         const text = action === "approve"
-          ? `Your ${targetType} was approved and is now visible.`
-          : `Your ${targetType} was hidden by a moderator.`;
+          ? `Your ${what}${category} was approved and is now visible.${reasonLine}`
+          : `Your ${what}${category} was hidden by a moderator.${reasonLine}`;
+        const subject = action === "approve"
+          ? `Approved: your ${what}`
+          : `Hidden by a moderator: your ${what}`;
         await sideEffect(opts, (async () => notifyEvent({
           kind: "moderation", actorId: actor,
           recipients: [{ user_id: row.author_id, email: await emailForUser(row.author_id).catch(() => "") }],
           text, href,
-          email: { subject: "Moderation update", body: text,
-            ctaLabel: "Open the community", ctaPath: COMMUNITY_PATH },
+          email: { subject, body: text,
+            ctaLabel: targetType === "post" ? "View your post" : "View your comment",
+            ctaPath: href },
           emailKind: "moderation_decision",
           dedupeKey: `moderation:${targetType}:${targetId}:${action}`,
         }))().catch(() => {}));
@@ -1957,6 +2057,7 @@ export async function editComment(
   const db = await getDb();
   const row = await db.prepare(
     `SELECT cm.author_id, cm.body, cm.body_pt, cm.status, cm.post_id,
+            p.title AS post_title, p.slug AS post_slug,
             p.gate_tier, p.gate_level,
             c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
        FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
@@ -1982,8 +2083,9 @@ export async function editComment(
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(fresh, postGate(row), row.post_id);
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "comment",
-        href: `${COMMUNITY_PATH}/feed/${row.post_id}?comment=${commentId}`,
-        contentKey: `comment:${commentId}` });
+        href: `${COMMUNITY_PATH}/feed/${row.post_slug ?? row.post_id}?comment=${commentId}`,
+        contentKey: `comment:${commentId}`,
+        title: row.post_title, excerpt: rich.body });
     })());
   }
   return { ok: true, status: verdict.status, body: rich.body,
@@ -2042,7 +2144,8 @@ export async function editPost(
       const recipients = await mentionRecipients(fresh, postGate(row), input.post_id);
       await notifyMentions({ actorId: userId, memberIds: recipients, kind: "post",
         href: `${COMMUNITY_PATH}/feed/${row.slug ?? input.post_id}`,
-        contentKey: `post:${input.post_id}` });
+        contentKey: `post:${input.post_id}`,
+        title: input.title, excerpt: rich.body });
     })());
   }
   return { ok: true, status: verdict.status };
