@@ -373,7 +373,7 @@ describe("LT-15 Share icon-only on the author row", () => {
       postModalAstro.indexOf('class="meta meta--author"'),
       postModalAstro.indexOf('class="title-row"'));
     expect(authorRow).toContain(
-      'community.visibility !== "private" && post.status === "published" && gate.tier === "free"');
+      '!isPrivateCommunity(community) && post.status === "published" && isPublicGate(gate)');
     expect(authorRow).toContain('label="Share post" iconOnly');
     const titleRow = postModalAstro.slice(
       postModalAstro.indexOf('class="title-row"'),

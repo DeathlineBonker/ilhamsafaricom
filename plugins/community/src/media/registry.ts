@@ -220,6 +220,7 @@ export function renderMediaEmailHtml(raw: unknown, origin: string): string {
 // 200 MB (member = embed), audio/PDF 25/50 MB, member daily envelope
 // 20 files / 50 MB across image+audio+file.
 import { canRoleNumber } from "../capability";
+import { isPrivateCommunity } from "../rules";
 import type { UploadKind } from "./model";
 const MB = 1024 * 1024;
 export interface UploadSpec {
@@ -303,7 +304,7 @@ export function matchesMagicBytes(head: Uint8Array, type: string): boolean {
 export function mediaAccessAllowed(
   visibility: string, status: string | null, role: number,
 ): boolean {
-  if (visibility !== "private") return true;
+  if (!isPrivateCommunity(visibility)) return true;
   // Staff set = gate.view row (owner/admin/editor/staff).
   return canRoleNumber(role, "gate.view") || status === "active";
 }

@@ -6,7 +6,8 @@ import {
 } from "../../../src/lib/pagination";
 import { canRoleNumber } from "./capability";
 import {
-  gateForResource, gateLabel, isSafeUrl, normalizeBloom, normalizeGateInput, postGate,
+  gateForResource, gateLabel, isSafeUrl, normalizeBloom, normalizeGateInput,
+  normalizeGateTierAlias, postGate, standardGateSqlClause,
   resolveEffectiveGate, resolveGate,
   type CourseRow, type GateSetInput, type GateTarget, type LessonRow, type ModuleRow,
   type BloomLevel, type NormalizedGate, type TopicRef,
@@ -489,7 +490,7 @@ export async function createCourse(input: {
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'custom', (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_courses WHERE community_id = ?), ?, ?, ?, ?, ?)`,
     )
     .bind(id, COMMUNITY_ID, input.title, rich.body, rich.body_pt, input.cover_url ?? "",
-      !input.gate_tier || input.gate_tier === "standard" ? "member" : input.gate_tier,
+      normalizeGateTierAlias(input.gate_tier) ?? "member",
       COMMUNITY_ID, input.status ?? "published", new Date().toISOString(),
       (input.outcome ?? "").trim().slice(0, 300), prerequisite, normalizeBloom(input.bloom))
     .run();
@@ -544,7 +545,7 @@ export function courseAdminWhere(q: CourseAdminQuery): { where: string; binds: u
   }
   if (q.status) { clauses.push("c.status = ?"); binds.push(q.status); }
   if (q.tier) {
-    if (q.tier === "standard") clauses.push("(c.gate_tier IS NULL OR c.gate_tier IN ('free', 'member', 'standard'))");
+    if (q.tier === "standard") clauses.push(standardGateSqlClause("c.gate_tier"));
     else { clauses.push("c.gate_tier = ?"); binds.push(q.tier); }
   }
   return { where: clauses.join(" AND "), binds };

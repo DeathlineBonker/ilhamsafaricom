@@ -1,7 +1,9 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  effectiveGate, gateLabel, resolveGate,
+  communityReadableBy, effectiveGate, gateLabel, isPaidTier,
+  isPrivateCommunity, isPublicCommunity, isPublicGate,
+  normalizeGateTierAlias, resolveGate, standardGateSqlClause,
   type GateActor,
 } from "../src/rules";
 
@@ -46,5 +48,44 @@ describe("conversion gate", () => {
   test("labels", () => {
     expect(gateLabel({ tier: "free", level: 0 })).toBe("Free");
     expect(gateLabel({ tier: "premium", level: 3 })).toBe("Premium · Level 3");
+  });
+});
+
+describe("access-owner predicates (tier one owner)", () => {
+  test("paid/public/private/alias answers live in one place", () => {
+    expect(isPaidTier("premium")).toBe(true);
+    expect(isPaidTier("vip")).toBe(true);
+    expect(isPaidTier("standard")).toBe(false);
+    expect(isPaidTier("member")).toBe(false);
+    expect(isPaidTier(null)).toBe(false);
+    expect(isPublicGate({ tier: "free", level: 0 })).toBe(true);
+    expect(isPublicGate({ tier: "free", level: 2 })).toBe(false);
+    expect(isPublicGate({ tier: "member", level: 0 })).toBe(false);
+    expect(isPrivateCommunity({ visibility: "private" })).toBe(true);
+    expect(isPrivateCommunity("public")).toBe(false);
+    expect(isPublicCommunity({ visibility: "public" })).toBe(true);
+    expect(isPublicCommunity(null)).toBe(false);
+    expect(normalizeGateTierAlias("standard")).toBe("member");
+    expect(normalizeGateTierAlias("premium")).toBe("premium");
+    expect(normalizeGateTierAlias(null)).toBeNull();
+    expect(standardGateSqlClause("c.gate_tier")).toContain("'standard'");
+  });
+  test("readable-by door: private needs active member, staff bypass", () => {
+    const priv = { visibility: "private", join_mode: "open" };
+    const pub = { visibility: "public", join_mode: "open" };
+    expect(communityReadableBy(pub, null, null)).toBe(true);
+    expect(communityReadableBy(priv, null, null)).toBe(false);
+    expect(communityReadableBy(priv, null, "active")).toBe(true);
+    expect(communityReadableBy(priv, null, "banned")).toBe(false);
+  });
+  // Grace / pending downgrade reach resolveGate as the EFFECTIVE
+  // tier (effectiveTierSql/gateContext materialize the plan); the
+  // gate answer must follow that tier, never the stored raw one.
+  test("grace premium and pending-downgrade premium still open", () => {
+    const grace = { ...premium }; // expired yesterday, read-only grace
+    const pending = { ...premium }; // downgrade starts next month
+    expect(resolveGate([course("premium")], grace).allowed).toBe(true);
+    expect(resolveGate([course("premium")], pending).allowed).toBe(true);
+    expect(resolveGate([course("vip")], grace).allowed).toBe(false);
   });
 });

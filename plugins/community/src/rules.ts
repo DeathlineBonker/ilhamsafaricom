@@ -1164,6 +1164,32 @@ export const gateTierRankSql = (col: string): string =>
   `(CASE WHEN ${col} IS NULL OR ${col} = '' OR ${col} = 'free' THEN ${GATE_TIER_RANK.free}`
   + ` WHEN ${col} = 'premium' THEN ${GATE_TIER_RANK.premium}`
   + ` WHEN ${col} = 'vip' THEN ${GATE_TIER_RANK.vip} ELSE ${GATE_TIER_RANK.member} END)`;
+/** Access-owner predicates (tier one-owner contract 2026-12-23):
+ *  surfaces ask these instead of concluding paid/public/private or
+ *  the standard alias from raw tier/visibility values. */
+export const isPaidTier = (tier: string | null | undefined): tier is "premium" | "vip" =>
+  tier === "premium" || tier === "vip";
+export const isPublicGate = (gate: EffectiveGate): boolean =>
+  gate.tier === "free" && gate.level === 0;
+export const isPrivateCommunity = (
+  community: { visibility: string } | string | null | undefined,
+): boolean =>
+  (typeof community === "string" ? community : community?.visibility) === "private";
+export const isPublicCommunity = (
+  community: { visibility: string } | string | null | undefined,
+): boolean =>
+  (typeof community === "string" ? community : community?.visibility) === "public";
+/** "standard" is the legacy alias of the member gate, normalized in
+ *  this one place; every other value passes through untouched. */
+export function normalizeGateTierAlias<T extends string | null | undefined>(tier: T): T | "member" {
+  return tier === "standard" ? "member" : tier;
+}
+/** SQL twin of the Standard filter: gates a Standard member opens
+ *  (unset/free/member/standard), generated from the rank table. */
+export const standardGateSqlClause = (col: string): string => {
+  const tiers = GATE_TIERS.filter((t) => GATE_TIER_RANK[t] <= GATE_TIER_RANK.member);
+  return `(${col} IS NULL OR ${col} IN (${tiers.map((t) => `'${t}'`).join(", ")}))`;
+};
 /** Nearest custom ancestor wins; chain is [course, module?, lesson?].
  *  A course with no gate set defaults to member. sourceIndex is the
  *  chain position the gate came from (admin "from course/module" label). */
@@ -1209,7 +1235,7 @@ export interface NormalizedGate { gate_tier: GateTier | null; gate_level: number
 export function normalizeGateInput(target: GateTarget, input: GateSetInput): NormalizedGate {
   if (target !== "course" && input.gate_mode === "inherit")
     return { gate_tier: null, gate_level: 0, gate_mode: "inherit" };
-  const raw = input.gate_tier === "standard" ? "member" : input.gate_tier;
+  const raw = normalizeGateTierAlias(input.gate_tier);
   return {
     gate_tier: normGateTier(raw),
     gate_level: Math.min(9, Math.max(0, Math.floor(input.gate_level ?? 0))),
@@ -1223,7 +1249,7 @@ export function normalizeGateInput(target: GateTarget, input: GateSetInput): Nor
 /** Plan slot a gate belongs to (badges/filters): premium/vip gates
  *  are that plan's; free/member/standard gates are Standard's. */
 export function tierSlotForGate(tier: string | null | undefined): TierSlot {
-  return tier === "premium" || tier === "vip" ? tier : "standard";
+  return isPaidTier(tier) ? (tier as TierSlot) : "standard";
 }
 export function gateLabel(gate: EffectiveGate): string {
   const base = gate.tier === "free" ? "Free" : gate.tier === "member" ? "Members"
@@ -1237,10 +1263,10 @@ export function resolveGate(
 ): GateResult {
   const gate = effectiveGate(chain);
   if (actor.staff || actor.override) return { allowed: true, gate, denyReason: null };
-  if (gate.tier === "free" && gate.level === 0) return { allowed: true, gate, denyReason: null };
+  if (isPublicGate(gate)) return { allowed: true, gate, denyReason: null };
   if (!actor.loggedIn) return { allowed: false, gate, denyReason: "login" };
   if (!actor.activeMember) return { allowed: false, gate, denyReason: "join" };
-  if ((gate.tier === "premium" || gate.tier === "vip")
+  if (isPaidTier(gate.tier)
       && tierRank(actor.tier) < tierRank(gate.tier))
     return { allowed: false, gate, denyReason: `tier:${gate.tier}` };
   if (actor.level < gate.level)
@@ -1280,7 +1306,7 @@ export const RESOURCE_KINDS: ResourceKind[] = ["course", "module", "lesson", "qu
 export function gateForResource(row: {
   gate_tier?: string | null; gate_level?: number | null;
 }): EffectiveGate {
-  const tier = row.gate_tier ? normGateTier(row.gate_tier === "standard" ? "member" : row.gate_tier)
+  const tier = row.gate_tier ? normGateTier(normalizeGateTierAlias(row.gate_tier))
     : "member";
   return { tier, level: Math.min(9, Math.max(0, row.gate_level ?? 0)) };
 }
@@ -1291,7 +1317,7 @@ export function postGate(post: {
   gate_tier?: string | null; gate_level?: number | null;
   category_gate_tier?: string | null; category_gate_level?: number | null;
 }): EffectiveGate {
-  const norm = (t?: string | null) => t ? normGateTier(t === "standard" ? "member" : t) : null;
+  const norm = (t?: string | null) => t ? normGateTier(normalizeGateTierAlias(t)) : null;
   const postTier = norm(post.gate_tier);
   const catTier = norm(post.category_gate_tier);
   const tier = gateTierRank(postTier) >= gateTierRank(catTier)
@@ -1529,6 +1555,9 @@ export interface CourseRow extends GateFields {
   lesson_count: number;
   done_count: number;
   completions: number;
+  /** Server gate answer for the grant-picker member (list-admin
+   *  with user_id): resolveGate, never computed in the browser. */
+  member_has_access?: boolean;
 }
 
 export interface ModuleRow extends GateFields {
@@ -1569,6 +1598,8 @@ export const classroomInputSchema = z.object({
   // Stage 3: admin list search/filter/pagination, drag reorder, bulk.
   search: z.string().trim().max(200).optional(),
   tier: z.enum(TIER_SLOTS).optional(),
+  // Grant picker: annotate member_has_access for this member.
+  user_id: z.string().max(80).optional(),
   page: z.number().int().min(1).max(100000).optional(),
   page_size: z.number().int().min(1).max(100).optional(),
   before_id: z.string().max(80).nullable().optional(),
@@ -1595,15 +1626,22 @@ export interface GateCommunity { visibility: string; join_mode: string }
 export type GateUser = { role?: number } | null | undefined;
 const isStaffGate = (user: GateUser) => canRoleNumber(user?.role, "gate.view");
 export function autoJoinAllowed(c: GateCommunity): boolean {
-  return c.visibility !== "private" && c.join_mode !== "invite";
+  return !isPrivateCommunity(c) && c.join_mode !== "invite";
 }
 /** Feed/About read: public content is world-readable, private needs an
  *  active membership; banned/left accounts read nothing while signed in. */
 export function canReadPublic(c: GateCommunity, user: GateUser, status: string | null): boolean {
   if (isStaffGate(user)) return true;
   if (status && status !== "active") return false;
-  if (c.visibility === "private") return status === "active";
+  if (isPrivateCommunity(c)) return status === "active";
   return true;
+}
+/** The readable-by door for public surfaces (About/feed): same
+ *  answer as canReadPublic, named for surface callers. */
+export function communityReadableBy(
+  c: GateCommunity, user: GateUser, status: string | null,
+): boolean {
+  return canReadPublic(c, user, status);
 }
 /** Inside tabs (classroom/calendar/members/plans/quests/leaderboard/post):
  *  private OR invite-only needs active membership; public+open stays
@@ -1611,7 +1649,7 @@ export function canReadPublic(c: GateCommunity, user: GateUser, status: string |
 export function canReadInside(c: GateCommunity, user: GateUser, status: string | null): boolean {
   if (isStaffGate(user)) return true;
   if (status && status !== "active") return false;
-  if (c.visibility === "private" || c.join_mode === "invite") return status === "active";
+  if (isPrivateCommunity(c) || c.join_mode === "invite") return status === "active";
   return true;
 }
 /** Every member write requires an active membership (staff bypass). */

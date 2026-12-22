@@ -6,6 +6,7 @@ import { listCourses } from "../../plugins/community/src/classroom";
 import { DISCOVERY_CACHE_CONTROL, indexableCommunityPaths } from "../../plugins/community/src/seo";
 import { escapeHtml } from "../lib/format";
 import { entrySlug } from "../utils/locale";
+import { isPrivateCommunity } from "../../plugins/community/src/rules";
 export const prerender = false;
 const day = (iso?: string | Date | null) =>
   iso ? (iso instanceof Date ? iso.toISOString() : iso).slice(0, 10) : null;
@@ -38,7 +39,7 @@ export const GET: APIRoute = async ({ url }) => {
       cursor = nextCursor;
     }
   } catch {}
-  if (community && community.visibility !== "private") {
+  if (community && !isPrivateCommunity(community)) {
     // Indexable community surfaces only (seo.ts owns the list).
     // Post /feed/<slug> URLs are redirect stubs (no post page), so
     // they never belong in the sitemap.
