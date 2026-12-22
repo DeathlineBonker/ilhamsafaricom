@@ -3,6 +3,7 @@
 // (createOrderForProduct) and fulfill paid orders through the confirmation
 // handler they registered in api.ts. Payment never grants anything itself.
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
+import { siteConfig } from "../../../site.config";
 import { sha256 } from "../../../src/lib/format";
 import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
@@ -540,21 +541,48 @@ async function enqueueCashier(
       guestToken = await issueGuestToken(db, order).catch(() => undefined);
     let payUrl = await cashierPayUrl(order, guestToken);
     const brandRow = await db.prepare("SELECT name, logo_url, cover_url, accent_color FROM community LIMIT 1").first().catch(() => null) as any;
-    const brand = brandRow ? { brand: brandRow.name || undefined, brandLogo: brandRow.logo_url || brandRow.cover_url || undefined, accentColor: brandRow.accent_color || undefined } : {};
+    // Brand always present (DB name wins, site.config default), and a
+    // relative logo path becomes an absolute https URL — email
+    // clients cannot resolve site-relative images (acceptance 10).
+    let origin = coreDeps.origin ?? "";
+    if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
+    const rawLogo = brandRow?.logo_url || brandRow?.cover_url || "";
+    const brandLogo = rawLogo && rawLogo.startsWith("/") && origin
+      ? `${origin.replace(/\/$/, "")}${rawLogo}`
+      : rawLogo || undefined;
+    const brand = {
+      brand: brandRow?.name || siteConfig.community.name,
+      brandLogo,
+      accentColor: brandRow?.accent_color || undefined,
+    };
     if (opts.toAlerts) {
-      // Alert CTA goes to the seller desk, never the buyer /pay page.
+      // Alert CTA goes to the seller desk (payment admin), never the
+      // buyer /pay page — fulfillment-failed included (acceptance 14).
       const deskPath = resolveSellerAlertPath(order.source_plugin);
-      if (deskPath) {
-        let origin = coreDeps.origin ?? "";
-        if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
+      if (deskPath)
         payUrl = origin ? `${origin.replace(/\/$/, "")}${deskPath}` : deskPath;
-      }
       for (const recipient of await alertRecipients(order.source_plugin, order.email ?? ""))
         await enqueueCashierEmail(db, { kind, order, recipient, payUrl, dedupeSuffix: opts.dedupeSuffix, ...brand });
     } else if (order.email) {
+      // Order-created / expiry-warning carry the bank destination so
+      // the buyer can transfer without clicking first (acceptance
+      // 14); settings read here is the buyer settings door, the one
+      // bank source. Cancelled/refund help copy gets the site
+      // contact address from site.config.
+      const needsBank = (kind === "order-created" || kind === "expiry-warning")
+        && order.method === "bank-transfer";
+      const bankSettings = needsBank
+        ? await buyerPaymentSettings().catch(() => null)
+        : null;
       await enqueueCashierEmail(db, {
         kind, order, recipient: order.email, payUrl, dedupeSuffix: opts.dedupeSuffix,
         outcomeLine: opts.outcomeLine, ...brand,
+        bank: bankSettings?.bankConfigured
+          ? { bankName: bankSettings.bankName,
+              accountNumber: bankSettings.bankAccountNumber,
+              accountName: bankSettings.bankAccountName }
+          : null,
+        contactEmail: siteConfig.contactEmail,
       });
     }
   } catch { /* email must never block a money transition */ }

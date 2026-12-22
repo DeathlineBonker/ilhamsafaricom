@@ -104,32 +104,138 @@ export function extractMessageId(result: unknown): string | null {
 }
 
 
+/** Relative luminance + WCAG contrast, so button text is computed
+ *  from the accent instead of assumed light: a pale accent gets dark
+ *  text, a dark accent gets light text, whichever contrasts more. */
+function luminance(hex: string): number {
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+export function contrastRatio(hexA: string, hexB: string): number {
+  const [hi, lo] = [luminance(hexA), luminance(hexB)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** Readable foreground on an accent background (unit-testable). */
+export function accentTextColor(accent: string): string {
+  return contrastRatio(accent, "#ffffff") >= contrastRatio(accent, "#1c1a18")
+    ? "#ffffff" : "#1c1a18";
+}
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+/** Logo must reach the inbox as an absolute https URL: a relative
+ *  path is absolutized against the brand/CTA origin, http upgrades
+ *  to https, anything else (empty, javascript:, data:) drops the
+ *  image entirely instead of rendering a broken <img>. */
+function absoluteLogo(logo: string | undefined, base: string): string {
+  const raw = (logo ?? "").trim();
+  if (!raw) return "";
+  if (/^https:\/\//i.test(raw)) return raw;
+  if (/^http:\/\//i.test(raw)) return `https://${raw.slice(7)}`;
+  if (raw.startsWith("//")) return `https:${raw}`;
+  if (raw.startsWith("/") && /^https?:\/\/[^/]+/i.test(base))
+    return `${base.replace(/^(https?:\/\/[^/]+).*$/i, "$1").replace(/^http:/i, "https:")}${raw}`;
+  return "";
+}
+
 /** The one warm-paper template wrapper for every queued email.
  *  Callers supply already-escaped bodyHtml/footerHtml; heading,
- *  brand, CTA label and URL are escaped here. The plain-text
- *  projection is rendered from the same copy by the caller and
- *  stored beside the HTML; the Mailketing payload carries one
- *  content field, so html wins there and text is the fallback
- *  for text-only mail (see mailer.ts) — consistent, not discarded
- *  silently. */
+ *  brand, CTA label and URL are escaped here. Table layout with a
+ *  VML button fallback so Outlook renders the same card, a hidden
+ *  preheader for the inbox list, dark-mode overrides, and a footer
+ *  carrying brand identity, the reason for the mail, and an
+ *  unsubscribe hyperlink when the caller supplies one. No visible
+ *  raw URL anywhere: every link is the button or labeled text.
+ *  The plain-text projection is rendered from the same copy by the
+ *  caller and stored beside the HTML; the Mailketing payload
+ *  carries one content field, so html wins there and text is the
+ *  fallback for text-only mail (see mailer.ts). */
 export function renderEmailTemplate(opts: {
   brand?: string;
   brandLogo?: string;
+  /** Where the brand header/footer links point; defaults to the
+   *  CTA URL's origin. */
+  brandUrl?: string;
   accentColor?: string;
   heading: string;
+  /** Inbox-list preview text; defaults to the heading. */
+  preheader?: string;
   bodyHtml: string;
   ctaLabel: string;
   ctaUrl: string;
   afterCtaHtml?: string;
   footerHtml?: string | null;
+  /** Why the recipient gets this mail, one plain sentence. */
+  footerReason?: string;
+  unsubscribeUrl?: string | null;
+  lang?: string;
 }): string {
-  return `<!doctype html><html><body style="margin:0;background:#f4f0e8;font-family:Georgia,serif;color:#1c1a18">
-<div style="max-width:560px;margin:0 auto;padding:32px 24px">
-${opts.brandLogo ? `<img src="${escapeHtml(opts.brandLogo)}" alt="" width="48" height="48" style="border-radius:10px;object-fit:cover" />\n` : ""}${opts.brand ? `<p style="letter-spacing:.14em;font-size:12px;text-transform:uppercase;color:${opts.accentColor && /^#[0-9a-fA-F]{6}$/.test(opts.accentColor) ? opts.accentColor : "#5e5953"}">${escapeHtml(opts.brand)}</p>\n` : ""}<h1 style="font-size:26px;line-height:1.25;margin:8px 0 16px">${escapeHtml(opts.heading)}</h1>
-${opts.bodyHtml}
-<p style="margin:28px 0"><a href="${escapeHtml(opts.ctaUrl)}" style="background:${opts.accentColor && /^#[0-9a-fA-F]{6}$/.test(opts.accentColor) ? opts.accentColor : "#3f5244"};color:#fbf9f5;padding:12px 22px;border-radius:4px;text-decoration:none;font-family:Helvetica,Arial,sans-serif;font-size:15px">${escapeHtml(opts.ctaLabel)}</a></p>
-<p style="font-size:13px;color:#5e5953">Or open: ${escapeHtml(opts.ctaUrl)}</p>
-${opts.afterCtaHtml ? `${opts.afterCtaHtml}\n` : ""}${opts.footerHtml ? `${opts.footerHtml}\n` : ""}</div></body></html>`;
+  const accent = opts.accentColor && HEX6.test(opts.accentColor)
+    ? opts.accentColor : "#3f5244";
+  const buttonText = accentTextColor(accent);
+  // Brand eyebrow sits on the card: only use the accent as text
+  // when it stays readable there, else the muted ink.
+  const eyebrow = contrastRatio(accent, "#fbf9f5") >= 4.5 ? accent : "#5e5953";
+  const brandUrl = opts.brandUrl
+    || opts.ctaUrl.replace(/^(https?:\/\/[^/]+).*$/i, "$1");
+  const logo = absoluteLogo(opts.brandLogo, brandUrl);
+  const preheader = (opts.preheader ?? opts.heading).replace(/\s+/g, " ").trim().slice(0, 140);
+  const brandCell = opts.brand
+    ? `<tr><td style="padding:28px 32px 0"><a href="${escapeHtml(brandUrl)}" style="text-decoration:none">` +
+      (logo
+        ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(opts.brand)}" width="44" height="44" style="border:0;border-radius:10px;vertical-align:middle" />&nbsp;&nbsp;`
+        : "") +
+      `<span class="e-brand" style="letter-spacing:.14em;font-size:12px;font-weight:bold;text-transform:uppercase;color:${eyebrow};font-family:Helvetica,Arial,sans-serif;vertical-align:middle">${escapeHtml(opts.brand)}</span></a></td></tr>\n`
+    : "";
+  const footerBits: string[] = [];
+  if (opts.brand)
+    footerBits.push(`<a href="${escapeHtml(brandUrl)}" style="color:#5e5953;text-decoration:underline">${escapeHtml(opts.brand)}</a>`);
+  if (opts.footerReason) footerBits.push(escapeHtml(opts.footerReason));
+  if (opts.unsubscribeUrl)
+    footerBits.push(`<a href="${escapeHtml(opts.unsubscribeUrl)}" style="color:#5e5953;text-decoration:underline">Unsubscribe</a>`);
+  const footer = (opts.footerHtml || footerBits.length)
+    ? `<tr><td class="e-muted e-border" style="padding:20px 32px 28px;border-top:1px solid #e3ddd3;font-size:12px;line-height:1.6;color:#5e5953;font-family:Helvetica,Arial,sans-serif">` +
+      (opts.footerHtml ? `${opts.footerHtml}\n` : "") +
+      (footerBits.length ? `<p style="margin:0">${footerBits.join(" &middot; ")}</p>` : "") +
+      `</td></tr>\n`
+    : "";
+  return `<!doctype html>
+<html lang="${escapeHtml(opts.lang ?? "en")}" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<meta name="supported-color-schemes" content="light dark" />
+<title>${escapeHtml(opts.heading)}</title>
+<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
+<style>
+@media (prefers-color-scheme: dark) {
+  .e-bg { background:#171512 !important; }
+  .e-card { background:#221f1b !important; }
+  .e-text { color:#f0ebe2 !important; }
+  .e-muted { color:#b8b0a2 !important; }
+  .e-brand { color:#d8cfc0 !important; }
+  .e-border { border-color:#3a352e !important; }
+  .e-link { color:#cfe0d2 !important; }
+}
+a { text-decoration: underline; }
+</style>
+</head>
+<body class="e-bg" style="margin:0;padding:0;background:#f4f0e8">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${escapeHtml(preheader)}${"&#847;&zwnj;&nbsp;".repeat(12)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="e-bg" style="background:#f4f0e8">
+<tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" class="e-card e-text" style="width:100%;max-width:560px;background:#fbf9f5;color:#1c1a18;font-family:Georgia,'Times New Roman',serif;border-radius:12px">
+${brandCell}<tr><td style="padding:${opts.brand ? "18px" : "32px"} 32px 0"><h1 class="e-text" style="font-size:26px;line-height:1.25;margin:0;color:#1c1a18">${escapeHtml(opts.heading)}</h1></td></tr>
+<tr><td class="e-text" style="padding:16px 32px 0;font-size:16px;line-height:1.6;color:#1c1a18">${opts.bodyHtml}</td></tr>
+<tr><td style="padding:24px 32px 28px">
+<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${escapeHtml(opts.ctaUrl)}" style="width:240px;height:46px;v-text-anchor:middle" arcsize="10%" fillcolor="${accent}" strokecolor="${accent}"><v:textbox inset="0,0,0,0"><center style="font-family:Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:${buttonText}">${escapeHtml(opts.ctaLabel)}</center></v:textbox></v:roundrect><![endif]-->
+<!--[if !mso]><!--><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="${accent}" style="border-radius:6px"><a href="${escapeHtml(opts.ctaUrl)}" style="display:inline-block;padding:13px 26px;font-family:Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:${buttonText};text-decoration:none;border-radius:6px">${escapeHtml(opts.ctaLabel)}</a></td></tr></table><!--<![endif]-->
+</td></tr>
+${opts.afterCtaHtml ? `<tr><td class="e-muted" style="padding:0 32px 24px;font-size:13px;line-height:1.6;color:#5e5953;font-family:Helvetica,Arial,sans-serif">${opts.afterCtaHtml}</td></tr>\n` : ""}${footer}</table>
+</td></tr>
+</table>
+</body>
+</html>`;
 }
 
 class SendTimeoutError extends Error {

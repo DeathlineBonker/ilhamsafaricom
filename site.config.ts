@@ -21,7 +21,12 @@ export const siteConfig = {
     id: "Website dan sistem untuk kolaborasi manusia dan AI",
   },
   contactEmail: "hello@ilhamsafari.com",
-  mailFromName: "Ilham Safari",
+  // One sender identity (email contract 2026-12-22, acceptance 13):
+  // from name = the community brand members recognize, from email on
+  // the site domain so SPF/DKIM/DMARC align with the links inside.
+  // A from name/email saved in Mailketing plugin settings overrides
+  // these defaults at send time — keep the saved values aligned too.
+  mailFromName: "Self Dev Quest",
   mailFromEmail: "noreply@ilhamsafari.com",
   community: {
     id: "sdq",

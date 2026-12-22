@@ -49,17 +49,17 @@ describe("approve pending: comment recipients", () => {
 
 describe("bulk ban/remove email = single", () => {
   test("one copy: kind/subject/body for ban, remove, reinstate", () => {
-    expect(memberStatusEmail("banned", { banDays: 7, reason: "spam" })).toEqual({
-      kind: "member_banned",
-      subject: "You were banned from the community",
-      body: "Your account was banned for 7 day(s). Reason: spam You cannot post or use paid access while banned.",
-    });
-    expect(memberStatusEmail("banned", {}).body).not.toContain("day(s)");
-    expect(memberStatusEmail("removed", { reason: "raid" })).toEqual({
-      kind: "member_removed",
-      subject: "You were removed from the community",
-      body: "Your membership was removed. Reason: raid",
-    });
+    const banned = memberStatusEmail("banned", { banDays: 7, reason: "spam" });
+    expect(banned.kind).toBe("member_banned");
+    expect(banned.body).toContain("7 days");
+    expect(banned.body).toContain("spam");
+    expect(banned.body).not.toContain("day(s)");
+    expect(memberStatusEmail("banned", { banDays: 1 }).body).toContain("1 day.");
+    expect(memberStatusEmail("banned", {}).body).toContain("no end date");
+    const removed = memberStatusEmail("removed", { reason: "raid" });
+    expect(removed.kind).toBe("member_removed");
+    expect(removed.body).toContain("raid");
+    expect(removed.body).toContain("join again");
     expect(memberStatusEmail("active").kind).toBe("member_reinstated");
   });
 
@@ -72,7 +72,7 @@ describe("bulk ban/remove email = single", () => {
     expect(bulk).not.toContain("daily_summary");
     // Effective days (moderator default) drive tombstone + email alike.
     expect(bulk).toContain("banLimitDays(opts.actorContext, opts.banDays)");
-    expect(bulk).toContain("bulkBanDays ? new Date");
+    expect(bulk).toMatch(/bulkExpiresAt = bulkBanDays\s*\? new Date/);
     // Single path uses the same copy helper (no parallel wording).
     expect(members.match(/memberStatusEmail\(/g)?.length).toBeGreaterThanOrEqual(2);
   });

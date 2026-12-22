@@ -18,6 +18,49 @@ export interface MailketingMessage {
   text?: string;
 }
 
+// PROVIDER LIMIT, verified against the official Mailketing API v2
+// docs (api.mailketing.co.id/docs, checked 2026-12-22): POST /send
+// accepts exactly from_name, from_email, subject, recipient, content
+// (plus optional attach1-attach3). There is NO field for custom
+// headers, so a List-Unsubscribe header cannot be sent through this
+// API; there is NO separate text-alternative field, so an HTML email
+// goes out HTML-only (the stored text version never reaches the
+// provider); and there is NO reply-to field. Do not add payload
+// fields pretending otherwise — unknown fields are ignored at best.
+// Unsubscribe therefore lives as a hyperlink in the email footer,
+// and sender addresses that need replies must be monitored inboxes.
+
+/** Subject cap: provider allows 998 chars; 200 keeps inbox lists and
+ *  the messageId seam sane while fitting brand + product titles. */
+export const MAILKETING_SUBJECT_MAX = 200;
+
+/** The ONE subject sanitizer (email contract 2026-12-22): every send
+ *  passes through sendViaMailketing, so CRLF/header injection and
+ *  runaway length are stopped here regardless of caller. Control
+ *  characters become spaces, whitespace collapses, overlong subjects
+ *  truncate with an ellipsis. Empty becomes "(No Subject)". */
+export function sanitizeSubject(subject: unknown): string {
+  const clean = String(subject ?? "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return "(No Subject)";
+  if (clean.length <= MAILKETING_SUBJECT_MAX) return clean;
+  return `${clean.slice(0, MAILKETING_SUBJECT_MAX - 1).trimEnd()}…`;
+}
+
+/** From-name is a header too: same CRLF/control stripping, provider
+ *  cap 255. Falls back to the from email when nothing survives. */
+function sanitizeFromName(name: string, fallback: string): string {
+  const clean = name
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 255)
+    .trim();
+  return clean || fallback;
+}
+
 export type FetchFunction = (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export interface MailketingSendOptions {
@@ -99,7 +142,10 @@ export async function sendViaMailketing(
     throw new Error("Mailketing delivery failed: Sender email (from_email) is required.");
   }
 
-  const fromName = message.fromName?.trim() || options.defaultFromName?.trim() || fromEmail;
+  const fromName = sanitizeFromName(
+    message.fromName?.trim() || options.defaultFromName?.trim() || "",
+    fromEmail,
+  );
   // One content field in the payload: html when present, else text.
   const content = message.html || message.text || "";
   const fetcher: FetchFunction = options.fetchFn ?? fetch;
@@ -108,7 +154,7 @@ export async function sendViaMailketing(
     from_name: fromName,
     from_email: fromEmail,
     recipient,
-    subject: message.subject || "(No Subject)",
+    subject: sanitizeSubject(message.subject),
     content,
   };
 

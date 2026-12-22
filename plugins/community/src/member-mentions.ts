@@ -6,6 +6,7 @@
 // plugin routes are staff-RBAC, so members never use those.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import {
+  bodyExcerpt,
   portableToPlain,
   type PortableBlock,
   type PortableInline,
@@ -237,22 +238,39 @@ export async function notifyMentions(opts: {
   kind: "post" | "comment";
   href: string;
   contentKey: string;
+  /** Post title the mention sits in/on, when the caller has it. */
+  title?: string;
+  /** Plain body of the mentioning post/comment, for an excerpt. */
+  excerpt?: string;
 }): Promise<void> {
   const targets = [...new Set(opts.memberIds)].filter((id) => id && id !== opts.actorId);
   if (!targets.length) return;
-  const text = opts.kind === "post"
-    ? "mentioned you in a post" : "mentioned you in a comment";
   try {
+    const db = await getDb();
+    const actor = await db.prepare(
+      "SELECT display_name FROM community_profiles WHERE user_id = ?",
+    ).bind(opts.actorId).first<{ display_name: string }>().catch(() => null);
+    const actorName = actor?.display_name?.trim() || "A member";
+    const title = (opts.title ?? "").replace(/https?:\/\/\S+/g, "").trim();
+    const where = title
+      ? `in "${title}"`
+      : opts.kind === "post" ? "in a post" : "in a comment";
+    const excerpt = opts.excerpt
+      ? bodyExcerpt(opts.excerpt, null, 180).replace(/https?:\/\/\S+/g, "[link]")
+      : "";
+    // Bell text is a fragment carrying title + excerpt: the bell
+    // UI renders actor_name before it and the daily summary
+    // prefixes the actor name, so the name must not lead the text
+    // (it would show twice). Subject/body name the actor in full.
+    const text = `mentioned you ${where}${excerpt ? `: "${excerpt}"` : ""}`;
     for (const id of targets)
       await notifyEvent({
         kind: "mention", actorId: opts.actorId,
         recipients: [{ user_id: id, email: await emailForUser(id).catch(() => "") }],
         text, href: opts.href,
         email: {
-          subject: "You were mentioned",
-          body: opts.kind === "post"
-            ? "Someone mentioned you in a post."
-            : "Someone mentioned you in a comment.",
+          subject: `${actorName} mentioned you ${where}`,
+          body: `${actorName} mentioned you ${where}.${excerpt ? `\n\n"${excerpt}"` : ""}`,
           ctaLabel: "Read it", ctaPath: opts.href,
         },
         emailKind: "mention",

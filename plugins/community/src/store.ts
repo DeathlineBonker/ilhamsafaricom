@@ -6,8 +6,8 @@ import { autoJoinAllowed, avatarUrlFromIdentity, communityLinksJson, levelConfig
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 import { purgeShared, sharedCached } from "./shared-cache";
-import { emailForUser, notifyEvent, sendWelcome } from "./email";
-import { sha256 } from "../../../src/lib/format";
+import { notifyEvent, sendWelcome } from "./email";
+import { fullDateTime, sha256 } from "../../../src/lib/format";
 
 export const getDb = async (): Promise<D1DatabaseLike> => {
   const { env } = (await import("virtual:emdash/env")) as { env: Record<string, unknown> };
@@ -696,9 +696,18 @@ export async function transferOwnership(
     return { ok: false, error: "Only the current community owner can transfer ownership" };
   if (newOwnerId === ownerId) return { ok: true, owner_user_id: ownerId };
   const db = await getDb();
-  const target = await db.prepare(
-    "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
-  ).bind(COMMUNITY_ID, newOwnerId).first<{ status: string }>();
+  // Both parties in one read: target status check plus the
+  // name/email the transfer notices below need.
+  const parties = await db.prepare(
+    `SELECT m.user_id, m.status, m.email,
+            COALESCE(p.display_name, '') AS name
+       FROM community_memberships m
+       LEFT JOIN community_profiles p ON p.user_id = m.user_id
+      WHERE m.community_id = ? AND m.user_id IN (?, ?)`,
+  ).bind(COMMUNITY_ID, actorId, newOwnerId)
+    .all<{ user_id: string; status: string; email: string; name: string }>();
+  const partyById = new Map((parties.results ?? []).map((r) => [r.user_id, r]));
+  const target = partyById.get(newOwnerId);
   if (!target || target.status !== "active")
     return { ok: false, error: "New owner must be an active member" };
   // Live admin check (Kontrak D).
@@ -716,22 +725,30 @@ export async function transferOwnership(
   await purgeShared([communityCachePart()]).catch(() => {});
   await audit(actorId, "community.transfer-owner", newOwnerId);
   const day = new Date().toISOString().slice(0, 10);
+  const when = fullDateTime(new Date().toISOString());
+  const nameOf = (userId: string) =>
+    partyById.get(userId)?.name?.trim() || partyById.get(userId)?.email || "a member";
+  const fromName = nameOf(actorId);
+  const toName = nameOf(newOwnerId);
   await Promise.all([
     notifyEvent({
       kind: "moderation", actorId: "system",
-      recipients: [{ user_id: newOwnerId, email: await emailForUser(newOwnerId).catch(() => "") }],
-      text: "You are now the community owner", href: COMMUNITY_PATH,
+      recipients: [{ user_id: newOwnerId, email: partyById.get(newOwnerId)?.email ?? "" }],
+      text: `You are now the community owner — ownership was transferred to you by ${fromName} on ${when}.`,
+      href: `${COMMUNITY_PATH}/manage#overview`,
       email: { subject: "You are now the community owner",
-        body: "Ownership of the community was transferred to you." },
+        body: `${fromName} transferred ownership of the community to you on ${when}. You now hold the owner role, including business settings and member management.`,
+        ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview` },
       emailKind: "ownership_received",
       dedupeKey: `ownership-received:${newOwnerId}:${actorId}:${day}`,
     }),
     notifyEvent({
       kind: "moderation", actorId: "system",
-      recipients: [{ user_id: actorId, email: await emailForUser(actorId).catch(() => "") }],
-      text: "Community ownership transferred", href: COMMUNITY_PATH,
-      email: { subject: "Community ownership transferred",
-        body: "You transferred community ownership. This is a security record." },
+      recipients: [{ user_id: actorId, email: partyById.get(actorId)?.email ?? "" }],
+      text: `Community ownership transferred to ${toName} on ${when}.`,
+      href: COMMUNITY_PATH,
+      email: { subject: `Community ownership transferred to ${toName}`,
+        body: `You transferred community ownership to ${toName} on ${when}. This is a security record — if you did not do this, contact support immediately.` },
       emailKind: "ownership_transferred",
       dedupeKey: `ownership-transferred:${actorId}:${newOwnerId}:${day}`,
     }),

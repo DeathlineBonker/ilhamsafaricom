@@ -10,6 +10,7 @@ import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorAc
 import { membershipRoleOf, membershipStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
 import { canRoleNumber } from "./capability";
 import { notifyEvent } from "./email";
+import { fullDateTime } from "../../../src/lib/format";
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -193,13 +194,16 @@ export async function hideMemberContent(userId: string, purge = false): Promise<
   return { posts: p.meta?.changes ?? 0, comments: c.meta?.changes ?? 0 };
 }
 
-async function writeTombstone(actor: string, userId: string, kind: "ban" | "removed", hideContent: boolean, reason = "", expiresAt: string | null = null) {
+/** Writes the tombstone; returns the created_at written (the ban
+ *  event identity for the notification dedupe key). */
+async function writeTombstone(actor: string, userId: string, kind: "ban" | "removed", hideContent: boolean, reason = "", expiresAt: string | null = null): Promise<string> {
   const db = await getDb();
   // Contract 4: capture hashed email/IP on the tombstone so a rejoin
   // with the same identity surfaces as a review signal (never auto-ban).
   const hashes = kind === "ban"
     ? await (await import("./evasion")).banHashesFor(userId).catch(() => ({ email_hash: "", ip_hash: "" }))
     : { email_hash: "", ip_hash: "" };
+  const createdAt = new Date().toISOString();
   await db.prepare(
     `INSERT INTO community_bans (community_id, user_id, kind, banned_by, reason, hide_content, expires_at, created_at, email_hash, ip_hash)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -209,8 +213,9 @@ async function writeTombstone(actor: string, userId: string, kind: "ban" | "remo
        created_at = excluded.created_at,
        email_hash = CASE WHEN excluded.email_hash != '' THEN excluded.email_hash ELSE community_bans.email_hash END,
        ip_hash = CASE WHEN excluded.ip_hash != '' THEN excluded.ip_hash ELSE community_bans.ip_hash END`,
-  ).bind(COMMUNITY_ID, userId, kind, actor, reason, hideContent ? 1 : 0, expiresAt, new Date().toISOString(),
+  ).bind(COMMUNITY_ID, userId, kind, actor, reason, hideContent ? 1 : 0, expiresAt, createdAt,
     hashes.email_hash, hashes.ip_hash).run();
+  return createdAt;
 }
 
 export async function setTrusted(actor: string, userId: string, trusted: boolean, reason = ""): Promise<MemberDetail | null> {
@@ -230,34 +235,45 @@ export async function setTrusted(actor: string, userId: string, trusted: boolean
  *  Unit-tested. */
 export function memberStatusEmail(
   status: "banned" | "removed" | "active",
-  opts: { reason?: string; banDays?: number | null } = {},
+  opts: { reason?: string; banDays?: number | null; expiresAt?: string | null } = {},
 ): { kind: string; subject: string; body: string } {
   if (status === "removed")
     return { kind: "member_removed", subject: "You were removed from the community",
-      body: `Your membership was removed.${opts.reason ? ` Reason: ${opts.reason}` : ""}` };
-  if (status === "banned")
+      body: `Your membership was removed.${opts.reason ? ` Reason: ${opts.reason}` : ""} You may join again later as a new Standard member.` };
+  if (status === "banned") {
+    const duration = opts.banDays
+      ? ` for ${opts.banDays} ${opts.banDays === 1 ? "day" : "days"}`
+      : " with no end date";
+    const ends = opts.expiresAt
+      ? ` The ban ends on ${fullDateTime(opts.expiresAt)}.` : "";
     return { kind: "member_banned", subject: "You were banned from the community",
-      body: `Your account was banned${opts.banDays ? ` for ${opts.banDays} day(s)` : ""}.${opts.reason ? ` Reason: ${opts.reason}` : ""} You cannot post or use paid access while banned.` };
+      body: `Your account was banned${duration}.${opts.reason ? ` Reason: ${opts.reason}` : ""}${ends} You cannot post or use paid access while banned.` };
+  }
   return { kind: "member_reinstated", subject: "Your membership is active again",
-    body: "Your ban was lifted and your membership is active again." };
+    body: `Your ban was lifted and your membership is active again.${opts.reason ? ` Reason: ${opts.reason}` : ""}` };
 }
 
 /** Bell + mandatory email for a member-status change (one door).
- *  Dedupe per status+user+day: replaying the same ban/remove/
- *  reinstate the same day is one bell + one email. */
+ *  Dedupe per status+user+day, except a ban: the caller passes the
+ *  tombstone's created_at as the event identity, so a second real
+ *  ban the same day (after a reinstate) is not swallowed by the
+ *  first ban's daily dedupe key. */
 async function notifyMemberStatus(
   actor: string, userId: string, email: string,
   status: "banned" | "removed" | "active",
-  opts: { reason?: string; banDays?: number | null } = {},
+  opts: { reason?: string; banDays?: number | null;
+    expiresAt?: string | null; eventAt?: string } = {},
 ): Promise<void> {
   const mail = memberStatusEmail(status, opts);
   await notifyEvent({
     kind: "moderation", actorId: actor === userId ? "system" : actor,
     recipients: [{ user_id: userId, email }],
-    text: mail.subject, href: COMMUNITY_PATH,
+    text: mail.body, href: COMMUNITY_PATH,
     email: { subject: mail.subject, body: mail.body },
     emailKind: mail.kind,
-    dedupeKey: `member-status:${status}:${userId}:${new Date().toISOString().slice(0, 10)}`,
+    dedupeKey: status === "banned" && opts.eventAt
+      ? `member-status:banned:${userId}:${opts.eventAt}`
+      : `member-status:${status}:${userId}:${new Date().toISOString().slice(0, 10)}`,
   }).catch(() => {});
 }
 
@@ -287,18 +303,23 @@ export async function setMemberRole(
   ).bind(next, COMMUNITY_ID, userId).run() as { meta?: { changes?: number } };
   if (!res.meta?.changes) throw new Error("Active member not found.");
   await logAdmin(actor, "member.role", userId, reason || next).catch(() => {});
-  if (before && before.role !== next)
+  if (before && before.role !== next) {
+    const roleLabel = (r: string) => r === "editor" ? "Editor"
+      : r === "moderator" ? "Moderator" : r === "member" ? "Member"
+      : r.charAt(0).toUpperCase() + r.slice(1);
+    const roleBody = `Your community role changed from ${roleLabel(before.role ?? "member")} to ${roleLabel(next)}.${reason ? ` Reason: ${reason}` : ""}`;
     await notifyEvent({
       kind: "moderation", actorId: actor === userId ? "system" : actor,
       recipients: [{ user_id: userId, email: before.email ?? "" }],
-      text: `Your community role is now ${next}`, href: COMMUNITY_PATH,
+      text: roleBody, href: COMMUNITY_PATH,
       email: {
-        subject: "Your community role changed",
-        body: `Your community role is now ${next}.${reason ? ` Reason: ${reason}` : ""}`,
+        subject: `Your community role is now ${roleLabel(next)}`,
+        body: roleBody,
       },
       emailKind: "member_role",
       dedupeKey: `member-role:${userId}:${next}:${new Date().toISOString().slice(0, 10)}`,
     }).catch(() => {});
+  }
   return memberDetail(userId);
 }
 
@@ -339,10 +360,12 @@ export async function setStatus(actor: string, userId: string, status: string, o
     await notifyMemberStatus(actor, userId, targetEmail, "removed", opts);
     return null;
   }
+  let banExpiresAt: string | null = null;
+  let banEventAt = "";
   if (status === "banned") {
     const days = opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null);
-    const expiresAt = days ? new Date(Date.now() + days * 86400000).toISOString() : null;
-    await writeTombstone(actor, userId, "ban", !!opts.hideContent, opts.reason ?? "", expiresAt);
+    banExpiresAt = days ? new Date(Date.now() + days * 86400000).toISOString() : null;
+    banEventAt = await writeTombstone(actor, userId, "ban", !!opts.hideContent, opts.reason ?? "", banExpiresAt);
     if (opts.hideContent || opts.purgeContent) await hideMemberContent(userId, !!opts.purgeContent);
     // Tahap 3 §3.5: ban revokes Better Auth sessions immediately;
     // the next request with that cookie is anonymous. Unban does
@@ -370,7 +393,8 @@ export async function setStatus(actor: string, userId: string, status: string, o
     : null;
   await notifyMemberStatus(actor, userId, targetEmail,
     status === "banned" ? "banned" : "active",
-    { reason: opts.reason, banDays: effectiveBanDays });
+    { reason: opts.reason, banDays: effectiveBanDays,
+      expiresAt: banExpiresAt, eventAt: banEventAt });
   await logAdmin(actor, `member.${status}`, userId,
     [opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "",
      opts.banDays ? `${opts.banDays}d` : ""].filter(Boolean).join("; "), opts.reason ?? "");
@@ -488,7 +512,10 @@ export async function bulkMembers(
   const bulkBanDays = opts.action === "ban"
     ? (opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null))
     : null;
+  const bulkExpiresAt = bulkBanDays
+    ? new Date(Date.now() + bulkBanDays * 86400000).toISOString() : null;
   const bulkEmails = new Map<string, string>();
+  const banEventAt = new Map<string, string>();
   if (opts.action === "ban" || opts.action === "remove") {
     for (const part of chunks(ids)) {
       const rows = await db.prepare(
@@ -499,8 +526,8 @@ export async function bulkMembers(
       for (const r of rows.results ?? []) if (r.email) bulkEmails.set(r.user_id, r.email);
     }
     for (const id of ids) {
-      await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent, opts.reason ?? "",
-        bulkBanDays ? new Date(Date.now() + bulkBanDays * 86400000).toISOString() : null);
+      banEventAt.set(id, await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent, opts.reason ?? "",
+        bulkExpiresAt));
       if (opts.hideContent) await hideMemberContent(id);
     }
     // Same session revoke as single ban/remove (Tahap 3 §3.5).
@@ -527,7 +554,8 @@ export async function bulkMembers(
       await Promise.all(part.map((id) =>
         notifyMemberStatus(actor, id, bulkEmails.get(id) ?? "",
           opts.action === "ban" ? "banned" : "removed",
-          { reason: opts.reason, banDays: bulkBanDays })));
+          { reason: opts.reason, banDays: bulkBanDays,
+            expiresAt: bulkExpiresAt, eventAt: banEventAt.get(id) })));
   }
   await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
   return { count: ids.length };

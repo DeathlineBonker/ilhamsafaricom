@@ -1405,7 +1405,10 @@ export function truncatePortable(pt: PortableText, maxChars: number): PortableTe
           out.push(b);
           used += b.code.length;
         } else {
-          out.push({ ...b, code: b.code.slice(0, maxChars - used) + "…" });
+          const room = maxChars - used;
+          const cut = b.code.slice(0, room);
+          const br = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(" "));
+          out.push({ ...b, code: (br > room * 0.6 ? cut.slice(0, br) : cut).replace(/\s+$/, "") + "…" });
           used = maxChars;
         }
         break;
@@ -1636,6 +1639,38 @@ const absolutize = (href: string, origin: string): string =>
     ? href
     : `${origin.replace(/\/$/, "")}${href.startsWith("/") ? href : `/${href}`}`;
 
+const EMAIL_LINK_STYLE = "color:#3f5244;text-decoration:underline";
+/** A URL the author typed as plain text (or used as its own link
+ *  label) renders in email as a hyperlink labeled with its domain —
+ *  never as a visible raw URL. */
+function emailUrlLabel(url: string): string {
+  try {
+    return new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`)
+      .hostname.replace(/^www\./, "");
+  } catch { return "Open link"; }
+}
+const BARE_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+/** Escape a plain-text span, linkifying bare URLs with domain
+ *  labels; trailing sentence punctuation stays outside the link. */
+function emailTextWithLinks(text: string): string {
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(BARE_URL_RE)) {
+    const raw = m[0];
+    const url = raw.replace(/[.,;:!?]+$/, "").replace(/\)$/, (c) =>
+      raw.includes("(") ? c : "");
+    const href = sanitizePortableHref(
+      /^https?:\/\//i.test(url) ? url : `https://${url}`);
+    out += escapeHtml(text.slice(last, m.index));
+    out += href
+      ? `<a href="${escapeHtml(href)}" style="${EMAIL_LINK_STYLE}">${escapeHtml(emailUrlLabel(url))}</a>`
+        + escapeHtml(raw.slice(url.length))
+      : escapeHtml(raw);
+    last = m.index + raw.length;
+  }
+  return out + escapeHtml(text.slice(last));
+}
+
 function emailInline(
   children: PortableInline[], markDefs: PortableLinkMarkDef[], origin: string,
 ): string {
@@ -1647,19 +1682,27 @@ function emailInline(
         ? child.label : `@${child.label}`;
       const href = child.href ? sanitizePortableHref(child.href) : null;
       out += href
-        ? `<a href="${escapeHtml(absolutize(href, origin))}" style="color:#3f5244">${escapeHtml(label)}</a>`
+        ? `<a href="${escapeHtml(absolutize(href, origin))}" style="${EMAIL_LINK_STYLE}">${escapeHtml(label)}</a>`
         : escapeHtml(label);
       continue;
     }
     if (child._type !== "span") continue;
-    let html = escapeHtml(child.text).replace(/\n/g, "<br>");
     const marks = child.marks ?? [];
+    const linkKey = marks.find((m) => defs.has(m));
+    const href = linkKey ? sanitizePortableHref(defs.get(linkKey)!.href) : null;
+    // Inside a real link, a URL used as its own label (or embedded
+    // in the label) collapses to its domain; code stays literal.
+    let html = marks.includes("code")
+      ? escapeHtml(child.text)
+      : href
+        ? escapeHtml(child.text.replace(BARE_URL_RE, (u) =>
+            emailUrlLabel(u.replace(/[.,;:!?]+$/, ""))))
+        : emailTextWithLinks(child.text);
+    html = html.replace(/\n/g, "<br>");
     if (marks.includes("code")) html = `<code>${html}</code>`;
     if (marks.includes("em")) html = `<em>${html}</em>`;
     if (marks.includes("strong")) html = `<strong>${html}</strong>`;
-    const linkKey = marks.find((m) => defs.has(m));
-    const href = linkKey ? sanitizePortableHref(defs.get(linkKey)!.href) : null;
-    if (href) html = `<a href="${escapeHtml(absolutize(href, origin))}" style="color:#3f5244">${html}</a>`;
+    if (href) html = `<a href="${escapeHtml(absolutize(href, origin))}" style="${EMAIL_LINK_STYLE}">${html}</a>`;
     out += html;
   }
   return out;

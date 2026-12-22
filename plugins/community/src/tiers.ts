@@ -3,10 +3,10 @@
 // (tier + expiry + optional pending downgrade + price basis); the
 // grants table is the ledger/history of purchases and grants.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
-import { formatIdr } from "../../../src/lib/format";
+import { formatIdr, longDate } from "../../../src/lib/format";
 import { canRoleNumber } from "./capability";
 import {
-  TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
+  TIER_LABELS, TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
   pendingPaidPlanWarning,
   planTransition, replayPlanGrants, requireExplicitDuration, requireOfferDuration, resolvePlan,
   tierRank,
@@ -200,10 +200,10 @@ export async function materializePlan(
     await writePlan(userId, plan);
     if (plan.tier !== row.tier)
       await notifyPlan("system", userId, "plan_transition",
-        `Your plan is now ${plan.tier}`,
+        `Your plan is now ${TIER_LABELS[plan.tier]}`,
         plan.tier === "standard"
-          ? "Your paid plan and grace period ended. You are back on Standard — renew anytime from Plans."
-          : `Your scheduled ${plan.tier} plan has started.`,
+          ? `Your ${TIER_LABELS[row.tier as TierSlot]} plan and its grace period ended. You are back on Standard — renew anytime from Plans.`
+          : `Your scheduled ${TIER_LABELS[plan.tier]} plan has started${plan.expires_at ? ` and runs until ${longDate(plan.expires_at)}` : " with lifetime access"}.`,
         `plan-transition:${userId}:${plan.tier}:${plan.expires_at ?? row.expires_at ?? ""}`);
   }
   // During grace the stored row keeps the expired plan (that is how
@@ -309,10 +309,13 @@ export async function grantEntitlement(
     if (!duplicate) await writePlan(userId, transition);
   }
   const plan = duplicate ? current : resolvePlan(transition, now);
-  if (!duplicate && source !== "payment")
+  // Payment sends its own money email; referral sends ONE combined
+  // reward + access email from referral.ts. Every other grant
+  // (invite, admin assign, bulk) notifies here.
+  if (!duplicate && source !== "payment" && source !== "referral")
     await notifyPlan(actor, userId, "access_granted",
-      `Your ${slot} access was updated`,
-      `${transition.explanation}${grantExpiry ? ` Until ${grantExpiry.slice(0, 10)}.` : ""}`,
+      `Your ${TIER_LABELS[slot]} access was updated`,
+      `${transition.explanation}${grantExpiry && !transition.explanation.includes(longDate(grantExpiry)) ? ` This access runs until ${longDate(grantExpiry)}.` : ""}${opts.reason ? ` Reason: ${opts.reason}` : ""}`,
       opts.sourceRef
         ? `access-granted:${source}:${opts.sourceRef}`
         : `access-granted:${userId}:${slot}:${grantExpiry ?? "lifetime"}:${dayKey()}`);
@@ -362,7 +365,8 @@ export async function scheduleDowngrade(
   await writePlan(userId, transition);
   await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`, reason);
   await notifyPlan(actor, userId, "downgrade_scheduled",
-    "Your plan change is scheduled", transition.explanation,
+    `Your ${TIER_LABELS[transition.pending_tier ?? slot]} plan is scheduled${transition.pending_starts_at ? ` from ${longDate(transition.pending_starts_at)}` : ""}`,
+    transition.explanation,
     `downgrade-scheduled:${userId}:${transition.pending_tier ?? slot}:${transition.pending_starts_at ?? ""}:${dayKey()}`);
   return resolvePlan(transition);
 }
@@ -375,8 +379,12 @@ export async function cancelPendingPlan(userId: string, actor = "member"): Promi
   await writePlan(userId, cleared);
   await logAdmin(actor, "member.plan.pending-cancelled", userId);
   await notifyPlan(actor, userId, "pending_cancelled",
-    "Scheduled plan change cancelled",
-    "Your scheduled plan change was cancelled. Your current plan continues.",
+    plan.pending_tier
+      ? `Scheduled ${TIER_LABELS[plan.pending_tier]} plan cancelled`
+      : "Scheduled plan change cancelled",
+    plan.pending_tier
+      ? `Your scheduled ${TIER_LABELS[plan.pending_tier]} plan${plan.pending_starts_at ? ` (was due to start ${longDate(plan.pending_starts_at)})` : ""} was cancelled. Your current ${TIER_LABELS[plan.tier]} plan${plan.expires_at ? ` continues until ${longDate(plan.expires_at)}` : " continues"}.`
+      : `Your scheduled plan change was cancelled. Your current ${TIER_LABELS[plan.tier]} plan continues.`,
     `pending-cancelled:${userId}:${plan.pending_tier ?? ""}:${plan.pending_starts_at ?? ""}:${dayKey()}`);
   return cleared;
 }
@@ -396,6 +404,7 @@ export async function revokeTier(userId: string, actor = "admin",
         + "Cancel the scheduled plan first, or assign Standard immediately to end all paid access now.");
   }
   const db = await getDb();
+  const beforePlan = (await materializePlan(userId).catch(() => null))?.plan;
   await db.prepare(
     "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
   ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
@@ -408,7 +417,9 @@ export async function revokeTier(userId: string, actor = "admin",
   if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId, "", opts.reason ?? "");
   if (!String(opts.reason ?? "").startsWith("refund"))
     await notifyPlan(actor, userId, "access_revoked",
-      "Your paid access was removed",
+      beforePlan && beforePlan.tier !== "standard"
+        ? `Your ${TIER_LABELS[beforePlan.tier]} access was removed`
+        : "Your paid access was removed",
       `Your plan was reset to Standard.${opts.reason ? ` Reason: ${opts.reason}` : ""}`,
       `access-revoked:${userId}:${dayKey()}`);
   return listTiers();
@@ -503,10 +514,25 @@ export async function setOverride(
       .run();
   }
   await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`, "", reason);
+  const resourceTables: Record<string, string> = {
+    course: "community_courses", lesson: "community_lessons",
+    post: "community_posts", event: "community_events",
+    quest: "community_quests",
+  };
+  const table = resourceTables[resourceType];
+  const resourceTitle = table
+    ? (await db.prepare(`SELECT title FROM ${table} WHERE id = ? AND community_id = ?`)
+        .bind(resourceId, COMMUNITY_ID).first<{ title: string }>()
+        .catch(() => null))?.title?.replace(/https?:\/\/\S+/g, "").trim()
+    : "";
+  const resource = resourceTitle
+    ? `the ${resourceType} "${resourceTitle}"` : `a specific ${resourceType}`;
   await notifyPlan(actor, userId, grant ? "override_granted" : "override_revoked",
-    grant ? "Extra access granted" : "Extra access removed",
-    grant ? "An admin granted you access to a specific resource."
-      : "An admin removed your access to a specific resource.",
+    grant ? `Extra access granted: ${resource}` : `Extra access removed: ${resource}`,
+    (grant
+      ? `An admin granted you access to ${resource}, outside your plan.`
+      : `An admin removed your extra access to ${resource}. Your plan access is unchanged.`)
+      + (reason ? ` Reason: ${reason}` : ""),
     `override:${grant ? "granted" : "revoked"}:${userId}:${resourceType}:${resourceId}:${dayKey()}`);
   return listTiers();
 }

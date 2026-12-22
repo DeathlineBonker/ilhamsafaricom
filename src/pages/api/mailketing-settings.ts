@@ -6,6 +6,15 @@ import {
   SiteEmailNotConfiguredError,
 } from "../../../plugins/mailketing/src/door";
 import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings";
+import { renderEmailTemplate } from "../../lib/email-outbox";
+import { escapeHtml, fullDateTime } from "../../lib/format";
+
+// The shared template may grow optional preheader/footerReason
+// fields (email contract 2026-12-22); pass them defensively.
+const renderTemplate = renderEmailTemplate as (
+  opts: Parameters<typeof renderEmailTemplate>[0]
+    & { preheader?: string; footerReason?: string; brandUrl?: string },
+) => string;
 
 // EmDash RBAC: role 50 is Admin. Only admins may send a test email.
 const ADMIN_ROLE = 50;
@@ -43,13 +52,69 @@ export const POST: APIRoute = async ({ locals, request }) => {
     return error("INVALID_REQUEST", parsed.error, 400);
   }
 
+  // The test proves the REAL design: same polished template, brand
+  // and sender identity members see, plus who sent it and when.
+  const brandInfo = await import("../../../plugins/community/src/email")
+    .then((m) => m.communityBrand())
+    .catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
+  const brand = brandInfo.name?.trim() || siteConfig.community.name;
+  const siteUrl = `https://${siteConfig.domain}`;
+  let brandLogo = brandInfo.logo?.trim() || undefined;
+  if (brandLogo?.startsWith("/")) brandLogo = `${siteUrl}${brandLogo}`;
+  const sender = user as { name?: unknown; email?: unknown };
+  const sentBy = (typeof sender.name === "string" && sender.name.trim())
+    || (typeof sender.email === "string" && sender.email.trim())
+    || "an admin";
+  const sentAt = fullDateTime(new Date().toISOString());
+  const reason = `You received this because ${sentBy} sent a test email from the ${brand} admin.`;
+  const bodyText = "This is a test email sent from the Mailketing dashboard through the EmDash email pipeline. "
+    + "If you can read this, the same door the community and payment outboxes use is working — "
+    + "and this is the design members see.";
+  const detailRows = [
+    { label: "Sent by", value: sentBy },
+    ...(sentAt ? [{ label: "Sent", value: sentAt }] : []),
+    { label: "Brand", value: brand },
+    { label: "Site", value: siteConfig.domain, href: siteUrl },
+  ];
+  const rowsHtml = `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:20px 0;font-family:Helvetica,Arial,sans-serif;font-size:14px">`
+    + detailRows.map((r) => {
+        const value = r.href
+          ? `<a href="${escapeHtml(r.href)}" style="color:#3f5244;text-decoration:underline">${escapeHtml(r.value)}</a>`
+          : escapeHtml(r.value);
+        return `<tr><td style="padding:7px 12px 7px 0;color:#5e5953;vertical-align:top;white-space:nowrap">${escapeHtml(r.label)}</td>`
+          + `<td style="padding:7px 0;color:#1c1a18;vertical-align:top"><strong>${value}</strong></td></tr>`;
+      }).join("")
+    + `</table>`;
+
   try {
     const result = await sendSiteEmail(
       locals,
       {
         to: parsed.value.to,
-        subject: `Test email from ${siteConfig.domain.split(".")[0]!.toUpperCase()}`,
-        text: "This is a test email sent from the Mailketing dashboard through the EmDash email pipeline. If you can read this, the same door the community and payment outboxes use is working.",
+        subject: `${brand} — test email`,
+        html: renderTemplate({
+          brand,
+          brandLogo,
+          brandUrl: siteUrl,
+          accentColor: brandInfo.accent?.trim() || undefined,
+          heading: "Test email — it works",
+          preheader: `Test email from ${brand}, sent by ${sentBy}.`,
+          footerReason: reason,
+          bodyHtml: `<p style="font-size:16px;line-height:1.6;margin:0">${escapeHtml(bodyText)}</p>` + rowsHtml,
+          ctaLabel: `Open ${brand}`,
+          ctaUrl: siteUrl,
+        }),
+        text: [
+          "Test email — it works",
+          "",
+          bodyText,
+          "",
+          ...detailRows.map((r) => `${r.label}: ${r.value}`),
+          "",
+          `Open ${brand}: ${siteUrl}`,
+          "",
+          reason,
+        ].join("\n"),
       },
       "mailketing-test",
       { requirePipeline: true },

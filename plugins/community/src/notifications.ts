@@ -8,7 +8,8 @@ import { getDb, currentOwnerId } from "./store";
 import {
   cursorAfterDesc, decodeCursor, encodeCursor,
 } from "../../../src/lib/pagination";
-import { membershipStaffPersonIds } from "./identity";
+import { canRoleNumber } from "./capability";
+import { membershipStaffPersonIds, membershipStaffRoles } from "./identity";
 
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -42,6 +43,17 @@ export const NOTIFICATION_REGISTRY: Record<NotificationKind, {
 
 export interface Recipient { user_id: string; email: string }
 
+/** Actor display name for notification/email copy (subject/body name
+ *  the actor; bell text is a fragment the UI/summary prefixes with
+ *  this name). Lives here with the other actor/summary data. */
+export async function displayNameOf(userId: string): Promise<string> {
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT display_name FROM community_profiles WHERE user_id = ?",
+  ).bind(userId).first<{ display_name: string }>().catch(() => null);
+  return row?.display_name?.trim() || "A member";
+}
+
 /** One inbox, one alert: dedupe recipients by email, owner row wins. */
 export function dedupeStaffRecipients(
   rows: Recipient[], ownerId?: string | null,
@@ -72,9 +84,19 @@ async function recipientsForIds(ids: string[]): Promise<Recipient[]> {
   return out;
 }
 
-/** THE audience definition (was three): team = staff roles + owner,
- *  moderators = team + category moderators, owner = owner only.
- *  Always deduped by email. */
+/** THE audience definition, read from the capability table (the one
+ *  rights source) instead of a copied role list:
+ *  - moderators = everyone who may work the moderation queue for
+ *    this category: owner/editor/global moderator (capability
+ *    "moderation.queue", global by canModerateCategory) plus
+ *    category-assigned moderators of exactly this category (or a
+ *    global '' assignment). A moderator of another category is
+ *    never alerted.
+ *  - team = staff who may act on team alerts: quest.review or
+ *    payment.markPaid (owner/editor/global moderator today).
+ *    Category-assigned moderators are not global team and stay out.
+ *  - owner = the explicit owner only.
+ *  Always deduped by email, owner row wins. */
 export async function audience(
   scope: Exclude<AudienceScope, "self">,
   opts: { categoryId?: string | null; excludeUserId?: string } = {},
@@ -85,9 +107,25 @@ export async function audience(
     if (!ownerId || ownerId === opts.excludeUserId) return [];
     return dedupeStaffRecipients(await recipientsForIds([ownerId]), ownerId);
   }
-  const ids = new Set(await membershipStaffPersonIds(db));
+  // Roster from the one staff definition (identity.ts): ids from
+  // membershipStaffPersonIds, the role number per id from
+  // membershipStaffRoles, capability filter per role. The owner is
+  // added explicitly — ownership is community.owner_user_id, never
+  // inferred from a role row.
+  const [staffIds, staffRoles] = await Promise.all([
+    membershipStaffPersonIds(db),
+    membershipStaffRoles(db),
+  ]);
+  const ids = new Set(staffIds.filter((id) => {
+    const roleNumber = staffRoles.get(id) ?? 0;
+    const isOwner = id === ownerId;
+    return scope === "moderators"
+      ? canRoleNumber(roleNumber, "moderation.queue", { isOwner })
+      : canRoleNumber(roleNumber, "quest.review", { isOwner })
+        || canRoleNumber(roleNumber, "payment.markPaid", { isOwner });
+  }));
   if (ownerId) ids.add(ownerId);
-  let rows = await recipientsForIds([...ids].filter((id) => id !== opts.excludeUserId));
+  let rows: Recipient[] = await recipientsForIds([...ids]);
   if (scope === "moderators") {
     const mods = await db.prepare(
       `SELECT DISTINCT m.user_id, mem.email FROM community_moderators m
@@ -96,9 +134,77 @@ export async function audience(
        WHERE m.community_id = ? AND (m.category_id = '' OR m.category_id = ?)`,
     ).bind(COMMUNITY_ID, opts.categoryId ?? "").all<Recipient>()
       .catch(() => ({ results: [] as Recipient[] }));
-    rows = [...rows, ...(mods.results ?? []).filter((r) => r.user_id !== opts.excludeUserId)];
+    rows = [...rows, ...(mods.results ?? [])];
   }
-  return dedupeStaffRecipients(rows, ownerId);
+  return dedupeStaffRecipients(
+    rows.filter((r) => r.user_id !== opts.excludeUserId), ownerId);
+}
+
+export interface SummaryItem {
+  id: string; kind: string; text: string; href: string;
+  created_at: string; actor_count: number;
+  /** Display name of the actor; "" for system rows. */
+  actor_name: string;
+  /** Title of the post the href points at, when it resolves. */
+  title: string;
+}
+
+/** Daily-summary data door: exact total plus the newest `limit`
+ *  unread, not-yet-emailed summary-lane items WITH the actor name,
+ *  target post title, href, kind and time the bell row already
+ *  knows — the summary email renders these, never bare bell
+ *  fragments. Total is a real COUNT so "…and N more" is exact. */
+export async function summaryNotificationItems(
+  userId: string, sinceIso: string, kinds: readonly string[], limit = 20,
+): Promise<{ total: number; items: SummaryItem[] }> {
+  const db = await getDb();
+  const marks = kinds.map(() => "?").join(",");
+  const binds = [COMMUNITY_ID, userId, sinceIso, ...kinds];
+  const count = await db.prepare(
+    `SELECT COUNT(*) AS n FROM community_notifications
+      WHERE community_id = ? AND user_id = ? AND read_at IS NULL
+        AND emailed_at IS NULL AND created_at >= ? AND kind IN (${marks})`,
+  ).bind(...binds).first<{ n: number }>().catch(() => null);
+  const rows = await db.prepare(
+    `SELECT n.id, n.kind, n.text, n.href, n.created_at, n.actor_count,
+            COALESCE(p.display_name, '') AS actor_name
+       FROM community_notifications n
+       LEFT JOIN community_profiles p ON p.user_id = n.actor_id
+      WHERE n.community_id = ? AND n.user_id = ? AND n.read_at IS NULL
+        AND n.emailed_at IS NULL AND n.created_at >= ?
+        AND n.kind IN (${marks})
+      ORDER BY n.created_at DESC, n.id DESC LIMIT ?`,
+  ).bind(...binds, Math.max(1, limit))
+    .all<Omit<SummaryItem, "title">>()
+    .catch(() => ({ results: [] as Omit<SummaryItem, "title">[] }));
+  const items: SummaryItem[] = (rows.results ?? []).map((r) => ({ ...r, title: "" }));
+  // Resolve post titles for feed hrefs in one bounded query.
+  const slugs = [...new Set(items.flatMap((i) => {
+    const m = i.href.match(/\/feed\/([^/?#]+)/);
+    if (!m) return [];
+    try { return [decodeURIComponent(m[1])]; } catch { return [m[1]]; }
+  }))].slice(0, 50);
+  if (slugs.length) {
+    const posts = await db.prepare(
+      `SELECT id, slug, title FROM community_posts
+        WHERE community_id = ? AND (slug IN (${slugs.map(() => "?").join(",")})
+          OR id IN (${slugs.map(() => "?").join(",")}))`,
+    ).bind(COMMUNITY_ID, ...slugs, ...slugs)
+      .all<{ id: string; slug: string; title: string }>()
+      .catch(() => ({ results: [] as { id: string; slug: string; title: string }[] }));
+    const byKey = new Map<string, string>();
+    for (const post of posts.results ?? []) {
+      if (post.title) { byKey.set(post.slug, post.title); byKey.set(post.id, post.title); }
+    }
+    for (const item of items) {
+      const m = item.href.match(/\/feed\/([^/?#]+)/);
+      if (!m) continue;
+      let key = m[1];
+      try { key = decodeURIComponent(key); } catch { /* raw key */ }
+      item.title = byKey.get(key) ?? "";
+    }
+  }
+  return { total: Number(count?.n ?? items.length), items };
 }
 
 /** Bell insert. dedupeKey: replay = no-op. groupKey: aggregate into

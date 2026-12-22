@@ -9,6 +9,7 @@ import { membershipRoleNumber, membershipStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
 import { communityLinksJson, levelConfigJson } from "./rules";
 import { emailForUser, notifyEvent } from "./email";
+import { fullDateTime } from "../../../src/lib/format";
 
 export interface ActorContext {
   userId: string;
@@ -285,10 +286,12 @@ export async function setModerator(
     "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).first<{ status: string }>();
   if (!member || member.status !== "active") throw new Error("Moderators must be active members.");
+  let categoryLabel = "";
   if (categoryId) {
-    const cat = await db.prepare("SELECT id FROM community_categories WHERE community_id = ? AND id = ?")
-      .bind(COMMUNITY_ID, categoryId).first();
+    const cat = await db.prepare("SELECT id, label FROM community_categories WHERE community_id = ? AND id = ?")
+      .bind(COMMUNITY_ID, categoryId).first<{ id: string; label: string }>();
     if (!cat) throw new Error("Category not found.");
+    categoryLabel = cat.label ?? "";
   }
   if (assign) {
     await db.prepare(
@@ -302,16 +305,21 @@ export async function setModerator(
   }
   await logAdmin(actor.userId, assign ? "moderator.assign" : "moderator.remove",
     userId, categoryId ? `category:${categoryId}` : "global", reason);
-  const subject = assign ? "You are now a moderator" : "Moderator role removed";
+  const scope = categoryId
+    ? `for the ${categoryLabel || "assigned"} category` : "for all categories";
+  const subject = assign
+    ? `You are now a moderator ${scope}` : `Moderator role removed ${scope}`;
+  const body = (assign
+    ? `You were assigned as a moderator ${scope}. You can review reported and held content${categoryId ? " in that category" : ""} from Manage.`
+    : `Your moderator assignment ${scope} was removed.`)
+    + (reason.trim() ? ` Reason: ${reason.trim()}` : "");
   await notifyEvent({
     kind: "moderation", actorId: actor.userId === userId ? "system" : actor.userId,
     recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
-    text: subject, href: COMMUNITY_PATH,
+    text: body, href: `${COMMUNITY_PATH}/manage#overview`,
     email: {
-      subject,
-      body: assign
-        ? `You were assigned as moderator${categoryId ? " for one category" : " (global)"}. Open Manage to review the queue.`
-        : "Your moderator assignment was removed.",
+      subject, body,
+      ctaLabel: "Open Manage", ctaPath: `${COMMUNITY_PATH}/manage#overview`,
     },
     emailKind: assign ? "moderator_assigned" : "moderator_removed",
     dedupeKey: `moderator:${assign ? "assigned" : "removed"}:${userId}:${categoryId || "global"}:${new Date().toISOString().slice(0, 10)}`,
@@ -349,7 +357,7 @@ export async function assertNotSanctioned(userId: string, action: "write" | "int
   const sanctions = await activeSanctions(userId);
   const hit = sanctions.find((s) => s.kind === "timeout" || (action === "write" && s.kind === "mute"));
   if (!hit) return;
-  const until = hit.expires_at ? ` until ${hit.expires_at.slice(0, 16).replace("T", " ")} UTC` : "";
+  const until = hit.expires_at ? ` until ${fullDateTime(hit.expires_at)}` : "";
   throw new Error(hit.kind === "timeout"
     ? `You are on a timeout${until}. ${hit.reason}`.trim()
     : `You are muted${until}. ${hit.reason}`.trim());
@@ -384,15 +392,22 @@ export async function issueSanction(
   await logAdmin(actor.userId, `member.${kind}`, userId,
     durationHours ? `${durationHours}h` : "record", reason.trim());
   const label = kind === "warn" ? "You received a warning" : kind === "mute" ? "You are muted" : "You are on a timeout";
+  const duration = durationHours === 1 ? "1 hour"
+    : durationHours === 24 ? "1 day"
+    : durationHours === 168 ? "7 days"
+    : durationHours ? `${durationHours} hours` : "";
+  const effect = kind === "warn"
+    ? "This warning is recorded on your account; it does not block you from participating."
+    : kind === "mute"
+      ? `You cannot post or comment for ${duration}, until ${fullDateTime(expires)}.`
+      : `You cannot post, comment, like, or submit quests for ${duration}, until ${fullDateTime(expires)}.`;
+  const body = `${label}. Reason: ${reason.trim()} ${effect}`;
   await notifyEvent({
     kind: "moderation", actorId: actor.userId,
     recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
-    text: `${label}: ${reason.trim()}${expires ? ` (until ${expires.slice(0, 10)})` : ""}`,
+    text: body,
     href: COMMUNITY_PATH,
-    email: {
-      subject: label,
-      body: `${label}. Reason: ${reason.trim()}${expires ? ` Until ${expires.slice(0, 10)}.` : ""}`,
-    },
+    email: { subject: label, body },
     emailKind: `sanction_${kind}`,
     dedupeKey: `sanction:${id}`,
   }).catch(() => {});
@@ -403,8 +418,8 @@ export async function revokeSanction(actor: ActorContext, sanctionId: string, re
   if (!isModeratorActor(actor)) throw new Error("Only moderators can lift sanctions.");
   const db = await getDb();
   const row = await db.prepare(
-    "SELECT user_id, kind FROM community_member_sanctions WHERE community_id = ? AND id = ? AND revoked_at IS NULL",
-  ).bind(COMMUNITY_ID, sanctionId).first<{ user_id: string; kind: string }>();
+    "SELECT user_id, kind, reason, expires_at FROM community_member_sanctions WHERE community_id = ? AND id = ? AND revoked_at IS NULL",
+  ).bind(COMMUNITY_ID, sanctionId).first<{ user_id: string; kind: string; reason: string; expires_at: string | null }>();
   if (!row) throw new Error("Sanction not found or already lifted.");
   // Lifting follows the same §9.3 protection as issuing: a moderator
   // must not lift a sanction on staff/another moderator, nor staff
@@ -414,13 +429,18 @@ export async function revokeSanction(actor: ActorContext, sanctionId: string, re
     "UPDATE community_member_sanctions SET revoked_at = ?, revoked_by = ? WHERE id = ?",
   ).bind(new Date().toISOString(), actor.userId, sanctionId).run();
   await logAdmin(actor.userId, `member.${row.kind}-lifted`, row.user_id, sanctionId, reason);
+  const kindLabel = row.kind === "warn" ? "warning"
+    : row.kind === "mute" ? "mute" : row.kind === "timeout" ? "timeout" : row.kind;
+  const liftedBody = `Your ${kindLabel} was lifted${row.expires_at ? ` before its end on ${fullDateTime(row.expires_at)}` : ""}. You can participate normally again.`
+    + (row.reason ? ` Original reason: ${row.reason}` : "")
+    + (reason.trim() ? ` Lifted because: ${reason.trim()}` : "");
   await notifyEvent({
     kind: "moderation", actorId: actor.userId === row.user_id ? "system" : actor.userId,
     recipients: [{ user_id: row.user_id, email: await emailForUser(row.user_id).catch(() => "") }],
-    text: "Sanction lifted", href: COMMUNITY_PATH,
+    text: liftedBody, href: COMMUNITY_PATH,
     email: {
-      subject: "Sanction lifted",
-      body: `Your ${row.kind} was lifted. You can participate normally again.`,
+      subject: `Your ${kindLabel} was lifted`,
+      body: liftedBody,
     },
     emailKind: "sanction_lifted",
     dedupeKey: `sanction-lifted:${sanctionId}`,
