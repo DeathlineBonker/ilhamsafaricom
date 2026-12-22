@@ -26,7 +26,7 @@ import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "../../../../src/components/ui/toggle-group";
 import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, BloomSelect, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row, TopicPicker,
+  Badge, BloomSelect, CategoryManager, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row, TopicPicker,
   SectionHeader, Skeleton, TreeAddRow, TreeGroup, WindowTabs, bulkBarClass,
   checkInputClass,
   checkLabelClass, footNoteClass, formGridClass, formatNumber,
@@ -807,7 +807,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       <TopicPicker label="Topics (optional)" topics={courseTopics}
         selected={form.category_ids}
         onChange={(category_ids) => setForm({ ...form, category_ids })}
-        emptyHint="No course topics yet — add them in Settings → Categories." />
+        emptyHint="No course topics yet — add them in Course topics below the course list." />
       <p className={mutedClass}>Gate: Modules &amp; lessons tab. Autosaves.</p>
     </div>
   );
@@ -1162,7 +1162,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   ) : undefined;
 
 
-  return (
+  return (<>
     <Card>
       <SectionHeader
         title="Classroom"
@@ -1190,5 +1190,6 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         </EditorWindow>
       )}
     </Card>
-  );
+    <CategoryManager kind="course" notify={notify} />
+  </>);
 }

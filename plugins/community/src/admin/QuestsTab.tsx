@@ -9,7 +9,7 @@ import { Input } from "../../../../src/components/ui/input";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, BloomSelect, SidePanel, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu,
+  Badge, BloomSelect, CategoryManager, SidePanel, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu,
   Row, SectionHeader, Skeleton, TopicPicker, actionsClass, formGridClass, formatNumber,
   listToolsClass, mutedClass, statusVariant, tierVariant,
 } from "./window";
@@ -200,7 +200,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
     && (!statusFilter || q.status === statusFilter)
     && (!topicFilter || (q.topics ?? []).some((t) => t.id === topicFilter));
 
-  return (
+  return (<>
     <Card>
       <SectionHeader title="Quests" action={canManageQuests
         ? <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
@@ -393,7 +393,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <TopicPicker label="Topics (optional)" topics={questTopics}
               selected={draft.category_ids}
               onChange={(category_ids) => edit({ category_ids })}
-              emptyHint="No quest topics yet — add them in Settings → Categories." />
+              emptyHint="No quest topics yet — add them in Quest topics below the quest list." />
             <Field label="Minimum level" htmlFor="quests-level">
               <NativeSelect id="quests-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                 onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
@@ -407,5 +407,6 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         </EditorWindow>
       )}
     </Card>
-  );
+    <CategoryManager kind="quest" notify={notify} />
+  </>);
 }

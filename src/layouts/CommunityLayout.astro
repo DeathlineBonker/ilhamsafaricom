@@ -206,7 +206,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {isMember && <button type="button" data-settings-open="notifications">Settings</button>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
-            {canManage && <a href={`${base}/manage`} data-astro-reload>Manage community{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
+            {canManage && <a href={`${base}/manage`} data-astro-reload>Manage{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
             <a href="/" data-astro-reload>Back to {siteConfig.domain}</a>
             <div class="cm__me-foot">
               <form id="cm-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>

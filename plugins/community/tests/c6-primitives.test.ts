@@ -125,7 +125,7 @@ describe("batch 1 token owner", () => {
 describe("batch 2 primitives one owner", () => {
   test("Manage card spacing lives in ui/card; tabs repeat nothing", () => {
     const card = read("../../../src/components/ui/card.tsx");
-    expect(/mt-5 rounded-xl border bg-card p-5/.test(card)).toBe(true);
+    expect(/mt-8 rounded-xl border bg-card p-6/.test(card)).toBe(true);
     for (const t of ["ClassroomTab", "EventsTab", "MembersTab", "OverviewTab",
       "PlansTab", "QuestsTab", "ResourcesTab", "SettingsTab"]) {
       expect(read(`../src/admin/${t}.tsx`)).not.toContain('className="mt-5 p-5"');
