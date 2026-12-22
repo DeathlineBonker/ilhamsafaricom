@@ -17,7 +17,7 @@ import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  ChevronDown, ChevronLeft, ChevronRight, GripVertical, MoreHorizontal,
+  ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, GripVertical, MoreHorizontal,
   Plus, X,
 } from "lucide-react";
 import { Alert } from "../../../../src/components/ui/alert";
@@ -32,9 +32,13 @@ import {
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuTrigger,
 } from "../../../../src/components/ui/dropdown-menu";
+import { Input } from "../../../../src/components/ui/input";
 import { Label } from "../../../../src/components/ui/label";
+import { Card } from "../../../../src/components/ui/card";
+import { call } from "./api";
+import { confirmDialog } from "../confirm-dialog";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
-import { BLOOM_LEVELS, bloomBand, type BloomLevel, type TopicRef } from "../rules";
+import { BLOOM_LEVELS, TIER_LABELS, bloomBand, type BloomLevel, type Category, type CategoryKind, type TopicRef } from "../rules";
 import { Skeleton as FoundationSkeleton } from "../../../../src/components/ui/skeleton";
 import {
   Sheet, SheetContent, SheetDescription, SheetTitle,
@@ -85,10 +89,12 @@ export function statusVariant(status: string): BadgeVariant {
 }
 
 // Shared layout classes (one owner; tabs compose, never re-skin).
-export const mutedClass = "text-sm text-muted-foreground";
-export const formGridClass = "mt-4 grid gap-4 first:mt-0 sm:grid-cols-2";
-export const fieldClass = "flex min-w-0 flex-col gap-1.5";
-export const fieldWideClass = "flex min-w-0 flex-col gap-1.5 sm:col-span-2";
+// Batch 4 spacing scale, one owner: section 32 (ui/card mt-8) >
+// card padding 24 (p-6) > form grid 20 (gap-5) > label 8 (gap-2).
+export const mutedClass = "text-sm leading-relaxed text-muted-foreground";
+export const formGridClass = "mt-5 grid gap-5 first:mt-0 sm:grid-cols-2";
+export const fieldClass = "flex min-w-0 flex-col gap-2";
+export const fieldWideClass = "flex min-w-0 flex-col gap-2 sm:col-span-2";
 export const actionsClass = "flex flex-wrap items-center gap-2";
 export const filtersClass = "mt-4 flex flex-wrap items-center gap-2";
 export const bulkBarClass =
@@ -206,8 +212,8 @@ export function SectionHeader({ title, action }: {
   action?: ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">{title}</h2>
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">{title}</h2>
       {action}
     </div>
   );
@@ -709,6 +715,129 @@ export function StickySaveBar({ changes, saving = false, onSave, onDiscard }: {
         {saving ? "Saving…" : "Save changes"}
       </Button>
     </div>
+  );
+}
+
+
+/** Visual group heading inside a card (Settings General groups). */
+export function GroupHeader({ children }: { children: ReactNode }) {
+  return <h3 className="mb-4 mt-8 text-sm font-semibold uppercase tracking-wide text-muted-foreground first:mt-0">{children}</h3>;
+}
+
+const CATEGORY_COPY: Record<CategoryKind, { title: string; noun: string; unit: string }> = {
+  feed: { title: "Feed categories", noun: "category", unit: "posts" },
+  course: { title: "Course topics", noun: "topic", unit: "courses" },
+  quest: { title: "Quest topics", noun: "topic", unit: "quests" },
+};
+
+/**
+ * The ONE category manager (batch 4): one table, one route, one
+ * component. Three doors call it with a kind — feed in Overview,
+ * course in Classroom, quest in Quests. Settings has no copy.
+ * Slowmode and gate badge are feed-only, as before.
+ */
+export function CategoryManager({ kind, notify }: {
+  kind: CategoryKind;
+  notify: (msg: string) => void;
+}) {
+  const copy = CATEGORY_COPY[kind];
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [search, setSearch] = useState("");
+  const [newLabel, setNewLabel] = useState("");
+  const [renaming, setRenaming] = useState("");
+  const [renameLabel, setRenameLabel] = useState("");
+  const [deleting, setDeleting] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void call<Category[]>("categories", { action: "list", kind }).then(setCategories)
+      .catch(() => setError("Could not load categories."));
+  }, [kind]);
+  const create = () => {
+    if (!newLabel.trim()) return;
+    void call<Category[]>("categories", { action: "create", label: newLabel, kind })
+      .then((rows) => { setCategories(rows); setNewLabel(""); notify(kind === "feed" ? "Category added." : "Topic added."); })
+      .catch(() => setError("Could not add category."));
+  };
+  return (
+    <Card>
+      <SectionHeader title={<>{copy.title}<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
+      {error && <ErrorAlert>{error}</ErrorAlert>}
+      <p className={mutedClass}>{kind === "feed"
+        ? "Audience/level/read-only: Access tab."
+        : "Labels only — topics never gate access."}</p>
+      <div className={filtersClass}>
+        <Label htmlFor={`cat-${kind}-search`}>Search</Label>
+        <Input id={`cat-${kind}-search`} placeholder="Search" value={search} className="min-w-48 flex-1"
+          onChange={(e) => setSearch(e.target.value)} />
+        <Label htmlFor={`cat-${kind}-new`}>New {copy.noun}</Label>
+        <Input id={`cat-${kind}-new`} placeholder={`New ${copy.noun}`} value={newLabel} maxLength={60} className="min-w-48 flex-1"
+          onChange={(e) => setNewLabel(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") create(); }} />
+        <Button type="button" variant="outline" size="sm" disabled={!newLabel.trim()} onClick={create}>
+          Add {copy.noun}</Button>
+      </div>
+      {categories.length === 0 && <EmptyState>No {copy.noun === "category" ? "categories" : "topics"} yet.</EmptyState>}
+      {categories
+        .filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()))
+        .map((c) => {
+          const idx = categories.findIndex((x) => x.id === c.id);
+          const move = (direction: "up" | "down") =>
+            void call<Category[]>("categories", { action: "reorder", id: c.id, direction })
+              .then(setCategories).catch(() => setError("Could not reorder."));
+          return (
+            <Row key={c.id}
+              title={renaming === c.id ? (
+                <span className={inlineEditClass}>
+                  <Input aria-label="Category name" value={renameLabel} maxLength={60} autoFocus className="min-w-40 flex-1"
+                    onChange={(e) => setRenameLabel(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") setRenaming(""); }} />
+                  <Button type="button" variant="outline" size="sm" disabled={!renameLabel.trim()} onClick={() => {
+                    void call<Category[]>("categories", { action: "rename", id: c.id, label: renameLabel.trim() })
+                      .then((rows) => { setCategories(rows); setRenaming(""); notify("Category renamed."); })
+                      .catch((e) => setError(e instanceof Error ? e.message : "Rename failed."));
+                  }}>Save</Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming("")}>Cancel</Button>
+                </span>
+              ) : c.label}
+              badges={<>
+                <Badge variant="muted">{formatNumber(c.post_count ?? 0)} {copy.unit}</Badge>
+                {kind === "feed" && (
+                  <Badge variant="neutral">{({ free: "Free", member: "Members", premium: TIER_LABELS.premium, vip: TIER_LABELS.vip } as Record<string, string>)[c.gate_tier ?? "free"] ?? "Free"}{(c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}` : ""}{c.gate_read_only ? " · Read-only" : ""}</Badge>
+                )}
+              </>}
+              meta={<>/{c.slug}</>}
+              actions={<>
+                <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} up`} disabled={idx <= 0}
+                  onClick={() => move("up")}><ArrowUp aria-hidden="true" className="size-4" /></Button>
+                <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
+                  onClick={() => move("down")}><ArrowDown aria-hidden="true" className="size-4" /></Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</Button>
+                {kind === "feed" && (
+                  <NativeSelect aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
+                    onChange={(e) => void call<Category[]>("categories", { action: "slowmode", id: c.id, slowmode_seconds: Number(e.target.value) })
+                      .then((rows) => { setCategories(rows); notify("Slowmode saved."); })
+                      .catch(() => setError("Could not save slowmode."))}>
+                    <option value="0">Slowmode off</option>
+                    <option value="60">Slowmode 1m</option>
+                    <option value="300">Slowmode 5m</option>
+                    <option value="900">Slowmode 15m</option>
+                    <option value="3600">Slowmode 1h</option>
+                  </NativeSelect>
+                )}
+                <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={deleting === c.id} onClick={async () => {
+                  const n = c.post_count ?? 0;
+                  if (!(await confirmDialog({ title: `Delete ${copy.noun} "${c.label}"?`, body: n > 0 ? (kind === "feed" ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized.` : `${n} ${kind}${n === 1 ? "" : "s"} lose this topic.`) + " This cannot be undone." : "This cannot be undone.", confirmLabel: `Delete ${copy.noun}`, danger: true }))) return;
+                  setDeleting(c.id);
+                  try {
+                    setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
+                    notify("Category deleted.");
+                  } catch { setError("Could not delete category."); } finally { setDeleting(""); }
+                }}>Delete</Button>
+              </>}
+            />
+          );
+        })}
+    </Card>
   );
 }
 

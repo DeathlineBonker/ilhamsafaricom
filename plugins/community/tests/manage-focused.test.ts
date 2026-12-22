@@ -90,4 +90,19 @@ describe("manage focused", () => {
       expect(deps).not.toContain(banned);
     expect(deps.filter((d) => d.startsWith("@radix-ui/"))).toEqual([]);
   });
+  test("batch 4: categories in their places, one manager, no Settings copy", () => {
+    const win = admin("window.tsx");
+    expect(win.match(/export function CategoryManager/g)?.length).toBe(1);
+    for (const [file, kind] of [["OverviewTab.tsx", "feed"], ["ClassroomTab.tsx", "course"], ["QuestsTab.tsx", "quest"]] as const)
+      expect(admin(file).match(new RegExp(`<CategoryManager kind="${kind}"`, "g"))?.length).toBe(1);
+    const s = admin("SettingsTab.tsx");
+    expect(s).not.toContain('"categories", "Categories"');
+    expect(s).not.toContain("<CategoryManager");
+    expect(admin("ClassroomTab.tsx")).not.toContain("Settings → Categories");
+    expect(admin("QuestsTab.tsx")).not.toContain("Settings → Categories");
+    // Dashboard title is the community name alone (Henry 2026-12-23).
+    const shell = read("../src/admin.tsx");
+    expect(shell).not.toContain('text-muted-foreground">Manage</span>');
+  });
+
 });

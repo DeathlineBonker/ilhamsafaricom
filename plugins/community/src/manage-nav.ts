@@ -36,7 +36,7 @@ export const MANAGE_TAB_ICONS: Record<ManageTabId, string> = {
 export const MANAGE_GROUPS: { label: string; tabs: ManageTabId[] }[] = [
   { label: "", tabs: ["overview"] },
   { label: "", tabs: ["members"] },
-  { label: "Feed", tabs: ["classroom", "events", "quests"] },
+  { label: "Content", tabs: ["classroom", "events", "quests"] },
   { label: "Money & access", tabs: ["plans", "payment", "access"] },
   { label: "", tabs: ["settings"] },
 ];

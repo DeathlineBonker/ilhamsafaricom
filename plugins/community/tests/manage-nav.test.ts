@@ -42,7 +42,7 @@ describe("manage sidebar icons", () => {
   test("labelled groups keep order/labels; restricted view keeps icons", () => {
     const groups = visibleManageGroups(() => true);
     expect(groups.filter((g) => g.label).map((g) => g.label))
-      .toEqual(["Feed", "Money & access"]);
+      .toEqual(["Content", "Money & access"]);
     const restricted = visibleManageGroups((id) => id === "overview" || id === "members");
     expect(restricted.flatMap((g) => g.items.map((i) => i.icon)))
       .toEqual([MANAGE_TAB_ICONS.overview, MANAGE_TAB_ICONS.members]);

@@ -87,7 +87,7 @@ describe("Manage design system pilot", () => {
     // Form grids carry top spacing unless first: a label below a
     // textarea (Mention limit under Blocked domains) must not touch it.
     expect(windowTsx).toContain(
-      'formGridClass = "mt-4 grid gap-4 first:mt-0 sm:grid-cols-2"');
+      'formGridClass = "mt-5 grid gap-5 first:mt-0 sm:grid-cols-2"');
   });
 
   test("Payment rows stay dense; Actions never wrap on desktop", () => {

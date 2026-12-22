@@ -1,10 +1,11 @@
-// Settings tab (Admin Depth C): identity, visibility, cover, join rules,
-// moderation default, feed categories.
+// Settings tab: community settings only. Categories live where
+// they are used (batch 4): feed Overview, course Classroom,
+// quest Quests — one CategoryManager in window.tsx.
 import { useEffect, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
-import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type Category, type CategoryKind, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
+import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -14,9 +15,9 @@ import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { Textarea } from "../../../../src/components/ui/textarea";
 import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, Disclosure, EmptyState, ErrorAlert, Field, Row, SectionHeader,
+  Badge, Disclosure, ErrorAlert, Field, GroupHeader, SectionHeader,
   StickySaveBar, WindowTabs, actionsClass, checkInputClass, checkLabelClass,
-  fieldClass, filtersClass, formGridClass, formatNumber, inlineEditClass,
+  formGridClass, formatNumber,
   mutedClass,
 } from "./window";
 
@@ -60,19 +61,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   const [gateBusy, setGateBusy] = useState("");
   // Stage 8 slice 2: owner level names/thresholds, explicit save.
   const [levels, setLevels] = useState<LevelConfig>(() => parseLevelConfig(null));
-  const [categories, setCategories] = useState<Category[]>([]);
-  // One taxonomy manager, three kinds (phase C): feed categories keep
-  // gate/slowmode; course/quest topics are labels only.
-  const [catKind, setCatKind] = useState<CategoryKind>("feed");
-  const loadCategories = (kind: CategoryKind) =>
-    void call<Category[]>("categories", { action: "list", kind }).then(setCategories)
-      .catch(() => setError("Could not load categories."));
-  const [newCategory, setNewCategory] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [deletingCat, setDeletingCat] = useState("");
-  const [catSearch, setCatSearch] = useState("");
-  const [renaming, setRenaming] = useState("");
   const [admins, setAdmins] = useState<{user_id:string;email:string;display_name:string;is_admin?:number;is_owner?:number}[]>([]);
   // Transfer candidates: community admins by membership role
   // (server's LIVE is_admin field); no mirror decides this list.
@@ -102,7 +92,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [renameLabel, setRenameLabel] = useState("");
   const ask = confirmDialog;
   // One group at a time; switching never drops unsaved edits (state
   // lives here, the sticky save bar stays visible across subtabs).
@@ -173,7 +162,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     if (shellSummary) apply(shellSummary);
     else void call<CommunitySummary>("summary", {}).then(apply)
       .catch(() => setError("Could not load settings."));
-    void call<Category[]>("categories", { action: "list", kind: "feed" }).then(setCategories).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -253,7 +241,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   return (
     <>
       <WindowTabs
-        tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"], ["categories", "Categories"]]}
+        tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"]]}
         active={subtab} onChange={setSubtab} />
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {subtab === "general" && (<>
@@ -263,6 +251,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         {summary && (
           <p className={mutedClass}>/community/{summary.community.slug} · slug locked at setup · {formatNumber(summary.member_count)} members</p>
         )}
+        <GroupHeader>Identity</GroupHeader>
         <Field label="Community name" htmlFor="settings-name">
           <Input id="settings-name" disabled={!isOwner} value={name} maxLength={80}
             onChange={(e) => setName(e.target.value)} />
@@ -273,6 +262,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             value={description} valuePt={descriptionPt}
             onChange={(text, pt) => { setDescription(text); setDescriptionPt(pt); }} />
         )}
+        <GroupHeader>Appearance</GroupHeader>
         <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} disabled={!isOwner} guidance="Banner, recommended 1084×576." />
         <MediaPicker label="Community logo" value={logoUrl} onChange={setLogoUrl} disabled={!isOwner} square guidance="Square logo, recommended 512×512. Empty uses the cover, then initials." />
         <Field label="Tagline" htmlFor="settings-tagline">
@@ -318,6 +308,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
             onChange={(e) => setWelcomeMessage(e.target.value)}
             placeholder={"Welcome email body. {name} = member first name, {community} = community name. Empty = default."} />
         </Field>
+        <GroupHeader>Membership</GroupHeader>
         <div className={formGridClass}>
           <Field label="Visibility" htmlFor="settings-visibility">
             <NativeSelect id="settings-visibility" value={visibility} disabled={!isOwner} onChange={(e) => setVisibility(e.target.value)}>
@@ -346,7 +337,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
       <Card>
         <SectionHeader title={<>Daily post quota{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
-        <p className={mutedClass}>Posts/day per plan (Asia/Makassar). 0 = unlimited. Staff exempt; comments not counted.</p>
         <div className={formGridClass}>
           {([["standard", "Standard posts / day"], ["premium", "Premium posts / day"], ["vip", "VIP posts / day"]] as const).map(([key, label]) => (
             <Field label={label} htmlFor={`settings-quota-${key}`} key={key}>
@@ -359,7 +349,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
       <Card>
         <SectionHeader title={<>Referral reward{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
-        <p className={mutedClass}>Referrer gets free days when a referred member first pays. No payout; self-referral excluded.</p>
         <label className={checkLabelClass}>
           <input type="checkbox" className={checkInputClass} checked={referralEnabled} disabled={!isOwner} onChange={(e)=>setReferralEnabled(e.target.checked)} />
           <span><strong>Referral rewards on</strong></span>
@@ -395,7 +384,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
 
       <Card>
         <SectionHeader title="AutoMod" />
-        <p className={mutedClass}>Holds for review — never deletes/bans. Blocked domains hold everyone; other holds spare trusted. Staff publish.</p>
         <label className={checkLabelClass}>
           <input type="checkbox" className={checkInputClass} checked={automodEnabled} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
           <span><strong>AutoMod on</strong></span>
@@ -499,101 +487,6 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           </div>
         ))}
         {!levelsCheck.ok && <ErrorAlert>{levelsCheck.error}</ErrorAlert>}
-      </Card>
-      </>)}
-      {subtab === "categories" && (<>
-
-      <Card>
-        <SectionHeader title={<>{catKind === "feed" ? "Feed categories" : catKind === "course" ? "Course topics" : "Quest topics"}<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
-        <WindowTabs
-          tabs={[["feed", "Feed categories"], ["course", "Course topics"], ["quest", "Quest topics"]]}
-          active={catKind}
-          onChange={(id) => { setCatKind(id as CategoryKind); setCatSearch(""); setRenaming(""); loadCategories(id as CategoryKind); }} />
-        <p className={mutedClass}>{catKind === "feed"
-          ? "Audience/level/read-only: Access tab."
-          : "Labels for organizing courses and quests. Topics never gate access."}</p>
-        <div className={filtersClass}>
-          <Label htmlFor="settings-cat-search">Search categories</Label>
-          <Input id="settings-cat-search" placeholder="Search categories" value={catSearch} className="min-w-48 flex-1"
-            onChange={(e) => setCatSearch(e.target.value)} />
-          <Label htmlFor="settings-cat-new">{catKind === "feed" ? "New category" : "New topic"}</Label>
-          <Input id="settings-cat-new" placeholder={catKind === "feed" ? "New category" : "New topic"} value={newCategory} maxLength={60} className="min-w-48 flex-1"
-            onChange={(e) => setNewCategory(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && newCategory.trim()) {
-                void call<Category[]>("categories", { action: "create", label: newCategory, kind: catKind })
-                  .then((rows) => { setCategories(rows); setNewCategory(""); notify(catKind === "feed" ? "Category added." : "Topic added."); })
-                  .catch(() => setError("Could not add category."));
-              }
-            }} />
-          <Button type="button" variant="outline" size="sm" disabled={!newCategory.trim()} onClick={() => {
-            void call<Category[]>("categories", { action: "create", label: newCategory, kind: catKind })
-              .then((rows) => { setCategories(rows); setNewCategory(""); notify(catKind === "feed" ? "Category added." : "Topic added."); })
-              .catch(() => setError("Could not add category."));
-          }}>{catKind === "feed" ? "Add category" : "Add topic"}</Button>
-        </div>
-        {categories.length === 0 && <EmptyState>{catKind === "feed" ? "No categories yet." : "No topics yet."}</EmptyState>}
-        {categories
-          .filter((c) => c.label.toLowerCase().includes(catSearch.trim().toLowerCase()))
-          .map((c) => {
-            const idx = categories.findIndex((x) => x.id === c.id);
-            const move = (direction: "up" | "down") =>
-              void call<Category[]>("categories", { action: "reorder", id: c.id, direction })
-                .then(setCategories).catch(() => setError("Could not reorder."));
-            return (
-              <Row
-                key={c.id}
-                title={renaming === c.id ? (
-                  <span className={inlineEditClass}>
-                    <Input aria-label="Category name" value={renameLabel} maxLength={60} autoFocus className="min-w-40 flex-1"
-                      onChange={(e) => setRenameLabel(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Escape") setRenaming(""); }} />
-                    <Button type="button" variant="outline" size="sm" disabled={!renameLabel.trim()} onClick={() => {
-                      void call<Category[]>("categories", { action: "rename", id: c.id, label: renameLabel.trim() })
-                        .then((rows) => { setCategories(rows); setRenaming(""); notify("Category renamed."); })
-                        .catch((e) => setError(e instanceof Error ? e.message : "Rename failed."));
-                    }}>Save</Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setRenaming("")}>Cancel</Button>
-                  </span>
-                ) : c.label}
-                badges={<>
-                  <Badge variant="muted">{formatNumber(c.post_count ?? 0)} {catKind === "feed" ? "posts" : catKind === "course" ? "courses" : "quests"}</Badge>
-                  {catKind === "feed" && (
-                    <Badge variant="neutral">{c.gate_tier === "free" || !c.gate_tier ? "Free" : c.gate_tier === "member" ? "Members" : c.gate_tier === "premium" ? "Premium" : "VIP"}{(c.gate_level ?? 0) > 0 ? ` · Level ${c.gate_level}` : ""}{c.gate_read_only ? " · Read-only" : ""}</Badge>
-                  )}
-                </>}
-                meta={<>/{c.slug}</>}
-                actions={<>
-                  <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} up`} disabled={idx <= 0}
-                    onClick={() => move("up")}>↑</Button>
-                  <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
-                    onClick={() => move("down")}>↓</Button>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</Button>
-                  {catKind === "feed" && (
-                  <NativeSelect aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
-                    onChange={(e) => void call<Category[]>("categories", { action: "slowmode", id: c.id, slowmode_seconds: Number(e.target.value) })
-                      .then((rows) => { setCategories(rows); notify("Slowmode saved."); })
-                      .catch(() => setError("Could not save slowmode."))}>
-                    <option value="0">Slowmode off</option>
-                    <option value="60">Slowmode 1m</option>
-                    <option value="300">Slowmode 5m</option>
-                    <option value="900">Slowmode 15m</option>
-                    <option value="3600">Slowmode 1h</option>
-                  </NativeSelect>
-                  )}
-                  <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={deletingCat === c.id} onClick={async () => {
-                    const n = c.post_count ?? 0;
-                    if (!(await ask({ title: `Delete ${catKind === "feed" ? "category" : "topic"} "${c.label}"?`, body: n > 0 ? (catKind === "feed" ? `${n} post${n === 1 ? "" : "s"} in it become uncategorized.` : `${n} ${catKind}${n === 1 ? "" : "s"} lose this topic.`) + " This cannot be undone." : "This cannot be undone.", confirmLabel: catKind === "feed" ? "Delete category" : "Delete topic", danger: true }))) return;
-                    setDeletingCat(c.id);
-                    try {
-                      setCategories(await call<Category[]>("categories", { action: "delete", id: c.id }));
-                      notify("Category deleted.");
-                    } catch { setError("Could not delete category."); } finally { setDeletingCat(""); }
-                  }}>Delete</Button>
-                </>}
-              />
-            );
-          })}
       </Card>
       </>)}
       {dirty && (

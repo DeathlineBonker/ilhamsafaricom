@@ -1,11 +1,12 @@
-// shadcn/ui card (copy-in, MIT). Manage card spacing (mt-5 p-5)
-// lives here, the one owner; tabs never repeat it (batch 2).
+// shadcn/ui card (copy-in, MIT). Manage card spacing lives here,
+// the one owner: 32px between sections, 24px card padding
+// (batch 4 scale 32 > 24 > 20 > 8); tabs never repeat it.
 import * as React from "react";
 import { cn } from "../../lib/utils";
 
 const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("mt-5 rounded-xl border bg-card p-5 text-card-foreground shadow-sm", className)} {...props} />
+    <div ref={ref} className={cn("mt-8 rounded-xl border bg-card p-6 text-card-foreground shadow-sm", className)} {...props} />
   ),
 );
 Card.displayName = "Card";

@@ -15,7 +15,7 @@ import { Label } from "../../../../src/components/ui/label";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { confirmDialog } from "../confirm-dialog";
 import {
-  Badge, Disclosure, EmptyState, ErrorAlert, Row, SectionHeader, SidePanel,
+  Badge, CategoryManager, Disclosure, EmptyState, ErrorAlert, Row, SectionHeader, SidePanel,
   Skeleton, actionsClass, bulkBarClass, checkInputClass, checkLabelClass,
   footNoteClass, formatNumber, mutedClass, pagerClass, tierVariant,
 } from "./window";
@@ -675,6 +675,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       )}
         </Disclosure>
       )}
+      <CategoryManager kind="feed" notify={notify} />
     </>
   );
 }

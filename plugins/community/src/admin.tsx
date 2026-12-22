@@ -176,14 +176,13 @@ export function CommunityAdmin(props: {
     : id === "quests" ? (props.pendingQuests ?? 0) : 0;
   return (
     <div className="mx-auto w-full max-w-[1440px] overflow-x-clip px-4 pb-16 pt-1 text-[15px] leading-normal sm:px-6">
-      <header className="flex flex-col gap-1 pb-4">
+      <header className="flex flex-col gap-2 pb-6">
         <Button asChild variant="ghost" size="sm" className="self-start">
           <a href={COMMUNITY_PATH}>← Community</a>
         </Button>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight">
-            {props.communityName ?? summary?.community.name ?? "Community"}{" "}
-            <span className="text-muted-foreground">Manage</span>
+            {props.communityName ?? summary?.community.name ?? "Community"}
           </h1>
           {props.roleLabel && (
             <Badge variant="outline"
@@ -193,7 +192,7 @@ export function CommunityAdmin(props: {
           )}
         </div>
       </header>
-      <div className="grid gap-6 md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="grid gap-8 md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)]">
       <nav
         aria-label="Manage"
         className="flex gap-4 overflow-x-auto pb-1 md:sticky md:top-[calc(env(safe-area-inset-top)+16px)] md:max-h-[calc(100dvh-env(safe-area-inset-top)-32px)] md:flex-col md:overflow-x-visible md:overflow-y-auto md:pb-0"
