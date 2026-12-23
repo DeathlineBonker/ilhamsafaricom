@@ -8,7 +8,12 @@
    .cm-postmodal-content; declarations are byte-identical to the
    former scoped styles — geometry unchanged. */
 
-  .cm-postmodal-content{padding:28px 36px 40px;box-sizing:border-box;min-height:100%;display:flex;flex-direction:column}
+  /* Batch J: ONE bottom-distance owner. Content bottom padding
+     and the composer form's negative bottom margin both read
+     --postmodal-bottom-pad; tablet/phone override the variable
+     once, so no second number can drift and leave space below
+     the composer (Henry's glitch). */
+  .cm-postmodal-content{--postmodal-bottom-pad:40px;padding:28px 36px var(--postmodal-bottom-pad);box-sizing:border-box;min-height:100%;display:flex;flex-direction:column}
   .cm-postmodal-content .pending-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1.5px solid var(--color-highlight); border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
   .cm-postmodal-content .pending-bar button { padding: 6px 4px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; } .cm-postmodal-content .pending-bar button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
   .cm-postmodal-content .pending-bar__approve { opacity:1 !important; }
@@ -100,7 +105,7 @@
   /* N3: phone padding (was desktop 28px 36px 40px = 72px of a
      360px phone); right room keeps author meta clear of the
      floating close button. */
-  .cm-postmodal-content{padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+  .cm-postmodal-content{--postmodal-bottom-pad:calc(24px + env(safe-area-inset-bottom,0px));padding:20px 16px var(--postmodal-bottom-pad)}
   /* LT-15: only the author row (Share) reserves the X column;
      the title below uses the full width. */
   .cm-postmodal-content .meta--author{padding-right:52px}
@@ -352,22 +357,26 @@
     display: grid; align-items: stretch; column-gap: 10px; row-gap: 0;
     grid-template-columns: 32px minmax(0, 1fr) 44px;
     grid-template-areas: "replying replying replying" "avatar editor send" "note note note";
-    /* Full-bleed to the modal edges; the -40px bottom margin
-       cancels the content's 40px bottom padding so this bar is
-       the modal's bottom edge when scrolled to the end. A locked
-       post (no thread) keeps that padding. */
+    /* Full-bleed to the modal edges; the negative bottom margin
+       cancels the content's bottom padding (same variable, Batch
+       J) so this bar is the modal's bottom edge when scrolled to
+       the end. A locked post (no thread) keeps that padding. */
     /* margin-top:auto pins the bar to the modal bottom on short
        threads (no empty space below it) and keeps it in flow
        below the latest comment on long ones. */
-    margin: auto -36px -40px; padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px));
-    /* Full-bleed bar, content in the same column: padding %
-       resolves against the containing block (modal content
-       width), so add the 36px bleed back to land the avatar
-       exactly on the column left line. */
+    margin: auto -36px calc(-1 * var(--postmodal-bottom-pad));
+    padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    /* Batch J: bleed width stated explicitly, never assumed from
+       negative margins (measured 645px row vs 720px column in
+       Henry's Chrome). Form = containing block + both 36px
+       paddings; padding-inline then lands the avatar on the
+       column left line and send flush on its right edge, so the
+       composer content is exactly the column by construction. */
+    width: calc(100% + 72px); max-width: none;
     padding-inline: max(36px, calc((100% - var(--max-width)) / 2 + 36px));
     background: var(--color-surface);
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-    box-sizing: border-box; width: auto;
+    box-sizing: border-box;
   }
   .cm-postmodal-content .comment-form__avatar {
     grid-area: avatar; align-self: end; margin-bottom: 10px;
@@ -429,14 +438,14 @@
   @media (max-width: 640px) {
     .cm-postmodal-content .comments { --comment-indent: 40px; --comment-line-offset: 24px; }
     .cm-postmodal-content #comment-form {
-      margin-inline: -16px;
+      margin-inline: -16px; width: calc(100% + 32px);
       padding-inline: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
     }
   }
 
 
-  /* Skool structure pass (Henry 2026-12-17): modal is 1120px
-     full-height (CommunityLayout owns that geometry). One
+  /* Skool structure pass (Henry 2026-12-17; Batch J modal
+     960px): full-height (CommunityLayout owns that geometry). One
      token column for post + comments (Batch F above).
      Comments are clean bubbles (avatar outside, name+time+body in a
      sunken bubble, Like/Reply below it, replies indented under the
@@ -481,24 +490,24 @@
     .cm-postmodal-content .comments__latest{
       bottom:calc(var(--kb-inset,0px) + 24px)}
   }
-  @media(max-width:640px){
-    .cm-postmodal-content #comment-form{
-      margin-bottom:calc(-24px - env(safe-area-inset-bottom,0px))}
-  }
+  /* Phone bottom distance: no rule here — the base form margin
+     reads --postmodal-bottom-pad, which the phone content rule
+     overrides once (Batch J). Safe-area stays counted once,
+     inside the form's own bottom padding. */
 
   /* M1 tablet geometry (641-1024): the modal is full-bleed here,
      so desktop padding (28/36/40) and a meta row running under
      the floating X were both wrong. Padding steps down, the
      author row reserves the X column like phone (LT-15), and the
-     comment form's negative margins stay in sync with the new
-     padding so it remains flush to the modal bottom on short
-     threads (margin-top:auto from the base rule is untouched;
-     safe-area stays counted once, inside the form). The dialog
-     itself is bottom-anchored to --vvh/--kb-inset by the layout
-     owner, so the form is never behind the iOS keyboard. */
+     bottom variable steps down with it so the form remains flush
+     to the modal bottom on short threads (margin-top:auto from
+     the base rule is untouched). The dialog itself is
+     bottom-anchored to --vvh/--kb-inset by the layout owner, so
+     the form is never behind the iOS keyboard. */
   @media(min-width:641px) and (max-width:1024px){
-    .cm-postmodal-content{padding:24px 24px 32px}
+    .cm-postmodal-content{--postmodal-bottom-pad:32px;padding:24px 24px var(--postmodal-bottom-pad)}
     .cm-postmodal-content .meta--author{padding-right:52px}
     .cm-postmodal-content #comment-form{
-      margin-inline:-24px;margin-bottom:-32px;padding-inline:max(24px,calc((100% - var(--max-width)) / 2 + 24px))}
+      margin-inline:-24px;width:calc(100% + 48px);
+      padding-inline:max(24px,calc((100% - var(--max-width)) / 2 + 24px))}
   }

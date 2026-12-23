@@ -58,14 +58,19 @@ describe("N3 comment bar compact + PostModal phone padding", () => {
     // Hint/bar out of the alignment row; editor height capped.
     expect(comments).toContain("#comment-form .wys__bar { display: none; }"); // :global unwrapped in post-modal.css
     expect(comments).toContain("max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px)");
-    // Spans the modal padding at both widths.
-    expect(comments).toContain("margin: auto -36px -40px"); // auto top pins bar to modal bottom, no space below
-    expect(comments).toContain("margin-inline: -16px");
+    // Spans the modal padding at both widths. Batch J: bottom
+    // margin reads the one bottom variable (auto top pins bar to
+    // modal bottom, no space below); bleed width is explicit.
+    expect(comments.includes("margin: auto -36px calc(-1 * var(--postmodal-bottom-pad))")).toBe(true);
+    expect(comments.includes("width: calc(100% + 72px); max-width: none")).toBe(true);
+    expect(comments.includes("margin-inline: -16px; width: calc(100% + 32px)")).toBe(true);
   });
 
   test("PostModal phone padding replaces desktop 28/36/40", () => {
+    // Batch J: phone overrides the bottom variable once; padding
+    // and composer margin both read it, safe-area counted once.
     expect(postModal).toContain(
-      ".cm-postmodal-content{padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}",
+      ".cm-postmodal-content{--postmodal-bottom-pad:calc(24px + env(safe-area-inset-bottom,0px));padding:20px 16px var(--postmodal-bottom-pad)}",
     );
     expect(postModal).toContain(".meta--author{padding-right:52px}");
   });
