@@ -14,14 +14,14 @@ describe("seo visibility", () => {
     expect(robotsFor("public", false)).toContain("noindex");
   });
   test("robots.txt private disallows community; public only closes auth/money paths", () => {
-    expect(robotsTxt("https://x.com", "private")).toContain("Disallow: /community/\n");
-    const pub = robotsTxt("https://x.com", "public");
+    expect(robotsTxt("https://ilhamsafari.com", "private")).toContain("Disallow: /community/\n");
+    const pub = robotsTxt("https://ilhamsafari.com", "public");
     expect(pub).not.toContain("Disallow: /community/\n");
     for (const path of ["/api/", "/pay/", "/community/*/sign-in", "/community/*/join",
       "/community/*/manage", "/community/*/checkout"]) {
       expect(pub).toContain(`Disallow: ${path}`);
     }
-    expect(robotsTxt("https://x.com", "public")).toContain("Sitemap: https://x.com/sitemap.xml");
+    expect(robotsTxt("https://www.ilhamsafari.com", "public")).toContain("Sitemap: https://ilhamsafari.com/sitemap.xml");
   });
   test("json-ld aggregate rating only with reviews", () => {
     const base = { name: "SDQ", description: "d", url: "https://x.com/community/sdq", memberCount: 2 };
@@ -44,10 +44,10 @@ describe("cache headers (P1)", () => {
 
 describe("AEO/GEO discovery", () => {
   test("robots explicitly allows AI crawlers when public, disallows community when private", () => {
-    const pub = robotsTxt("https://x.com", "public");
+    const pub = robotsTxt("https://ilhamsafari.com", "public");
     for (const bot of AI_CRAWLERS) expect(pub).toContain(`User-agent: ${bot}`);
     expect(pub).not.toContain("Disallow: /community/\n");
-    const priv = robotsTxt("https://x.com", "private");
+    const priv = robotsTxt("https://ilhamsafari.com", "private");
     expect(priv.split("Disallow: /community/\n").length).toBe(AI_CRAWLERS.length + 2);
   });
   test("discovery cache never serves stale", () => {
@@ -272,5 +272,80 @@ describe("phase H2 indexable paths + JSON-LD builders", () => {
     expect(upload.embedUrl).toBeUndefined();
     expect(upload.thumbnailUrl).toBeUndefined();
     expect(upload.description).toBeUndefined();
+  });
+});
+
+import {
+  absoluteSeoUrl, canonicalOrigin, canonicalUrl, isIndexableHost,
+  serializeJsonLd,
+} from "../src/seo";
+import { inviteVerdictFor } from "../src/invites";
+
+describe("batch P auth/SEO honesty", () => {
+  test("canonical is production from any host; only production indexes", () => {
+    expect(canonicalOrigin()).toBe("https://ilhamsafari.com");
+    expect(canonicalUrl("/community/sdq")).toBe(
+      "https://ilhamsafari.com/community/sdq");
+    expect(isIndexableHost("ilhamsafari.com")).toBe(true);
+    expect(isIndexableHost("www.ilhamsafari.com")).toBe(true);
+    for (const host of ["dev.ilhamsafari.com", "localhost", "x.com", "", null])
+      expect(isIndexableHost(host)).toBe(false);
+    // Staging render of a public indexable tab is still noindex.
+    expect(robotsFor("public", true, "dev.ilhamsafari.com"))
+      .toContain("noindex");
+    expect(robotsFor("public", true, "ilhamsafari.com")).toBeUndefined();
+  });
+  test("seo urls canonicalize own hosts, keep external hosts", () => {
+    expect(absoluteSeoUrl("/community/sdq", "https://dev.ilhamsafari.com"))
+      .toBe("https://ilhamsafari.com/community/sdq");
+    expect(absoluteSeoUrl(
+      "https://dev.ilhamsafari.com/api/community/media/x.png"))
+      .toBe("https://ilhamsafari.com/api/community/media/x.png");
+    expect(absoluteSeoUrl("https://www.ilhamsafari.com/about"))
+      .toBe("https://ilhamsafari.com/about");
+    expect(absoluteSeoUrl("https://i.ytimg.com/vi/abc/hq.jpg"))
+      .toBe("https://i.ytimg.com/vi/abc/hq.jpg");
+    expect(absoluteSeoUrl(null)).toBe("");
+  });
+  test("staging robots disallows everything, offers no sitemap", () => {
+    const staging = robotsTxt("https://dev.ilhamsafari.com", "public");
+    expect(staging).not.toContain("Allow:");
+    expect(staging).not.toContain("Sitemap:");
+    expect(staging.split("Disallow: /\n").length)
+      .toBe(AI_CRAWLERS.length + 2);
+  });
+  test("json-ld serialization cannot break out of the script tag", () => {
+    const evil = serializeJsonLd({
+      name: "</script><script>alert(1)</script>",
+      description: "a & b < c",
+    });
+    expect(evil).not.toContain("</script>");
+    expect(evil).not.toContain("<");
+    expect(JSON.parse(evil).name)
+      .toBe("</script><script>alert(1)</script>");
+  });
+  test("invite verdict separates wrong email from a dead link", () => {
+    const row = {
+      id: "1", code: "abc", tier: "premium" as const,
+      email: "invited@example.com", max_uses: 1, uses: 0,
+      status: "active", created_at: "2026-01-01T00:00:00.000Z",
+      expires_at: null, duration_days: 30,
+    };
+    expect(inviteVerdictFor(row, "invited@example.com")).toBe("ok");
+    expect(inviteVerdictFor(row, "other@example.com"))
+      .toBe("email-mismatch");
+    expect(inviteVerdictFor({ ...row, status: "revoked" },
+      "other@example.com")).toBe("unusable");
+    expect(inviteVerdictFor(null, "other@example.com")).toBe("unusable");
+  });
+  test("dead patterns stay dead: request-host canonical, fail-open robots, raw json-ld", () => {
+    const read = (rel: string) =>
+      readFileSync(new URL(rel, import.meta.url), "utf8");
+    expect(read("../../../src/layouts/Base.astro"))
+      .not.toContain("Astro.url.origin}${Astro.url.pathname}");
+    expect(read("../../../src/layouts/Base.astro"))
+      .not.toContain("JSON.stringify(jsonLd)");
+    expect(read("../../../src/pages/robots.txt.ts"))
+      .not.toContain('?? "public"');
   });
 });

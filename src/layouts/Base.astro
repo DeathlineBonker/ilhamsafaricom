@@ -23,6 +23,7 @@ import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
 import { brandStyleVars } from "../../plugins/community/src/brand";
+import { absoluteSeoUrl, canonicalOrigin, canonicalUrl, isIndexableHost, serializeJsonLd } from "../../plugins/community/src/seo";
 
 interface Props {
 	title?: string;
@@ -79,7 +80,7 @@ const [
 	// the other locale, resolved by translation group.
 	content
 		? getHreflangAlternates(content.collection, content.id, {
-				siteUrl: Astro.url.origin,
+				siteUrl: canonicalOrigin(),
 			})
 		: Promise.resolve([]),
 ]);
@@ -137,6 +138,7 @@ const footerColumns = [footerCompanyResult, footerProductResult, footerSupportRe
 	}))
 	.filter((column) => column.items.length > 0);
 
+const seoImage = image ? absoluteSeoUrl(image) || image : image;
 const pageCtx = createPublicPageContext({
 	Astro,
 	kind: content ? "content" : "custom",
@@ -144,10 +146,10 @@ const pageCtx = createPublicPageContext({
 	title: fullTitle,
 	pageTitle: pageTitle ?? title ?? siteTitle,
 	description: description || siteTagline || undefined,
-	canonical: canonical ?? `${Astro.url.origin}${Astro.url.pathname}`,
-	image,
+	canonical: canonical ? absoluteSeoUrl(canonical) || canonicalUrl(Astro.url.pathname) : canonicalUrl(Astro.url.pathname),
+	image: seoImage,
 	content,
-	seo: { ogImage: image, robots },
+	seo: { ogImage: seoImage, robots: isIndexableHost(Astro.url.hostname) ? robots : "noindex, nofollow" },
 	siteName: siteTitle,
 });
 
@@ -176,7 +178,7 @@ const wordmarkLength = [...siteTitle].length;
 		}
 		<EmDashHead page={pageCtx} />
 		{clientRouter && <ClientRouter fallback="swap" />}
-		{jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+		{jsonLd && <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />}
 		<Font cssVariable="--font-body" preload />
 		<Font cssVariable="--font-display" preload={[{ style: "normal" }]} />
 		<script is:inline>

@@ -11,7 +11,7 @@ import AuthCard from "../../../components/community/AuthCard.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { peekInvite, redeemInvite } from "../../../../plugins/community/src/invites";
+import { peekInviteVerdict, redeemInvite } from "../../../../plugins/community/src/invites";
 import { banRecord, claimOwnerIfUnset, joinCommunity, membershipGate, syncMemberProfile, isMember, membershipStatus, reactivateIfLeft } from "../../../../plugins/community/src/store";
 import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
@@ -80,7 +80,15 @@ if (autoProcess) {
   // P0: open mode, staff, or a VALID invite. A bogus code never
   // creates membership in a private/invite-only community, and
   // banned accounts cannot rejoin through /join.
-  const inviteOk = invite ? await peekInvite(invite, user.email ?? "") : false;
+  // Batch P: a failed invite says why (wrong email vs dead link)
+  // instead of silently joining without the grant.
+  const inviteVerdict = invite
+    ? await peekInviteVerdict(invite, user.email ?? "").catch(() => "unusable" as const)
+    : null;
+  const inviteOk = inviteVerdict === "ok";
+  const inviteNotice = inviteVerdict === "email-mismatch"
+    ? "invite-email-mismatch"
+    : inviteVerdict === "unusable" ? "invite-unusable" : "";
   const already = await isMember(community.id, user.id);
   // Contract 4 join throttle: a join that creates/redeems counts
   // against BOTH the account and IP buckets (10/min each). An
@@ -111,7 +119,8 @@ if (autoProcess) {
     staff, configured: !!turnstile, verified: raidVerified });
   const mayJoin = already || staff
     || (raid === "allow" && (community.join_mode !== "invite" || inviteOk));
-  if (!mayJoin) return Astro.redirect(`${COMMUNITY_PATH}/about?notice=join-unavailable`);
+  if (!mayJoin) return Astro.redirect(
+    `${COMMUNITY_PATH}/about?notice=${inviteNotice || "join-unavailable"}`);
   const gate = await membershipGate(community.id, user.id, { explicitJoin: true });
   const status = await joinCommunity(community.id, user, { explicitJoin: true, raidVerified }, gate);
   await Promise.all([syncMemberProfile(community.id, user, gate), claimOwnerIfUnset(community.id, user, gate)]);
@@ -129,7 +138,10 @@ if (autoProcess) {
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
-  return Astro.redirect(paidTarget || returnTo || COMMUNITY_PATH);
+  const landed = paidTarget || returnTo || COMMUNITY_PATH;
+  return Astro.redirect(inviteNotice
+    ? `${landed}${landed.includes("?") ? "&" : "?"}notice=${inviteNotice}`
+    : landed);
 }
 const memberStatus = preStatus;
 const ban = preBan;
@@ -140,7 +152,10 @@ if (alreadyMember) {
   // An existing member opening a valid invite link redeems it (grant
   // exactly once; redeemInvite is atomic and skips already-covered
   // tiers without consuming a use). Previously this was dropped.
-  if (invite && await peekInvite(invite, user.email ?? "").catch(() => false)) {
+  const memberInviteVerdict = invite
+    ? await peekInviteVerdict(invite, user.email ?? "").catch(() => "unusable" as const)
+    : null;
+  if (invite && memberInviteVerdict === "ok") {
     await redeemInvite(invite, user);
     Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
     Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
@@ -152,7 +167,13 @@ if (alreadyMember) {
   // member is never attributed, so the referral cookie dies here
   // instead of lingering for a later sign-in on this browser.
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });
-  return Astro.redirect(paidTarget || returnTo || `${COMMUNITY_PATH}?notice=already-member`);
+  const memberNotice = memberInviteVerdict === "email-mismatch"
+    ? "invite-email-mismatch"
+    : memberInviteVerdict === "unusable" ? "invite-unusable" : "already-member";
+  const memberLanded = paidTarget || returnTo;
+  return Astro.redirect(memberLanded
+    ? `${memberLanded}${memberLanded.includes("?") ? "&" : "?"}notice=${memberNotice}`
+    : `${COMMUNITY_PATH}?notice=${memberNotice}`);
 }
 const inviteOnly = community.join_mode === "invite" && !invite && !staff;
 const raidPaused = community.raid_mode === 1 && !staff && !turnstile;

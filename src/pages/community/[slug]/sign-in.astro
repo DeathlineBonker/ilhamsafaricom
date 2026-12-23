@@ -108,6 +108,17 @@ if (!notice && intent.join && community.join_mode === "invite" && !intent.invite
 if (!notice && intent.join && community.raid_mode === 1) {
   notice = "Joins are paused briefly. Members can sign in as usual.";
 }
+// Batch P: the auth doors return here with ?error=... on failure
+// (AuthCard errorCallbackURL). Show it — a silent bounce back to
+// the same card reads as "nothing happened". The raw param is
+// never echoed; known doors get their own sentence.
+const authErrorParam = Astro.url.searchParams.get("error");
+const authError = !authErrorParam ? undefined
+  : authErrorParam === "google"
+    ? "Google sign-in did not finish. Try again, or use the email link below."
+    : authErrorParam === "magic-link"
+      ? "That sign-in link did not work — it may have expired. Send yourself a new one below."
+      : "Sign-in did not finish. Try again, or use the email link below.";
 if (notice) {
   // The dead-end part of the intent (join wish / bogus invite) must
   // not trap the plain Sign in link below in the same notice; keep
@@ -123,5 +134,5 @@ if (notice) {
     <p style="margin:0;text-align:center"><a href={`${COMMUNITY_PATH}/sign-in`} data-astro-reload>Sign in</a></p>
   </AuthCard>
 ) : (
-  <AuthCard community={community} heading="Sign in" memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey} />
+  <AuthCard community={community} heading="Sign in" memberAuth={memberAuth} turnstileSiteKey={turnstileSiteKey} error={authError} />
 )}
