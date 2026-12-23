@@ -154,7 +154,7 @@ describe("batch 3 P1 functional, one owner each", () => {
   test("upgrade, measure, pinned head and nav phone rules", () => {
     has(read("../../../src/pages/community/[slug]/classroom/index.astro"),
       ".course__upgrade { position: relative; z-index: 1;");
-    has(read("../../../src/styles/post-modal.css"), "max-width: 68ch; margin-inline: auto");
+    has(read("../../../src/styles/post-modal.css"), "width: min(100%, var(--max-width)); margin-inline: auto");
     has(read("../../../src/components/community/PostCard.astro"),
       ".post--pinned .post__head{padding-right:88px}");
     has(read("../../../src/layouts/Base.astro"),

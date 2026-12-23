@@ -3,7 +3,7 @@
 // geometry (320/360/390/430) still needs device screenshots.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { COMMENT_MAX_CHARS, createCommentSchema } from "../src/rules";
 import { COMMENTS_PAGE } from "../src/feed";
 import { SLASH_COMMANDS } from "../src/wysiwyg";
@@ -520,8 +520,68 @@ describe("Batch C count/edit/align", () => {
     expect(modal.includes('classList.toggle("is-editing", open)')).toBe(true);
     expect(css.includes(".is-editing > :not(#edit-post)")).toBe(true);
   });
-  test("one left line in 68ch column", () => {
-    expect(css.includes(".meta--author, .cm-postmodal-content .title-row")).toBe(true);
-    expect(css.includes("max-width: 68ch; margin-inline: auto")).toBe(true);
+  test("Batch F: one token column wins the cascade for every element", () => {
+    // Reason (Henry 2026-12-23 screenshot): Batch C pinned CSS text
+    // existing, but later margin shorthands overrode margin-inline,
+    // so comments sat full-width left while the body was centered.
+    // Simulate the cascade: last declaration per selector wins,
+    // margin shorthand expands to margin-inline.
+    const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const final = new Map<string, Map<string, string>>();
+    for (const m of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const decls = m[2].split(";").map((d) => d.trim()).filter(Boolean);
+      for (const sel of m[1].split(",").map((x) => x.trim()).filter(Boolean)) {
+        if (sel.startsWith("@")) continue;
+        const cur = final.get(sel) ?? new Map<string, string>();
+        for (const d of decls) {
+          const i = d.indexOf(":");
+          if (i < 0) continue;
+          const prop = d.slice(0, i).trim(), val = d.slice(i + 1).trim();
+          if (prop === "margin") {
+            const parts = val.split(/\s+/);
+            cur.set("margin-inline", parts.length === 1 ? parts[0]
+              : parts.length <= 3 ? parts[1] : `${parts[3]} ${parts[1]}`);
+          } else cur.set(prop, val);
+        }
+        final.set(sel, cur);
+      }
+    }
+    const column = [".pending-bar", "> .meta", ".title-row", ".post-image",
+      ".body", "#edit-post", ".post-actions", ".comments__head",
+      ".comment-list", ".comments__more", ".level-cta"];
+    for (const sel of column) {
+      const d = final.get(`.cm-postmodal-content ${sel}`);
+      expect(d?.get("width")).toBe("min(100%, var(--max-width))");
+      expect(d?.get("margin-inline")).toBe("auto");
+    }
+    expect(css).not.toContain("68ch");
+    // Composer content lands on the same column; avatar 32 so the
+    // editor starts +42 like a comment bubble.
+    expect(css.includes("padding-inline: max(36px, calc((100% - var(--max-width)) / 2 + 36px))")).toBe(true);
+    expect(css.includes("grid-template-columns: 32px minmax(0, 1fr) 44px")).toBe(true);
+  });
+  test("no numeric && render chain in any astro/tsx (stray 0)", () => {
+    // {reply_total && ...} rendered a literal 0 for comments with
+    // no replies. Boolean comparison or nothing, repo-wide.
+    const bad: string[] = [];
+    const walk = (dir: URL) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.name === "node_modules") continue;
+        const u = new URL(`${e.name}${e.isDirectory() ? "/" : ""}`, dir);
+        if (e.isDirectory()) walk(u);
+        else if (/\.(astro|tsx)$/.test(e.name)) {
+          const src = readFileSync(u, "utf8");
+          // A comparison (< grantTotal &&) is boolean, not a
+          // numeric chain; only a bare numeric operand renders 0.
+          for (const m of src.matchAll(/(_total|_count|Total|Count)\s*&&/g)) {
+            const before = src.slice(Math.max(0, m.index - 40), m.index);
+            if (!/[<>]=?\s*[\w?.]*$/.test(before)) bad.push(e.name);
+          }
+        }
+      }
+    };
+    walk(new URL("../../../src/", import.meta.url));
+    walk(new URL("../../", import.meta.url));
+    expect(bad).toEqual([]);
   });
 });

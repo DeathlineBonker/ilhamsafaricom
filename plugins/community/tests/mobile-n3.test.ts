@@ -51,8 +51,8 @@ describe("N3 comment bar compact + PostModal phone padding", () => {
     // Henry 2026-12-17 evening: below the latest comment, never a
     // floating/sticky bar; the form itself is static.
     expect(comments).toContain("#comment-form {\n    position: static;");
-    // C4: avatar 28 + editor + icon send 44 on one stretched row.
-    expect(comments).toContain("grid-template-columns: 28px minmax(0, 1fr) 44px");
+    // Batch F: avatar 32 (same as comment avatar, one left line) + editor + icon send 44.
+    expect(comments).toContain("grid-template-columns: 32px minmax(0, 1fr) 44px");
     expect(comments).toContain("grid-template-areas:");
     expect(comments).toContain('aria-label="Send comment"');
     // Hint/bar out of the alignment row; editor height capped.

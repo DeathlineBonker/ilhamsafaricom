@@ -40,21 +40,28 @@
   .cm-postmodal-content .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
   .cm-postmodal-content .edit-post__row button[type="submit"] { background: var(--color-brand); color: var(--color-on-brand); border: 0; }
   .cm-postmodal-content .edit-post__note { font-size: 13px; color: var(--color-danger); }
-  /* Henry 2026-12-23: readable measure, balanced margins.
-     Text + comments share one centered 68ch column (margin
-     split evenly left/right, never piled on the right);
-     media (.post-image) keeps the full modal width. On
-     phone the column is naturally full-width. */
-  /* Batch C: title, author, body, actions, comments share ONE
-     left line inside the centered 68ch column. */
-  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; max-width: 68ch; margin-inline: auto; width: 100%; }
-  .cm-postmodal-content .meta--author, .cm-postmodal-content .title-row,
+  /* Batch F (Henry 2026-12-23): ONE proportional column for the
+     whole modal — the existing reading-column token
+     (--max-width, tokens.css) centered with balanced margins.
+     Every registered element shares one left line and one right
+     edge: pending/locked bar, author, title, media, body, edit
+     form, actions, read-only note, comments head/list, show-more,
+     level CTA. Sole exception: author row padding-right reserves
+     the floating X column (LT-15). No later shorthand margin may
+     override margin-inline for these selectors — that cascade
+     bug split body (centered) from comments (full-width left).
+     Guard: comment-thread-c1c8 simulates the cascade winner. */
+  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; }
+  .cm-postmodal-content .pending-bar, .cm-postmodal-content > .meta,
+  .cm-postmodal-content .title-row, .cm-postmodal-content .post-image,
+  .cm-postmodal-content .body, .cm-postmodal-content #edit-post,
   .cm-postmodal-content .post-actions,
-  .cm-postmodal-content .comments__head, .cm-postmodal-content .comment-list { max-width: 68ch; margin-inline: auto; width: 100%; box-sizing: border-box; }
-  .cm-postmodal-content .comments__head { margin-bottom: 14px; }
+  .cm-postmodal-content .comments__head, .cm-postmodal-content .comment-list,
+  .cm-postmodal-content .comments__more, .cm-postmodal-content .level-cta {
+    width: min(100%, var(--max-width)); margin-inline: auto; box-sizing: border-box;
+  }
   /* Edit = composer only. */
   .cm-postmodal-content.is-editing > :not(#edit-post) { display: none !important; }
-  .cm-postmodal-content #edit-post { max-width: 68ch; margin-inline: auto; width: 100%; box-sizing: border-box; }
   .cm-postmodal-content .edit-post__head { font-size: 20px; }
   .cm-postmodal-content .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
   .cm-postmodal-content .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
@@ -120,13 +127,14 @@
     margin-top: 28px; min-width: 0;
     flex: 1; display: flex; flex-direction: column;
   }
-  .cm-postmodal-content .comments__head { margin: 0 0 14px; font-size: 17px; }
+  .cm-postmodal-content .comments__head { margin-block: 0 14px; font-size: 17px; }
   .cm-postmodal-content .comments__head:focus { outline: none; }
   .cm-postmodal-content .comments__live {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap;
   }
-  .cm-postmodal-content .comment-list, .cm-postmodal-content .comment-replies { list-style: none; margin: 0; padding: 0; }
+  .cm-postmodal-content .comment-list, .cm-postmodal-content .comment-replies { list-style: none; margin-block: 0; padding: 0; }
+  .cm-postmodal-content .comment-replies { margin-inline: 0; }
   .cm-postmodal-content .comment-list { padding-bottom: 24px; }
   .cm-postmodal-content .comment-list > .comment + .comment { margin-top: 28px; }
   /* C5: long threads skip off-screen rendering. The ⋯ menu handler
@@ -296,7 +304,7 @@
 
   .cm-postmodal-content .comments__more {
     display: flex; align-items: center; justify-content: center; gap: 8px;
-    width: 100%; min-height: var(--control-h); margin-top: 20px;
+    min-height: var(--control-h); margin-top: 20px;
     padding: 10px 16px; border-radius: 12px; box-sizing: border-box;
     border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
     background: none; font: inherit; font-size: 14px; font-weight: 650;
@@ -334,15 +342,15 @@
 
   /* C4 composer: in-flow bar at the very end of the thread (Henry
      2026-12-17: scroll to the bottom, below the latest comment —
-     never a floating/sticky/fixed bar), avatar 28 + editor + icon
+     never a floating/sticky/fixed bar), avatar 32 + editor + icon
      send 44 on one stretched row; the editor box is exactly 48px
      idle (placeholder and mounted agree), hint/bar/meta out of the
-     alignment row. At 320px: 320 - 32 padding - 28 avatar - 8 gap
-     - 44 send - 8 gap = 200px editor. */
+     alignment row. At 320px: 320 - 32 padding - 32 avatar - 10 gap
+     - 44 send - 10 gap = 192px editor. */
   .cm-postmodal-content #comment-form {
     position: static;
-    display: grid; align-items: stretch; column-gap: 8px; row-gap: 0;
-    grid-template-columns: 28px minmax(0, 1fr) 44px;
+    display: grid; align-items: stretch; column-gap: 10px; row-gap: 0;
+    grid-template-columns: 32px minmax(0, 1fr) 44px;
     grid-template-areas: "replying replying replying" "avatar editor send" "note note note";
     /* Full-bleed to the modal edges; the -40px bottom margin
        cancels the content's 40px bottom padding so this bar is
@@ -352,14 +360,18 @@
        threads (no empty space below it) and keeps it in flow
        below the latest comment on long ones. */
     margin: auto -36px -40px; padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px));
-    padding-inline: 36px;
+    /* Full-bleed bar, content in the same column: padding %
+       resolves against the containing block (modal content
+       width), so add the 36px bleed back to land the avatar
+       exactly on the column left line. */
+    padding-inline: max(36px, calc((100% - var(--max-width)) / 2 + 36px));
     background: var(--color-surface);
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     box-sizing: border-box; width: auto;
   }
   .cm-postmodal-content .comment-form__avatar {
     grid-area: avatar; align-self: end; margin-bottom: 10px;
-    display: grid; place-items: center; width: 28px; height: 28px;
+    display: grid; place-items: center; width: 32px; height: 32px;
   }
   .cm-postmodal-content #comment-form [data-wys] { grid-area: editor; position: relative; min-width: 0; width: 100%; box-sizing: border-box; }
   .cm-postmodal-content #comment-form [data-wys]:not(.wys) {
@@ -418,15 +430,14 @@
     .cm-postmodal-content .comments { --comment-indent: 40px; --comment-line-offset: 24px; }
     .cm-postmodal-content #comment-form {
       margin-inline: -16px;
-      padding-inline: 16px;
+      padding-inline: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
     }
   }
 
 
   /* Skool structure pass (Henry 2026-12-17): modal is 1120px
-     full-height (CommunityLayout owns that geometry). Body/
-     comments: centered 68ch column, balanced margins
-     (Henry 2026-12-23, supersedes full-width body).
+     full-height (CommunityLayout owns that geometry). One
+     token column for post + comments (Batch F above).
      Comments are clean bubbles (avatar outside, name+time+body in a
      sunken bubble, Like/Reply below it, replies indented under the
      parent). The comment input sits in flow at the very bottom,
@@ -489,5 +500,5 @@
     .cm-postmodal-content{padding:24px 24px 32px}
     .cm-postmodal-content .meta--author{padding-right:52px}
     .cm-postmodal-content #comment-form{
-      margin-inline:-24px;margin-bottom:-32px;padding-inline:24px}
+      margin-inline:-24px;margin-bottom:-32px;padding-inline:max(24px,calc((100% - var(--max-width)) / 2 + 24px))}
   }
