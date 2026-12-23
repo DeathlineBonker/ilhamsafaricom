@@ -43,9 +43,9 @@ const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
 // inventing a price; a private gate never shows either.
 const joinTargetTier = priceLine === "Free" ? null
   : offers.filter((o) => o.active === 1 && o.price_idr > 0
-      && soldPlanSlots(tiers).includes(o.tier))
+      && soldPlanSlots(tiers, offers).includes(o.tier))
       .sort((a, b) => a.price_idr - b.price_idr)[0]?.tier
-    ?? soldPlanSlots(tiers)[0] ?? null;
+    ?? soldPlanSlots(tiers, offers)[0] ?? null;
 const joinLabel = privateGate ? "Join"
   : priceLine === "Free" ? "Join free"
   : joinTargetTier && priceLine !== "Paid"

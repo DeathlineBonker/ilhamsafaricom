@@ -28,7 +28,12 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, memberStatus, isActiveMember, isOwner, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
 const tierParam = Astro.url.searchParams.get("tier");
-const [memberCount, tiers, offers] = await Promise.all([countMembers(community.id), listTiers(), listOffers(true).catch(()=>[])]);
+const [memberCount, tiers, offersResult] = await Promise.all([countMembers(community.id), listTiers(),
+  // A failed offers read is an error, never "no price set" (Batch I).
+  listOffers(true).then((offers) => ({ offers, error: false }))
+    .catch(() => ({ offers: [] as Awaited<ReturnType<typeof listOffers>>, error: true }))]);
+const offers = offersResult.offers;
+const offersError = offersResult.error;
 const planRetired = (tierParam === "premium" || tierParam === "vip")
   && tiers.find((t) => t.slot === tierParam)?.active !== 1;
 const confirmTier = isActiveMember && !planRetired && (tierParam === "premium" || tierParam === "vip")
@@ -63,6 +68,9 @@ const decision = confirmTier
   : { needsConfirm: true, reasons: [] as string[] };
 const direct = !!(confirmTier && confirmOffer && isActiveMember && !decision.needsConfirm);
 const previewRejected = !!(preview && "error" in preview);
+// Nothing to buy (noop): checkout never offers Continue for an
+// order the server would reject or that grants nothing (Batch I).
+const alreadyActive = decision.reasons.includes("already-active");
 const actionLabel = !currentPlan || currentPlan.tier === "standard" ? "Join" : confirmTier === currentPlan.tier ? "Extend" : isDowngrade ? "Downgrade to" : "Upgrade to";
 // Copy budget (rebuild contract §2.2): title carries action +
 // duration + price, one consequence line, CTA carries the amount.
@@ -136,15 +144,21 @@ const consequence = (() => {
           </div>
         </>
       )}
-      {confirmOffer && !previewRejected
-        ? <>
-            <p class="co-status" id="co-create-status" role="status"></p>
-            <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer.id}>Continue — {formatIdr(confirmOffer.price_idr)}</button>
-          </>
-        : previewRejected
-          ? <><p class="co-status" id="co-create-status" role="status"></p></>
-          : <><p class="co-error">No price set yet — contact the admin.</p>
-            <p class="co-status" id="co-create-status" role="status"></p></>}
+      {offersError
+        ? <><p class="co-error">Plans could not be loaded right now — try again shortly.</p>
+            <p class="co-status" id="co-create-status" role="status"></p></>
+        : alreadyActive
+          ? <><p class="co-note">You already have {TIER_LABELS[confirmTier]} — there is nothing to buy.</p>
+              <a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></>
+          : confirmOffer && !previewRejected
+            ? <>
+                <p class="co-status" id="co-create-status" role="status"></p>
+                <button class="co-btn" id="co-create" type="button" data-tier={confirmTier} data-offer={confirmOffer.id}>Continue — {formatIdr(confirmOffer.price_idr)}</button>
+              </>
+            : previewRejected
+              ? <><p class="co-status" id="co-create-status" role="status"></p></>
+              : <><p class="co-error">That plan is not available.</p>
+                  <a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></>}
     </div>
   )}
 </CommunityLayout>

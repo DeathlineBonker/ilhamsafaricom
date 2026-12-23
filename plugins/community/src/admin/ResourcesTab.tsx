@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { TIER_LABELS, TIER_SLOTS, planBenefitLines, soldPlanSlots } from "../rules";
-import type { DerivedBenefits, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
+import type { DerivedBenefits, OfferRow, ResourceGateRow, ResourceKind, TierRow, TierSlot } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
 import { Input } from "../../../../src/components/ui/input";
@@ -44,6 +44,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
 }) {
   const [data, setData] = useState<ResourceList | null>(null);
   const [tiers, setTiers] = useState<TierRow[]>([]);
+  const [offers, setOffers] = useState<OfferRow[]>([]);
   const [error, setError] = useState("");
   const [tiersError, setTiersError] = useState("");
   const [search, setSearch] = useState("");
@@ -57,8 +58,9 @@ export function ResourcesTab({ notify, isOwner = false }: {
 
   const loadTiers = useCallback(async () => {
     try {
-      const r = await call<{ tiers: TierRow[] }>("tiers", { action: "list" });
+      const r = await call<{ tiers: TierRow[]; offers?: OfferRow[] }>("tiers", { action: "list" });
       setTiers(r.tiers);
+      setOffers(r.offers ?? []);
       setTiersError("");
     } catch (e) {
       setTiersError(`Could not load plans for benefit preview${
@@ -348,7 +350,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
           {TIER_SLOTS.map((slot) => {
             const tier = tiers.find((t) => t.slot === slot);
             const list = planBenefitLines(slot, data.benefits,
-              { hidden: tier?.benefit_hidden, manual: tier?.benefits, soldSlots: soldPlanSlots(tiers) });
+              { hidden: tier?.benefit_hidden, manual: tier?.benefits, soldSlots: soldPlanSlots(tiers, offers) });
             return (
             <div key={slot}>
               <h4 className="mb-2 mt-4 text-sm font-semibold">{TIER_LABELS[slot]}</h4>

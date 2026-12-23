@@ -440,7 +440,7 @@ export const memberReadHandlers = {
         ...t,
         // One final benefit list, same as Plans/checkout.
         benefits: planBenefitLines(t.slot, benefits,
-          { hidden: t.benefit_hidden, manual: t.benefits, soldSlots: soldPlanSlots(plans) }),
+          { hidden: t.benefit_hidden, manual: t.benefits, soldSlots: soldPlanSlots(plans, offers) }),
         offers: offers.filter((o) => o.tier === t.slot),
       })),
       viewer_tier: c.activeMember ? c.gate.tier : null,

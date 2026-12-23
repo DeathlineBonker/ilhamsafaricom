@@ -407,7 +407,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                 <strong>{TIER_LABELS[tier.slot]}</strong>
                 <p className="mt-1 text-lg font-semibold">{offerSummary(tier.slot, draftOffers)}</p>
                 <ul>
-                  {planBenefitLines(tier.slot, derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers) })
+                  {planBenefitLines(tier.slot, derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers, [...offers.filter((o) => o.tier !== tier.slot), ...draftOffers.map((o) => ({ ...o, tier: tier.slot }))]) })
                     .map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}
                 </ul>
                 {!tier.active && <p className={mutedClass}>Hidden from plans page</p>}

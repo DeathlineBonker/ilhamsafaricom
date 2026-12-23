@@ -540,29 +540,73 @@ export const TIER_LABELS: Record<TierSlot, string> = {
 export interface OfferRow { id: string; tier: TierSlot; duration_days: number | null; price_idr: number; active: number; sort_order: number }
 
 // Plan flexibility (owner decides the ladder): a paid slot is sold
-// only while its tier row is active; a period (monthly/annual/
+// only while its tier row is active AND an active priced offer
+// exists (Batch I: active alone promoted tiers nobody could buy —
+// "Unavailable"/"Coming soon" cards). A period (monthly/annual/
 // lifetime) exists only while some sold slot has an active offer for
-// it. Nothing not for sale is displayed. Existing members on a
-// retired slot are grandfathered: their card stays visible (current
-// plan), access untouched, but no new purchase is offered.
+// it. Nothing not for sale is displayed. Existing members on an
+// unsold slot are grandfathered: their card stays visible (current
+// plan status), access untouched, but no new purchase is offered.
+// Standard shows only while active (paid-only community hides it),
+// except a member whose current/pending plan is Standard.
 export const PLAN_PERIODS = [
   { key: "monthly", label: "Monthly", days: 30 },
   { key: "annual", label: "Annual", days: 365 },
   { key: "lifetime", label: "Lifetime", days: null },
 ] as const;
 export type PlanPeriodKey = typeof PLAN_PERIODS[number]["key"];
+export type OfferLike = Pick<OfferRow, "tier" | "duration_days" | "price_idr" | "active">;
+export function soldPlanSlots(
+  tiers: { slot: TierSlot; active: number }[],
+  offers: readonly OfferLike[],
+): TierSlot[] {
+  return TIER_SLOTS.filter((slot) => slot !== "standard"
+    && tiers.find((t) => t.slot === slot)?.active === 1
+    && offers.some((o) => o.tier === slot && o.active === 1 && o.price_idr > 0));
+}
 export function visiblePlanSlots(
   tiers: { slot: TierSlot; active: number }[],
+  offers: readonly OfferLike[],
   current?: string | null, pending?: string | null,
 ): TierSlot[] {
+  const sold = soldPlanSlots(tiers, offers);
   return TIER_SLOTS.filter((slot) =>
-    slot === "standard"
-    || tiers.find((t) => t.slot === slot)?.active === 1
-    || current === slot || pending === slot);
+    current === slot || pending === slot
+    || (slot === "standard"
+      ? tiers.find((t) => t.slot === slot)?.active === 1
+      : sold.includes(slot)));
 }
-export function soldPlanSlots(tiers: { slot: TierSlot; active: number }[]): TierSlot[] {
-  return TIER_SLOTS.filter((slot) => slot !== "standard"
-    && tiers.find((t) => t.slot === slot)?.active === 1);
+/** THE one buyable truth (moved from gamification, Batch I): a paid
+ *  tier is buyable only while sold (active + priced offer); free
+ *  join only while Standard is active. Every gate/rail/profile/
+ *  Plans CTA reads this, never a local copy of the predicate. */
+export interface GateOfferTruth {
+  freeJoin: boolean;
+  buyable: ("premium" | "vip")[];
+  cheapestBuyable: "premium" | "vip" | null;
+}
+export function gateOfferTruthFrom(
+  tiers: { slot: string; active: number }[],
+  offers: { tier: string; price_idr: number; active: number }[],
+): GateOfferTruth {
+  const buyable = soldPlanSlots(
+    tiers as { slot: TierSlot; active: number }[],
+    offers as OfferLike[],
+  ) as ("premium" | "vip")[];
+  return {
+    freeJoin: tiers.find((t) => t.slot === "standard")?.active === 1,
+    buyable,
+    cheapestBuyable: buyable[0] ?? null,
+  };
+}
+/** Next buyable tier above current, or null: never promote a tier
+ *  with no priced offer. Standard may skip an unsold Premium. */
+export function upgradeTargetTier(
+  current: string, truth: GateOfferTruth,
+): "premium" | "vip" | null {
+  if (current === "standard") return truth.cheapestBuyable;
+  if (current === "premium") return truth.buyable.includes("vip") ? "vip" : null;
+  return null;
 }
 /** THE one price+period formatter (Kontrak H §3a.4): Plans cards,
  *  checkout and the join-bar/rail promise all render through this, so
@@ -585,7 +629,7 @@ export function joinPricePromise(
   offers: Pick<OfferRow, "tier" | "duration_days" | "price_idr" | "active">[],
 ): string {
   if (tiers.find((t) => t.slot === "standard")?.active === 1) return "Free";
-  const sold = soldPlanSlots(tiers);
+  const sold = soldPlanSlots(tiers, offers);
   const priced = offers.filter((o) => o.active === 1 && o.price_idr > 0 && sold.includes(o.tier));
   if (!priced.length) return "Paid";
   const cheapest = [...priced].sort((a, b) => a.price_idr - b.price_idr)[0];
