@@ -6,20 +6,21 @@
   Each plugin keeps its own layout and class names; this file owns
   only the shared look + the <=1024 touch contract (44px / 16px).
   Imported ?raw and injected after the plugin's local css, so these
-  rules win ties. Literal light-dark() fallbacks: the EmDash admin
-  host does not load the site tokens.
+  rules win ties. Colors read the one token system (Batch B); the
+  EmDash admin host loads no site tokens, so fallbacks are CSS
+  system colors, never a copied hex palette.
 */
 .pay-root,.mk-root,.ei-root,.ca-root{
-  --pa-paper:var(--color-bg,light-dark(#FBF9F5,#181816));
-  --pa-linen:var(--color-surface,light-dark(#F4F0E8,#23221E));
-  --pa-ink:var(--color-text,light-dark(#1C1A18,#EAE6DF));
-  --pa-graphite:var(--color-text-secondary,light-dark(#5E5953,#B8B2A6));
-  --pa-hairline:var(--color-border,light-dark(#E3DDD3,#2E2C27));
-  --pa-sage:var(--color-brand,light-dark(#3F5244,#7C9282));
-  --pa-sage-ink:var(--color-on-brand,light-dark(#FBF9F5,#181816));
-  --pa-danger:var(--color-danger,light-dark(#c0392b,#e5735f));
-  --pa-danger-solid:var(--color-danger-solid,var(--color-danger));
-  --pa-on-danger:var(--color-on-danger,#fff);
+  --pa-paper:var(--color-bg,Canvas);
+  --pa-linen:var(--color-surface,Canvas);
+  --pa-ink:var(--color-text,CanvasText);
+  --pa-graphite:var(--color-text-secondary,GrayText);
+  --pa-hairline:var(--color-border,color-mix(in srgb,CanvasText 18%,Canvas));
+  --pa-sage:var(--color-brand,CanvasText);
+  --pa-sage-ink:var(--color-on-brand,Canvas);
+  --pa-danger:var(--color-danger,CanvasText);
+  --pa-danger-solid:var(--color-danger-solid,var(--pa-danger));
+  --pa-on-danger:var(--color-on-danger,Canvas);
   --pa-radius-btn:var(--radius-btn,8px);--pa-radius-input:var(--radius-input,10px);--pa-radius-card:var(--radius-card,14px);
   --pa-muted:var(--color-muted,var(--pa-graphite));
   font-size:var(--font-size-ui,15px);line-height:1.5;
@@ -28,7 +29,7 @@
 .pay-root *,.mk-root *,.ca-root *{box-sizing:border-box}
 .pay-root h1,.mk-root h1{font-size:20px;font-weight:650;margin:0 0 4px;letter-spacing:-.01em}
 .ca-root h1{font-size:20px;font-weight:650;letter-spacing:-.01em}
-.pay-card,.mk-card{border:1px solid var(--pa-hairline);border-radius:var(--pa-radius-card);padding:var(--spacing-6,24px);margin-top:var(--spacing-8,32px);background:light-dark(rgba(244,240,232,.35),rgba(35,34,30,.35))}
+.pay-card,.mk-card{border:1px solid var(--pa-hairline);border-radius:var(--pa-radius-card);padding:var(--spacing-6,24px);margin-top:var(--spacing-8,32px);background:color-mix(in srgb,var(--pa-linen) 55%,transparent)}
 .pay-card h2,.mk-card h2{font-size:16px;font-weight:650;margin:0 0 4px}
 .ca-root .rounded-lg{border-radius:var(--pa-radius-card)}
 .pay-muted,.mk-muted{color:var(--pa-muted);font-size:var(--font-size-ui-sm,13px)}
@@ -48,7 +49,7 @@
 .ca-root button:focus-visible,.ca-root input:focus-visible{
   outline:2px solid var(--pa-sage);outline-offset:2px}
 .pay-status,.mk-status{font-size:12px;font-weight:600;padding:var(--spacing-1,4px) var(--spacing-2,8px);border-radius:999px;border:1px solid var(--pa-hairline);color:var(--pa-graphite)}
-.pay-ok,.mk-status--ok{border-color:transparent;background:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));color:var(--pa-sage)}
+.pay-ok,.mk-status--ok{border-color:transparent;background:color-mix(in srgb,var(--pa-sage) 16%,transparent);color:var(--pa-sage)}
 .pay-off,.mk-status--off{border-color:transparent;background:color-mix(in srgb,var(--color-danger) 12%,transparent);color:var(--pa-danger)}
 .pay-err,.mk-error{color:var(--pa-danger);font-size:13px}
 .mk-ok{color:var(--pa-sage);font-size:13px;font-weight:600}
@@ -56,7 +57,7 @@
 .pay-table td{border-bottom:1px solid var(--pa-hairline)}
 /* Email inbox keeps its mail layout + Kumo surfaces; brand, radius
    and density join the shared skin. */
-.ei-root{--ei-brand:var(--pa-sage);--ei-brand-tint:light-dark(rgba(63,82,68,.12),rgba(124,146,130,.18));--ei-surface-active:light-dark(rgba(63,82,68,.14),rgba(124,146,130,.22));--ei-red:var(--pa-danger)}
+.ei-root{--ei-brand:var(--pa-sage);--ei-brand-tint:color-mix(in srgb,var(--pa-sage) 14%,transparent);--ei-surface-active:color-mix(in srgb,var(--pa-sage) 18%,transparent);--ei-red:var(--pa-danger)}
 .ei-btn,.ei-search,.ei-menu-btn{border-radius:var(--pa-radius-btn)}
 .ei-filter{border-radius:var(--pa-radius-btn)}
 /* Tablet ceiling touch contract, same as member/Manage. */

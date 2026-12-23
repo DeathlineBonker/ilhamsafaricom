@@ -37,7 +37,8 @@
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { captcha, magicLink } from "better-auth/plugins";
 import { siteConfig } from "../../site.config";
-import { absoluteBrandUrl, renderEmailTemplate } from "./email-outbox";
+import { renderEmailTemplate } from "./email-outbox";
+import { absoluteBrandUrl } from "../../plugins/community/src/brand";
 import { escapeHtml, fullDateTime } from "./format";
 import { hashedSessionDatabase } from "./member-auth-session-hash";
 

@@ -10,10 +10,14 @@
   both modes at once; use light-dark(<light>, <dark>) in an override to
   keep them distinct.
 
-  The palette is warm off-white and ink. Ink is the brand: --color-brand
-  follows --color-text and fills the primary buttons. The amber
-  --color-accent is for small marks only, such as the featured
-  testimonial's quote mark. Large rounded panels ("sheets") give the
+  One color system (Batch B, 2026-12-23): ~14 semantic roles for
+  every surface — bg/surface/sunken, text/text-secondary/muted,
+  border, brand (+hover/soft/on-brand/focus/mark/rank derived by
+  the brand owner in plugins/community/src/brand.ts from the one
+  color the community owner picks), and fixed status roles
+  (success/warning/danger/info) that customization never touches.
+  Legacy names --color-accent/--color-highlight are aliases of
+  brand, never a second voice. Large rounded panels ("sheets") give the
   page its structure: the sunken features panel is lit by
   --glow-daylight and the dark --color-night panels by --glow-dusk. Set
   a glow to none for a flat panel.
@@ -40,13 +44,14 @@
 		--color-border-strong: light-dark(rgb(20 19 18 / 0.16), rgb(255 255 255 / 0.16));
 		--color-brand: var(--color-text);
 		--color-brand-strong: color-mix(in srgb, var(--color-brand) 84%, var(--color-bg)); /* hover */
-		--color-brand-soft: var(--color-text-secondary);
+		--color-brand-soft: color-mix(in srgb, var(--color-brand) 14%, var(--color-surface));
 		--color-on-brand: light-dark(#fafaf9, #141312); /* text and icons on brand surfaces */
 		--color-brand-ring: color-mix(in srgb, var(--color-brand) 14%, transparent);
-		--color-accent: light-dark(#d97706, #fbbf24);
-		--color-accent-soft: color-mix(in srgb, var(--color-accent) 22%, transparent);
-		--color-success: #22c55e;
-		--color-warning: #f59e0b;
+		--color-accent: var(--color-brand); /* legacy alias, Batch B */
+		--color-accent-soft: var(--color-brand-soft);
+		--color-success: light-dark(#15803d, #4ade80);
+		--color-warning: light-dark(#b45309, #fbbf24);
+		--color-info: light-dark(#0f766e, #2dd4bf);
 		/* Batch 1 (2026-12-19): one owner for state/link/points/
 		   danger/toggle/secondary text. Surfaces use var() only;
 		   generic blue retired, points/link/liked follow brand.
@@ -60,9 +65,12 @@
 		--color-liked: var(--color-brand);
 		--color-toggle: var(--color-text); /* active toggle/pager */
 		--color-on-toggle: var(--color-bg);
-		--color-highlight: light-dark(#b7791f, #c99a2b); /* ochre CTA */
-		--color-on-highlight: #1c1a18;
-		--color-mark: light-dark(#fde68a, #854d0e);
+		--color-highlight: var(--color-brand); /* legacy alias: ochre second voice died Batch B */
+		--color-on-highlight: var(--color-on-brand);
+		--color-focus: var(--color-brand);
+		--color-overlay: rgb(20 18 16 / 0.5);
+		--color-rank: var(--color-brand);
+		--color-mark: color-mix(in srgb, var(--color-brand) 26%, var(--color-bg));
 		--color-rank-silver: #c9ccd1;
 		--color-rank-bronze: #d99a5c;
 		--color-on-rank: #1c1a18;
@@ -279,10 +287,10 @@
 			--color-border: rgb(20 19 18 / 0.08);
 			--color-border-strong: rgb(20 19 18 / 0.16);
 			--color-on-brand: #fafaf9;
-			--color-accent: #d97706;
+			--color-accent: var(--color-brand);
 			--color-danger: #c0392b;
-			--color-highlight: #b7791f;
-			--color-mark: #fde68a;
+			--color-highlight: var(--color-brand);
+			--color-mark: color-mix(in srgb, var(--color-brand) 26%, var(--color-bg));
 			--color-night: #141312;
 			--glass-bg: rgb(255 255 255 / 0.78);
 			--chip-bg: rgb(250 250 249 / 0.78);

@@ -15,12 +15,13 @@ import {
   type NotificationKind, type Recipient,
 } from "./notifications";
 import {
-  OUTBOX_DRAIN_BATCH, absoluteBrandUrl, backoffMinutes, brandLogoSrc, classifyEmailError, drainOutboxRows,
+  OUTBOX_DRAIN_BATCH, backoffMinutes, classifyEmailError, drainOutboxRows,
   enqueueOutboxRow, extractMessageId, outboxStatus,
   renderEmailTemplate, requeueOutboxRows,
   type DrainResult, type EmailErrorClass, type EmailOutboxConfig,
   type EmailSendFn, type OutboxStatus,
 } from "../../../src/lib/email-outbox";
+import { absoluteBrandUrl, brandLogoSrc } from "./brand";
 
 export type { Recipient };
 export { dedupeStaffRecipients } from "./notifications";

@@ -7,6 +7,7 @@ import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { dryRunPreview, parseDomainList } from "../automod";
+import { DEFAULT_BRAND_COLOR, brandColorError, brandPalette } from "../brand";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
 import { Input } from "../../../../src/components/ui/input";
@@ -269,14 +270,41 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           <Input id="settings-tagline" disabled={!isOwner} value={tagline} maxLength={150}
             onChange={(e) => setTagline(e.target.value)} placeholder="Short description for the rail and search results" />
         </Field>
-        <Field label="Accent color" htmlFor="settings-accent">
+        <Field label="Brand color" htmlFor="settings-accent">
+          {(() => {
+            // One owner pick -> derived light/dark/email preview
+            // from the brand owner (brand.ts), before saving.
+            const palette = brandPalette(accentColor);
+            const colorError = brandColorError(accentColor);
+            const swatch = (label: string, bg: string, brand: string, onBrand: string, soft: string) => (
+              <div aria-hidden="true" className="flex-1 rounded-lg border p-3" style={{ background: bg }}>
+                <div className="text-xs font-semibold" style={{ color: brand }}>{label}</div>
+                <span className="mt-2 inline-block rounded px-3 py-1 text-sm font-semibold" style={{ background: brand, color: onBrand }}>Button</span>
+                <span className="ml-2 inline-block rounded px-2 py-1 text-xs" style={{ background: soft, color: brand }}>Badge</span>
+              </div>
+            );
+            return (<>
           <div className="flex items-center gap-3">
-            <input id="settings-accent" type="color" disabled={!isOwner} value={accentColor || "#3f5244"}
-              onChange={(e) => setAccentColor(e.target.value)} aria-label="Accent color picker" />
-            <Input disabled={!isOwner} value={accentColor} maxLength={7} placeholder="#3f5244 (empty = default)"
-              onChange={(e) => setAccentColor(e.target.value)} aria-label="Accent color hex" />
-            {accentColor && <span aria-hidden="true" className="rounded px-3 py-1 text-sm text-white" style={{ background: accentColor }}>Preview</span>}
+            <input id="settings-accent" type="color" disabled={!isOwner} value={accentColor || DEFAULT_BRAND_COLOR}
+              onChange={(e) => setAccentColor(e.target.value)} aria-label="Brand color picker" />
+            <Input disabled={!isOwner} value={accentColor} maxLength={7} placeholder={`${DEFAULT_BRAND_COLOR} (empty = default)`}
+              onChange={(e) => setAccentColor(e.target.value)} aria-label="Brand color hex" />
+            {isOwner && accentColor && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setAccentColor("")}>Reset to default</Button>
+            )}
           </div>
+          {colorError
+            ? <p role="alert" className="text-sm text-destructive">{colorError}</p>
+            : <p className={mutedClass}>{palette.isDefault
+                ? "Using the system default. Pick a color and every surface follows — community, Manage, sign-in, pay, site and email."
+                : "This one color drives every surface — community, Manage, sign-in, pay, site and email, light and dark."}</p>}
+          <div className="flex gap-3" aria-label="Brand color preview: light, dark and email">
+            {swatch("Light", palette.email.card, palette.light.brand, palette.light.onBrand, palette.light.soft)}
+            {swatch("Dark", palette.email.darkCard, palette.dark.brand, palette.dark.onBrand, palette.dark.soft)}
+            {swatch("Email", palette.email.bg, palette.email.accent, palette.email.buttonText, palette.light.soft)}
+          </div>
+            </>);
+          })()}
         </Field>
         <Field label={`Community links (max ${COMMUNITY_LINKS_MAX}, shown in rail and About)`}>
           {links.map((link, i) => (

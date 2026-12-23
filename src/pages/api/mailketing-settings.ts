@@ -6,7 +6,8 @@ import {
   SiteEmailNotConfiguredError,
 } from "../../../plugins/mailketing/src/door";
 import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings";
-import { absoluteBrandUrl, renderEmailTemplate } from "../../lib/email-outbox";
+import { renderEmailTemplate } from "../../lib/email-outbox";
+import { absoluteBrandUrl } from "../../../plugins/community/src/brand";
 import { escapeHtml, fullDateTime } from "../../lib/format";
 
 // The shared template may grow optional preheader/footerReason
