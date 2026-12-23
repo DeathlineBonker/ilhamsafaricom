@@ -51,7 +51,7 @@ const joinedLabel = viewer?.joined_at
     {referral?.enabled && referralLink && (
       <section class="referral" aria-label="Invite friends">
         <h2>Invite friends</h2>
-        <p>Friend pays Premium/VIP first time → you get <strong>{referral.rewardDays} days</strong> of the same plan.</p>
+        <p>Friend pays {TIER_LABELS.premium}/{TIER_LABELS.vip} first time → you get <strong>{referral.rewardDays} days</strong> of the same plan.</p>
         <div class="referral__row">
           <input id="referral-link" readonly value={referralLink} aria-label="Your invite link" />
           <button type="button" id="referral-copy">Copy</button>
@@ -60,9 +60,10 @@ const joinedLabel = viewer?.joined_at
       </section>
     )}
     {isActiveMember && (
-      <section class="mcp-tokens" aria-label="AI access (MCP)">
-        <h2>AI access (MCP)</h2>
-        <p>Connect your AI assistant. It acts as you — nothing more. Endpoint: <code id="mcp-endpoint">/api/community/mcp</code> · Header: <code>Authorization: Bearer &lt;token&gt;</code></p>
+      <section class="mcp-tokens" aria-label="Connect your AI">
+        <h2>Connect your AI</h2>
+        <p>Your AI assistant acts as you — nothing more.</p>
+        <details class="mcp-advanced"><summary>Connection details</summary><p>Endpoint: <code id="mcp-endpoint">/api/community/mcp</code> · Header: <code>Authorization: Bearer &lt;token&gt;</code></p></details>
         <div class="mcp-tokens__row">
           <input id="mcp-label" maxlength="80" placeholder="Label, e.g. Claude" aria-label="Token label" />
           <select id="mcp-scope" aria-label="Token scope">
@@ -84,7 +85,7 @@ const joinedLabel = viewer?.joined_at
     )}
     <nav class="profile-card__links" aria-label="Profile">
       {tier === "premium"
-        ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to VIP</a>
+        ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to {TIER_LABELS.vip}</a>
         : <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>}
     </nav>
   </section>
@@ -176,7 +177,7 @@ const joinedLabel = viewer?.joined_at
   .profile-card__facts { width: 100%; margin: 24px 0 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 12px; text-align: left; }
   .profile-card__facts dt { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color:var(--color-muted); }
   .profile-card__facts dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-  .referral { width: 100%; margin-top: 28px; text-align: left; }
+  .referral { width: 100%; margin-top: 28px; padding-top: 24px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); text-align: left; }
   .referral h2 { font-size: 17px; margin: 0 0 6px; }
   .referral p { font-size: 14px; line-height: 1.5; margin: 0 0 12px; }
   .referral__row { display: flex; gap: 8px; }
@@ -185,7 +186,8 @@ const joinedLabel = viewer?.joined_at
   .referral__row button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0;
     background: var(--color-toggle); color: var(--color-on-toggle); font-weight: 700; cursor: pointer; }
   .referral__stats { opacity: 0.72; margin-top: 10px !important; }
-  .mcp-tokens { width: 100%; margin-top: 28px; text-align: left; }
+  .mcp-tokens { width: 100%; margin-top: 28px; padding-top: 24px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); text-align: left; }
+  .mcp-advanced { margin: 0 0 12px; font-size: 14px; } .mcp-advanced summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
   .mcp-tokens h2 { font-size: 17px; margin: 0 0 6px; }
   .mcp-tokens p { font-size: 14px; line-height: 1.5; margin: 0 0 12px; overflow-wrap: anywhere; }
   .mcp-tokens code { font-size: 12.5px; overflow-wrap: anywhere; }

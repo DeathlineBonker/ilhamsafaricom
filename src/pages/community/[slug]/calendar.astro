@@ -226,7 +226,7 @@ const calendarJsonLd = freeEvents.length ? {
               )}
             </button>
             <div class="event__main">
-              <p class="event__when">{fmtDay(e.starts_at, e.timezone)} @ {fmtTime(e.starts_at, e.timezone)}</p>
+              <p class="event__when">{fmtDay(e.starts_at, e.timezone)}</p>
               <button type="button" class="event__title" data-event={e.id}>{e.title}</button>
               <p class="event__meta">
                 {fmtTime(e.starts_at, e.timezone)}–{fmtTime(e.ends_at, e.timezone)} ({validTimeZone(e.timezone).replace("_"," ")} time)
