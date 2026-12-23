@@ -107,3 +107,36 @@ describe("U3 list surfaces", () => {
     expect(calendar).toContain(".event__title { min-height: 0; }");
   });
 });
+
+// UI batch 5 (2026-12-23): one owner per label/count, copies deleted
+// in the same batch — no second label system per surface.
+describe("batch 5 label dedup", () => {
+  const classroom = read("../../../src/pages/community/[slug]/classroom/index.astro");
+  const plans = read("../../../src/pages/community/[slug]/plans.astro");
+  const about = read("../../../src/pages/community/[slug]/about.astro");
+  const profile = read("../../../src/pages/community/[slug]/profile.astro");
+
+  test("rail: name once in header, SETTINGS opens its own tab", () => {
+    expect(layout).not.toContain("cm__card-name");
+    expect(layout.includes('data-settings-open="notifications">SETTINGS')).toBe(true);
+    expect(layout.includes('data-settings-open="invite">INVITE MEMBERS')).toBe(true);
+  });
+  test("classroom/calendar: count and start time stated once", () => {
+    expect(classroom).not.toContain('class="count"');
+    expect(calendar.includes('<p class="event__when">{fmtDay(e.starts_at, e.timezone)}</p>')).toBe(true);
+  });
+  test("plans: prepaid fact once, in the answer line", () => {
+    expect(plans).not.toContain("plan__prepaid");
+    expect(plans.split("no auto-renew").length - 1).toBe(1);
+  });
+  test("about: join CTA before description, review count once", () => {
+    expect(about.indexOf('class="join"')).toBeLessThan(about.indexOf('body={community.description}'));
+    expect(about).not.toContain("Visibility is");
+  });
+  test("profile: sections separated, tier labels from owner, MCP behind details", () => {
+    expect(profile.includes("TIER_LABELS.vip")).toBe(true);
+    expect(profile).not.toContain("AI access (MCP)");
+    expect(profile.includes('class="mcp-advanced"')).toBe(true);
+    expect(profile.split("border-top: 1px solid").length - 1).toBeGreaterThanOrEqual(3);
+  });
+});

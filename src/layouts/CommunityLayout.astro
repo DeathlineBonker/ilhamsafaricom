@@ -257,7 +257,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           <div class="cm__card">
             {!railPrivate && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" onerror="this.remove()" />}
             <div class="cm__card-body">
-            <p class="cm__card-name">{community.name}</p>
             <p class="cm__card-url">{siteConfig.domain}{base}</p>
             {!railPrivate && <p class="cm__card-desc">{community.tagline || community.description}</p>}
             {!railPrivate && parseCommunityLinks(community.links_json).length > 0 && (
@@ -280,7 +279,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" ? true : undefined}>{upgradeLabel}</a>}
             {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>}
             {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
-            {isMember && <button type="button" class="cm__settings-btn" data-settings-open="invite">SETTINGS</button>}
+            {isMember && <button type="button" class="cm__settings-btn" data-settings-open="notifications">SETTINGS</button>}
             </div>
           </div>
           {railBoardAllowed && railBoard.length > 0 && (
@@ -315,7 +314,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       <div class="cm__settings-body">
         <section data-settings-panel="invite">
           <h2>Invite members</h2>
-          <p data-invite-copy>Share {community.name} with this link:</p>
+          <p data-invite-copy>Share this link:</p>
           <div class="cm__invite-row"><input id="cm-invite-link" readonly value={`${Astro.url.origin}${base}/about`} aria-label="Your invite link" /><button type="button" id="cm-invite-copy">Copy</button></div>
           <p class="cm__settings-note" data-invite-stats hidden></p>
         </section>
@@ -1226,7 +1225,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__tab { white-space: nowrap; }
     .cm__name { font-size: 17px; } .cm__identity-level{display:none}
   }
-  .cm__rail{position:static;display:flex;flex-direction:column;gap:var(--card-gap,12px)} @media(max-width:1024px){.cm__rail{position:static}} .cm__card-name{margin:0;font-size:18px;font-weight:750} .cm__card-url{margin:2px 0 0;font-size:13px;color:var(--color-muted);} .cm__stats-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0 0;font-size:13px;opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:var(--card-pad,20px)} .cm__board-title{margin:0 0 10px;font-weight:700;font-size:14.5px} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .cm__board li{font-size:14px} .cm__board-row{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:8px;padding-inline:4px} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;color:var(--color-muted);} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:12px;font-size:13.5px;font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
+  .cm__rail{position:static;display:flex;flex-direction:column;gap:var(--card-gap,12px)} @media(max-width:1024px){.cm__rail{position:static}} .cm__card-url{margin:2px 0 0;font-size:13px;color:var(--color-muted);} .cm__stats-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0 0;font-size:13px;opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:var(--card-pad,20px)} .cm__board-title{margin:0 0 10px;font-weight:700;font-size:14.5px} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .cm__board li{font-size:14px} .cm__board-row{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:8px;padding-inline:4px} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;color:var(--color-muted);} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:12px;font-size:13.5px;font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
   .cm__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
   .cm__card-body { padding: var(--card-pad,20px); }
   .cm__cover { width: 100%; max-width: none; height: 110px; object-fit: cover; object-position: center; display: block; }

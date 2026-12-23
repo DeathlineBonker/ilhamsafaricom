@@ -62,7 +62,7 @@ const jsonLd = courses.length ? itemListJsonLd({
   description={community.tagline || `Courses in ${community.name}: browse the catalog, open a course outline, and preview free lessons before joining.`}
   jsonLd={jsonLd}>
   <h1 class="page-title">Classroom</h1>
-  <p class="page-sub">{courseTotal} {courseTotal === 1 ? "course" : "courses"}{filtered ? " match your filter" : ` in ${community.name}`}. Open any course to see its outline{!user ? " — free preview lessons play before you join" : ""}.</p>
+  <p class="page-sub">{courseTotal} {courseTotal === 1 ? "course" : "courses"}{filtered ? " match your filter" : ""}{!user ? " · Free previews play before you join" : ""}</p>
   {continueCourses.length > 0 && (
     <section class="continue" aria-label="Continue learning">
       <h2>Continue learning</h2>
@@ -70,7 +70,7 @@ const jsonLd = courses.length ? itemListJsonLd({
         {continueCourses.map((c) => (
           <a class="continue__card" href={c.next_lesson_id ? lessonPath(c.id, c.next_lesson_id) : `${COMMUNITY_PATH}/classroom/${c.id}`}>
             <strong>{c.title}</strong>
-            <small>{c.done_count}/{c.lesson_count} lessons{c.next_lesson_title ? ` · Next: ${c.next_lesson_title}` : ""}</small>
+            <small>{c.next_lesson_title ? `Next: ${c.next_lesson_title}` : `${c.done_count}/${c.lesson_count} lessons`}</small>
           </a>
         ))}
       </div>
@@ -147,7 +147,6 @@ const jsonLd = courses.length ? itemListJsonLd({
         : courseTotal > courses.length || courseCursor
           ? <p class="courses-more__end">No more courses. {courseCursor && <a href={filterHref(topicSlug || null)}>Back to the top</a>}</p>
           : null}
-      <p class="count">{courseTotal} {courseTotal === 1 ? "course" : "courses"}</p>
     </div>
   )}
 </CommunityLayout>
@@ -215,7 +214,6 @@ const jsonLd = courses.length ? itemListJsonLd({
   .courses-more { text-align: center; margin-top: 24px; }
   .courses-more__btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box; padding: 10px 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); color: inherit; text-decoration: none; font-weight: 650; font-size: 14px; }
   .courses-more__end { color: var(--color-muted); font-size: 13.5px; }
-  .count { text-align: center; color:var(--color-muted); font-size: 13.5px; margin-top: 22px; }
   .course { position: relative; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 14px; }
   .cover { position: relative; display: block; aspect-ratio: 16/9; border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
   .cover img, .cover__blank { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: center; display: block; background: color-mix(in srgb, currentColor 10%, transparent); }

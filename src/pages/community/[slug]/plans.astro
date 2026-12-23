@@ -177,9 +177,6 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
         <ul class="plan__benefits">
           {benefitLines(tier).map((b) => <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;flex:none"><path d="M20 6 9 17l-5-5"/></svg> {b}</li>)}
         </ul>
-        {tier.slot !== "standard" && (
-          <p class="plan__prepaid">Prepaid — pay once, no auto-renew.</p>
-        )}
         {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
           <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot} data-astro-reload>
             <input type="hidden" name="tier" value={tier.slot} />
@@ -193,7 +190,7 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
           </form>
         )}
         {user && isActiveMember && current === tier.slot ? (
-          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)} · no auto-renew` : tier.slot!=="standard" ? " · Lifetime · no auto-renew" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
+          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
         ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
           <span class="plan__current" data-plan-status>Starts {longDate(plan.pending_starts_at!)}</span>
         ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
@@ -403,7 +400,6 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
   .plan__price-main { display: block; overflow-wrap: anywhere; }
   .plan__price-sub { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 600; color:var(--color-muted);; }
-  .plan__prepaid { margin: 0 0 12px; font-size: 13px; font-weight: 650; opacity: 0.75; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
   .plan__current { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
   .plans-foot { max-width: 1080px; margin: 18px auto 0; box-sizing: border-box; font-size: 14px; opacity: 0.7; }

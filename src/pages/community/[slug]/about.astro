@@ -104,7 +104,7 @@ const aboutJsonLd = privateGate ? null : {
     <div class="about-body">
     <h1>{community.name}</h1>
     {!privateGate && reviewData.count > 0 && (
-      <p class="about-rating"><span aria-hidden="true" set:html={stars(Math.round(reviewData.average))}></span> {reviewData.average.toFixed(1)} · {reviewData.count} review{reviewData.count === 1 ? "" : "s"}</p>
+      <p class="about-rating"><span aria-hidden="true" set:html={stars(Math.round(reviewData.average))}></span> {reviewData.average.toFixed(1)} average</p>
     )}
     {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" onerror="this.remove()" />}
     <p class="about-meta">
@@ -112,7 +112,12 @@ const aboutJsonLd = privateGate ? null : {
     </p>
     {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span></p>}
     {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
-      <p class="about-meta">Visibility is {isPrivateCommunity(community) ? "Private" : "Public"} — <a href={`${COMMUNITY_PATH}/manage#settings`} data-astro-reload>Manage settings</a></p>
+      <p class="about-meta"><a href={`${COMMUNITY_PATH}/manage#settings`} data-astro-reload>Manage settings</a></p>
+    )}
+    {memberStatus === "banned" ? (
+      <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
+    ) : !isActiveMember && (
+      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`} data-astro-reload>{memberStatus === "left" ? "Rejoin group" : joinLabel}</a>
     )}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
     {!privateGate && communityLinks.length > 0 && (
@@ -129,11 +134,6 @@ const aboutJsonLd = privateGate ? null : {
       </section>
     )}
     {!privateGate && <ShareButton url={`${Astro.url.origin}${COMMUNITY_PATH}/about`} title={community.name} medium="community" label="Share community" />}
-    {memberStatus === "banned" ? (
-      <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
-    ) : !isActiveMember && (
-      <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`} data-astro-reload>{memberStatus === "left" ? "Rejoin group" : joinLabel}</a>
-    )}
     </div>
   </div>
   {!privateGate && (
