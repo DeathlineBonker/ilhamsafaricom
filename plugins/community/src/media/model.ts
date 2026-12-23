@@ -103,12 +103,21 @@ interface RefContext {
 }
 
 /** Every row that can reference an uploaded file, with its gate.
- *  One UNION query (one D1 round trip); the key is a server UUID, so
- *  the LIKE scan is exact-object, and wildcards are escaped anyway.
- *  Adding a rich-content column without adding it here reopens the
- *  gated-media leak — same rule as ORPHAN_REFERENCE_QUERIES. */
-const REFERENCE_SQL = `
-SELECT 'lesson' AS kind, l.id AS ref_id, l.course_id AS course_id,
+ *  The key is a server UUID, so the instr() substring scan is
+ *  exact-object. (LIKE with a full UUID pattern is rejected by D1
+ *  as "pattern too complex" — proven live 2026-12-23; that, plus
+ *  the compound-SELECT branch limit below, made every non-brand
+ *  media serve 404 fail-closed since the media contract landed.)
+ *  Adding a rich-content column
+ *  without adding a branch here reopens the gated-media leak —
+ *  same rule as ORPHAN_REFERENCE_QUERIES.
+ *
+ *  D1 also rejects compound SELECTs beyond a small branch count
+ *  ("too many terms in compound SELECT"; the old single 9-branch
+ *  UNION failed on D1). Branches therefore run in chunks of four
+ *  UNIONs per query; results are concatenated. */
+const REFERENCE_BRANCHES: { likes: number; sql: string }[] = [
+  { likes: 3, sql: `SELECT 'lesson' AS kind, l.id AS ref_id, l.course_id AS course_id,
   NULL AS author_id, (c.status = 'published') AS published,
   c.gate_tier AS g1_tier, c.gate_level AS g1_level, c.gate_mode AS g1_mode,
   m.gate_tier AS g2_tier, m.gate_level AS g2_level, m.gate_mode AS g2_mode,
@@ -117,32 +126,28 @@ SELECT 'lesson' AS kind, l.id AS ref_id, l.course_id AS course_id,
 FROM community_lessons l
 JOIN community_courses c ON c.id = l.course_id
 LEFT JOIN community_modules m ON m.id = l.module_id
-WHERE l.community_id = ? AND (l.body LIKE ? ESCAPE '\\' OR l.body_pt LIKE ? ESCAPE '\\'
-  OR l.video_url LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'course-cover', c.id, c.id, NULL, (c.status = 'published'),
+WHERE l.community_id = ? AND (instr(l.body, ?) > 0 OR instr(l.body_pt, ?) > 0
+  OR instr(l.video_url, ?) > 0)` },
+  { likes: 1, sql: `SELECT 'course-cover', c.id, c.id, NULL, (c.status = 'published'),
   c.gate_tier, c.gate_level, c.gate_mode,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_courses c
-WHERE c.community_id = ? AND c.cover_url LIKE ? ESCAPE '\\'
-UNION ALL
-SELECT 'course', c.id, c.id, NULL, (c.status = 'published'),
+WHERE c.community_id = ? AND instr(c.cover_url, ?) > 0` },
+  { likes: 2, sql: `SELECT 'course', c.id, c.id, NULL, (c.status = 'published'),
   c.gate_tier, c.gate_level, c.gate_mode,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_courses c
-WHERE c.community_id = ? AND (c.description LIKE ? ESCAPE '\\'
-  OR c.description_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'post', p.id, NULL, p.author_id,
+WHERE c.community_id = ? AND (instr(c.description, ?) > 0
+  OR instr(c.description_pt, ?) > 0)` },
+  { likes: 3, sql: `SELECT 'post', p.id, NULL, p.author_id,
   (p.status = 'published' AND p.deleted_at IS NULL),
   p.gate_tier, p.gate_level, NULL,
   NULL, NULL, NULL, NULL, NULL, NULL, cat.gate_tier, cat.gate_level
 FROM community_posts p
 LEFT JOIN community_categories cat ON cat.id = p.category_id
-WHERE p.community_id = ? AND (p.image_url LIKE ? ESCAPE '\\'
-  OR p.body LIKE ? ESCAPE '\\' OR p.body_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'comment', cm.id, NULL, cm.author_id,
+WHERE p.community_id = ? AND (instr(p.image_url, ?) > 0
+  OR instr(p.body, ?) > 0 OR instr(p.body_pt, ?) > 0)` },
+  { likes: 2, sql: `SELECT 'comment', cm.id, NULL, cm.author_id,
   (cm.status = 'published' AND cm.deleted_at IS NULL
     AND p.status = 'published' AND p.deleted_at IS NULL),
   p.gate_tier, p.gate_level, NULL,
@@ -150,55 +155,49 @@ SELECT 'comment', cm.id, NULL, cm.author_id,
 FROM community_comments cm
 JOIN community_posts p ON p.id = cm.post_id
 LEFT JOIN community_categories cat ON cat.id = p.category_id
-WHERE cm.community_id = ? AND (cm.body LIKE ? ESCAPE '\\' OR cm.body_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'quest', q.id, NULL, NULL, (q.status = 'published'),
+WHERE cm.community_id = ? AND (instr(cm.body, ?) > 0 OR instr(cm.body_pt, ?) > 0)` },
+  { likes: 2, sql: `SELECT 'quest', q.id, NULL, NULL, (q.status = 'published'),
   q.gate_tier, q.gate_level, NULL,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_quests q
-WHERE q.community_id = ? AND (q.description LIKE ? ESCAPE '\\'
-  OR q.description_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'event-cover', e.id, NULL, NULL, (e.status = 'published'),
+WHERE q.community_id = ? AND (instr(q.description, ?) > 0
+  OR instr(q.description_pt, ?) > 0)` },
+  { likes: 1, sql: `SELECT 'event-cover', e.id, NULL, NULL, (e.status = 'published'),
   e.gate_tier, e.gate_level, NULL,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_events e
-WHERE e.community_id = ? AND e.cover_url LIKE ? ESCAPE '\\'
-UNION ALL
-SELECT 'event', e.id, NULL, NULL, (e.status = 'published'),
+WHERE e.community_id = ? AND instr(e.cover_url, ?) > 0` },
+  { likes: 2, sql: `SELECT 'event', e.id, NULL, NULL, (e.status = 'published'),
   e.gate_tier, e.gate_level, NULL,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_events e
-WHERE e.community_id = ? AND (e.description LIKE ? ESCAPE '\\'
-  OR e.description_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'submission', s.id, NULL, s.user_id, 0,
+WHERE e.community_id = ? AND (instr(e.description, ?) > 0
+  OR instr(e.description_pt, ?) > 0)` },
+  { likes: 2, sql: `SELECT 'submission', s.id, NULL, s.user_id, 0,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_quest_submissions s
-WHERE s.community_id = ? AND (s.body LIKE ? ESCAPE '\\' OR s.body_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'review', r.id, NULL, r.user_id, (r.status = 'visible'),
+WHERE s.community_id = ? AND (instr(s.body, ?) > 0 OR instr(s.body_pt, ?) > 0)` },
+  { likes: 2, sql: `SELECT 'review', r.id, NULL, r.user_id, (r.status = 'visible'),
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_reviews r
-WHERE r.community_id = ? AND (r.body LIKE ? ESCAPE '\\' OR r.body_pt LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'community', com.id, NULL, NULL, 1,
+WHERE r.community_id = ? AND (instr(r.body, ?) > 0 OR instr(r.body_pt, ?) > 0)` },
+  { likes: 4, sql: `SELECT 'community', com.id, NULL, NULL, 1,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community com
-WHERE com.id = ? AND (com.description LIKE ? ESCAPE '\\'
-  OR com.description_pt LIKE ? ESCAPE '\\' OR com.rules_pt LIKE ? ESCAPE '\\'
-  OR com.welcome_message LIKE ? ESCAPE '\\')
-UNION ALL
-SELECT 'profile', pr.user_id, NULL, pr.user_id, 1,
+WHERE com.id = ? AND (instr(com.description, ?) > 0
+  OR instr(com.description_pt, ?) > 0 OR instr(com.rules_pt, ?) > 0
+  OR instr(com.welcome_message, ?) > 0)` },
+  { likes: 1, sql: `SELECT 'profile', pr.user_id, NULL, pr.user_id, 1,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_profiles pr
-WHERE ? IS NOT NULL AND pr.avatar_url LIKE ? ESCAPE '\\'`;
-// LIKE placeholders per UNION branch, in order (community_id + patterns).
+WHERE ? IS NOT NULL AND instr(pr.avatar_url, ?) > 0` },
+];
 // The profile branch has no community_id column; its first bind is a
-// dummy non-null community id so every branch binds the same shape.
-// Avatar was missing from this scan before Batch L and only served
-// through the old unreferenced-public fallback.
-const REFERENCE_LIKES = [3, 1, 2, 3, 2, 2, 1, 2, 2, 2, 4, 1];
+// dummy non-null community id so every branch binds the same shape
+// (community_id + key substrings). Avatar was missing from this scan
+// before Batch L and only served through the old
+// unreferenced-public fallback.
+const REFERENCE_CHUNK = 4;
 
 /** The serve route injects the server doors (store/tiers/rules/
  *  capability); shapes are the real functions' contracts, narrowed
@@ -254,13 +253,19 @@ export async function mediaAccessForKey(
   const memberAllowed = !isPrivateCommunity || staff || ctx.activeMember;
 
   const db = await deps.getDb();
-  const pattern = `%${key.replace(/[\\%_]/g, "\\$&")}%`;
-  const binds: string[] = [];
-  for (const likes of REFERENCE_LIKES) {
-    binds.push(community.id, ...Array(likes).fill(pattern));
+  const pattern = key;
+  const rows: RefContext[] = [];
+  for (let i = 0; i < REFERENCE_BRANCHES.length; i += REFERENCE_CHUNK) {
+    const chunk = REFERENCE_BRANCHES.slice(i, i + REFERENCE_CHUNK);
+    const binds: string[] = [];
+    for (const branch of chunk) {
+      binds.push(community.id, ...Array(branch.likes).fill(pattern));
+    }
+    const part = (await db.prepare(
+      chunk.map((b) => b.sql).join("\nUNION ALL\n"),
+    ).bind(...binds).all<RefContext>()).results ?? [];
+    rows.push(...part);
   }
-  const rows = (await db.prepare(REFERENCE_SQL).bind(...binds)
-    .all<RefContext>()).results ?? [];
 
   if (!rows.length) {
     // Nothing references it (yet): Batch L — never public. Only the

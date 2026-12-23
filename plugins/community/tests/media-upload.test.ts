@@ -290,3 +290,38 @@ describe("Batch L media leak guard", () => {
       { noStore: true })["Cache-Control"]).toBe("private, no-store");
   });
 });
+
+describe("Batch L D1 compound-select guard", () => {
+  test("reference scan never sends more than four UNION branches per query", async () => {
+    // D1 rejects larger compound SELECTs; the old 9-branch UNION
+    // failed live and every non-brand media 404'd fail-closed.
+    const sqls: string[] = [];
+    const base = {
+      getDb: async () => ({
+        prepare: (sql: string) => {
+          sqls.push(sql);
+          return { bind: () => ({ all: async () => ({ results: [] }) }) };
+        },
+      }),
+      gateContext: async () => ({ activeMember: false, tier: "standard",
+        level: 0, overrides: new Set<string>() }),
+      canRoleNumber: () => false,
+      effectiveGate: () => ({ tier: "member", level: 0 }),
+      gateForResource: () => ({ tier: "member", level: 0 }),
+      postGate: () => ({ tier: "free", level: 0 }),
+      resolveEffectiveGate: () => ({ allowed: false }),
+      gateTierRank: () => 0,
+    };
+    await mediaAccessForKey("community/x.png",
+      { id: "c1", visibility: "public" }, null, base as never);
+    const referenceQueries = sqls.filter((s) => s.includes("UNION ALL"));
+    expect(referenceQueries.length).toBeGreaterThan(1);
+    for (const sql of referenceQueries) {
+      expect(sql.split("UNION ALL").length).toBeLessThanOrEqual(4);
+      // D1 rejects LIKE with a full UUID pattern ("pattern too
+      // complex"); the scan is instr() substring only.
+      expect(sql).not.toContain(" LIKE ");
+      expect(sql).toContain("instr(");
+    }
+  });
+});
