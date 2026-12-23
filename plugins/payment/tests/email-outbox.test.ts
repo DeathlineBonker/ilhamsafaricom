@@ -13,7 +13,8 @@ import {
 } from "../src/email";
 import {
   OUTBOX_DRAIN_BATCH, OUTBOX_DRAIN_BUDGET_MS, OUTBOX_SEND_TIMEOUT_MS,
-  classifyEmailError, extractMessageId,
+  classifyEmailError, emailLinkViolations, extractMessageId,
+  renderEmailTemplate,
 } from "../../../src/lib/email-outbox";
 
 function d1Shim() {
@@ -238,5 +239,41 @@ describe("regression: tabel payment lama tanpa priority/message_id", () => {
     expect(await enqueue(db)).toBe(true);
     const out = await drainCashierEmails(db, async () => ({ messageId: "m" }));
     expect(out.sent).toBe(2);
+  });
+});
+
+describe("Batch K link guard", () => {
+  const render = (ctaUrl: string, brandUrl?: string) => renderEmailTemplate({
+    brand: "Shop", brandUrl, heading: "Hi", bodyHtml: "<p>x</p>",
+    ctaLabel: "Open", ctaUrl,
+  });
+  test("relative /pay CTA ditolak di render, bukan terkirim mati", () => {
+    expect(() => render("/pay/ord-1?t=tok")).toThrow(/email link guard/);
+    return expect(enqueueCashierEmail(d1Shim().db, {
+      kind: "paid", order, recipient: "b@example.com", payUrl: "/pay/ord-1",
+    })).rejects.toThrow(/email link guard/);
+  });
+  test("host environment salah ditolak; absolut benar + eksternal lolos", () => {
+    expect(() => render("https://ilhamsafari.com/pay/1",
+      "https://dev.ilhamsafari.com")).toThrow(/wrong-environment/);
+    expect(render("https://dev.ilhamsafari.com/pay/1?t=tok",
+      "https://dev.ilhamsafari.com")).toContain("dev.ilhamsafari.com/pay/1");
+    expect(emailLinkViolations(
+      '<a href="https://zoom.us/j/1">join</a><a href="mailto:a@b.co">m</a>',
+      "https://dev.ilhamsafari.com")).toEqual([]);
+    expect(emailLinkViolations('<img src="/media/x.png">',
+      "https://dev.ilhamsafari.com")).toHaveLength(1);
+  });
+  test("baris lama berlink relatif dikarantina drain, tidak terkirim", async () => {
+    const { raw, db, all } = d1Shim();
+    await enqueue(db);
+    raw.prepare("UPDATE payment_email_outbox SET html = ?")
+      .run('<a href="/pay/ord-1">Open payment page</a>');
+    let sends = 0;
+    const out = await drainCashierEmails(db, async () => { sends++; });
+    expect(sends).toBe(0);
+    expect(out.failed).toBe(1);
+    expect(all()[0].status).toBe("failed");
+    expect(all()[0].last_error).toContain("quarantined");
   });
 });

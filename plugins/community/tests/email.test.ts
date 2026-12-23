@@ -341,3 +341,18 @@ describe("Batch 3: daily summary + brakes", () => {
       .toBeLessThan(plugin.indexOf("sweepDailySummary()"));
   });
 });
+
+describe("Batch K link guard (community)", () => {
+  const content = {
+    subject: "Hi", heading: "Hello", body: "Body.",
+    ctaLabel: "Open", ctaPath: "/community/sdq",
+  };
+  test("wrong-environment unsubscribe/CTA host ditolak di render", () => {
+    expect(() => renderEmail(content, "https://dev.ilhamsafari.com",
+      "https://ilhamsafari.com/community/sdq/unsubscribe?token=x"))
+      .toThrow(/email link guard/);
+    expect(() => renderEmail(
+      { ...content, ctaPath: "https://ilhamsafari.com/community/sdq" },
+      "https://dev.ilhamsafari.com", null)).toThrow(/wrong-environment/);
+  });
+});

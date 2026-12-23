@@ -393,6 +393,8 @@ const communityOutbox = (): EmailOutboxConfig => ({
   staleGateExemptWhere: "category = 'transactional'",
   relevantOldWhere: "category = 'transactional'",
   onFailed: alertOutboxFailed,
+  // Drain-time link guard expects this environment's origin.
+  expectedOrigin: () => resolveOrigin(),
 });
 
 /** Stopped addresses (lowercased) among `emails`; empty when the
@@ -446,6 +448,7 @@ export async function enqueueEmails(opts: {
    *  fills the rest so each recipient is greeted by name. */
   recipientNames?: Record<string, string>;
 }): Promise<number> {
+  let queued = 0;
   try {
     const brandInfo = await communityBrand(); const brand = opts.brand ?? brandInfo.name;
     const origin = await resolveOrigin(opts.origin);
@@ -472,7 +475,6 @@ export async function enqueueEmails(opts: {
       for (const row of rows.results ?? [])
         if (row.display_name?.trim()) names.set(row.user_id, row.display_name.trim());
     }
-    let queued = 0;
     for (const r of opts.recipients) {
       if (!r.email || !r.email.includes("@")) continue;
       if (!opts.transactional) {
@@ -516,7 +518,15 @@ export async function enqueueEmails(opts: {
       if (queuedRow) { queued++; if (!opts.transactional) capCount++; }
     }
     return queued;
-  } catch { return 0; }
+  } catch (e) {
+    // Enqueue failure is recorded, never silent (Batch K): a
+    // render-guard throw or DB error must be visible in logs
+    // with the kind, and rows already queued stay counted.
+    console.error(JSON.stringify({ event: "community_email_enqueue_failed",
+      kind: opts.kind, queued,
+      error: (e instanceof Error ? e.message : String(e)).slice(0, 500) }));
+    return queued;
+  }
 }
 
 export interface NotifyEventOpts {

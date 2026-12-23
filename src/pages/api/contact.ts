@@ -49,6 +49,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const parsed = validateContactInput(body);
   if (!parsed.ok) return fail(parsed.error, 400);
   const { name, email, message, locale } = parsed.value;
+  // Environment origin door (Batch K): staging contact mail must
+  // link staging, never the production domain from site.config.
+  const origin = await import("../../../plugins/community/src/email")
+    .then((m) => m.resolveOrigin(new URL(request.url).origin))
+    .catch(() => `https://${siteConfig.domain}`);
   const sentAt = fullDateTime(new Date().toISOString());
   const reason = `Sent from the contact form on ${siteConfig.domain}.`;
   const detailRows: { label: string; value: string; href?: string }[] = [
@@ -81,7 +86,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
           heading: `New contact message from ${name}`,
           preheader: message.slice(0, 120),
           footerReason: reason,
-          brandUrl: `https://${siteConfig.domain}`,
+          brandUrl: origin,
           bodyHtml: rowsHtml + messageHtml,
           ctaLabel: `Reply to ${name.split(/\s+/)[0]}`,
           ctaUrl: `mailto:${email}`,

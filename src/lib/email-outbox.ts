@@ -28,6 +28,7 @@ export {
   absoluteBrandUrl, brandInitials, brandLogoSrc, contrastRatio,
 } from "../../plugins/community/src/brand";
 import { clampLimit, pageMeta } from "./pagination";
+import { siteConfig } from "../../site.config";
 
 export interface OutboxDb {
   prepare: (sql: string) => any;
@@ -112,6 +113,55 @@ export function extractMessageId(result: unknown): string | null {
 }
 
 
+/** Final-output link guard (Batch K): an inbox has no base URL, so
+ *  every href/src in rendered email must be absolute https (or
+ *  mailto). A link to one of THIS copy's canonical hosts (apex /
+ *  www / dev subdomain) must carry the expected environment origin
+ *  — a staging mail linking production (or the reverse) is as dead
+ *  as a relative /pay path. External https links (event join,
+ *  member-shared) stay legal. Returns violation strings; empty =
+ *  sendable. The template throws on violations at render, and the
+ *  drain quarantines legacy rows that predate the guard. */
+export function emailLinkViolations(
+  html: string, expectedOrigin?: string | null,
+): string[] {
+  const domain = siteConfig.domain.replace(/^www\./, "");
+  const canonical = new Set([domain, `www.${domain}`, `dev.${domain}`]);
+  const norm = (host: string) => host.replace(/^www\./, "");
+  let expectedHost = "";
+  try {
+    if (expectedOrigin) expectedHost = norm(new URL(expectedOrigin).hostname);
+  } catch { /* unparsable expected origin: relative check still runs */ }
+  const violations: string[] = [];
+  for (const m of html.matchAll(/\b(?:href|src)\s*=\s*"([^"]*)"/gi)) {
+    const raw = m[1].replace(/&amp;/g, "&").trim();
+    if (!raw) { violations.push("empty href/src"); continue; }
+    if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+/i.test(raw)) continue;
+    let url: URL;
+    try { url = new URL(raw); } catch {
+      violations.push(`relative link in email: ${raw.slice(0, 80)}`);
+      continue;
+    }
+    if (canonical.has(url.hostname)) {
+      if (url.protocol !== "https:")
+        violations.push(`own-host link not https: ${raw.slice(0, 80)}`);
+      else if (expectedHost && norm(url.hostname) !== expectedHost)
+        violations.push(
+          `wrong-environment link (expected ${expectedHost}): ${raw.slice(0, 80)}`);
+    } else if (url.protocol !== "https:") {
+      violations.push(`non-https link in email: ${raw.slice(0, 80)}`);
+    }
+  }
+  return violations;
+}
+export function assertEmailLinksAbsolute(
+  html: string, expectedOrigin?: string | null,
+): void {
+  const violations = emailLinkViolations(html, expectedOrigin);
+  if (violations.length)
+    throw new Error(`email link guard: ${violations.join("; ")}`);
+}
+
 /** The one warm-paper template wrapper for every queued email.
  *  Callers supply already-escaped bodyHtml/footerHtml; heading,
  *  brand, CTA label and URL are escaped here. Table layout with a
@@ -179,7 +229,7 @@ export function renderEmailTemplate(opts: {
       (footerBits.length ? `<p style="margin:0">${footerBits.join(" &middot; ")}</p>` : "") +
       `</td></tr>\n`
     : "";
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="${escapeHtml(opts.lang ?? "en")}" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
 <meta charset="utf-8" />
@@ -225,6 +275,12 @@ ${opts.afterCtaHtml ? `<tr><td class="e-muted" style="padding:0 32px 24px;font-s
 </table>
 </body>
 </html>`;
+  // Final-output guard: no producer can queue a relative or
+  // wrong-environment link again (Batch K). Expected origin is
+  // the brand URL's origin — the environment this mail belongs to.
+  assertEmailLinksAbsolute(html,
+    /^https:\/\//i.test(brandUrl) ? brandUrl : opts.ctaUrl);
+  return html;
 }
 
 class SendTimeoutError extends Error {
@@ -261,6 +317,11 @@ export interface EmailOutboxConfig {
   relevantOldWhere?: string;
   /** Failure alert hook; default is the loud structured log. */
   onFailed?: (row: { id: string; kind: string }, message: string) => Promise<void>;
+  /** Environment origin resolver for the drain-time link guard:
+   *  legacy rows rendered before the guard are quarantined
+   *  (parked failed with the reason) instead of sent with dead
+   *  relative / wrong-environment links. */
+  expectedOrigin?: () => Promise<string | null>;
 }
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
@@ -384,9 +445,27 @@ export async function drainOutboxRows(
       ORDER BY COALESCE(priority, 2) ASC, created_at ASC LIMIT ?`,
   ).bind(...scopeBinds(cfg), startedAt.toISOString(),
     Math.min(OUTBOX_DRAIN_BATCH, Math.max(1, opts.limit ?? OUTBOX_DRAIN_BATCH))).all();
+  const expectedOrigin = cfg.expectedOrigin
+    ? await cfg.expectedOrigin().catch(() => null) : null;
   for (const row of rows.results ?? []) {
     // Deadline: never start a send that cannot finish in the hook.
     if (Date.now() - startedAt.getTime() > budgetMs) break;
+    // Legacy-row quarantine (Batch K): a row rendered before the
+    // final-output guard with relative / wrong-environment links
+    // is parked failed with the reason, never sent dead. Owner
+    // requeue after a producer fix re-renders via revive fields
+    // on the next enqueue replay; the guard re-checks either way.
+    const violations = emailLinkViolations(row.html ?? "", expectedOrigin);
+    if (violations.length) {
+      const message = `quarantined: ${violations.join("; ")}`.slice(0, 500);
+      await db.prepare(
+        `UPDATE ${table} SET status = 'failed', attempts = attempts + 1,
+           last_error = ? WHERE id = ? AND status = 'pending'`,
+      ).bind(message, row.id).run();
+      failed++;
+      await alertFailed(cfg, row, message);
+      continue;
+    }
     const claim = await db.prepare(
       `UPDATE ${table} SET status = 'sending', claimed_at = ?
         WHERE id = ? AND status = 'pending'`,

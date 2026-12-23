@@ -37,7 +37,7 @@ const FULL_SETTINGS = {
   bankName: "BCA", bankAccountNumber: "1234567890", bankAccountName: "Shop",
   apiToken: "moota-token-old", webhookSecret: "moota-secret-old",
   apiBase: "http://127.0.0.1:9", alertEmails: "ops@example.com",
-  siteOrigin: "https://shop.example", disabledMethods: "",
+  disabledMethods: "",
 };
 // Kontrak D: explicit capability flags are the authority; a role
 // number alone grants nothing (member keeps role 10, no flags).
@@ -125,7 +125,8 @@ describe("cashier settings write-only, owner-only", () => {
     const view = await getCashierSettings(owner);
     expect(view.bankName).toBe("BCA");
     expect(view.alertEmails).toBe("ops@example.com");
-    expect(view.siteOrigin).toBe("https://shop.example");
+    // Batch K: no manual site-origin setting exists anymore.
+    expect((view as any).siteOrigin).toBeUndefined();
     expect(view.secretsSet).toEqual({ apiToken: true, webhookSecret: true });
     const serialized = JSON.stringify(view);
     expect(serialized).not.toContain("moota-token-old");
@@ -135,11 +136,9 @@ describe("cashier settings write-only, owner-only", () => {
   test("owner update: secret replaced write-only, blank keeps, view stays clean", async () => {
     const view = await updateCashierSettings(owner, {
       bankName: "Mandiri", alertEmails: "owner@example.com, team@example.com",
-      siteOrigin: "https://ilhamsafari.com/some/path",
       apiToken: "moota-token-new", webhookSecret: "",
     });
     expect(view.bankName).toBe("Mandiri");
-    expect(view.siteOrigin).toBe("https://ilhamsafari.com");
     expect(view.secretsSet.apiToken).toBe(true);
     expect(JSON.stringify(view)).not.toContain("moota-token-new");
     const last = written[written.length - 1];
@@ -148,11 +147,11 @@ describe("cashier settings write-only, owner-only", () => {
     expect(last.bankName).toBe("Mandiri");
   });
 
-  test("invalid alertEmails / siteOrigin refused before writing", async () => {
+  test("invalid alertEmails / apiBase refused before writing", async () => {
     const before = written.length;
     await expect(updateCashierSettings(owner, { alertEmails: "not-an-email" }))
       .rejects.toThrow(/valid email/);
-    await expect(updateCashierSettings(owner, { siteOrigin: "not a url" }))
+    await expect(updateCashierSettings(owner, { apiBase: "not a url" }))
       .rejects.toThrow(/valid URL/);
     // Stage 4: the Moota Bearer token must never go over plain http.
     await expect(updateCashierSettings(owner, { apiBase: "http://app.moota.co/api/v2" }))
