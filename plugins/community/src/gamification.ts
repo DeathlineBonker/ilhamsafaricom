@@ -36,41 +36,14 @@ import {
 
 const now = () => new Date().toISOString();
 
-// Batch M gate honesty: a paid tier is buyable only while its tier
-// row is active AND an active priced offer exists. Active alone
-// (soldPlanSlots) promoted tiers nobody could buy. One truth for
-// every gate/rail/profile CTA; Plans sold-definition cleanup is
-// Batch I, which moves this definition to the rules owner.
-export interface GateOfferTruth {
-  freeJoin: boolean;
-  buyable: ("premium" | "vip")[];
-  cheapestBuyable: "premium" | "vip" | null;
-}
-export function gateOfferTruthFrom(
-  tiers: { slot: string; active: number }[],
-  offers: { tier: string; price_idr: number; active: number }[],
-): GateOfferTruth {
-  const buyable = (["premium", "vip"] as const).filter((slot) =>
-    tiers.find((t) => t.slot === slot)?.active === 1
-    && offers.some((o) => o.tier === slot && o.active === 1 && o.price_idr > 0));
-  return {
-    freeJoin: tiers.find((t) => t.slot === "standard")?.active === 1,
-    buyable: [...buyable],
-    cheapestBuyable: buyable[0] ?? null,
-  };
-}
+// Buyable truth lives in rules.ts (Batch I moved it to the rules
+// owner next to soldPlanSlots); re-exported here so gate surfaces
+// keep one import door, like levelForPoints above.
+export { gateOfferTruthFrom, upgradeTargetTier, type GateOfferTruth } from "./rules";
+import { gateOfferTruthFrom, type GateOfferTruth } from "./rules";
 export async function gateOfferTruth(): Promise<GateOfferTruth> {
   const [tiers, offers] = await Promise.all([listTiers(), listOffers(true)]);
   return gateOfferTruthFrom(tiers, offers);
-}
-/** Next buyable tier above current, or null: never promote a tier
- *  with no priced offer. Standard may skip an unsold Premium. */
-export function upgradeTargetTier(
-  current: string, truth: GateOfferTruth,
-): "premium" | "vip" | null {
-  if (current === "standard") return truth.cheapestBuyable;
-  if (current === "premium") return truth.buyable.includes("vip") ? "vip" : null;
-  return null;
 }
 /** Locked quest = title only (Henry 2026-12-23): description never
  *  reaches a viewer who has not passed the gate. */

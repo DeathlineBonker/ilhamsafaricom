@@ -125,7 +125,7 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
     const [tiers, offers] = await Promise.all([listTiers(), listOffers(true)]);
     const price = joinPricePromise(tiers, offers);
     if (price === "Free") return { price, tierLabel: "" };
-    const sold = soldPlanSlots(tiers);
+    const sold = soldPlanSlots(tiers, offers);
     const cheapest = offers
       .filter((o) => o.active === 1 && o.price_idr > 0 && sold.includes(o.tier))
       .sort((a, b) => a.price_idr - b.price_idr)[0];

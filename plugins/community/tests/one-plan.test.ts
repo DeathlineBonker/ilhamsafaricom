@@ -349,6 +349,41 @@ describe("P0-B Assign Standard: one honest semantics, label = server", () => {
   });
 });
 
+
+describe("Batch I Plans/checkout honesty (source guards)", () => {
+  test("no dead card states; period visibility, pill, stale, error", () => {
+    const plans = src("src/pages/community/[slug]/plans.astro");
+    expect(plans).not.toMatch(/Coming soon|Contact admin|>Unavailable<|"Unavailable"/);
+    // Card hides in periods it cannot be bought in (own plan keeps),
+    // status pill under price with scope-stamped instant pill,
+    // cancelled paid schedule restores its form, offers failure is
+    // an error — one combined behaviour lock, not text pins.
+    for (const re of [/data-offer-periods/, /cardVisibleIn/, /statusFor\(tier\.slot\)/,
+      /stampScope\(card, span\)/, /form\.hidden = false/, /Plans could not be loaded right now/])
+      expect(plans).toMatch(re);
+  });
+  test("checkout never offers Continue for a noop or failed offers read", () => {
+    const checkout = src("src/pages/community/[slug]/checkout.astro");
+    expect(checkout).not.toContain("No price set yet");
+    for (const re of [/already-active/, /there is nothing to buy/, /Plans could not be loaded right now/])
+      expect(checkout).toMatch(re);
+    expect(src("plugins/community/src/payment-adapter.ts"))
+      .toMatch(/transition\.action === "noop"[\s\S]*nothing to buy/);
+  });
+  test("sold definition has one owner; every consumer passes offers", () => {
+    for (const f of ["src/layouts/CommunityLayout.astro",
+      "src/pages/community/[slug]/about.astro",
+      "src/pages/community/[slug]/plans.astro",
+      "plugins/community/src/admin/PlansTab.tsx",
+      "plugins/community/src/admin/ResourcesTab.tsx",
+      "plugins/community/src/mcp/member-read.ts"])
+      expect(src(f)).not.toMatch(/soldPlanSlots\((tiers|plans)\)/);
+    const gamification = src("plugins/community/src/gamification.ts");
+    expect(gamification).not.toContain("export function gateOfferTruthFrom(");
+    expect(gamification).toMatch(/export \{ gateOfferTruthFrom, upgradeTargetTier, type GateOfferTruth \} from "\.\/rules"/);
+  });
+});
+
 describe("reminders", () => {
   test("H-7/H-1 sweep is plan-based with grace/pending copy", () => {
     const email = src("plugins/community/src/email.ts");

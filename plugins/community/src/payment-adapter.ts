@@ -255,6 +255,10 @@ export async function createCommunityOrder(
   // Throws for lifetime->timed upgrade / scheduled downgrade from
   // lifetime, with a member-facing explanation.
   const { transition } = await previewCommunityOrder(user.id, slot, offer, mode);
+  // Nothing to buy (noop, e.g. lifetime already active): never
+  // create an order the grant would not change (Batch I).
+  if (transition.action === "noop")
+    throw new Error("You already have this plan — there is nothing to buy.");
   const metadata: CommunityOrderMetadata = {
     ...communityOrderMetadata(slot, offer),
     mode,

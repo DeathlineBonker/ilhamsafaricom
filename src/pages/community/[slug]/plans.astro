@@ -20,12 +20,17 @@ const { community, user, memberStatus, isActiveMember, isOwner, bundle: viewer, 
 // auto-joins); signed-in carries it through /join auto-process to
 // checkout — no JOIN GROUP confirmation either way.
 const planDoor = user ? "join" : "sign-in";
-const [memberCount, tiers, offers, benefits] = await Promise.all([
+const [memberCount, tiers, offersResult, benefits] = await Promise.all([
   countMembers(community.id),
   listTiers(),
-  listOffers(true).catch(() => []),
+  // A failed offers read is an error, never "nothing is sold"
+  // (Batch I): the page says so instead of hiding every paid card.
+  listOffers(true).then((offers) => ({ offers, error: false }))
+    .catch(() => ({ offers: [] as Awaited<ReturnType<typeof listOffers>>, error: true })),
   planBenefits().catch(() => null),
 ]);
+const offers = offersResult.offers;
+const offersError = offersResult.error;
 // Entitlement resolves from the bundle plan row: no second load.
 const plan = user ? await memberEntitlement(user.id, viewer?.plan) : null;
 const current = plan?.tier ?? "standard";
@@ -40,18 +45,44 @@ const joinedLabel = viewer?.joined_at
 // Leave group lives in Settings -> Membership only (LT-14: the
 // Plans duplicate is deleted, Skool pattern). Invite lives on
 // Members (INVITE).
-// Owner decides the ladder: retired paid slots disappear (existing
-// members on one keep their card, grandfathered), and a billing
-// period is offered only while some sold slot has an offer for it.
-const visibleSlots = visiblePlanSlots(tiers, plan?.tier, plan?.pending_tier);
+// Owner decides the ladder: a paid slot shows only while sold
+// (active + priced offer, Batch I — no dead
+// unavailable cards), Standard only while active, and a member's own
+// current/pending slot always (status pill, no dead button). A
+// billing period is offered only while some sold slot has an
+// offer for it; a card hides in periods it cannot be bought in.
+const visibleSlots = visiblePlanSlots(tiers, offers, plan?.tier, plan?.pending_tier);
 const visible = tiers.filter((t) => visibleSlots.includes(t.slot));
-const soldSlots = soldPlanSlots(tiers);
+const soldSlots = soldPlanSlots(tiers, offers);
 const tierOffers = (slot: string) => offers.filter(o=>o.tier===slot&&o.price_idr>0);
 const PERIODS = availablePlanPeriods(offers, soldSlots);
 type PeriodKey = PlanPeriodKey;
 const defaultPeriod: PeriodKey = PERIODS[0]?.key ?? "monthly";
 const offerFor = (slot: string, period: PeriodKey) =>
   tierOffers(slot).find((o) => o.duration_days === PLAN_PERIODS.find((x) => x.key === period)!.days) ?? null;
+const periodsFor = (slot: string): PeriodKey[] =>
+  PERIODS.filter((period) => offerFor(slot, period.key)).map((period) => period.key);
+// Own plan (current/pending) and Standard stay in every period;
+// a sold card shows only in periods it can actually be bought in.
+const keepInEveryPeriod = (slot: string) =>
+  slot === "standard" || current === slot || plan?.pending_tier === slot;
+const cardVisibleIn = (slot: string, period: PeriodKey) =>
+  keepInEveryPeriod(slot) || !!offerFor(slot, period);
+// Status is a small pill under the price (Henry 2026-12-23: one
+// action button per card, status as text — never a second
+// button-shaped bar under Extend).
+const statusFor = (slot: string): string | null => {
+  if (!user || !isActiveMember) return null;
+  if (current === slot)
+    return `● Current plan${plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : slot !== "standard" ? " · Lifetime" : ""}${plan?.read_only ? " · read-only grace" : ""}`;
+  if (plan?.pending_tier === slot)
+    return `● Starts ${longDate(plan.pending_starts_at!)}`;
+  return null;
+};
+// Lifetime at this tier: rebuying adds nothing (server rejects),
+// so no Extend form is offered for it.
+const lifetimeCurrent = (slot: string) =>
+  current === slot && slot !== "standard" && !plan?.expires_at && !plan?.read_only;
 // Price always carries its period (Kontrak H §3a.4): one formatter
 // for Plans, checkout and the join-bar — the toggle alone was not
 // enough (live finding 17 Dec).
@@ -88,7 +119,7 @@ if (user && isActiveMember && plan) {
     .filter((o) => soldSlots.includes(o.tier) && o.price_idr > 0)
     .map(async (o) => {
       const preview = await previewCommunityOrder(user.id, o.tier, o, "scheduled", new Date(),
-        { current: plan, offers }).catch((e) => ({ error: e instanceof Error ? e.message : "Unavailable" }));
+        { current: plan, offers }).catch((e) => ({ error: e instanceof Error ? e.message : "Preview failed" }));
       if (!checkoutDecision({ slot: o.tier, offer: o, retired: false, preview }).needsConfirm)
         directOffers.add(o.id);
     }));
@@ -106,14 +137,11 @@ const soldOffers = soldSlots.flatMap((slot) =>
     .sort((a, b) => (a.duration_days ?? Infinity) - (b.duration_days ?? Infinity))
     .map((o) => ({ slot, offer: o })));
 const standardFree = tiers.find((t) => t.slot === "standard")?.active === 1;
-const answerParts = [
+const answerParts = offersError ? [] : [
   ...(standardFree ? ["Standard is free to join."] : []),
-  ...soldSlots.map((slot) => {
-    const priced = soldOffers.filter((x) => x.slot === slot);
-    return priced.length
-      ? `${TIER_LABELS[slot]} costs ${priced.map((x) => priceWithPeriod(x.offer.price_idr, x.offer.duration_days)).join(", ")}.`
-      : `${TIER_LABELS[slot]} pricing is not set yet.`;
-  }),
+  ...soldSlots.map((slot) =>
+    `${TIER_LABELS[slot]} costs ${soldOffers.filter((x) => x.slot === slot)
+      .map((x) => priceWithPeriod(x.offer.price_idr, x.offer.duration_days)).join(", ")}.`),
   ...(soldOffers.length ? ["Paid plans are prepaid — pay once, no auto-renew."] : []),
 ];
 const plansAnswer = answerParts.join(" ");
@@ -128,7 +156,7 @@ const plansLdOffers = [
     url: `${Astro.url.origin}${COMMUNITY_PATH}/plans`,
   })),
 ];
-const plansLd = plansLdOffers.length ? plansJsonLd({
+const plansLd = !offersError && plansLdOffers.length ? plansJsonLd({
   name: `${community.name} membership plans`,
   url: `${Astro.url.origin}${COMMUNITY_PATH}/plans`,
   description: plansAnswer,
@@ -156,6 +184,12 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
     {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`} data-astro-reload>Edit plans</a>}
   </div>
   {plansAnswer && <p class="plans-answer">{plansAnswer}</p>}
+  {offersError ? (
+    <div class="plans-error" role="alert">
+      <p><strong>Plans could not be loaded right now.</strong></p>
+      <p>Nothing is hidden on purpose — try again shortly.</p>
+    </div>
+  ) : (<>
   {PERIODS.length > 1 && <div class="billing-toggle" role="group" aria-label="Billing period">
     {PERIODS.map((period, i) => (
       <button type="button" class="billing-toggle__btn" data-period-btn={period.key} aria-pressed={i === 0 ? "true" : "false"}>
@@ -163,55 +197,60 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
       </button>
     ))}
   </div>}
-  <div class="plans">
+  <div class="plans" data-visible-count={visible.filter((t) => cardVisibleIn(t.slot, defaultPeriod)).length}>
     {visible.map((tier) => (
-      <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]} data-plan-slot={tier.slot}>
+      <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]}
+        data-plan-slot={tier.slot}
+        data-offer-periods={periodsFor(tier.slot).join(" ")}
+        data-keep={keepInEveryPeriod(tier.slot) ? "1" : undefined}
+        hidden={!cardVisibleIn(tier.slot, defaultPeriod)}>
         {tier.slot === "premium" && soldSlots.length > 1 && <span class="plan__badge">Most popular</span>}
         <p class="plan__name">{TIER_LABELS[tier.slot]}</p>
-        {PERIODS.map((period, i) => { const price = priceLabel(tier.slot, period.key); return (
-          <p class="plan__price" data-period-price={period.key} hidden={i !== 0}>
+        {tier.slot === "standard" ? (
+          <p class="plan__price"><span class="plan__price-main">Free</span></p>
+        ) : PERIODS.filter((period) => offerFor(tier.slot, period.key)).map((period) => { const price = priceLabel(tier.slot, period.key); return (
+          <p class="plan__price" data-period-price={period.key} hidden={period.key !== defaultPeriod}>
             <span class="plan__price-main">{price.main}</span>
             {price.sub && <span class="plan__price-sub">{price.sub}</span>}
           </p>
         ); })}
+        {statusFor(tier.slot) && <span class="plan__current" data-plan-status>{statusFor(tier.slot)}</span>}
         <ul class="plan__benefits">
           {benefitLines(tier).map((b) => <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;flex:none"><path d="M20 6 9 17l-5-5"/></svg> {b}</li>)}
         </ul>
-        {user && isActiveMember && soldSlots.includes(tier.slot) && plan?.pending_tier !== tier.slot && tierOffers(tier.slot).length > 0 && (
-          <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot} data-astro-reload>
+        {user && isActiveMember && soldSlots.includes(tier.slot) && !lifetimeCurrent(tier.slot) && (
+          <form class="plan__offer-form" method="get" action={`${COMMUNITY_PATH}/checkout`} data-plan-form={tier.slot} data-astro-reload
+            hidden={plan?.pending_tier === tier.slot}>
             <input type="hidden" name="tier" value={tier.slot} />
             <input type="hidden" name="offer" value={offerFor(tier.slot, defaultPeriod)?.id ?? ""} data-offer-input />
             {PERIODS.map((period) => (
               <span hidden data-offer-for={period.key} data-offer-id={offerFor(tier.slot, period.key)?.id ?? ""} data-offer-direct={offerFor(tier.slot, period.key) && directOffers.has(offerFor(tier.slot, period.key)!.id) ? "1" : ""}></span>
             ))}
             <button type="submit" class="plan__join plan__cta" data-plan-cta disabled={!offerFor(tier.slot, defaultPeriod)}>
-              {offerFor(tier.slot, defaultPeriod) ? ctaLabel(tier.slot) : "Unavailable"}
+              {ctaLabel(tier.slot)}
             </button>
           </form>
         )}
-        {user && isActiveMember && current === tier.slot ? (
-          <span class="plan__current" data-plan-status>Current plan{plan?.expires_at ? ` · until ${longDate(plan.expires_at)}` : tier.slot!=="standard" ? " · Lifetime" : ""}{plan?.read_only ? " · read-only grace" : ""}</span>
-        ) : user && isActiveMember && plan?.pending_tier === tier.slot ? (
-          <span class="plan__current" data-plan-status>Starts {longDate(plan.pending_starts_at!)}</span>
-        ) : user && isActiveMember && tier.slot === "standard" && current !== "standard" ? (
+        {user && isActiveMember && tier.slot === "standard" && current !== "standard" && plan?.pending_tier !== "standard" ? (
           <button type="button" class="plan__join" id="downgrade-standard">Downgrade</button>
-        ) : user && isActiveMember && tier.slot !== "standard" && (!soldSlots.includes(tier.slot) || !offers.some(o=>o.tier===tier.slot&&o.price_idr>0)) ? (
-          <span class="plan__current" title="This plan has no price set yet">Contact admin</span>
-        ) : user && isActiveMember ? null : tier.slot !== "standard" && !offers.some(o=>o.tier===tier.slot&&o.price_idr>0) ? (
-          <span class="plan__current" title="This plan is not on sale yet">Coming soon</span>
-        ) : (
-          <a class="plan__join" data-join-cta={tier.slot} data-astro-reload
-             data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
-             data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
-             data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
-             href={tier.slot === "standard" ? `${COMMUNITY_PATH}/${planDoor}?plan=standard` : offerFor(tier.slot, defaultPeriod) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, defaultPeriod)!.id}` : undefined}
-             aria-disabled={tier.slot !== "standard" && !offerFor(tier.slot, defaultPeriod) ? "true" : undefined}>
-            {tier.slot === "standard" ? "Join" : offerFor(tier.slot, defaultPeriod) ? `Join ${TIER_LABELS[tier.slot]}` : "Unavailable"}
-          </a>
-        )}
+        ) : !user || !isActiveMember ? (
+          tier.slot === "standard" ? (
+            <a class="plan__join" data-join-cta={tier.slot} data-astro-reload
+               href={`${COMMUNITY_PATH}/${planDoor}?plan=standard`}>Join</a>
+          ) : soldSlots.includes(tier.slot) ? (
+            <a class="plan__join" data-join-cta={tier.slot} data-astro-reload
+               data-join-monthly={offerFor(tier.slot, "monthly") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "monthly")!.id}` : ""}
+               data-join-annual={offerFor(tier.slot, "annual") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "annual")!.id}` : ""}
+               data-join-lifetime={offerFor(tier.slot, "lifetime") ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, "lifetime")!.id}` : ""}
+               href={offerFor(tier.slot, periodsFor(tier.slot)[0]) ? `${COMMUNITY_PATH}/${planDoor}?plan=${tier.slot}&offer=${offerFor(tier.slot, periodsFor(tier.slot)[0])!.id}` : undefined}>
+              Join {TIER_LABELS[tier.slot]}
+            </a>
+          ) : null
+        ) : null}
       </div>
     ))}
   </div>
+  </>)}
   {user && isActiveMember && plan?.pending_tier && (
     <p class="plans-foot" data-pending-foot>{TIER_LABELS[plan.pending_tier]} starts {longDate(plan.pending_starts_at!)}.
       <button type="button" id="cancel-pending" class="plan__join">Cancel</button>
@@ -230,6 +269,17 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
   const periodBtns = [...document.querySelectorAll<HTMLButtonElement>("[data-period-btn]")];
   const setPeriod = (period: string) => {
     periodBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.periodBtn === period)));
+    // A card shows only in periods it can be bought in (own plan
+    // and Standard keep in every period) — never a dead card.
+    let shown = 0;
+    document.querySelectorAll<HTMLElement>("[data-plan-slot]").forEach((card) => {
+      const visible = card.dataset.keep === "1"
+        || (card.dataset.offerPeriods ?? "").split(" ").includes(period);
+      card.hidden = !visible;
+      if (visible) shown++;
+    });
+    const grid = document.querySelector<HTMLElement>(".plans");
+    if (grid) grid.dataset.visibleCount = String(shown);
     document.querySelectorAll<HTMLElement>("[data-period-price]").forEach((el) => {
       el.hidden = el.dataset.periodPrice !== period;
     });
@@ -241,7 +291,7 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
       if (btn) {
         if (!btn.dataset.ctaLabel) btn.dataset.ctaLabel = btn.textContent?.trim() ?? "";
         btn.disabled = !offerId;
-        btn.textContent = offerId ? btn.dataset.ctaLabel : "Unavailable";
+        btn.textContent = btn.dataset.ctaLabel;
       }
     });
     document.querySelectorAll<HTMLAnchorElement>("[data-join-cta]").forEach((a) => {
@@ -255,7 +305,6 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
       } else {
         a.removeAttribute("href");
         a.setAttribute("aria-disabled", "true");
-        a.textContent = "Unavailable";
       }
     });
   };
@@ -295,6 +344,13 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
   const fmtDay = (iso?: string | null) => iso
     ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(iso)) : "";
   const cardFor = (slot: string) => document.querySelector<HTMLElement>(`[data-plan-slot="${slot}"]`);
+  // Astro scoped styles match only server-rendered nodes; a JS-made
+  // pill/button must carry the card's scope id or it renders
+  // unstyled (Batch I instant-pill fix, same pattern as comments).
+  const stampScope = (card: HTMLElement, el: HTMLElement) => {
+    for (const attr of card.attributes)
+      if (attr.name.startsWith("data-astro-cid")) el.setAttribute(attr.name, "");
+  };
   const setCardStatus = (slot: string, text: string | null) => {
     const card = cardFor(slot);
     if (!card) return;
@@ -304,8 +360,11 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
     const span = document.createElement("span");
     span.className = "plan__current";
     span.dataset.planStatus = "";
-    span.textContent = text;
-    card.appendChild(span);
+    span.textContent = text.startsWith("●") ? text : `● ${text}`;
+    stampScope(card, span);
+    // Pill lives under the price, same place the server renders it.
+    const price = card.querySelector<HTMLElement>(".plan__price:not([hidden])") ?? card.querySelector<HTMLElement>(".plan__price");
+    if (price) price.insertAdjacentElement("afterend", span); else card.appendChild(span);
   };
   const setCtaLabel = (slot: string, label: string) => {
     const btn = cardFor(slot)?.querySelector<HTMLButtonElement>("[data-plan-cta]");
@@ -335,7 +394,7 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
       setCardStatus("standard", "Current plan");
       ["premium", "vip"].forEach((slot) => {
         const status = cardFor(slot)?.querySelector("[data-plan-status]");
-        if (status?.textContent?.startsWith("Current plan")) {
+        if (status?.textContent?.includes("Current plan")) {
           setCardStatus(slot, null);
           setCtaLabel(slot, `Join ${slot === "vip" ? "VIP" : "Premium"}`);
         }
@@ -355,6 +414,7 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
     b.className = "plan__join";
     b.id = "downgrade-standard";
     b.textContent = "Downgrade";
+    stampScope(card, b);
     card.appendChild(b);
     bindDowngrade(b);
   };
@@ -368,11 +428,16 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
       if (foot) foot.textContent = "Scheduled change cancelled. Your current plan continues.";
       ["standard", "premium", "vip"].forEach((slot) => {
         const status = cardFor(slot)?.querySelector("[data-plan-status]");
-        if (!status?.textContent?.startsWith("Scheduled")) return;
+        if (!/Scheduled|Starts/.test(status?.textContent ?? "")) return;
         // A cancelled Standard downgrade can be offered again right
-        // away; a cancelled paid schedule loses its label (its
-        // checkout form returns on the next natural load).
-        if (slot === "standard") addDowngradeButton(); else status.remove();
+        // away; a cancelled paid schedule gets its (server-rendered,
+        // hidden) checkout form back — no stale card until reload.
+        if (slot === "standard") addDowngradeButton();
+        else {
+          status?.remove();
+          const form = cardFor(slot)?.querySelector<HTMLFormElement>("[data-plan-form]");
+          if (form) form.hidden = false;
+        }
       });
       actionFeedback(null, "Scheduled change cancelled.");
     } else {
@@ -393,15 +458,18 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
   .plans { max-width: 1080px; width: 100%; margin: 6px auto 0; box-sizing: border-box; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px,100%), 1fr)); gap: 16px; }
   /* Explicit columns (no auto-fit 2+1 orphan); fewer sold slots
      get exactly as many columns as cards. */
-  .plans:has(> .plan:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .plans:has(> .plan:only-child) { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  .plans[data-visible-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plans[data-visible-count="1"] { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  .plan[hidden], .plan__offer-form[hidden] { display: none; }
+  .plans-error { max-width: 560px; margin: 0 auto; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; font-size: 15px; line-height: 1.6; }
   .plan { min-width: 0; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; }
   .plan__name { margin: 0; font-weight: 700; font-size: 17px; }
   .plan__price { margin: 6px 0 0; font-size: 22px; font-weight: 700; }
   .plan__price-main { display: block; overflow-wrap: anywhere; }
   .plan__price-sub { display: block; margin-top: 1px; font-size: 13.5px; font-weight: 600; color:var(--color-muted);; }
   .plan__benefits { margin: 14px 0 20px; padding: 0; list-style: none; font-size: 14px; line-height: 1.9; opacity: 0.85; flex: 1; }
-  .plan__current { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.7; }
+  /* Status pill under the price: text, not a second button. */
+  .plan__current { display:inline-flex; align-items:center; align-self:flex-start; box-sizing:border-box; margin-top:8px; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 700; background: color-mix(in srgb, currentColor 10%, transparent); opacity: 0.85; }
   .plans-foot { max-width: 1080px; margin: 18px auto 0; box-sizing: border-box; font-size: 14px; opacity: 0.7; }
   .plan__offer-form { display:flex; flex-direction:column; gap:10px; margin-top:4px; width:100%; }
   .billing-toggle { display:flex; width:fit-content; max-width:min(1080px,100%); box-sizing:border-box; gap:4px; padding:4px; margin:0 auto 20px; border:1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius:999px; }
@@ -417,15 +485,15 @@ const plansLd = plansLdOffers.length ? plansJsonLd({
   .plan__join { display:inline-flex; align-items:center; justify-content:center; min-height:48px; box-sizing:border-box; text-align: center; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 750; text-decoration: none; background: var(--color-highlight); color: var(--color-on-highlight); }
 @media(max-width:640px){
   .plans{grid-template-columns:minmax(0,1fr)}
-  .plans:has(> .plan:nth-child(2):last-child){grid-template-columns:minmax(0,1fr)}
+  .plans[data-visible-count="2"]{grid-template-columns:minmax(0,1fr)}
   /* Phone order stays DOM order: keyboard/screen-reader order must
      match the visual order (S1), so no order:-1 popular-first. */
   .billing-toggle{display:flex;width:100%;box-sizing:border-box}
   .billing-toggle__btn{flex:1;justify-content:center;padding:8px 4px;font-size:13px;gap:5px;min-height:44px}
   .billing-toggle__btn[data-period-btn="annual"]{flex:1.55}
   .billing-toggle__badge{font-size:10px;padding:2px 5px;white-space:nowrap}
-  .plan{padding:18px}.plan__join,.plan__current{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
-  .plan .plan__join, .plan .plan__cta, .plan .plan__current { width: 100%; min-height: 48px; }
+  .plan{padding:18px}.plan__join{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}.staff-btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  .plan .plan__join, .plan .plan__cta { width: 100%; min-height: 48px; }
   .plans-foot .plan__join { min-height: 48px; }
   @media (max-width: 360px) {
     .billing-toggle { gap: 2px; padding: 3px; }
