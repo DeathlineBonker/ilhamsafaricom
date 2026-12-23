@@ -105,4 +105,49 @@ describe("manage focused", () => {
     expect(shell).not.toContain('text-muted-foreground">Manage</span>');
   });
 
+
+  test("batch N: role known before tabs mount, deep-link gated", () => {
+    const shell = read("../src/admin.tsx");
+    // No tab list / mount before summary or moderator probe answers;
+    // one allowed-tab answer gates sidebar, redirect and mount.
+    expect(hasAll(shell, ["roleKnown", "tabAllowed", "accessDenied",
+      "Loading your role"])).toBe(true);
+    expect(shell).not.toContain("new Set([route.tab])");
+    expect(shell).not.toContain("tabs will surface the error");
+    for (const id of ["overview", "members", "classroom", "events",
+      "quests", "plans", "payment", "access", "settings"])
+      expect(shell).toContain(`tabAllowed("${id}")`);
+  });
+
+  test("batch N: Settings read-only non-owner, no fake defaults", () => {
+    const s = admin("SettingsTab.tsx");
+    expect(s).toContain("if (!summary) return");
+    expect(s).toContain("non-owner Settings is read-only");
+    for (const id of ["settings-watched-words", "settings-blocked-domains",
+      "settings-mention-limit"])
+      expect(s).toContain(`id="${id}"`);
+    expect(s.match(/disabled=\{!isOwner/g)?.length).toBeGreaterThanOrEqual(10);
+    expect(s).toContain("staleNote");
+  });
+
+  test("batch N: keep-alive refetch + empty differs from error", () => {
+    for (const file of ["OverviewTab.tsx", "MembersTab.tsx",
+      "ClassroomTab.tsx", "QuestsTab.tsx", "SettingsTab.tsx"]) {
+      const src = admin(file);
+      expect(src).toContain("wasActive");
+      expect(src).toContain("active");
+    }
+    const win = admin("window.tsx");
+    expect(win).toContain("useState<Category[] | null>(null)");
+    expect(win).toContain("categories === null && !error");
+    const overview = admin("OverviewTab.tsx");
+    // One section failing never blanks the others; no early return.
+    expect(overview).not.toContain("if (!stats && !moderatorOnly) return");
+    expect(hasAll(overview, ["statsError", "hiddenError", "logError",
+      "reviewsError"])).toBe(true);
+    const quests = admin("QuestsTab.tsx");
+    expect(quests).toContain("useState<SubmissionRow[] | null>(null)");
+    expect(quests).not.toContain(".catch(() => undefined)");
+    expect(admin("ClassroomTab.tsx")).not.toContain(".catch(() => undefined)");
+  });
 });

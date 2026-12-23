@@ -1,5 +1,5 @@
 // Quests tab (Slice 7): quest list + EditorWindow, mentor review queue.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { WysiwygField } from "./WysiwygField";
 import { Button } from "../../../../src/components/ui/button";
@@ -31,16 +31,18 @@ const blank = (): Draft => {
     bloom: null, related_course_id: "", category_ids: [] };
 };
 
-export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false, canManageQuests = true }: {
+export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner = false, canManageQuests = true, active = true }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   selection: string;
   onSelect: (selection: string) => void;
   isOwner?: boolean;
   canManageQuests?: boolean;
+  /** Keep-alive tab is visible again (Batch N stale refetch). */
+  active?: boolean;
 }) {
   const [quests, setQuests] = useState<QuestRow[] | null>(null);
-  const [queue, setQueue] = useState<SubmissionRow[]>([]);
+  const [queue, setQueue] = useState<SubmissionRow[] | null>(null);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -52,17 +54,24 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   const [reviewingId, setReviewingId] = useState("");
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [questTopics, setQuestTopics] = useState<Category[]>([]);
-  const [courseOptions, setCourseOptions] = useState<CourseRow[]>([]);
+  const [questTopics, setQuestTopics] = useState<Category[] | null>(null);
+  const [courseOptions, setCourseOptions] = useState<CourseRow[] | null>(null);
+  const [optionsError, setOptionsError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [topicFilter, setTopicFilter] = useState("");
-  useEffect(() => {
+  const loadOptions = useCallback(() => {
+    const failures: string[] = [];
+    const done = () => setOptionsError(failures.length
+      ? `Could not load ${failures.join(" and ")} — quest form options may be incomplete.`
+      : "");
     void call<Category[]>("categories", { action: "list", kind: "quest" })
-      .then(setQuestTopics).catch(() => undefined);
+      .then(setQuestTopics).catch(() => failures.push("quest topics")).finally(done);
     void call<{ courses: CourseRow[] }>("classroom", { action: "list-admin", page: 1, page_size: 25 })
-      .then((d) => setCourseOptions(d.courses)).catch(() => undefined);
+      .then((d) => setCourseOptions(d.courses))
+      .catch(() => failures.push("course options")).finally(done);
   }, []);
+  useEffect(() => { loadOptions(); }, [loadOptions]);
   const [error, setError] = useState("");
   const ask = confirmDialog;
 
@@ -75,9 +84,21 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         setQuests(d.quests); setQueue(d.submissions);
         setTotal(d.total); setPage(d.page); setPages(d.pages);
         setQueueTotal(d.queueTotal); setQueuePage(d.queuePage); setQueuePages(d.queuePages);
+        setError("");
       })
       .catch((e) => setError(String(e.message ?? e)));
   useEffect(() => { void load(); }, []);
+  // Batch N keep-alive: returning refetches quests, queue and form
+  // options instead of showing stale data. An open draft is local
+  // state and is not touched.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const returned = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returned) return;
+    void load(); loadOptions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
@@ -88,7 +109,8 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       void call<QuestRow | null>("quests", { action: "get", id: selection })
         .then((row) => { if (row) setQuests((prev) =>
           prev?.some((q) => q.id === row.id) ? prev : [...(prev ?? []), row]); })
-        .catch(() => {});
+        .catch((e) => setError(
+          e instanceof Error ? e.message : "Could not load this quest."));
       return;
     }
     if (found) setDraft((d) => d?.id === found.id ? d : {
@@ -205,7 +227,13 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       <SectionHeader title="Quests" action={canManageQuests
         ? <Button type="button" size="sm" onClick={() => onSelect("new")}>New quest</Button>
         : undefined} />
-      {error && !draft && !reviewingId && <ErrorAlert>{error}</ErrorAlert>}
+      {error && !draft && !reviewingId && <ErrorAlert>{error}{" "}
+        <Button type="button" variant="outline" size="sm"
+          onClick={() => void load()}>Retry</Button>
+      </ErrorAlert>}
+      {optionsError && <ErrorAlert>{optionsError}{" "}
+        <Button type="button" variant="outline" size="sm" onClick={loadOptions}>Retry</Button>
+      </ErrorAlert>}
       {quests !== null && quests.length > 0 && (
         <div className={listToolsClass}>
           <Label htmlFor="quests-search">Search quests</Label>
@@ -218,12 +246,12 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
             <option value="published">Published</option>
             <option value="draft">Draft</option>
           </NativeSelect>
-          {questTopics.length > 0 && (<>
+          {(questTopics?.length ?? 0) > 0 && (<>
             <Label htmlFor="quests-topic-filter">Topic</Label>
             <NativeSelect id="quests-topic-filter" value={topicFilter} className="w-auto"
               onChange={(e) => setTopicFilter(e.target.value)}>
               <option value="">All topics</option>
-              {questTopics.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              {(questTopics ?? []).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
             </NativeSelect>
           </>)}
         </div>
@@ -275,8 +303,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       )}
 
       <SectionHeader title={`Review queue (${formatNumber(queueTotal)})`} />
-      {queue.length === 0 && <EmptyState>Nothing waiting for review.</EmptyState>}
-      {queue.map((sub) => (
+      {queue === null && !error && <Skeleton label="Loading review queue…" />}
+      {queue !== null && queue.length === 0 && !error && <EmptyState>Nothing waiting for review.</EmptyState>}
+      {(queue ?? []).map((sub) => (
         <Row key={sub.id} onClick={() => setReviewingId(sub.id)}
           title={sub.quest_title}
           badges={<>
@@ -307,7 +336,7 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
       )}
 
       {(() => {
-        const sub = queue.find((q) => q.id === reviewingId);
+        const sub = (queue ?? []).find((q) => q.id === reviewingId);
         if (!sub) return null;
         return (
           <SidePanel key={sub.id} title={sub.quest_title}
@@ -383,17 +412,19 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
               <NativeSelect id="quests-related-course" value={draft.related_course_id}
                 onChange={(e) => edit({ related_course_id: e.target.value })}>
                 <option value="">None</option>
-                {courseOptions.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {(courseOptions ?? []).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                 {draft.related_course_id
-                  && !courseOptions.some((c) => c.id === draft.related_course_id) && (
+                  && !(courseOptions ?? []).some((c) => c.id === draft.related_course_id) && (
                   <option value={draft.related_course_id}>Current related course</option>
                 )}
               </NativeSelect>
             </Field>
-            <TopicPicker label="Topics (optional)" topics={questTopics}
+            <TopicPicker label="Topics (optional)" topics={questTopics ?? []}
               selected={draft.category_ids}
               onChange={(category_ids) => edit({ category_ids })}
-              emptyHint="No quest topics yet — add them in Quest topics below the quest list." />
+              emptyHint={questTopics === null
+                ? "Loading quest topics…"
+                : "No quest topics yet — add them in Quest topics below the quest list."} />
             <Field label="Minimum level" htmlFor="quests-level">
               <NativeSelect id="quests-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
                 onChange={(e) => edit({ gate_level: Number(e.target.value) })}>

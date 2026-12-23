@@ -1,7 +1,7 @@
 // Settings tab: community settings only. Categories live where
 // they are used (batch 4): feed Overview, course Classroom,
 // quest Quests — one CategoryManager in window.tsx.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
@@ -22,10 +22,12 @@ import {
   mutedClass,
 } from "./window";
 
-export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
+export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, active = true }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   summary?: CommunitySummary | null;
+  /** Keep-alive tab is visible again (Batch N stale refetch). */
+  active?: boolean;
 }) {
   const [summary, setSummary] = useState<(CommunitySummary & { pending_confirmation?: Record<string,string> }) | null>(null);
   // Business settings are owner-only: read the server capability
@@ -130,10 +132,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
-  useEffect(() => {
-    // Shell already loaded the summary (Stage 8 perf): reuse it, only
-    // fetch categories. Fall back to fetching when shell has none yet.
-    const apply = (data: CommunitySummary) => {
+  const apply = useCallback((data: CommunitySummary) => {
       setSummary(data);
       setName(data.community.name);
       setDescription(data.community.description);
@@ -159,12 +158,31 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
         leaderboard: data.community.leaderboard_min_level ?? 0,
       });
       setLevels(parseLevelConfig(data.community.level_config));
-    };
+  }, []);
+  useEffect(() => {
+    // Shell already loaded the summary (Stage 8 perf): reuse it.
+    // Fall back to fetching when shell has none yet.
     if (shellSummary) apply(shellSummary);
     else void call<CommunitySummary>("summary", {}).then(apply)
       .catch(() => setError("Could not load settings."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Batch N keep-alive: returning to Settings refetches instead of
+  // showing stale values; unsaved edits are never clobbered — the
+  // stale state is marked until they are saved or discarded.
+  const [staleNote, setStaleNote] = useState(false);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const returned = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returned) return;
+    if (dirtyRef.current) { setStaleNote(true); return; }
+    void call<CommunitySummary>("summary", {}).then((data) => {
+      apply(data); setStaleNote(false);
+    }).catch(() => setStaleNote(true));
+  }, [active, apply]);
 
   // One tap = saved. Sends the saved name/description so unsaved edits
   // above are never silently persisted by a level-gate tap.
@@ -192,6 +210,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     && JSON.stringify(levels) !== JSON.stringify(parseLevelConfig(summary.community.level_config));
   // The ONE save for every subtab (levels included when changed).
   const save = async () => {
+    if (!isOwner) return; // Batch N: non-owner Settings is read-only.
     if (levelsDirty && !levelsCheck.ok) { setError(levelsCheck.error); setSubtab("levels"); return; }
     if (summary && visibility === "private" && summary.community.visibility !== "private") {
       if (!(await ask({ title: "Make the community private?", body: `Visitors will no longer read the feed; only the ${formatNumber(summary.member_count)} members see inside. Search engines will drop the pages.`, confirmLabel: "Make private", danger: true }))) return;
@@ -239,12 +258,31 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
     setError("");
   };
 
+  // Batch N: never render fake defaults before summary arrives.
+  if (!summary) return (
+    <>
+      {error
+        ? <ErrorAlert>{error}{" "}
+            <Button type="button" variant="outline" size="sm" onClick={() => {
+              setError("");
+              void call<CommunitySummary>("summary", {}).then(apply)
+                .catch(() => setError("Could not load settings."));
+            }}>Retry</Button>
+          </ErrorAlert>
+        : <p className={mutedClass} role="status">Loading settings…</p>}
+    </>
+  );
   return (
     <>
       <WindowTabs
         tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"]]}
         active={subtab} onChange={setSubtab} />
       {error && <ErrorAlert>{error}</ErrorAlert>}
+      {staleNote && (
+        <p className={mutedClass} role="status">
+          Showing your unsaved edits — newer saved settings will load after you save or discard.
+        </p>
+      )}
       {subtab === "general" && (<>
       <Card>
         <SectionHeader title={<>Community settings{dirty && <> <Badge variant="gold">Unsaved</Badge></>}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
@@ -403,31 +441,31 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </>)}
       {subtab === "moderation" && (<>
       <Card>
-        <SectionHeader title="Watched words" />
+        <SectionHeader title={<>Watched words{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <Field label="Watched words (held for review)" htmlFor="settings-watched-words">
-          <Textarea id="settings-watched-words" value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
+          <Textarea id="settings-watched-words" disabled={!isOwner} value={watchedWords} maxLength={2000} rows={3} placeholder="judi online, pinjol ilegal"
             onChange={(e)=>setWatchedWords(e.target.value)} />
         </Field>
       </Card>
 
       <Card>
-        <SectionHeader title="AutoMod" />
+        <SectionHeader title={<>AutoMod{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <label className={checkLabelClass}>
-          <input type="checkbox" className={checkInputClass} checked={automodEnabled} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
+          <input type="checkbox" className={checkInputClass} checked={automodEnabled} disabled={!isOwner} onChange={(e)=>setAutomodEnabled(e.target.checked)} />
           <span><strong>AutoMod on</strong></span>
         </label>
         <Field label="Blocked domains (subdomains included)" htmlFor="settings-blocked-domains">
           <Textarea id="settings-blocked-domains" value={blockedDomains} maxLength={4000} rows={3} placeholder={"spam.example\nscam-site.xyz"}
-            disabled={!automodEnabled} onChange={(e)=>setBlockedDomains(e.target.value)} />
+            disabled={!isOwner || !automodEnabled} onChange={(e)=>setBlockedDomains(e.target.value)} />
         </Field>
         <div className={formGridClass}>
           <label className={checkLabelClass}>
-            <input type="checkbox" className={checkInputClass} checked={holdShorteners} disabled={!automodEnabled}
+            <input type="checkbox" className={checkInputClass} checked={holdShorteners} disabled={!isOwner || !automodEnabled}
               onChange={(e)=>setHoldShorteners(e.target.checked)} />
             <span>Hold link shorteners (bit.ly, t.co, …)</span>
           </label>
           <Field label="Mention limit per item (0 = off)" htmlFor="settings-mention-limit">
-            <NativeSelect id="settings-mention-limit" value={mentionLimit} disabled={!automodEnabled} onChange={(e)=>setMentionLimit(Number(e.target.value))}>
+            <NativeSelect id="settings-mention-limit" value={mentionLimit} disabled={!isOwner || !automodEnabled} onChange={(e)=>setMentionLimit(Number(e.target.value))}>
               <option value={0}>Off</option><option value={3}>3</option><option value={5}>5</option>
               <option value={10}>10</option><option value={20}>20</option></NativeSelect></Field>
         </div>
@@ -458,7 +496,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
       </Card>
 
       <Card>
-        <SectionHeader title="Who can post" />
+        <SectionHeader title={<>Who can post{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
         <p className={mutedClass}>Until trusted (3 approvals) or Level 2: max 1 link, 2 @mentions. Staff/trusted publish immediately.</p>
         {POSTING_GATES.map((g) => (
           <label key={g.key} className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
@@ -469,7 +507,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary }: {
           </label>
         ))}
         <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
-          <input type="checkbox" className={checkInputClass} checked={raidMode} onChange={(e) => setRaidMode(e.target.checked)} />
+          <input type="checkbox" className={checkInputClass} checked={raidMode} disabled={!isOwner} onChange={(e) => setRaidMode(e.target.checked)} />
           <span><strong>Raid mode</strong><br /><span className={mutedClass}>Hold non-staff posts/comments; pause joins.</span></span>
         </label>
       </Card>

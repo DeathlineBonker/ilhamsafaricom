@@ -34,7 +34,7 @@ const TEAM_RANK: Record<string, number> = {
   member: 0, moderator: 1, editor: 2,
 };
 
-export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false }: {
+export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false, active = true }: {
   notify: (msg: string) => void;
   isOwner?: boolean;
   isAdmin?: boolean;
@@ -44,6 +44,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  /** Keep-alive tab is visible again (Batch N stale refetch). */
+  active?: boolean;
 }) {
   const initial = useRef(new URLSearchParams(window.location.hash.split("?")[1] ?? "")).current;
   const [search, setSearch] = useState(initial.get("q") ?? "");
@@ -164,15 +166,35 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     return () => window.clearTimeout(t);
   }, [load, search]);
 
+  const detailSeq = useRef(0);
+  const loadDetail = useCallback(async (userId: string) => {
+    const mine = ++detailSeq.current;
+    try {
+      const row = await call<MemberDetail | null>(
+        "members", { action: "detail", user_id: userId });
+      if (detailSeq.current === mine) setDetail(row);
+    } catch {
+      if (detailSeq.current === mine) setError("Could not load member.");
+    }
+  }, []);
   useEffect(() => {
     setDetailTab("profile");
-    if (!selection) { setDetail(null); return; }
-    if (detail?.user_id === selection) return;
-    void call<MemberDetail | null>("members", { action: "detail", user_id: selection })
-      .then(setDetail)
-      .catch(() => setError("Could not load member."));
+    if (!selection) { detailSeq.current++; setDetail(null); return; }
+    // Batch N: always refetch on selection — a cached detail from
+    // an earlier visit/action is stale, never the answer.
+    void loadDetail(selection);
+  }, [selection, loadDetail]);
+  // Batch N keep-alive: returning refetches list, team and the open
+  // member detail instead of showing stale data.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const returned = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returned) return;
+    void load(); void loadTeam();
+    if (selection) void loadDetail(selection);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection]);
+  }, [active]);
 
   const act = async (body: Record<string, unknown>, msg: string) => {
     setBusy(String(body.action));
@@ -422,7 +444,10 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       </div>
       </Disclosure>
       </div>
-      {error && !detail && <ErrorAlert>{error}</ErrorAlert>}
+      {error && !detail && <ErrorAlert>{error}{" "}
+        <Button type="button" variant="outline" size="sm"
+          onClick={() => void load()}>Retry</Button>
+      </ErrorAlert>}
       {teamError && !detail && <ErrorAlert>{teamError}{" "}
         <Button type="button" variant="outline" size="sm" onClick={() => void loadTeam()}>Retry</Button></ErrorAlert>}
       {selectedCount > 0 && (
@@ -454,7 +479,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
         </div>
       )}
       <>
-      {loading && !result && <Skeleton label="Loading members…" />}
+      {loading && !result && !error && <Skeleton label="Loading members…" />}
       {result && result.members.length === 0 && (
         <EmptyState>No members match.</EmptyState>
       )}
