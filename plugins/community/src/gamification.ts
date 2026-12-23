@@ -26,7 +26,7 @@ import {
 // here so gamification surfaces import level math from one door.
 export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, currentOwnerId, getDb, getLevelConfig } from "./store";
-import { assertPlanCanWrite, gateContext } from "./tiers";
+import { assertPlanCanWrite, gateContext, listOffers, listTiers } from "./tiers";
 import { emailForUser, notifyEvent } from "./email";
 import { sharedCached } from "./shared-cache";
 import { mentionNamesRecord } from "./member-mentions";
@@ -35,6 +35,50 @@ import {
 } from "../../../src/lib/pagination";
 
 const now = () => new Date().toISOString();
+
+// Batch M gate honesty: a paid tier is buyable only while its tier
+// row is active AND an active priced offer exists. Active alone
+// (soldPlanSlots) promoted tiers nobody could buy. One truth for
+// every gate/rail/profile CTA; Plans sold-definition cleanup is
+// Batch I, which moves this definition to the rules owner.
+export interface GateOfferTruth {
+  freeJoin: boolean;
+  buyable: ("premium" | "vip")[];
+  cheapestBuyable: "premium" | "vip" | null;
+}
+export function gateOfferTruthFrom(
+  tiers: { slot: string; active: number }[],
+  offers: { tier: string; price_idr: number; active: number }[],
+): GateOfferTruth {
+  const buyable = (["premium", "vip"] as const).filter((slot) =>
+    tiers.find((t) => t.slot === slot)?.active === 1
+    && offers.some((o) => o.tier === slot && o.active === 1 && o.price_idr > 0));
+  return {
+    freeJoin: tiers.find((t) => t.slot === "standard")?.active === 1,
+    buyable: [...buyable],
+    cheapestBuyable: buyable[0] ?? null,
+  };
+}
+export async function gateOfferTruth(): Promise<GateOfferTruth> {
+  const [tiers, offers] = await Promise.all([listTiers(), listOffers(true)]);
+  return gateOfferTruthFrom(tiers, offers);
+}
+/** Next buyable tier above current, or null: never promote a tier
+ *  with no priced offer. Standard may skip an unsold Premium. */
+export function upgradeTargetTier(
+  current: string, truth: GateOfferTruth,
+): "premium" | "vip" | null {
+  if (current === "standard") return truth.cheapestBuyable;
+  if (current === "premium") return truth.buyable.includes("vip") ? "vip" : null;
+  return null;
+}
+/** Locked quest = title only (Henry 2026-12-23): description never
+ *  reaches a viewer who has not passed the gate. */
+export function questForViewer<T extends { description: string; description_pt?: string | null }>(
+  quest: T, unlocked: boolean,
+): T {
+  return unlocked ? quest : { ...quest, description: "", description_pt: null };
+}
 
 export async function awardPoints(
   userId: string, source: string, points: number, dedupeKey: string,

@@ -6,7 +6,7 @@ import { longDate } from "../../../lib/format";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
-import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
+import { gateOfferTruth, memberActivityCounts, upgradeTargetTier } from "../../../../plugins/community/src/gamification";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { referralStats } from "../../../../plugins/community/src/referral";
 import { checkoutPath } from "../../../../plugins/community/src/intent";
@@ -25,6 +25,10 @@ const [memberCount, activity] = await Promise.all([
 // Level + tier from the bundle (layout gate materializes the plan).
 const level = levelProgress(viewer?.status === "active" ? viewer.points : 0, parseLevelConfig(community.level_config));
 const tier = viewer?.tier ?? "standard";
+const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
+const upgradeTarget = isActiveMember ? upgradeTargetTier(tier, offerTruth) : null;
+const joinLabel = offerTruth.freeJoin ? "Join free"
+  : offerTruth.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]}` : "Join";
 const name = user.name || user.email || "Member";
 const joinedLabel = viewer?.joined_at
   ? longDate(viewer.joined_at)
@@ -42,16 +46,16 @@ const joinedLabel = viewer?.joined_at
       <span style={`width:${level.pct}%`}></span>
     </div>
     <dl class="profile-card__facts">
-      <div><dt>Plan</dt><dd>{TIER_LABELS[tier as TierSlot]}</dd></div>
+      {isActiveMember ? <div><dt>Plan</dt><dd>{TIER_LABELS[tier as TierSlot]}</dd></div> : <div><dt>Membership</dt><dd>Not a member yet</dd></div>}
       {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
       <div><dt>Posts</dt><dd>{activity.posts}</dd></div>
       <div><dt>Comments</dt><dd>{activity.comments}</dd></div>
       {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
     </dl>
-    {referral?.enabled && referralLink && (
+    {referral?.enabled && referralLink && offerTruth.buyable.length > 0 && (
       <section class="referral" aria-label="Invite friends">
         <h2>Invite friends</h2>
-        <p>Friend pays {TIER_LABELS.premium}/{TIER_LABELS.vip} first time → you get <strong>{referral.rewardDays} days</strong> of the same plan.</p>
+        <p>Friend pays {offerTruth.buyable.map((t) => TIER_LABELS[t]).join("/")} first time → you get <strong>{referral.rewardDays} days</strong> of the same plan.</p>
         <div class="referral__row">
           <input id="referral-link" readonly value={referralLink} aria-label="Your invite link" />
           <button type="button" id="referral-copy">Copy</button>
@@ -84,9 +88,11 @@ const joinedLabel = viewer?.joined_at
       </section>
     )}
     <nav class="profile-card__links" aria-label="Profile">
-      {tier === "premium"
-        ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to {TIER_LABELS.vip}</a>
-        : <a href={`${COMMUNITY_PATH}/plans`}>{tier === "vip" ? "Your plan" : "Upgrade plan"}</a>}
+      {!isActiveMember
+        ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>{joinLabel}</a>
+        : tier === "premium" && upgradeTarget === "vip"
+          ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to {TIER_LABELS.vip}</a>
+          : <a href={`${COMMUNITY_PATH}/plans`}>{upgradeTarget ? `Upgrade to ${TIER_LABELS[upgradeTarget]}` : "Your plan"}</a>}
     </nav>
   </section>
 </CommunityLayout>

@@ -5,8 +5,9 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { listQuestsPage, listQuestTopics, listSubmissionsPage, normalizeQuestStatusFilter } from "../../../../plugins/community/src/gamification";
-import { bloomBand, gateForResource, gateLabel, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
+import { gateOfferTruth, listQuestsPage, listQuestTopics, listSubmissionsPage, normalizeQuestStatusFilter, questForViewer } from "../../../../plugins/community/src/gamification";
+import { TIER_LABELS } from "../../../../plugins/community/src/rules";
+import { bloomBand, gateForResource, gateLabel, isPaidTier, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { itemListJsonLd } from "../../../../plugins/community/src/seo";
@@ -42,6 +43,9 @@ const statusOptions = [
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Needs work" },
 ];
+const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
+const joinQuestLabel = offerTruth.freeJoin ? "Join free to start"
+  : offerTruth.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]} to start` : "Join to start";
 const quests = questPage.quests;
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
@@ -130,18 +134,18 @@ const statusLabel: Record<string, string> = {
           <h2>{q.title}</h2>
           <span class="quest__points">+{q.points} points</span>
         </div>
-        <RichBody class="quest__desc" body={q.description} pt={q.description_pt} />
-        {(bloomBand(q.bloom) || (q.topics?.length ?? 0) > 0) && (
+        {unlocked[i] && <RichBody class="quest__desc" body={questForViewer(q, unlocked[i]).description} pt={q.description_pt} />}
+        {unlocked[i] && (bloomBand(q.bloom) || (q.topics?.length ?? 0) > 0) && (
           <p class="badges">
             {bloomBand(q.bloom) && <span class="badge">{bloomBand(q.bloom)}</span>}
             {(q.topics ?? []).map((t) => <span class="badge">{t.label}</span>)}
           </p>
         )}
-        {q.related_course_id && q.related_course_title && (
+        {unlocked[i] && q.related_course_id && q.related_course_title && (
           <p class="quest__related">Practice from <a href={`${COMMUNITY_PATH}/classroom/${q.related_course_id}`}>{q.related_course_title}</a></p>
         )}
         <p class="quest__meta">
-          {gateLabel(gateOf(q))} · {q.approved_count} completed
+          {gateLabel(gateOf(q))}{unlocked[i] && <> · {q.approved_count} completed</>}
           {q.my_status && <> · <strong>{statusLabel[q.my_status] ?? q.my_status}</strong></>}
         </p>
         {q.my_status === "pending" && q.my_submission_id && (
@@ -152,10 +156,11 @@ const statusLabel: Record<string, string> = {
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {!user ? (
-          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`} data-astro-reload>Join free to start</a>
+          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`} data-astro-reload>{joinQuestLabel}</a>
         ) : !unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
-            Unlock with {gateLabel(gateOf(q))}
+            {isPaidTier(gateOf(q).tier) && offerTruth.buyable.includes(gateOf(q).tier as "premium" | "vip")
+              ? `Unlock with ${gateLabel(gateOf(q))}` : "See plans"}
           </a>
         ) : ctx.read_only ? (
           <p class="quest__note">Read-only grace — <a href={`${COMMUNITY_PATH}/plans`}>renew</a> to submit.</p>

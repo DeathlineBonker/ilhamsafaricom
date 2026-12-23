@@ -1,4 +1,6 @@
 ---
+import { gateOfferTruth } from "../../../plugins/community/src/gamification";
+import { TIER_LABELS } from "../../../plugins/community/src/rules";
 // One gate modal for every locked surface (Skool pattern): the resource
 // stays visible, clicking it explains the gate and offers one CTA.
 // Triggers: any element with data-gate-open="<id>".
@@ -14,7 +16,25 @@ interface Props {
   image?: string | null;
   progress?: { value: number; max: number; text: string } | null;
 }
-const { id, title, body, ctaLabel, ctaHref, secondaryLabel, secondaryHref, label, image, progress } = Astro.props;
+const { id, title, body: rawBody, ctaLabel: rawCtaLabel, ctaHref, secondaryLabel: rawSecondaryLabel, secondaryHref, label, image, progress } = Astro.props;
+// Batch M: a caller may still pass "Join free" / "Upgrade to X";
+// the modal itself refuses to promise free or an unsold tier.
+const needsTruth = /join free|upgrade to (premium|vip)/i.test(`${rawBody} ${rawCtaLabel} ${rawSecondaryLabel ?? ""}`);
+const truth = needsTruth ? await gateOfferTruth().catch(() => null) : null;
+const honest = (text: string | undefined) => {
+  if (!text || !truth) return text;
+  let out = text;
+  if (!truth.freeJoin) {
+    const join = truth.cheapestBuyable ? `Join ${TIER_LABELS[truth.cheapestBuyable]}` : "Join";
+    out = out.replace(/join free/gi, join);
+  }
+  out = out.replace(/upgrade to (premium|vip)/gi, (m, t: string) =>
+    truth.buyable.includes(t.toLowerCase() as "premium" | "vip") ? m : "See plans");
+  return out;
+};
+const body = honest(rawBody)!;
+const ctaLabel = honest(rawCtaLabel)!;
+const secondaryLabel = honest(rawSecondaryLabel);
 // LT-17: CTA ke pintu sensitif (sign-in/join/checkout/manage/pay)
  // full reload; CTA antar-tab (plans/leaderboard) ikut router.
 const reloadCta = /\/(sign-in|join|checkout|manage)([/?#]|$)|^\/pay\//.test(ctaHref);

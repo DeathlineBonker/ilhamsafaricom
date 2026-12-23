@@ -13,6 +13,8 @@ import RichBody from "./RichBody.astro";
 import { actionLevelAllowed, gateLabel, isPaidTier, isPrivateCommunity, isPublicGate, parseLevelConfig, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
 import { checkoutPath } from "../../../plugins/community/src/intent";
+import { gateOfferTruth } from "../../../plugins/community/src/gamification";
+import { TIER_LABELS } from "../../../plugins/community/src/rules";
 
 interface Props { postId: string; community: any; user: any; memberStatus: string | null; origin: string; edit?: boolean; commentLimit?: number; commentCursor?: string | null; commentId?: string | null }
 const { postId, community, user, memberStatus, origin, edit, commentLimit: commentLimitProp, commentCursor = null, commentId = null } = Astro.props;
@@ -35,6 +37,10 @@ const gateResult = resolveEffectiveGate(gate,
   { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
     staff, override: ctx.overrides.has(`post:${post.id}`) });
 const postLocked = !gateResult.allowed && user?.id !== post.author_id;
+const offerTruth = postLocked ? await gateOfferTruth().catch(() => null) : null;
+const lockedTier = gateResult.denyReason === "tier:vip" ? "vip"
+  : gateResult.denyReason === "tier:premium" ? "premium" : null;
+const lockedBuyable = !!lockedTier && !!offerTruth?.buyable.includes(lockedTier);
 // Gate before comments (contract A): a locked post never renders the
 // thread, so fetching it first was pure waste on every locked open.
 const commentPage = postLocked
@@ -84,11 +90,13 @@ const date = displayDate(post.created_at);
   {postLocked && (
     <section class="pending-bar" aria-label="Locked post">
       <p><strong><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> {gateLabel(gate)} only.</strong></p>
-      {gateResult.denyReason === "tier:premium" || gateResult.denyReason === "tier:vip"
-        ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")} data-astro-reload>Upgrade to {gateResult.denyReason === "tier:vip" ? "VIP" : "Premium"}</a>
-        : !user && isPaidTier(gate.tier)
-          ? <a href={`${COMMUNITY_PATH}/sign-in?plan=${gate.tier}`} data-astro-reload>Upgrade to {gate.tier === "vip" ? "VIP" : "Premium"}</a>
-          : <a href={user ? `${COMMUNITY_PATH}/plans` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload={user ? undefined : true}>{user ? "Upgrade" : "Join free"}</a>}
+      {lockedBuyable && lockedTier && user
+        ? <a href={checkoutPath(gateResult.denyReason === "tier:vip" ? "vip" : "premium")} data-astro-reload>Upgrade to {TIER_LABELS[lockedTier]}</a>
+        : lockedBuyable && lockedTier
+          ? <a href={`${COMMUNITY_PATH}/sign-in?plan=${gate.tier}`} data-astro-reload>Upgrade to {TIER_LABELS[lockedTier]}</a>
+          : user || isPaidTier(gate.tier)
+            ? <a href={`${COMMUNITY_PATH}/plans`}>See plans</a>
+            : <a href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`)}`} data-astro-reload>{offerTruth?.freeJoin ? "Join free" : offerTruth?.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]}` : "Join"}</a>}
     </section>
   )}
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt={display.title} width="1200" height="675" decoding="async" fetchpriority="high" />}
