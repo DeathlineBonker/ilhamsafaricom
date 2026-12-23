@@ -143,11 +143,15 @@ export const SLASH_COMMANDS: SlashCommand[] = [
 export function filterSlashCommands(
   query: string,
   profile: boolean | "member" | "admin" | "lesson",
+  surface?: string,
 ): SlashCommand[] {
   const q = query.trim().toLowerCase();
   const richProfile = profile === true || profile === "admin" || profile === "lesson";
+  // Batch C: post composer/edit surfaces carry headings for members;
+  // comment/other member surfaces keep the lean profile.
+  const postSurface = surface === "composer" || surface === "post";
   const available = SLASH_COMMANDS.filter((c) =>
-    (!c.rich || richProfile)
+    (!c.rich || richProfile || (postSurface && (c.id === "heading2" || c.id === "heading3")))
     && (!c.lessonOnly || profile === "lesson")
     // Lesson mentions are resources (toolbar picker + pasted internal
     // URL chip), never member mentions.
@@ -309,7 +313,7 @@ export function normalizeMediaDoc<T>(doc: T): T {
  * closest supported shape instead of crashing the editor.
  */
 function sanitizeDoc(
-  node: TiptapNode, richProfile: boolean, keepLessonNodes = false,
+  node: TiptapNode, richProfile: boolean, keepLessonNodes = false, allowHeading = richProfile,
 ): TiptapNode {
   const textOf = (n: TiptapNode): string =>
     n.type === "text" ? n.text ?? "" : (n.content ?? []).map(textOf).join("");
@@ -327,7 +331,7 @@ function sanitizeDoc(
       return para(rows.filter(Boolean).join("\n"));
     }
     const type =
-      n.type === "heading" && !richProfile ? "paragraph"
+      n.type === "heading" && !allowHeading ? "paragraph"
       : n.type === "taskList" && !keepLessonNodes ? "bulletList"
       : n.type === "taskItem" && !keepLessonNodes ? "listItem"
       : n.type;
@@ -531,6 +535,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
   // ED-35: explicit profile config (member/admin/lesson).
   const profile = editorProfile(root.dataset.profile);
   const richProfile = profile.name !== "member";
+  const postSurface = root.dataset.surface === "composer" || root.dataset.surface === "post";
   const keepLessonNodes = !!opts.extensions?.length;
   // R1 data-pt prefill wins over plain text.
   const initialPt = parsePortableText(root.dataset.pt);
@@ -1309,8 +1314,8 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
           // repositioned/flipped it. Seeding the full list makes
           // the first (still hidden) positioning see the real
           // height, so flip decides correctly on first open.
-          initialItems: filterSlashCommands("", profile.name),
-          items: ({ query }) => filterSlashCommands(query, profile.name),
+          initialItems: filterSlashCommands("", profile.name, root.dataset.surface),
+          items: ({ query }) => filterSlashCommands(query, profile.name, root.dataset.surface),
           command: ({ editor: ed, range, props }) => {
             ed.chain().focus().deleteRange(range).run();
             runCommand(props.id);
@@ -1432,6 +1437,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
         // no heading node D3, inline code D4; admin/lesson add
         // headings, code block, divider, underline/strike).
         ...starterKitSwitches(profile),
+        ...(postSurface ? { heading: { levels: [2, 3] as [2, 3] } } : {}),
         link: {
           openOnClick: false,
           autolink: true,
@@ -1474,7 +1480,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
     ],
     content: sanitizeDoc(portableToTiptapJson(
       initialPt ?? draft ?? legacyTextToPortable(initial),
-    ), richProfile, keepLessonNodes) as Content,
+    ), richProfile, keepLessonNodes, richProfile || postSurface) as Content,
     editorProps: {
       attributes: {
         class: "wys__box",
@@ -1625,7 +1631,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
   const setText = (text: string) => {
     suppressDraft = true;
     editor.commands.setContent(
-      sanitizeDoc(portableToTiptapJson(legacyTextToPortable(text)), richProfile, keepLessonNodes) as Content,
+      sanitizeDoc(portableToTiptapJson(legacyTextToPortable(text)), richProfile, keepLessonNodes, richProfile || postSurface) as Content,
       { emitUpdate: false },
     );
     suppressDraft = false;
@@ -1641,7 +1647,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
     const parsed = typeof pt === "string" ? parsePortableText(pt) : pt;
     suppressDraft = true;
     editor.commands.setContent(
-      sanitizeDoc(portableToTiptapJson(parsed ?? []), richProfile, keepLessonNodes) as Content,
+      sanitizeDoc(portableToTiptapJson(parsed ?? []), richProfile, keepLessonNodes, richProfile || postSurface) as Content,
       { emitUpdate: false },
     );
     suppressDraft = false;

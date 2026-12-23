@@ -94,7 +94,8 @@ const date = displayDate(post.created_at);
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt={display.title} width="1200" height="675" decoding="async" fetchpriority="high" />}
   {!postLocked && <RichBody class="body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} mentionNames={mentionNames} />}
   {user && user.id === post.author_id && (
-    <form id="edit-post" hidden data-post-id={post.id}>
+    <form id="edit-post" hidden data-post-id={post.id} aria-label="Edit post">
+      <strong class="edit-post__head">Edit post</strong>
       <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
       <div data-wys data-name="body" data-surface="post" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
       <div class="edit-post__row">
@@ -167,6 +168,9 @@ const date = displayDate(post.created_at);
         return;
       }
       form.hidden = !open;
+      // Batch C (Henry): edit is the composer only — published
+      // content, actions and comments hide while editing.
+      form.closest(".cm-postmodal-content")?.classList.toggle("is-editing", open);
       popEditEscape?.(); popEditEscape = null;
       if (open) {
         popEditEscape = registerOverlayLayer(() => {

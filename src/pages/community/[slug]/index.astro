@@ -216,7 +216,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         <span class="composer-gate__text">Write something</span>
       </button>
       <dialog id="composer-dialog" class="composer-dialog cm-work" aria-label="Write a post">
-        <form id="composer" method="dialog">
+        <form id="composer" method="dialog" data-viewer-name={user.name || user.email} data-viewer-id={user.id}>
           <div class="composer-dialog__head">
             <Avatar name={user.name || user.email} avatarUrl={(user as { avatarUrl?: string | null }).avatarUrl} size={38} />
             <strong>{user.name || user.email}</strong>
@@ -635,8 +635,36 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       document.querySelector(".cm-empty")?.remove();
       const card = document.createElement("article");
       card.className = "post";
+      card.dataset.postId = String(out.id);
       card.dataset.postHref = postPath(String(out.slug ?? out.id));
-      card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px;cursor:pointer";
+      card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px;cursor:pointer;position:relative";
+      // Batch C: instant card carries author + actions + counts,
+      // same shape as a server-rendered PostCard.
+      const head = document.createElement("header");
+      head.className = "post__head";
+      const who = document.createElement("span");
+      who.className = "post__who";
+      const author = document.createElement("span");
+      author.className = "post__author";
+      author.textContent = form.dataset.viewerName || "Member";
+      const meta = document.createElement("span");
+      meta.className = "post__meta"; meta.textContent = "just now";
+      who.appendChild(author); who.appendChild(meta); head.appendChild(who); card.appendChild(head);
+      const menu = document.createElement("span");
+      menu.className = "post__menu";
+      const menuBtn = document.createElement("button");
+      menuBtn.type = "button"; menuBtn.className = "post__menu-btn";
+      menuBtn.setAttribute("aria-label", "Post actions"); menuBtn.textContent = "···";
+      const pop = document.createElement("span");
+      pop.className = "post__menu-pop"; pop.setAttribute("role", "menu"); pop.hidden = true;
+      const editItem = document.createElement("button");
+      editItem.type = "button"; editItem.setAttribute("role", "menuitem");
+      editItem.dataset.editPost = postPath(String(out.slug ?? out.id));
+      editItem.textContent = "Edit post";
+      const delItem = document.createElement("button");
+      delItem.type = "button"; delItem.setAttribute("role", "menuitem");
+      delItem.dataset.deletePost = String(out.id); delItem.textContent = "Delete post";
+      pop.appendChild(editItem); pop.appendChild(delItem); menu.appendChild(menuBtn); menu.appendChild(pop); card.appendChild(menu);
       const link = document.createElement("a");
       link.href = postPath(String(out.slug ?? out.id));
       link.textContent = postTitle;
@@ -649,6 +677,16 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         p.innerHTML = renderExcerptHtml(out.body ?? postBody, out.body_pt ?? String(data.get("content_pt") ?? ""), 280, { mentionNames: out.mention_names });
         card.appendChild(p);
       }
+      const foot = document.createElement("footer");
+      foot.className = "post__foot";
+      const like = document.createElement("button");
+      like.type = "button"; like.className = "post__count post__like";
+      like.dataset.likePost = String(out.id); like.setAttribute("aria-pressed", "false");
+      like.innerHTML = `Like <span data-like-count>0</span>`;
+      const countLink = document.createElement("a");
+      countLink.className = "post__count"; countLink.href = postPath(String(out.slug ?? out.id));
+      countLink.innerHTML = `Comments <span data-card-comment-count>0</span>`;
+      foot.appendChild(like); foot.appendChild(countLink); card.appendChild(foot);
       const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
       clearComposer();
     } else if (res.ok) {

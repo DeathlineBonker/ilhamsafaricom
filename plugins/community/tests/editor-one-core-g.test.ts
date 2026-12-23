@@ -22,6 +22,10 @@ describe("one editor core (Kontrak G)", () => {
     expect(member).toContain("mention");
     expect(member).not.toContain("table");
     expect(member).not.toContain("heading2");
+    // Batch C: post composer/edit surfaces carry headings.
+    const post = filterSlashCommands("", "member", "composer").map((c) => c.id);
+    expect(post).toContain("heading2"); expect(post).toContain("heading3");
+    expect(filterSlashCommands("", "member", "comment").map((c) => c.id)).not.toContain("heading2");
     const admin = filterSlashCommands("", "admin").map((c) => c.id);
     expect(admin).toContain("heading2");
     expect(admin).not.toContain("table");

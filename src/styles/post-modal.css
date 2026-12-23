@@ -45,8 +45,17 @@
      split evenly left/right, never piled on the right);
      media (.post-image) keeps the full modal width. On
      phone the column is naturally full-width. */
+  /* Batch C: title, author, body, actions, comments share ONE
+     left line inside the centered 68ch column. */
   .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; max-width: 68ch; margin-inline: auto; width: 100%; }
+  .cm-postmodal-content .meta--author, .cm-postmodal-content .title-row,
+  .cm-postmodal-content .post-actions,
   .cm-postmodal-content .comments__head, .cm-postmodal-content .comment-list { max-width: 68ch; margin-inline: auto; width: 100%; box-sizing: border-box; }
+  .cm-postmodal-content .comments__head { margin-bottom: 14px; }
+  /* Edit = composer only. */
+  .cm-postmodal-content.is-editing > :not(#edit-post) { display: none !important; }
+  .cm-postmodal-content #edit-post { max-width: 68ch; margin-inline: auto; width: 100%; box-sizing: border-box; }
+  .cm-postmodal-content .edit-post__head { font-size: 20px; }
   .cm-postmodal-content .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
   .cm-postmodal-content .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
   .cm-postmodal-content .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}

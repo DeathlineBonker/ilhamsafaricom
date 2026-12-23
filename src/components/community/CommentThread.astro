@@ -241,7 +241,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
 <script>
   import { initEditor } from "../../../plugins/community/src/editor-loader";
   import type { Wysiwyg } from "../../../plugins/community/src/wysiwyg";
-  import { actionFeedback, reportWithReason } from "../../../plugins/community/src/postcard-actions";
+  import { actionFeedback, reportWithReason, syncPostCommentCount } from "../../../plugins/community/src/postcard-actions";
   import { renderBodyHtml } from "../../../plugins/community/src/portable";
   import { api as memberApi, feedApi, readEnvelope } from "../../../plugins/community/src/member-api";
   import { closeMenu, installOverlay } from "../../../plugins/community/src/overlay";
@@ -272,13 +272,10 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const word = section.querySelector("[data-comment-word]");
       if (count) count.textContent = String(total);
       if (word) word.textContent = total === 1 ? "comment" : "comments";
-      const slug = section.dataset.postSlug;
-      if (slug) document.querySelectorAll<HTMLElement>(`article.post[data-post-href$="/feed/${CSS.escape(slug)}"]`).forEach((card) => {
-        const el = card.querySelector("[data-card-comment-count]");
-        if (el) el.textContent = String(total);
-        const last = card.querySelector<HTMLElement>("[data-card-last-comment]");
-        if (last && delta > 0) last.innerHTML = `New comment <time datetime="${new Date().toISOString()}">just now</time>`;
-      });
+      syncPostCommentCount(section.dataset.post ?? "", section.dataset.postSlug ?? "", total);
+      if (delta > 0) document.querySelectorAll<HTMLElement>(
+        `article.post[data-post-id="${section.dataset.post ?? ""}"] [data-card-last-comment]`)
+        .forEach((last) => { last.innerHTML = `New comment <time datetime="${new Date().toISOString()}">just now</time>`; });
     };
     // Astro scoped styles key on data-astro-cid-*; client-built nodes
     // must carry the section's cid or they render unstyled.
@@ -927,6 +924,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         } else section.querySelector(".comment-list")?.appendChild(li);
       } else section.querySelector(".comment-list")?.appendChild(li);
       li.scrollIntoView({ block: "nearest" });
+      bumpCount(section, 1); // optimistic: count moves with the node
       const res = await api({ action: "create-comment", post_id: form.dataset.post,
         parent_id: rootId || undefined, reply_to_id: replyToId || undefined,
         body: bodyText, body_pt: bodyPt });
@@ -941,7 +939,6 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           para.innerHTML = renderBodyHtml(out.body ?? bodyText, out.body_pt, { mentionNames: out.mention_names });
           para.dataset.raw = out.body ?? bodyText; para.dataset.rawPt = out.body_pt;
         }
-        bumpCount(section, 1);
         announce(section, isReply ? "Reply posted." : "Comment posted.");
         form.reset(); editor?.clear(); clearReply(form);
         if (note) note.hidden = true;
@@ -951,6 +948,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         // node visible, marked pending — removing it read as "not
         // saved". It is not counted and not shown to anyone else
         // until a moderator approves it.
+        bumpCount(section, -1); // held: not counted until approved
         if (out?.id) retargetNode(li, out.id, out.parent_id ?? rootId);
         li.dataset.pending = "1";
         const time = li.querySelector(".comment__time");
@@ -960,6 +958,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         if (note) note.hidden = true;
         invalidate();
       } else {
+        bumpCount(section, -1);
         li.remove();
         if (note) {
           note.hidden = false;

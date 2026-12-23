@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  bodyExcerpt, parsePortableText, renderBodyHtml,
+  bodyExcerpt, legacyTextToPortable, normalizeRichBody, parsePortableText, renderBodyHtml, tiptapJsonToPortable,
   renderExcerptHtml, type PortableText,
 } from "../src/portable";
 import {
@@ -158,5 +158,20 @@ describe("ED-22 orphan scan covers PT columns", () => {
     const old = new Date("2020-01-01");
     expect(isOrphan("community/abc-123.png", referenced, old)).toBe(false);
     expect(isOrphan("community/other.png", referenced, old)).toBe(true);
+  });
+});
+
+describe("Batch C heading + YouTube WYSIWYG", () => {
+  test("# heading renders h2, member profile keeps it", () => {
+    expect(renderBodyHtml("# ZZ Heading\n\nbody", null).includes("<h2>ZZ Heading</h2>")).toBe(true);
+    const out = normalizeRichBody("# ZZ Heading", undefined, "member");
+    expect(renderBodyHtml(out.body, out.body_pt).includes("<h2>ZZ Heading</h2>")).toBe(true);
+  });
+  test("lone YouTube URL paragraph becomes embed", () => {
+    const pt = tiptapJsonToPortable({ type: "doc", content: [
+      { type: "paragraph", content: [{ type: "text", text: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }] }] });
+    expect(pt[0]._type).toBe("media");
+    expect(renderBodyHtml("", JSON.stringify(pt)).includes("data-media-kind=\"embed\"")).toBe(true);
+    expect(legacyTextToPortable("https://youtu.be/dQw4w9WgXcQ")[0]._type).toBe("media");
   });
 });

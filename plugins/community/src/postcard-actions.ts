@@ -145,6 +145,15 @@ export function syncPostPin(postId: string, pinned: boolean): void {
   }
 }
 
+/** Batch C: one comment-count source — thread head + every card. */
+export function syncPostCommentCount(postId: string, slug: string, total: number): void {
+  document.querySelectorAll<HTMLElement>(`article.post[data-post-id="${postId}"], article.post[data-post-href$="/feed/${slug}"]`)
+    .forEach((card) => {
+      const el = card.querySelector("[data-card-comment-count]");
+      if (el) el.textContent = String(total);
+    });
+}
+
 export type PostCardClick = "ignore" | "open" | "new-tab";
 
 /**

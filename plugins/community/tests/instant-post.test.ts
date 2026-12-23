@@ -295,3 +295,12 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
     expect(comment).toContain("finally { likeBtn.disabled = false; }");
   });
 });
+
+describe("Batch C instant card shape", () => {
+  test("author, edit/delete menu, like + comment count present", () => {
+    expect(index.includes("data-viewer-name")).toBe(true);
+    expect(index.includes("editItem.dataset.editPost")).toBe(true);
+    expect(index.includes("data-card-comment-count")).toBe(true);
+    expect(index.includes("card.dataset.postId")).toBe(true);
+  });
+});

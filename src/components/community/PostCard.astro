@@ -40,7 +40,7 @@ const ago = displayDate;
 const preview = teaser ? null : firstMediaPreview(post.body_pt, post.image_url, display.body);
 ---
 
-<article class:list={["post", { "post--pinned": post.pinned === 1, "post--locked": teaser }]} data-post-href={href} data-locked-teaser={teaser ? "1" : undefined}>
+<article class:list={["post", { "post--pinned": post.pinned === 1, "post--locked": teaser }]} data-post-id={post.id} data-post-href={href} data-locked-teaser={teaser ? "1" : undefined}>
   {viewerId && (
   teaser ? null : (
   <span class="post__menu">

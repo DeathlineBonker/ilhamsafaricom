@@ -507,3 +507,21 @@ describe("Batch A reply never travels by GET", () => {
     expect(res.status).toBe(405);
   });
 });
+
+describe("Batch C count/edit/align", () => {
+  const thread = readFileSync(new URL("../../../src/components/community/CommentThread.astro", import.meta.url), "utf8");
+  const modal = readFileSync(new URL("../../../src/components/community/PostModal.astro", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../src/styles/post-modal.css", import.meta.url), "utf8");
+  test("count bumps optimistically, rolls back on held/fail", () => {
+    expect(thread.indexOf("bumpCount(section, 1)")).toBeLessThan(thread.indexOf('action: "create-comment"'));
+    expect(thread.includes("syncPostCommentCount")).toBe(true);
+  });
+  test("edit is composer only", () => {
+    expect(modal.includes('classList.toggle("is-editing", open)')).toBe(true);
+    expect(css.includes(".is-editing > :not(#edit-post)")).toBe(true);
+  });
+  test("one left line in 68ch column", () => {
+    expect(css.includes(".meta--author, .cm-postmodal-content .title-row")).toBe(true);
+    expect(css.includes("max-width: 68ch; margin-inline: auto")).toBe(true);
+  });
+});
