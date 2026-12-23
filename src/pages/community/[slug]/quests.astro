@@ -328,6 +328,10 @@ const statusLabel: Record<string, string> = {
           m.className = "form-msg";
           m.setAttribute("role", "status");
           note.appendChild(w); note.appendChild(document.createTextNode(" ")); note.appendChild(m);
+          // Batch H: scoped quest styles need the card's Astro cid.
+          const cid = [...(quest?.attributes ?? [])]
+            .find((a) => a.name.startsWith("data-astro-cid"));
+          if (cid) [note, w, m].forEach((el) => el.setAttribute(cid.name, ""));
           const submitEl = quest.querySelector(".submit"); submitEl?.parentNode?.insertBefore(note, submitEl);
           // No bindWithdraw: the delegated click handler covers it.
         }

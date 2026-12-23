@@ -10,7 +10,7 @@ import { checkoutPath } from "../../../../plugins/community/src/intent";
 import PostModal from "../../../components/community/PostModal.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
+import { hydrateSearchPosts, listCategories, listPosts, moderationQueue, type FeedSort } from "../../../../plugins/community/src/feed";
 import { TIER_LABELS, actionLevelAllowed, effectiveGateAllows, gateForResource, paidBypassesPostingLevelGate, levelForPoints, levelTitle, parseLevelConfig, pointsToLevel, pointsToNextLevel, type TierSlot, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
@@ -30,7 +30,11 @@ import { mentionNamesRecord } from "../../../../plugins/community/src/member-men
 // public, open community. Private feed needs active membership;
 // banned/left read nothing.
 const openPostSlugEarly = Astro.url.searchParams.get("post");
-const postPartialEarly = Astro.url.searchParams.get("partial") === "1" && !!openPostSlugEarly;
+// Batch H: ?card=<id>&partial=1 = one server PostCard fragment for
+// the instant card after publish; same read-only partial ritual.
+const cardPostEarly = Astro.url.searchParams.get("card");
+const postPartialEarly = Astro.url.searchParams.get("partial") === "1"
+  && (!!openPostSlugEarly || !!cardPostEarly);
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, {
   access: "public", cache: "public", headers: Astro.response.headers,
   // Partial fragment: read-only snapshot, no bundle/gate queries.
@@ -99,6 +103,18 @@ const [feed, pending] = await Promise.all([
 // (was one per card that mentions someone).
 const feedMentionNames = postPartialEarly ? {}
   : await mentionNamesRecord(feed.posts.map((p) => p.body_pt)).catch(() => ({}));
+// Batch H card fragment row: gate-safe door, null = not openable.
+// Reuse the search-hydration door: same gate clause as listPosts,
+// published only, author/staff pass, locked-for-viewer drops out.
+const cardPost = cardPostEarly && postPartialEarly && !privateGate
+  ? (await hydrateSearchPosts([cardPostEarly],
+      { userId: user?.id, tier: ctx.tier, level: ctx.level,
+        activeMember: ctx.activeMember, staff }).catch(() => []))[0] ?? null
+  : null;
+if (cardPostEarly && postPartialEarly && !cardPost)
+  Astro.response.status = 404;
+const cardMentionNames = cardPost
+  ? await mentionNamesRecord([cardPost.body_pt]).catch(() => ({})) : {};
 // Category/sort/search hrefs never carry a cursor: changing the
 // filter restarts the stream at the top. Only Load more does.
 const feedHref = (over: { category?: string | null; sort?: FeedSort; q?: string | null; feedCursor?: string | null }) => {
@@ -130,6 +146,7 @@ const composerGate = privateGate ? null
   : null;
 const openPostSlug = Astro.url.searchParams.get("post");
 const postPartial = Astro.url.searchParams.get("partial") === "1" && !!openPostSlug;
+const cardPartial = Astro.url.searchParams.get("partial") === "1" && !!cardPostEarly;
 // C6/C8 plumbing: ?comments=<n> (show-more page size) and
 // ?comment=<id> (notification deep link) must reach PostModal —
 // before this they were dropped here and thread 51+ was unreachable.
@@ -143,7 +160,11 @@ const highlightCommentId = Astro.url.searchParams.get("comment");
 const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
-{postPartial ? (
+{cardPartial ? (
+  cardPost
+    ? <PostCard post={cardPost} base={COMMUNITY_PATH} canPin={staff} viewerId={user?.id ?? ""} viewerRole={user?.role ?? 0} viewerIsOwner={viewerIsOwner} viewerIsMember={isActiveMember} joinHref={joinHref} mentionNames={cardMentionNames} levelConfig={levelConfig} />
+    : <p class="cm-empty">Post not available.</p>
+) : postPartial ? (
   <PostModal postId={openPostSlug!} community={community} user={user} memberStatus={memberStatus} origin={Astro.url.origin} commentLimit={commentLimitParam} commentCursor={commentCursorParam} commentId={highlightCommentId} />
 ) : (
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
@@ -327,9 +348,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 <script>
   import { initEditor } from "../../../../plugins/community/src/editor-loader";
   import type { Wysiwyg } from "../../../../plugins/community/src/wysiwyg";
-  import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
-  import { postPath } from "../../../../plugins/community/src/constants";
   import { api, apiFetch, memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
   import { installOverlay } from "../../../../plugins/community/src/overlay";
@@ -382,6 +401,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         } else {
           const end = document.createElement("p");
           end.className = "feed-more__end";
+          // Scoped style: carry the button's Astro cid or unstyled.
+          for (const a of btn.attributes)
+            if (a.name.startsWith("data-astro-cid")) end.setAttribute(a.name, "");
           end.textContent = btn.dataset.loadEndText ?? "No more posts.";
           btn.replaceWith(end);
         }
@@ -631,64 +653,45 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
       const label = select?.selectedOptions[0]?.textContent?.replace(/\s*· Locked\s*$/, "").trim();
       clearComposer();
       actionFeedback(null, label ? `Posted in ${label} — switch category to see it.` : "Posted — switch category to see it.");
-    } else if (res.ok && out.status === "published" && out.id) {
-      document.querySelector(".cm-empty")?.remove();
-      const card = document.createElement("article");
-      card.className = "post";
-      card.dataset.postId = String(out.id);
-      card.dataset.postHref = postPath(String(out.slug ?? out.id));
-      card.style.cssText = "border:1px solid color-mix(in srgb, currentColor 14%, transparent);border-radius:14px;padding:16px 18px;margin-bottom:14px;cursor:pointer;position:relative";
-      // Batch C: instant card carries author + actions + counts,
-      // same shape as a server-rendered PostCard.
-      const head = document.createElement("header");
-      head.className = "post__head";
-      const who = document.createElement("span");
-      who.className = "post__who";
-      const author = document.createElement("span");
-      author.className = "post__author";
-      author.textContent = form.dataset.viewerName || "Member";
-      const meta = document.createElement("span");
-      meta.className = "post__meta"; meta.textContent = "just now";
-      who.appendChild(author); who.appendChild(meta); head.appendChild(who); card.appendChild(head);
-      const menu = document.createElement("span");
-      menu.className = "post__menu";
-      const menuBtn = document.createElement("button");
-      menuBtn.type = "button"; menuBtn.className = "post__menu-btn";
-      menuBtn.setAttribute("aria-label", "Post actions"); menuBtn.textContent = "···";
-      const pop = document.createElement("span");
-      pop.className = "post__menu-pop"; pop.setAttribute("role", "menu"); pop.hidden = true;
-      const editItem = document.createElement("button");
-      editItem.type = "button"; editItem.setAttribute("role", "menuitem");
-      editItem.dataset.editPost = postPath(String(out.slug ?? out.id));
-      editItem.textContent = "Edit post";
-      const delItem = document.createElement("button");
-      delItem.type = "button"; delItem.setAttribute("role", "menuitem");
-      delItem.dataset.deletePost = String(out.id); delItem.textContent = "Delete post";
-      pop.appendChild(editItem); pop.appendChild(delItem); menu.appendChild(menuBtn); menu.appendChild(pop); card.appendChild(menu);
-      const link = document.createElement("a");
-      link.href = postPath(String(out.slug ?? out.id));
-      link.textContent = postTitle;
-      link.style.cssText = "display:block;font-size:19px;font-weight:700;color:inherit;text-decoration:none";
-      card.appendChild(link);
-      if (postBody) {
-        const p = document.createElement("div");
-        p.className = "rich-body";
-        p.style.cssText = "margin-top:6px;font-size:14.5px;line-height:1.55;opacity:.85";
-        p.innerHTML = renderExcerptHtml(out.body ?? postBody, out.body_pt ?? String(data.get("content_pt") ?? ""), 280, { mentionNames: out.mention_names });
-        card.appendChild(p);
-      }
-      const foot = document.createElement("footer");
-      foot.className = "post__foot";
-      const like = document.createElement("button");
-      like.type = "button"; like.className = "post__count post__like";
-      like.dataset.likePost = String(out.id); like.setAttribute("aria-pressed", "false");
-      like.innerHTML = `Like <span data-like-count>0</span>`;
-      const countLink = document.createElement("a");
-      countLink.className = "post__count"; countLink.href = postPath(String(out.slug ?? out.id));
-      countLink.innerHTML = `Comments <span data-card-comment-count>0</span>`;
-      foot.appendChild(like); foot.appendChild(countLink); card.appendChild(foot);
-      const list = document.getElementById("feed-list"); if (list) list.insertBefore(card, list.firstChild);
+    } else if (res.ok && out.status === "published" && out.id
+      && new URLSearchParams(location.search).get("q")) {
+      // Active search: the new post may not match it — never insert
+      // blindly into a result list it may not belong to.
       clearComposer();
+      actionFeedback(null, "Posted — clear the search to see it.");
+    } else if (res.ok && out.status === "published" && out.id
+      && new URLSearchParams(location.search).get("sort") === "top") {
+      // Top sort ranks by engagement; a fresh post is not on top.
+      clearComposer();
+      actionFeedback(null, "Posted — switch sort to New to see it.");
+    } else if (res.ok && out.status === "published" && out.id) {
+      // Batch H: instant card = the SAME server PostCard fragment
+      // (avatar/menu/icons/scoped styles). The hand-built client
+      // card is dead; fetch failure is an honest toast, never a
+      // broken half-card.
+      try {
+        const url = new URL(location.pathname, location.origin);
+        url.searchParams.set("card", String(out.id));
+        url.searchParams.set("partial", "1");
+        const frag = await apiFetch(url.toString(), { headers: { accept: "text/html" } });
+        if (!frag.ok) throw new Error(String(frag.status));
+        const doc = new DOMParser().parseFromString(await frag.text(), "text/html");
+        const node = doc.querySelector("article.post");
+        const list = document.getElementById("feed-list");
+        if (!node || !list) throw new Error("no card");
+        document.querySelector(".cm-empty")?.remove();
+        const card = document.importNode(node, true);
+        // Default sort = pinned first: land after pinned cards.
+        // New sort = newest first: land on top.
+        const sortNow = new URLSearchParams(location.search).get("sort");
+        const anchor = sortNow === "new" ? list.firstChild
+          : [...list.children].find((c) => !c.classList.contains("post--pinned")) ?? null;
+        list.insertBefore(card, anchor);
+        clearComposer();
+      } catch {
+        clearComposer();
+        actionFeedback(null, "Posted — refresh to see it.");
+      }
     } else if (res.ok) {
       // Held for moderation: the note lives inside the dialog that is
       // about to close, so confirm with a toast the member can see.

@@ -87,19 +87,19 @@ const minPx = (decls: CssDecl[], prop: string) =>
 describe("post modal contract (instant paint dead, Kontrak A)", () => {
   test("comment input stretches to the right edge", () => {
     // Composer grid guarded in mobile-n3.test.ts.
-    expect(modalCss).toContain("#comment-form [data-wys] { grid-area: editor;");
+    expect(modalCss.includes("#comment-form [data-wys] { grid-area: editor;")).toBe(true);
   });
   test("no More category button, pills slide", () => {
-    expect(index).not.toContain("pills-more");
-    expect(index).not.toContain("pill--extra");
-    expect(index).not.toContain("More…");
+    expect(index.includes("pills-more")).toBe(false);
+    expect(index.includes("pill--extra")).toBe(false);
+    expect(index.includes("More…")).toBe(false);
   });
   test("post modal is ONE render system: no instant paint (contract A)", () => {
     // Two renders of the same post (JS instant from card vs fragment)
     // differ in element order/body/chrome — the swap always jumped
     // (Henry videos 2026-12-17). The fragment is the only post UI.
-    expect(layout).not.toContain("instantFromCard");
-    expect(layout).not.toContain("cm-instant");
+    expect(layout.includes("instantFromCard")).toBe(false);
+    expect(layout.includes("cm-instant")).toBe(false);
     expect(/fetchPostPartial\(/.test(layout)).toBe(true);
     const events = new Set([...layout.matchAll(/addEventListener\("([\w-]+)"/g)]
       .map((m) => m[1]));
@@ -119,9 +119,9 @@ describe("post modal contract (instant paint dead, Kontrak A)", () => {
     const imports = new Set([...layout.matchAll(/import\s+"([^"]+)"/g)].map((m) => m[1]));
     expect(imports.has("../styles/post-modal.css")).toBe(true);
     expect(imports.has("../styles/share-button.css")).toBe(true);
-    expect(modalCss).toContain(".cm-postmodal-content{padding:28px 36px 40px");
-    expect(postModal).not.toContain("<style>");
-    expect(comment).not.toContain("<style>");
+    expect(modalCss.includes(".cm-postmodal-content{padding:28px 36px 40px")).toBe(true);
+    expect(postModal.includes("<style>")).toBe(false);
+    expect(comment.includes("<style>")).toBe(false);
   });
   test("liked_by_me truthful at paint on card and modal", () => {
     // liked_by_me SQL guarded in comment-thread-c1c8.test.ts.
@@ -132,23 +132,23 @@ describe("post modal contract (instant paint dead, Kontrak A)", () => {
   test("comment raw payload only ships for own comments", () => {
     // Security reason: raw comment payload ships only to its author
     // (both levels) — the ternary is the privacy invariant.
-    expect(comment).toContain("viewerId === c.author_id ? c.body : undefined");
-    expect(comment).toContain("viewerId === r.author_id ? r.body : undefined");
+    expect(comment.includes("viewerId === c.author_id ? c.body : undefined")).toBe(true);
+    expect(comment.includes("viewerId === r.author_id ? r.body : undefined")).toBe(true);
   });
   test("partial fragment is read-only, no membership writes", () => {
     // Kontrak E: read-only snapshot is the page-ritual option.
-    expect(index).toContain("snapshot: postPartialEarly ? { readOnly: true } : true");
-    expect(postModal).not.toContain("memberLevel(user.id)");
+    expect(index.includes("snapshot: postPartialEarly ? { readOnly: true } : true")).toBe(true);
+    expect(postModal.includes("memberLevel(user.id)")).toBe(false);
   });
   test("partial fragment skips the whole feed render", () => {
     expect(/postPartialEarly/.test(index)).toBe(true);
     expect(/privateGate \|\| postPartialEarly \? Promise\.resolve/.test(index)).toBe(true);
   });
   test("approve/hide/trust optimistic, no reload, queue not recomputed", () => {
-    expect(index).toContain("Optimistic moderation");
+    expect(index.includes("Optimistic moderation")).toBe(true);
     expect(index).not.toContain('if (res.ok) location.reload(); else el.disabled = false;\n    });\n  });\n  const form');
-    expect(postModal).toContain("delegated once");
-    expect(api).toContain("skipQueue: true");
+    expect(postModal.includes("delegated once")).toBe(true);
+    expect(api.includes("skipQueue: true")).toBe(true);
   });
 });
 
@@ -156,8 +156,8 @@ describe("composer fill contract", () => {
   const wys = read("../src/wysiwyg.ts");
   test("editor mount stretches so body box fills modal height", () => {
     expect(wys).toContain('mount.className = "wys__mount"');
-    expect(wys).toContain(".wys__mount{flex:1 1 auto");
-    expect(wys).toContain(".wys__mount>.wys__box{flex:1 1 auto;min-height:0}");
+    expect(wys.includes(".wys__mount{flex:1 1 auto")).toBe(true);
+    expect(wys.includes(".wys__mount>.wys__box{flex:1 1 auto;min-height:0}")).toBe(true);
   });
 });
 
@@ -167,11 +167,11 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
     // Henry 2026-12-23: one proportional column (existing
     // --max-width token) for post + comments + media, balanced
     // margins; 68ch copies and full-width media are dead.
-    expect(layout).toContain("width:min(1120px,100vw)");
+    expect(layout.includes("width:min(1120px,100vw)")).toBe(true);
     // Full-height --vvh guarded in mobile-n3.test.ts.
-    expect(layout).not.toContain("width:min(800px");
+    expect(layout.includes("width:min(800px")).toBe(false);
     expect(modalCss.includes("width: min(100%, var(--max-width)); margin-inline: auto")).toBe(true);
-    expect(modalCss).not.toContain("68ch");
+    expect(modalCss.includes("68ch")).toBe(false);
   });
   test("comments are bubbles, actions below, builder matches", () => {
     const bubbleClasses = new Set([...comment.matchAll(/class="([^"]+)"/g)]
@@ -190,9 +190,9 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
     // Henry 2026-12-17 evening: scroll to the bottom, input under
     // the newest comment — not a fixed/sticky floating bar.
     // Static in-flow form + span margins guarded in mobile-n3.test.ts.
-    expect(modalCss).not.toContain("#comment-form{\n    position:fixed");
-    expect(modalCss).not.toContain("position: sticky; bottom: 0; z-index: 5");
-    expect(modalCss).not.toContain("padding-bottom:118px");
+    expect(modalCss.includes("#comment-form{\n    position:fixed")).toBe(false);
+    expect(modalCss.includes("position: sticky; bottom: 0; z-index: 5")).toBe(false);
+    expect(modalCss.includes("padding-bottom:118px")).toBe(false);
     // Form is the last element of the thread markup.
     expect(comment.indexOf('id="comment-form"')).toBeGreaterThan(
       comment.indexOf("data-more-comments"));
@@ -223,9 +223,9 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
     expect(markAt).toBeGreaterThan(loadAt);
     expect(markAt).toBeLessThan(errorAt);
     expect(slice.slice(errorAt)).not.toContain("loadedFragmentScripts.add");
-    expect(slice).toContain("attempt < 1");
-    expect(slice).toContain("loadFragmentScript(src, attempt + 1)");
-    expect(slice).toContain("pendingFragmentScripts.delete(src)");
+    expect(slice.includes("attempt < 1")).toBe(true);
+    expect(slice.includes("loadFragmentScript(src, attempt + 1)")).toBe(true);
+    expect(slice.includes("pendingFragmentScripts.delete(src)")).toBe(true);
     // Handlers before paint: applyFragment awaits readiness and
     // refuses the swap before replaceChildren, never after.
     const apply = layout.slice(layout.indexOf("const applyFragment"),
@@ -243,7 +243,7 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
   test("like delegated once, is-liked + 44px on card and modal", () => {
     // One delegated document handler (cards prepended after posting
     // work too), bound once — no per-button like binding to drift.
-    expect(actions).toContain("__cmPostCardActionsBound");
+    expect(actions.includes("__cmPostCardActionsBound")).toBe(true);
     expect(actions).toMatch(
       /document\.addEventListener\("click"[\s\S]*?closest<HTMLButtonElement>\("\[data-like-post\]"\)/);
     expect(actions).not.toMatch(
@@ -275,31 +275,115 @@ describe("mobile/tablet like+reply+bar (Henry 2026-12-17)", () => {
       .some((d) => d.prop === "fill")).toBe(true);
   });
   test("no bottom space: full-height flex, bar pinned by auto margin", () => {
-    expect(modalCss).toContain("min-height:100%;display:flex;flex-direction:column");
-    expect(modalCss).not.toContain("content-visibility: auto");
-    expect(modalCss).not.toContain("#comment-form:focus-within");
+    expect(modalCss.includes("min-height:100%;display:flex;flex-direction:column")).toBe(true);
+    expect(modalCss.includes("content-visibility: auto")).toBe(false);
+    expect(modalCss.includes("#comment-form:focus-within")).toBe(false);
     expect(comment).toContain('form.scrollIntoView({ block: "end" });');
   });
   test("viewer geometry has one owner in media.css, no lightbox cascade", () => {
     expect(layout.toLowerCase()).not.toContain("lightbox");
     // Viewer geometry guarded in media-viewer.test.ts.
     const mediaCss = read("../../../src/styles/media.css");
-    expect(mediaCss).not.toContain("--kb-inset");
+    expect(mediaCss.includes("--kb-inset")).toBe(false);
   });
   test("hung request cannot lock buttons; toast never eats taps", () => {
     // Kontrak G: timeout lives in the one foundation member-api wraps.
-    expect(memberApi).toContain("src/lib/api");
+    expect(memberApi.includes("src/lib/api")).toBe(true);
     expect(read("../../../src/lib/api.ts")).toContain("AbortSignal.timeout");
-    expect(toast).toContain("pointer-events:none");
-    expect(comment).toContain("finally { likeBtn.disabled = false; }");
+    expect(toast.includes("pointer-events:none")).toBe(true);
+    expect(comment.includes("finally { likeBtn.disabled = false; }")).toBe(true);
   });
 });
 
-describe("Batch C instant card shape", () => {
-  test("author, edit/delete menu, like + comment count present", () => {
-    expect(index.includes("data-viewer-name")).toBe(true);
-    expect(index.includes("editItem.dataset.editPost")).toBe(true);
-    expect(index.includes("data-card-comment-count")).toBe(true);
-    expect(index.includes("card.dataset.postId")).toBe(true);
+describe("Batch C instant card shape (superseded by Batch H)", () => {
+  test("server fragment carries author/menu/counts, not a client copy", () => {
+    expect(index.includes("hydrateSearchPosts")).toBe(true);
+    expect(index.includes("editItem.dataset.editPost")).toBe(false);
+  });
+});
+
+describe("Batch H instant renderer + count zero", () => {
+  const actions = read("../src/postcard-actions.ts");
+  const about = read("../../../src/pages/community/[slug]/about.astro");
+  const plans = read("../../../src/pages/community/[slug]/plans.astro");
+  const quests = read("../../../src/pages/community/[slug]/quests.astro");
+  const notif = read("../../../src/pages/community/[slug]/notifications.astro");
+  test("instant card is the server PostCard fragment, hand builder dead", () => {
+    // One renderer: publish fetches ?card=&partial=1 and inserts the
+    // server node; no client card shape may come back.
+    expect(index).toContain('url.searchParams.set("card", String(out.id))');
+    expect(index.includes("document.importNode(node, true)")).toBe(true);
+    expect(index).not.toContain('card.className = "post"');
+    expect(index.includes("Like <span data-like-count>0</span>")).toBe(false);
+    expect(index.includes("Comments <span data-card-comment-count>0</span>")).toBe(false);
+    // Gate-safe door: same gate clause as the feed list, null when
+    // the viewer may not open the post (no teaser leak).
+    expect(index.includes("hydrateSearchPosts([cardPostEarly]")).toBe(true);
+    // Filters respected: search/top never get a blind insert.
+    expect(index.includes("clear the search to see it")).toBe(true);
+    expect(index.includes("switch sort to New to see it")).toBe(true);
+    expect(index).toContain('c.classList.contains("post--pinned")');
+    // Fetch failure = honest toast, never a half card.
+    expect(index.includes("Posted — refresh to see it.")).toBe(true);
+  });
+  test("engagement zero hidden server-side, sync toggles both ways", () => {
+    expect(postCard.includes("hidden={post.like_count === 0}")).toBe(true);
+    expect(postCard.includes("hidden={post.comment_count === 0}")).toBe(true);
+    expect(postModal.match(/data-like-count hidden=\{post\.like_count === 0\}/g))
+      .toHaveLength(2);
+    expect(comment.includes("hidden={totalComments === 0}")).toBe(true);
+    expect(comment).toContain('totalComments === 0 ? "Comments"');
+    expect(actions.includes("count.hidden = state.count === 0")).toBe(true);
+    expect(actions.includes("span.hidden = state.count === 0")).toBe(true);
+    expect(actions.includes("el.hidden = total === 0")).toBe(true);
+    expect(comment.includes("(count as HTMLElement).hidden = total === 0")).toBe(true);
+  });
+  test("card like/pin/delete invalidate the modal cache by slug", () => {
+    expect(actions.includes("export function invalidatePostModal")).toBe(true);
+    expect(actions).toContain('"cm:post-invalidate"');
+    expect(actions.match(/invalidatePostModal\(/g)?.length)
+      .toBeGreaterThanOrEqual(4); // definition + like + pin + delete
+  });
+  test("scoped instant nodes carry cid: about/plans/quests/notifications", () => {
+    for (const src of [about, plans, quests, notif, index])
+      expect(src.includes("data-astro-cid")).toBe(true);
+    // About review: real name, never a permanent "You".
+    expect(about.includes("data-viewer-name={user.name || user.email}")).toBe(true);
+    expect(about).not.toContain('name.textContent = "You"');
+  });
+  test("guard: no new scoped-class client node without cid stamp", async () => {
+    // Repo scan: a file that createElement()s and assigns className
+    // must stamp data-astro-cid, use a global style, or inject its
+    // own <style>. Legacy allowlist = load-more end nodes in
+    // classroom/search (outside Batch H scope, ratchet-down only).
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = new URL("../../../", import.meta.url).pathname;
+    const allow = new Set([
+      // Legacy scoped end nodes, outside Batch H scope (ratchet).
+      "src/pages/community/[slug]/classroom/index.astro",
+      "src/pages/community/[slug]/search.astro",
+      // Global CSS classes, no cid needed: toc__link :global,
+      // cm-empty global, media.css global, cm-sheet global.
+      "src/components/PostArticle.astro",
+      "src/pages/community/[slug]/calendar.astro",
+      "plugins/community/src/media/viewer.ts",
+      "plugins/community/src/postcard-actions.ts",
+    ]);
+    const bad: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory()) { if (e.name !== "tests") walk(rel); continue; }
+        if (!/\.(astro|ts|tsx)$/.test(e.name)) continue;
+        const src = readFileSync(join(root, rel), "utf8");
+        if (!src.includes("createElement") || !/\.className\s*=/.test(src)) continue;
+        if (src.includes("data-astro-cid") || src.includes("is:global")
+          || src.includes('createElement("style")') || allow.has(rel)) continue;
+        bad.push(rel);
+      }
+    };
+    walk("src"); walk("plugins");
+    expect(bad).toEqual([]);
   });
 });

@@ -68,8 +68,8 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
 >
   <RichBody body="" />
   <h3 class="comments__head" tabindex="-1">
-    <span data-comment-count>{totalComments}</span>{" "}
-    <span data-comment-word>{totalComments === 1 ? "comment" : "comments"}</span>
+    <span data-comment-count hidden={totalComments === 0}>{totalComments}</span>{totalComments > 0 ? " " : ""}
+    <span data-comment-word>{totalComments === 0 ? "Comments" : totalComments === 1 ? "comment" : "comments"}</span>
   </h3>
   {totalComments > 0 && (
     <button type="button" class="comments__latest" data-latest-comments hidden>
@@ -269,8 +269,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       section.dataset.totalComments = String(total);
       const count = section.querySelector("[data-comment-count]");
       const word = section.querySelector("[data-comment-word]");
-      if (count) count.textContent = String(total);
-      if (word) word.textContent = total === 1 ? "comment" : "comments";
+      if (count) {
+        count.textContent = String(total);
+        (count as HTMLElement).hidden = total === 0;
+      }
+      if (word) word.textContent = total === 0 ? "Comments"
+        : total === 1 ? "comment" : "comments";
       syncPostCommentCount(section.dataset.post ?? "", section.dataset.postSlug ?? "", total);
       if (delta > 0) document.querySelectorAll<HTMLElement>(
         `article.post[data-post-id="${section.dataset.post ?? ""}"] [data-card-last-comment]`)

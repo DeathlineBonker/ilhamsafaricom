@@ -116,16 +116,16 @@ export async function runOptimistic(opts: {
  *  search card button(s) and the post-modal button — without reload. */
 export function syncPostLike(postId: string, state: { count: number; pressed: boolean }): void {
   document.querySelectorAll<HTMLButtonElement>(`[data-like-post="${postId}"]`).forEach((btn) => {
-    const count = btn.querySelector("[data-like-count]");
-    if (count) count.textContent = String(state.count);
+    const count = btn.querySelector<HTMLElement>("[data-like-count]");
+    if (count) { count.textContent = String(state.count); count.hidden = state.count === 0; }
     btn.setAttribute("aria-pressed", state.pressed ? "true" : "false");
     btn.classList.toggle("is-liked", state.pressed);
     btn.setAttribute("aria-label", `${state.pressed ? "Unlike" : "Like"} post, ${state.count} likes`);
   });
   const modalBtn = document.querySelector<HTMLButtonElement>(`#like[data-post="${postId}"]`);
   if (modalBtn) {
-    const span = modalBtn.querySelector("span");
-    if (span) span.textContent = String(state.count);
+    const span = modalBtn.querySelector<HTMLElement>("[data-like-count]");
+    if (span) { span.textContent = String(state.count); span.hidden = state.count === 0; }
     modalBtn.setAttribute("aria-pressed", state.pressed ? "true" : "false");
     modalBtn.classList.toggle("is-liked", state.pressed);
     modalBtn.setAttribute("aria-label", `${state.pressed ? "Unlike" : "Like"} post, ${state.count} likes`);
@@ -149,8 +149,8 @@ export function syncPostPin(postId: string, pinned: boolean): void {
 export function syncPostCommentCount(postId: string, slug: string, total: number): void {
   document.querySelectorAll<HTMLElement>(`article.post[data-post-id="${postId}"], article.post[data-post-href$="/feed/${slug}"]`)
     .forEach((card) => {
-      const el = card.querySelector("[data-card-comment-count]");
-      if (el) el.textContent = String(total);
+      const el = card.querySelector<HTMLElement>("[data-card-comment-count]");
+      if (el) { el.textContent = String(total); el.hidden = total === 0; }
     });
 }
 
@@ -180,6 +180,16 @@ export function openPostDetail(href: string, edit = false): { href: string; edit
 
 const INTERACTIVE_SELECTOR =
   "a, button, input, select, textarea, label, summary, [role='menu'], .share";
+
+/** Batch H: a card like/pin/delete must not leave the modal cache
+ *  replaying the stale fragment (layout owns the cache + listener;
+ *  the slug detail names which post died). */
+export function invalidatePostModal(card: HTMLElement | null): void {
+  const href = card?.dataset.postHref ?? "";
+  const slug = href.split("/feed/")[1]?.split(/[?#]/)[0];
+  if (slug) document.dispatchEvent(new CustomEvent("cm:post-invalidate",
+    { detail: { slug: decodeURIComponent(slug) } }));
+}
 
 export function initPostCardActions(): void {
   // Bind once: a second init would double-toggle every like.
@@ -242,12 +252,14 @@ export function initPostCardActions(): void {
     if (pinBtn) {
       const postId = pinBtn.dataset.pinPost ?? "";
       const wasPinned = pinBtn.dataset.pinned === "1";
+      const pinCard = pinBtn.closest<HTMLElement>(".post[data-post-href]");
       await runOptimistic({
         apply: () => syncPostPin(postId, !wasPinned),
         rollback: () => syncPostPin(postId, wasPinned),
         request: () => postAction({ action: "pin-post", post_id: postId, pinned: !wasPinned }),
         failMessage: "Pin failed.",
       });
+      invalidatePostModal(pinCard);
       return;
     }
     const deleteBtn = target.closest<HTMLElement>("[data-delete-post]");
@@ -256,7 +268,10 @@ export function initPostCardActions(): void {
       if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", danger: true }))) return;
       (deleteBtn as HTMLButtonElement).disabled = true;
       const res = await postAction({ action: "delete-post", post_id: deleteBtn.dataset.deletePost });
-      if (res?.ok) deleteBtn.closest(".post")?.remove(); else { (deleteBtn as HTMLButtonElement).disabled = false; actionFeedback(res, await errorText(res, "Delete failed.")); }
+      if (res?.ok) {
+        invalidatePostModal(deleteBtn.closest<HTMLElement>(".post[data-post-href]"));
+        deleteBtn.closest(".post")?.remove();
+      } else { (deleteBtn as HTMLButtonElement).disabled = false; actionFeedback(res, await errorText(res, "Delete failed.")); }
       return;
     }
     const reportBtn = target.closest<HTMLButtonElement>("[data-report-post]");
@@ -276,6 +291,7 @@ export function initPostCardActions(): void {
       const prevCount = Number(btn.querySelector("[data-like-count]")?.textContent ?? 0);
       const wasPressed = btn.getAttribute("aria-pressed") === "true";
       btn.disabled = true;
+      const likeCard = btn.closest<HTMLElement>(".post[data-post-href]");
       try { await runOptimistic({
         apply: () => syncPostLike(postId, { count: prevCount + (wasPressed ? -1 : 1), pressed: !wasPressed }),
         rollback: () => syncPostLike(postId, { count: prevCount, pressed: wasPressed }),
@@ -286,7 +302,7 @@ export function initPostCardActions(): void {
         },
         failMessage: "Like failed. Try again.",
       });
-      } finally { btn.disabled = false; }
+      } finally { btn.disabled = false; invalidatePostModal(likeCard); }
     }
   });
 }
