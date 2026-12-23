@@ -385,6 +385,7 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
 <script>
   import { api, readEnvelope } from "../../../../../plugins/community/src/member-api";
   import { pushEscape } from "../../../../../plugins/community/src/escape-stack";
+  import { lockScroll, unlockScroll } from "../../../../../plugins/community/src/dialog";
   import { installOverlay } from "../../../../../plugins/community/src/overlay";
   import { onPageLoad } from "../../../../../plugins/community/src/page-init";
   import { navigate } from "astro:transitions/client";
@@ -404,7 +405,7 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
   const COLLAPSED_KEY = "sdq:course-outline-collapsed";
   const drawerMode = () => !!outlinePanel && getComputedStyle(outlinePanel).position === "fixed";
   const drawerOpen = () => !!courseRoot?.hasAttribute("data-outline-open");
-  let lockedScroll: { html: string; body: string } | null = null;
+  let drawerLocked = false;
   let popDrawerEscape: (() => void) | null = null;
   const setInert = (on: boolean) => {
     document.querySelectorAll<HTMLElement>("[data-coursebar], [data-lesson-section]")
@@ -420,10 +421,8 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
     courseRoot.setAttribute("data-outline-open", "");
     outlinePanel.setAttribute("role", "dialog");
     outlinePanel.setAttribute("aria-modal", "true");
-    lockedScroll = { html: document.documentElement.style.overflow, body: document.body.style.overflow };
-    document.documentElement.style.overflow = "hidden";
-    document.body.style.overflow = "hidden";
-    outlineClose?.focus();
+    lockScroll(); drawerLocked = true;
+    outlineClose?.focus({ preventScroll: true });
     setInert(true);
     // Drawer is a popup layer: Escape via the one stack.
     popDrawerEscape?.();
@@ -436,13 +435,9 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
     outlinePanel.removeAttribute("role");
     outlinePanel.removeAttribute("aria-modal");
     setInert(false);
-    if (lockedScroll) {
-      document.documentElement.style.overflow = lockedScroll.html;
-      document.body.style.overflow = lockedScroll.body;
-      lockedScroll = null;
-    }
+    if (drawerLocked) { unlockScroll(); drawerLocked = false; }
     popDrawerEscape?.(); popDrawerEscape = null;
-    if (returnFocus) outlineToggle?.focus();
+    if (returnFocus && outlineToggle?.isConnected) outlineToggle.focus({ preventScroll: true });
     syncToggle();
   };
   outlineToggle?.addEventListener("click", () => {

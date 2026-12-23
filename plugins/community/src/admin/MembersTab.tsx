@@ -14,6 +14,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "../../../../src/components/ui/table";
 import { confirmDialog } from "../confirm-dialog";
+import { replaceUrl } from "../url-state";
 import {
   Badge, DecisionDialog, Disclosure, EmptyState, ErrorAlert, Row,
   SectionHeader, SidePanel, Skeleton, WindowTabs, actionsClass,
@@ -122,7 +123,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     if (page > 1) p.set("page", String(page));
     const qs = p.toString();
     const base = `#members${selection ? `/${selection}` : ""}`;
-    window.history.replaceState(null, "", qs ? `${base}?${qs}` : base);
+    replaceUrl(qs ? `${base}?${qs}` : base);
   }, [search, tier, status, sort, page, selection]);
 
   const filter = useCallback(

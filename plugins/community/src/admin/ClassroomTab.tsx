@@ -25,6 +25,7 @@ import { Label } from "../../../../src/components/ui/label";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "../../../../src/components/ui/toggle-group";
 import { confirmDialog } from "../confirm-dialog";
+import { replaceUrl } from "../url-state";
 import {
   Badge, BloomSelect, CategoryManager, EditorWindow, EmptyState, ErrorAlert, Field, OverflowMenu, Row, TopicPicker,
   SectionHeader, Skeleton, TreeAddRow, TreeGroup, WindowTabs, bulkBarClass,
@@ -266,7 +267,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     if (page > 1) p.set("page", String(page));
     const qs = p.toString();
     const base = `#classroom${selection ? `/${selection}` : ""}`;
-    window.history.replaceState(null, "", qs ? `${base}?${qs}` : base);
+    replaceUrl(qs ? `${base}?${qs}` : base);
   }, [search, statusFilter, tierFilter, topicFilter, page, selection]);
 
   const formDirty = !!form && JSON.stringify(form) !== formSaved;

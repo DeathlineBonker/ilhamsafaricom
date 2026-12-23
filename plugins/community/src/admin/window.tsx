@@ -37,6 +37,7 @@ import { Label } from "../../../../src/components/ui/label";
 import { Card } from "../../../../src/components/ui/card";
 import { call } from "./api";
 import { confirmDialog } from "../confirm-dialog";
+import { lockScroll, unlockScroll } from "../dialog";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { BLOOM_LEVELS, TIER_LABELS, bloomBand, type BloomLevel, type Category, type CategoryKind, type TopicRef } from "../rules";
 import { Skeleton as FoundationSkeleton } from "../../../../src/components/ui/skeleton";
@@ -478,21 +479,24 @@ const LAYER_ABOVE = "dialog[open], .wys__panel, .wys__menu, [data-resource-picke
 const layerAboveOpen = () =>
   typeof document !== "undefined" && !!document.querySelector(LAYER_ABOVE);
 
-// Scroll lock, refcounted across nested windows (remove dialog
-// inside the member sheet): unlock only when the last one closes.
-let lockCount = 0;
-let prevOverflow = "";
+// Scroll lock is dialog.ts's one refcount (nested windows, a
+// confirm above a window, a viewer above a modal all share it);
+// focus return is manual with preventScroll so closing a window
+// never moves the page scroll (Radix's own return would).
 function useScrollLock() {
+  const [returnFocus] = useState<HTMLElement | null>(() =>
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+      && document.activeElement !== document.body
+      ? document.activeElement : null);
   useEffect(() => {
-    if (lockCount++ === 0) {
-      prevOverflow = document.body.style.overflow ?? "";
-      document.body.style.overflow = "hidden";
-    }
+    lockScroll();
     return () => {
-      if (--lockCount === 0) document.body.style.overflow = prevOverflow;
+      unlockScroll();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     };
-  }, []);
+  }, [returnFocus]);
 }
+const preventCloseAutoFocus = (e: Event) => e.preventDefault();
 
 function WindowOverlay({ onClick }: { onClick: () => void }) {
   // Portal to body: a fixed overlay inside the keep-alive tab tree
@@ -516,7 +520,7 @@ function focusInitial(e: Event) {
   const target = content.querySelector<HTMLElement>(
     "[autofocus], input:not([type=hidden]):not([type=file]), textarea, [contenteditable=true]",
   );
-  (target ?? content).focus();
+  (target ?? content).focus({ preventScroll: true });
 }
 
 const guardEscape = (e: KeyboardEvent) => {
@@ -559,6 +563,7 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
         onPointerDownOutside={guardOutside}
         onFocusOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={focusInitial}
+        onCloseAutoFocus={preventCloseAutoFocus}
         className={cn(
           "z-50 flex flex-col gap-0 overflow-hidden p-0 [&>button]:hidden",
           expanded
@@ -629,6 +634,7 @@ export function SidePanel({ title, onClose, footer, children }: {
         onPointerDownOutside={guardOutside}
         onFocusOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={focusInitial}
+        onCloseAutoFocus={preventCloseAutoFocus}
         className="z-50 flex w-[min(560px,100vw)] flex-col gap-0 p-0 sm:max-w-none [&>button]:hidden"
       >
         <div className="flex items-center justify-between gap-3 border-b px-5 py-3">
@@ -676,6 +682,7 @@ export function DecisionDialog({ title, onClose, children }: {
         onPointerDownOutside={guardOutside}
         onFocusOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={focusInitial}
+        onCloseAutoFocus={preventCloseAutoFocus}
         className="z-50 flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] max-w-none flex-col gap-3 overflow-y-auto p-5 max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:rounded-b-none [&>button]:hidden"
       >
         <DialogTitle className="text-base">{title}</DialogTitle>

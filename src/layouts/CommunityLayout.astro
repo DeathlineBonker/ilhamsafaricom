@@ -385,6 +385,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // (hover/focus/click on an editor or its open trigger).
   import { installLazyEditors } from "../../plugins/community/src/editor-loader";
   import { closeDialog, installViewportSync, openDialog } from "../../plugins/community/src/dialog";
+  import { replaceUrl, syncHistoryScroll } from "../../plugins/community/src/url-state";
   import { showToast } from "../../plugins/community/src/toast";
   import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
   import { clearIntentCookiesClient } from "../../plugins/community/src/intent";
@@ -404,11 +405,24 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   let bellCache: { at: number; items: BellItem[] } | null = null;
   let bellInFlight: Promise<BellItem[]> | null = null;
   let settingsLoaded = false;
-  let postPushed = false;
+  // Post layer history (scroll restoration contract): the modal
+  // owns exactly one history entry above the page it was opened
+  // from. postLayer = that entry while the modal is open;
+  // closedPostLayer = the same entry after Back/X/backdrop/Escape
+  // traversed off it, so Forward can reopen the same post.
+  // pendingLayerCloseSeq = a close that called history.back() and
+  // whose popstate has not landed yet (close A -> open B race).
+  // popstateClosingSeq = a Back traversal currently closing the
+  // modal, so its close event must not history.back() again.
+  type PostLayer = { seq: number; href: string; baseHref: string };
+  let postLayer: PostLayer | null = null;
+  let closedPostLayer: PostLayer | null = null;
+  let pendingLayerCloseSeq = 0;
+  let popstateClosingSeq = 0;
+  let layerSeq = 0;
   let directPost = false;
   let openSeq = 0;
   let currentPostHref = "";
-  let expectedPopstates = 0;
   let postTrigger: HTMLElement | null = null;
   const loadedFragmentScripts = new Set<string>();
   const pendingFragmentScripts = new Map<string, Promise<boolean>>();
@@ -495,7 +509,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       tabs.classList.toggle("cm__tabs--fade-r", tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 4);
       tabs.classList.toggle("cm__tabs--fade-l", tabs.scrollLeft > 4);
     };
-    tabs.querySelector(".cm__tab--active")?.scrollIntoView({ inline: "center", block: "nearest" });
+    // Horizontal only: scrollIntoView also moved the window
+    // vertically (the scroll-to-top lurch after modal close).
+    const activeTab = tabs.querySelector<HTMLElement>(".cm__tab--active");
+    if (activeTab) tabs.scrollLeft = Math.max(0,
+      activeTab.offsetLeft - (tabs.clientWidth - activeTab.clientWidth) / 2);
     fade();
     tabs.addEventListener("scroll", fade, { passive: true });
     addEventListener("resize", fade);
@@ -948,7 +966,15 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       + '<p class="cm-post-skeleton__label">Loading…</p>';
     return wrap;
   };
-  const openPost = async (href: string, trigger: HTMLElement, editIntent = false) => {
+  const layerHistoryState = (layer: PostLayer) => ({
+    ...(history.state && typeof history.state === "object" ? history.state : { index: 0 }),
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    cmPost: layer.href,
+    cmPostLayer: true,
+    seq: layer.seq,
+  });
+  const openPost = async (href: string, trigger: HTMLElement, editIntent = false, reopenLayer: PostLayer | null = null) => {
     refreshPostEls();
     if (!postModal || !postContent) return false;
     const modal = postModal;
@@ -997,11 +1023,29 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     } else {
       content.replaceChildren(postSkeleton());
     }
-    // One dialog wiring; geometry unchanged, focus return stays
-    // with the close handler below (postTrigger).
-    openDialog(modal, { returnFocus: false });
-    history.pushState({ ...history.state, cmPost: href, seq }, "", href);
-    postPushed = true;
+    // One dialog wiring; dialog.ts owns focus return
+    // (preventScroll, so closing never moves the page).
+    const wasOpen = modal.open;
+    openDialog(modal, { returnFocus: trigger });
+    if (reopenLayer) {
+      // Forward traversal landed back on the layer entry: the
+      // entry already exists, reopening must not push another.
+      postLayer = reopenLayer;
+    } else if (wasOpen && postLayer) {
+      // Post-to-post inside the open modal: same single layer
+      // entry, retargeted — Back still closes to the base page.
+      postLayer = { seq: ++layerSeq, href, baseHref: postLayer.baseHref };
+      history.replaceState(layerHistoryState(postLayer), "", href);
+    } else {
+      // Sync the base entry's saved scroll to where the member
+      // actually is, then push the one layer entry above it.
+      // Index matches the base entry so the router's history
+      // index never shifts under the layer.
+      syncHistoryScroll();
+      postLayer = { seq: ++layerSeq, href, baseHref: location.href };
+      history.pushState(layerHistoryState(postLayer), "", href);
+    }
+    closedPostLayer = null;
     if (warm) return true;
     try {
       const html = await fetchPostPartial(slug, extra);
@@ -1089,10 +1133,73 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     openSeq++;
     // Cache survives close; explicit invalidation on mutation below
     // (cm:post-invalidate) keeps like/comment/edit from replaying stale.
-    if (postPushed) { postPushed = false; expectedPopstates++; history.back(); }
-    else if (directPost) { directPost = false; history.replaceState(history.state, "", communityBase); }
-    postTrigger?.focus();
+    // Focus return is dialog.ts's (preventScroll); no second owner.
+    if (postLayer && popstateClosingSeq === postLayer.seq) {
+      // Back already traversed off the layer entry: record it for
+      // Forward, never history.back() a second time.
+      closedPostLayer = postLayer;
+      postLayer = null;
+      popstateClosingSeq = 0;
+    } else if (postLayer) {
+      // X / backdrop / Escape: one path — traverse off the layer
+      // entry; the guard consumes the popstate (no navigation,
+      // no swap, scroll untouched).
+      pendingLayerCloseSeq = postLayer.seq;
+      history.back();
+    } else if (directPost) {
+      directPost = false;
+      replaceUrl(communityBase);
+    }
   });
+  // Layer traversal handler, delegated by the Base popstate guard
+  // (registered before ClientRouter). Returns true only for
+  // traversals this layer owns; everything else reaches the router.
+  const handlePostLayerPopstate = (e: PopStateEvent): boolean => {
+    refreshPostEls();
+    const state = e.state as { cmPostLayer?: boolean; seq?: number } | null;
+    if (pendingLayerCloseSeq) {
+      const pending = pendingLayerCloseSeq;
+      pendingLayerCloseSeq = 0;
+      if (postModal?.open && postLayer && postLayer.seq !== pending) {
+        // Close A -> open B race: the stale traversal landed on
+        // A's entry while B is open; restore B's entry in place.
+        history.replaceState(layerHistoryState(postLayer), "", postLayer.href);
+        return true;
+      }
+      if (!postModal?.open && postLayer?.seq === pending) {
+        closedPostLayer = postLayer;
+        postLayer = null;
+        return true;
+      }
+      return false;
+    }
+    if (postModal?.open && postLayer) {
+      // Back from the layer entry. Close the topmost layer first
+      // through the one Escape stack (viewer/menu/confirm/edit
+      // above the modal, else the modal itself).
+      popstateClosingSeq = postLayer.seq;
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      if (postModal.open) {
+        // A layer above consumed it; modal stays, so the layer
+        // entry goes back on the stack for the next Back.
+        popstateClosingSeq = 0;
+        history.pushState(layerHistoryState(postLayer), "", postLayer.href);
+      }
+      return true;
+    }
+    if (!postModal?.open && closedPostLayer
+      && state?.cmPostLayer && state.seq === closedPostLayer.seq) {
+      // Forward back onto the layer entry: reopen the same post
+      // over the same page, no new entry.
+      const layer = closedPostLayer;
+      closedPostLayer = null;
+      void openPost(layer.href, postTrigger ?? document.body, false, layer);
+      return true;
+    }
+    return false;
+  };
+  (window as unknown as { __cmPostLayerHandler?: typeof handlePostLayerPopstate })
+    .__cmPostLayerHandler = handlePostLayerPopstate;
   if (once) document.addEventListener("cm:post-invalidate", (e) => {
     const slug = (e as CustomEvent<{ slug?: string }>).detail?.slug
       ?? location.pathname.split("/").filter(Boolean).pop() ?? "";
@@ -1100,17 +1207,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (key.endsWith(`\0${slug}`) || key.includes(`\0${slug}&`)) postCache.delete(key);
   });
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
-  if (once) addEventListener("popstate", () => {
-    refreshPostEls();
-    // A popstate we caused by closing must not close a post opened
-    // immediately after (close A -> open B race).
-    if (expectedPopstates > 0) {
-      expectedPopstates--;
-      if (postModal?.open && currentPostHref) history.replaceState(history.state, "", currentPostHref);
-      return;
-    }
-    if (postModal?.open) { postPushed = false; closeDialog(postModal); }
-  });
   // Card body clicks arrive here from postcard-actions: same modal,
   // same fragment, never a document navigation.
   if (once) document.addEventListener("cm:open-post", (e) => {
@@ -1137,7 +1233,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const directEdit = directParams.get("edit") === "1";
     openDialog(postModal, { returnFocus: false });
     directPost = true;
-    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; history.replaceState({ ...history.state, cmPost: slug }, "", currentPostHref); }
+    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; replaceUrl(currentPostHref); }
     if (directEdit) document.dispatchEvent(new CustomEvent("cm:edit-post", { detail: { href: currentPostHref } }));
   }
   // Rich-content tables scroll inside a wrapper instead of stretching
@@ -1156,12 +1252,19 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     tabsCleanup?.();
     postIo?.disconnect();
     if (postModal?.open) openSeq++;
-    postPushed = false;
+    // Swap invalidates the layer: its base DOM is being replaced,
+    // so a later Back to the slug entry is a normal page
+    // navigation through the router, never a modal over the
+    // wrong page.
+    postLayer = null;
+    closedPostLayer = null;
+    pendingLayerCloseSeq = 0;
+    popstateClosingSeq = 0;
     directPost = false;
     // Dialog terbuka (gate/settings/post) ditutup lewat wiring
     // resmi sebelum DOM dibuang: Escape stack + scroll-lock tidak
     // bocor ke halaman berikutnya. postPushed sudah false di atas
-    // supaya close handler post tidak history.back() melawan router.
+    // supaya close handler post tidak history.back() melawan router (postLayer sudah null).
     document.querySelectorAll<HTMLDialogElement>("dialog[open]")
       .forEach((d) => closeDialog(d));
   };

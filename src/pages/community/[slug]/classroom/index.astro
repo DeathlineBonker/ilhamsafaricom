@@ -154,6 +154,7 @@ const jsonLd = courses.length ? itemListJsonLd({
 <script>
   import { apiFetch } from "../../../../../src/lib/api";
   import { onPageLoad } from "../../../../../plugins/community/src/page-init";
+  import { replaceUrl } from "../../../../../plugins/community/src/url-state";
   // Load more (pagination phase 3, feed pattern): fetch the same URL
   // with the next cursor and append its cards; gate triggers are
   // document-delegated so appended locked cards work. No-JS / fetch
@@ -184,7 +185,7 @@ const jsonLd = courses.length ? itemListJsonLd({
             if (id) seen.add(id);
             list.appendChild(document.importNode(card, true));
           }
-          history.replaceState(null, "", btn.href);
+          replaceUrl(btn.href);
           const next = doc.querySelector<HTMLAnchorElement>("[data-load-more]");
           if (next) {
             btn.href = next.href;

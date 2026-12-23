@@ -28,7 +28,8 @@ class FakeEl {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn(e);
     return e;
   }
-  focus() { this.focused = true; }
+  focusOpts: any = null;
+  focus(opts?: any) { this.focused = true; this.focusOpts = opts ?? null; }
   contains(node: any) { return node === this; }
 }
 
@@ -52,7 +53,7 @@ const win = new FakeEl() as any;
 (globalThis as any).document = doc;
 (globalThis as any).window = win;
 
-const { openDialog, closeDialog } = await import("../src/dialog");
+const { openDialog, closeDialog, lockScroll, unlockScroll } = await import("../src/dialog");
 // Overlay menus/tooltip/edit register on this stack through
 // overlay.ts registerOverlayLayer; importing overlay here would
 // pull Floating UI into this fake-DOM file (menu/tooltip behaviour
@@ -288,7 +289,8 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     // cookie -> class before paint, swap drops the class,
     // astro:after-swap restores it, delegated toggle flips both.
     const base = readSrc("../../../src/layouts/Base.astro");
-    const script = base.match(/<script is:inline>([\s\S]*?__sdqTheme[\s\S]*?)<\/script>/)?.[1] ?? "";
+    const script = [...base.matchAll(/<script is:inline>([\s\S]*?)<\/script>/g)]
+      .map((m) => m[1]).find((s) => s.includes("__sdqTheme")) ?? "";
     expect(script.length).toBeGreaterThan(0);
     // One owner: the old second toggle script is gone.
     expect(base).not.toContain("THEME_REGEX");
@@ -446,5 +448,64 @@ describe("batch D Settings Escape", () => {
     escape();
     expect(dlg.open).toBe(false);
     doc.activeElement = null;
+  });
+});
+
+describe("scroll restoration ownership (2026-12-23 contract)", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const walkSrc = (dir: string, out: string[] = []): string[] => {
+    for (const name of readdirSync(new URL(dir, import.meta.url))) {
+      const path = join(dir, name);
+      const url = new URL(path, import.meta.url);
+      if (statSync(url).isDirectory()) walkSrc(path, out);
+      else if (/\.(ts|tsx|astro)$/.test(name)) out.push(path);
+    }
+    return out;
+  };
+  const allSrc = () => [
+    ...walkSrc("../src"), ...walkSrc("../../../src"), ...walkSrc("../../payment/src"),
+  ];
+  const hits = (re: RegExp) => allSrc().filter((path) => re.test(read(path)));
+
+  test("one scroll-lock refcount shared by dialog + non-dialog layers", () => {
+    const trigger = new FakeEl() as any;
+    doc.activeElement = trigger;
+    const dlg = new FakeDialog() as any;
+    openDialog(dlg);
+    lockScroll(); // viewer/drawer/window layer above the dialog
+    closeDialog(dlg);
+    expect(body.style.overflow).toBe("hidden"); // layer still holds it
+    // Focus return never moves page scroll.
+    expect(trigger.focusOpts).toEqual({ preventScroll: true });
+    unlockScroll();
+    expect(body.style.overflow).toBe("");
+    doc.activeElement = null;
+  });
+
+  test("guard registers inline before ClientRouter; consumption lives only there", () => {
+    const base = read("../../../src/layouts/Base.astro");
+    const guardAt = base.indexOf("__cmPopstateGuard");
+    expect(guardAt).toBeGreaterThanOrEqual(0);
+    expect(guardAt).toBeLessThan(base.indexOf("<ClientRouter"));
+    // The guard script is classic inline (runs at parse, before the
+    // deferred router module) — ordering is the foundation.
+    const guardScript = base.lastIndexOf("<script is:inline>", guardAt);
+    expect(guardScript).toBeGreaterThanOrEqual(0);
+    expect(base.slice(guardScript, guardAt).includes("</script>")).toBe(false);
+    expect(hits(/stopImmediatePropagation/)).toEqual(["../../../src/layouts/Base.astro"]);
+  });
+
+  test("history writes have one door each; dead patterns stay dead", () => {
+    expect(hits(/replaceState\(\s*null/)).toEqual([]);
+    // pushState: post layer entry + the deliberate Manage hash only.
+    expect(hits(/\.pushState\(/).sort()).toEqual([
+      "../../../src/layouts/CommunityLayout.astro", "../src/admin.tsx",
+    ]);
+    // Scroll-lock overflow writes: dialog.ts alone.
+    expect(hits(/\.style\.overflow\s*=/)).toEqual(["../src/dialog.ts"]);
+    // Tab strip moves horizontally only, never the window.
+    const layout = read("../../../src/layouts/CommunityLayout.astro");
+    expect(layout.includes("tabs.scrollLeft")).toBe(true);
+    expect(/\.cm__tab--active"\)\?\.scrollIntoView/.test(layout)).toBe(false);
   });
 });

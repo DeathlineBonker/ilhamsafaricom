@@ -351,6 +351,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
   import { actionFeedback, initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   import { api, apiFetch, memberJson } from "../../../../plugins/community/src/member-api";
   import { closeDialog, openDialog } from "../../../../plugins/community/src/dialog";
+  import { replaceUrl } from "../../../../plugins/community/src/url-state";
   import { installOverlay } from "../../../../plugins/community/src/overlay";
   import { clearDraft, draftKey, loadTextDraft, pruneDrafts, saveTextDraft } from "../../../../plugins/community/src/editor-drafts";
   import { onPageLoad } from "../../../../plugins/community/src/page-init";
@@ -390,7 +391,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
           if (href) seen.add(href);
           list.appendChild(document.importNode(card, true));
         }
-        history.replaceState(null, "", btn.href);
+        replaceUrl(btn.href);
         const next = doc.querySelector<HTMLAnchorElement>("[data-load-more]");
         if (next) {
           btn.href = next.href;

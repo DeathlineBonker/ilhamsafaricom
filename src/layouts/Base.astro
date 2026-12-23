@@ -177,6 +177,25 @@ const wordmarkLength = [...siteTitle].length;
 			))
 		}
 		<EmDashHead page={pageCtx} />
+		{clientRouter && (
+			<script is:inline>
+				// Post-layer popstate guard (scroll restoration contract):
+				// this classic inline script registers before the
+				// ClientRouter module (modules are deferred), so a
+				// traversal the post layer consumes never reaches the
+				// router — Back closes the modal instead of navigating
+				// the page underneath it. Every other popstate passes
+				// through untouched. Handler lives in CommunityLayout.
+				(function () {
+					if (window.__cmPopstateGuard) return;
+					window.__cmPopstateGuard = true;
+					addEventListener("popstate", function (e) {
+						var handler = window.__cmPostLayerHandler;
+						if (handler && handler(e)) e.stopImmediatePropagation();
+					});
+				})();
+			</script>
+		)}
 		{clientRouter && <ClientRouter fallback="swap" />}
 		{jsonLd && <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />}
 		<Font cssVariable="--font-body" preload />

@@ -73,6 +73,7 @@ const olderHref = nextCursor
     import { actionFeedback } from "../../../../plugins/community/src/postcard-actions";
     import { api, apiFetch } from "../../../../plugins/community/src/member-api";
     import { onPageLoad } from "../../../../plugins/community/src/page-init";
+    import { replaceUrl } from "../../../../plugins/community/src/url-state";
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
     onPageLoad(() => {
@@ -166,7 +167,7 @@ const olderHref = nextCursor
         ntMore.dataset.showing = String(showing);
         const count = ntMore.querySelector("[data-nt-count]");
         if (count) count.textContent = `Showing ${showing} of ${total}`;
-        history.replaceState(null, "", loadOlder.href);
+        replaceUrl(loadOlder.href);
         const next = doc.querySelector<HTMLAnchorElement>("[data-load-older]");
         if (next?.dataset.nextCursor) {
           loadOlder.href = next.href;

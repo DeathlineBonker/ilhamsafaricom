@@ -203,6 +203,7 @@ const aboutJsonLd = privateGate ? null : {
     import { renderExcerptHtml } from "../../../../plugins/community/src/portable";
     import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
     import { onPageLoad } from "../../../../plugins/community/src/page-init";
+    import { replaceUrl } from "../../../../plugins/community/src/url-state";
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
     onPageLoad(() => {
@@ -265,7 +266,7 @@ const aboutJsonLd = privateGate ? null : {
           end.textContent = "No more reviews.";
           section.appendChild(end);
         }
-        window.history.replaceState(null, "", url.toString());
+        replaceUrl(url.toString());
       } catch {
         btn.disabled = false;
         btn.textContent = "Could not load — try again";

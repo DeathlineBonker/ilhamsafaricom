@@ -4,6 +4,7 @@
 import { embedCategory, embedSrc } from "./registry";
 import type { EmbedProvider } from "./model";
 import { pushEscape } from "../escape-stack";
+import { lockScroll, unlockScroll } from "../dialog";
 
 // Watermark penonton (kontrak media 2026-12-22, keputusan Henry):
 // nama member sebagai lapisan samar di atas player video — embed
@@ -179,16 +180,18 @@ export function installMediaViewer(root: Document = document) {
   let popEscape: (() => void) | null = null;
   const open = (items: typeof gallery, at: number, from: HTMLElement) => {
     gallery = items; index = at; trigger = from;
-    viewer.hidden = false; document.documentElement.style.overflow = "hidden";
+    viewer.hidden = false; lockScroll();
     // Kontrak G: Escape closes only the topmost layer (viewer above
     // the post modal closes first, modal on the next press).
     popEscape ??= pushEscape(() => close());
-    show(); viewer.querySelector<HTMLElement>("[data-media-viewer-close]")?.focus();
+    show(); viewer.querySelector<HTMLElement>("[data-media-viewer-close]")?.focus({ preventScroll: true });
   };
   const close = () => {
+    if (viewer.hidden) return;
     popEscape?.(); popEscape = null;
     viewer.hidden = true; img.removeAttribute("src");
-    document.documentElement.style.overflow = ""; trigger?.focus();
+    unlockScroll();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   };
   const step = (d: number) => { index = (index + d + gallery.length) % gallery.length; show(); };
   // LT-17: swap membuang viewer ini; tutup resmi supaya Escape

@@ -53,7 +53,7 @@ describe("perf contract A-D", () => {
     // Direct link: edit intent is read before the URL is cleaned.
     const direct = layout.slice(layout.indexOf("// Direct link:"));
     expect(direct.indexOf('directParams.get("edit")'))
-      .toBeLessThan(direct.indexOf("history.replaceState"));
+      .toBeLessThan(direct.indexOf("replaceUrl"));
   });
   test("A: fragment scripts load once, no cache-bust re-execution", () => {
     expect(layout).toContain("loadedFragmentScripts");
@@ -63,7 +63,12 @@ describe("perf contract A-D", () => {
     expect(editorLoader).toContain('el.closest("#cm-post-modal")');
   });
   test("A: history race guard + cache invalidation, clear only on viewer change", () => {
-    expect(layout).toContain("expectedPopstates");
+    // Scroll restoration revision: the old expected-popstate
+    // counter is dead; consumption/anti-double-back flags own the
+    // close A -> open B race instead.
+    expect(layout.includes("expectedPopstates")).toBe(false);
+    expect(layout.includes("pendingLayerCloseSeq")).toBe(true);
+    expect(layout.includes("popstateClosingSeq")).toBe(true);
     expect(layout).toContain("cm:post-invalidate");
     // Fragment HTML is viewer-specific, so an account change must
     // clear it — but that is the ONLY clear: exactly one call,

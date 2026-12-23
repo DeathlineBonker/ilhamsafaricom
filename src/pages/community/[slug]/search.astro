@@ -198,6 +198,7 @@ const loadMoreHref = feed.nextCursor
 <script>
   import { initPostCardActions } from "../../../../plugins/community/src/postcard-actions";
   import { onPageLoad } from "../../../../plugins/community/src/page-init";
+  import { replaceUrl } from "../../../../plugins/community/src/url-state";
   import { apiFetch } from "../../../../plugins/community/src/member-api";
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
   // (script module tidak jalan ulang sesudah router swap).
@@ -231,7 +232,7 @@ const loadMoreHref = feed.nextCursor
           if (href) seen.add(href);
           list.appendChild(document.importNode(card, true));
         }
-        history.replaceState(null, "", btn.href);
+        replaceUrl(btn.href);
         const next = doc.querySelector<HTMLAnchorElement>("[data-load-more]");
         if (next) {
           btn.href = next.href;
