@@ -170,12 +170,14 @@ function GateControl({ target, id, own, chain, sourceNames, busy, onSave }: {
   );
 }
 
-export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwner = false }: {
+export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, active = true }: {
   notify: (msg: string) => void;
   selection: string;
   onSelect: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   isOwner?: boolean;
+  /** Keep-alive tab is visible again (Batch N stale refetch). */
+  active?: boolean;
 }) {
   // Gate Stage 4: copy canonical course/module/lesson link (absolute URL,
   // paste-ready for mentions/sharing). Clipboard fallback = prompt.
@@ -195,11 +197,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [statusFilter, setStatusFilter] = useState(initial.get("status") ?? "");
   const [tierFilter, setTierFilter] = useState(initial.get("tier") ?? "");
   const [topicFilter, setTopicFilter] = useState(initial.get("topic") ?? "");
-  const [courseTopics, setCourseTopics] = useState<Category[]>([]);
-  useEffect(() => {
+  const [courseTopics, setCourseTopics] = useState<Category[] | null>(null);
+  const [topicsError, setTopicsError] = useState("");
+  const loadTopics = useCallback(() => {
     void call<Category[]>("categories", { action: "list", kind: "course" })
-      .then(setCourseTopics).catch(() => undefined);
+      .then((rows) => { setCourseTopics(rows); setTopicsError(""); })
+      .catch((e) => setTopicsError(
+        e instanceof Error ? e.message : "Could not load course topics."));
   }, []);
+  useEffect(() => { loadTopics(); }, [loadTopics]);
   const [loading, setLoading] = useState(true);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [selectedCourse, setSelectedCourse] = useState<CourseRow | null>(null);
@@ -220,6 +226,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   // and never shows the previous course's outline as the new one's.
   const [detailFor, setDetailFor] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
   const detailForRef = useRef("");
   const [moduleTitle, setModuleTitle] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
@@ -289,7 +296,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           tier: q.tier || undefined, page: q.page, page_size: 25 },
       );
       if (seq !== loadSeq.current) return; // stale response: a newer search owns the list
-      setCourses(out.courses);
+      setCourses(out.courses); setError("");
       setTotal(out.total);
       setPages(out.pages);
       if (out.page !== q.page) setPage(out.page);
@@ -316,7 +323,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     let live = true;
     void call<CourseRow | null>("classroom", { action: "get-course", course_id: selected })
       .then((row) => { if (live && selectedRef.current === selected) setSelectedCourse(row); })
-      .catch(() => { if (live) setSelectedCourse(null); });
+      .catch((e) => {
+        if (live) setError(e instanceof Error ? e.message : "Could not load this course.");
+      });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
@@ -341,12 +350,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         call<LessonRow[]>("classroom", { action: "list-lessons", course_id: courseId }),
       ]);
       if (selectedRef.current === courseId) {
-        setModules(mods); setLessons(less);
+        setModules(mods); setLessons(less); setDetailError("");
         detailForRef.current = courseId; setDetailFor(courseId);
       }
     } catch (e) {
       if (selectedRef.current === courseId)
-        setError(e instanceof Error ? e.message : "Could not load modules and lessons.");
+        setDetailError(e instanceof Error ? e.message : "Could not load modules and lessons.");
     } finally {
       if (selectedRef.current === courseId) setDetailLoading(false);
     }
@@ -356,6 +365,19 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     setLessonRenderLimits({});
     void loadDetail(selected === "new" ? "" : selected);
   }, [selected, loadDetail]);
+  // Batch N keep-alive: returning refetches list, topics and the
+  // open outline instead of showing stale data. Unsaved form/lesson
+  // edits live in local state and are not touched by the refetch.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const returned = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returned) return;
+    void loadCourses(); loadTopics();
+    const sel = selectedRef.current;
+    if (sel && sel !== "new") void loadDetail(sel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
   // Deep link #classroom/new opens the new-course form (community button).
   const newOpened = useRef(false);
   useEffect(() => {
@@ -653,6 +675,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const allChecked = courses.length > 0 && courses.every((c) => checked.has(c.id));
   const list = (
     <>
+      {topicsError && <ErrorAlert>{topicsError}{" "}
+        <Button type="button" variant="outline" size="sm" onClick={loadTopics}>Retry</Button>
+      </ErrorAlert>}
       <div className={listToolsClass}>
         <Label htmlFor="classroom-search">Search courses</Label>
         <Input id="classroom-search" type="search" value={search} placeholder="Search courses…"
@@ -671,12 +696,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           <option value="">All tiers</option>
           {TIER_SLOTS.map((slot) => <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>)}
         </NativeSelect>
-        {courseTopics.length > 0 && (<>
+        {(courseTopics?.length ?? 0) > 0 && (<>
           <Label htmlFor="classroom-topic-filter">Topic</Label>
           <NativeSelect id="classroom-topic-filter" value={topicFilter} className="w-auto"
             onChange={(e) => { setTopicFilter(e.target.value); setPage(1); }}>
             <option value="">All topics</option>
-            {courseTopics.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            {(courseTopics ?? []).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </NativeSelect>
         </>)}
         {arrangeToggle}
@@ -804,10 +829,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           </NativeSelect>
         </Field>
       </div>
-      <TopicPicker label="Topics (optional)" topics={courseTopics}
+      <TopicPicker label="Topics (optional)" topics={courseTopics ?? []}
         selected={form.category_ids}
         onChange={(category_ids) => setForm({ ...form, category_ids })}
-        emptyHint="No course topics yet — add them in Course topics below the course list." />
+        emptyHint={courseTopics === null
+          ? "Loading course topics…"
+          : "No course topics yet — add them in Course topics below the course list."} />
       <p className={mutedClass}>Gate: Modules &amp; lessons tab. Autosaves.</p>
     </div>
   );
@@ -926,6 +953,11 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       </div>
       {detailLoading && detailFor !== selectedCourse.id ? (
         <Skeleton label="Loading modules and lessons…" />
+      ) : detailError && detailFor !== selectedCourse.id ? (
+        <ErrorAlert>{detailError}{" "}
+          <Button type="button" variant="outline" size="sm"
+            onClick={() => void loadDetail(selectedCourse.id)}>Retry</Button>
+        </ErrorAlert>
       ) : modules.length === 0 && lessons.length === 0 && (
         <EmptyState>No modules or lessons yet.</EmptyState>
       )}
@@ -1171,7 +1203,10 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void openCourseForm(null)}>New course</Button>
         </>)}
       />
-      {error && !hasDetail && <ErrorAlert>{error}</ErrorAlert>}
+      {error && !hasDetail && <ErrorAlert>{error}{" "}
+        <Button type="button" variant="outline" size="sm"
+          onClick={() => void loadCourses()}>Retry</Button>
+      </ErrorAlert>}
       {list}
       {hasDetail && (
         <EditorWindow

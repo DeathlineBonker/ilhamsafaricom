@@ -13,7 +13,7 @@
 // overlay, scroll lock, Escape/outside layer guards and the dirty
 // veto itself; Radix supplies portal, aria, focus return and the
 // layered-dismiss stack (nested remove dialog, dropdown menus).
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -743,17 +743,21 @@ export function CategoryManager({ kind, notify }: {
   notify: (msg: string) => void;
 }) {
   const copy = CATEGORY_COPY[kind];
-  const [categories, setCategories] = useState<Category[]>([]);
+  // Batch N: null = not loaded yet; empty is a loaded answer,
+  // never the pre-load or error state.
+  const [categories, setCategories] = useState<Category[] | null>(null);
   const [search, setSearch] = useState("");
   const [newLabel, setNewLabel] = useState("");
   const [renaming, setRenaming] = useState("");
   const [renameLabel, setRenameLabel] = useState("");
   const [deleting, setDeleting] = useState("");
   const [error, setError] = useState("");
-  useEffect(() => {
+  const loadCategories = useCallback(() => {
+    setError("");
     void call<Category[]>("categories", { action: "list", kind }).then(setCategories)
       .catch(() => setError("Could not load categories."));
   }, [kind]);
+  useEffect(() => { loadCategories(); }, [loadCategories]);
   const create = () => {
     if (!newLabel.trim()) return;
     void call<Category[]>("categories", { action: "create", label: newLabel, kind })
@@ -762,8 +766,10 @@ export function CategoryManager({ kind, notify }: {
   };
   return (
     <Card>
-      <SectionHeader title={<>{copy.title}<span className={mutedClass}> ({formatNumber(categories.length)})</span></>} />
-      {error && <ErrorAlert>{error}</ErrorAlert>}
+      <SectionHeader title={<>{copy.title}{categories && <span className={mutedClass}> ({formatNumber(categories.length)})</span>}</>} />
+      {error && <ErrorAlert>{error}{" "}
+        <Button type="button" variant="outline" size="sm" onClick={loadCategories}>Retry</Button>
+      </ErrorAlert>}
       <p className={mutedClass}>{kind === "feed"
         ? "Audience/level/read-only: Access tab."
         : "Labels only — topics never gate access."}</p>
@@ -775,14 +781,15 @@ export function CategoryManager({ kind, notify }: {
         <Input id={`cat-${kind}-new`} placeholder={`New ${copy.noun}`} value={newLabel} maxLength={60} className="min-w-48 flex-1"
           onChange={(e) => setNewLabel(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") create(); }} />
-        <Button type="button" variant="outline" size="sm" disabled={!newLabel.trim()} onClick={create}>
+        <Button type="button" variant="outline" size="sm" disabled={!categories || !newLabel.trim()} onClick={create}>
           Add {copy.noun}</Button>
       </div>
-      {categories.length === 0 && <EmptyState>No {copy.noun === "category" ? "categories" : "topics"} yet.</EmptyState>}
-      {categories
+      {categories === null && !error && <Skeleton label={`Loading ${copy.title.toLowerCase()}…`} />}
+      {categories !== null && categories.length === 0 && !error && <EmptyState>No {copy.noun === "category" ? "categories" : "topics"} yet.</EmptyState>}
+      {(categories ?? [])
         .filter((c) => c.label.toLowerCase().includes(search.trim().toLowerCase()))
         .map((c) => {
-          const idx = categories.findIndex((x) => x.id === c.id);
+          const idx = (categories ?? []).findIndex((x) => x.id === c.id);
           const move = (direction: "up" | "down") =>
             void call<Category[]>("categories", { action: "reorder", id: c.id, direction })
               .then(setCategories).catch(() => setError("Could not reorder."));
@@ -811,7 +818,7 @@ export function CategoryManager({ kind, notify }: {
               actions={<>
                 <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} up`} disabled={idx <= 0}
                   onClick={() => move("up")}><ArrowUp aria-hidden="true" className="size-4" /></Button>
-                <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} down`} disabled={idx >= categories.length - 1}
+                <Button type="button" variant="ghost" size="sm" aria-label={`Move ${c.label} down`} disabled={idx >= (categories?.length ?? 0) - 1}
                   onClick={() => move("down")}><ArrowDown aria-hidden="true" className="size-4" /></Button>
                 <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</Button>
                 {kind === "feed" && (

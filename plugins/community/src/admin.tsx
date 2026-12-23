@@ -84,15 +84,18 @@ export function CommunityAdmin(props: {
   // Role-aware tabs (audit M17): summary needs plugins:manage; an Editor
   // moderator only has comments:moderate, so probe and show Overview only.
   const [moderatorOnly, setModeratorOnly] = useState(false);
-  // Keep-alive (Stage 8 perf): visited tabs stay mounted (hidden) so
-  // switching back never refetches. Per-tab selection/params are kept so a
+  // Batch N: role is unknown until summary (or the moderator probe)
+  // answers. Before that no tab list and no tab mounts — a deep link
+  // to a forbidden tab must not mount it while role is in flight.
+  const [accessDenied, setAccessDenied] = useState(false);
+  const roleKnown = summary !== null || moderatorOnly || accessDenied;
+  // Keep-alive (Stage 8 perf): visited tabs stay mounted (hidden);
+  // Batch N passes active so a returning tab refetches its data
+  // instead of showing stale state. Per-tab selection/params are kept so a
   // hidden tab never receives another tab's selection.
-  const [visited, setVisited] = useState<Set<string>>(() => new Set([route.tab]));
+  const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const tabState = useRef<Record<string, { selection: string; params: string }>>({});
   tabState.current[route.tab] = { selection: route.selection, params: route.params };
-  useEffect(() => {
-    setVisited((prev) => (prev.has(route.tab) ? prev : new Set(prev).add(route.tab)));
-  }, [route.tab]);
   const dirtyRef = useRef(false);
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -147,8 +150,7 @@ export function CommunityAdmin(props: {
       try {
         await call("moderation", { page: 1 });
         setModeratorOnly(true);
-        if (routeRef.current.tab !== "overview") navigate("overview");
-      } catch { /* no access at all; tabs will surface the error */ }
+      } catch { setAccessDenied(true); }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -160,17 +162,24 @@ export function CommunityAdmin(props: {
   const canClassroom = summary?.capabilities?.canManageClassroom;
   // Payment desk = team (staff+); hide when server capability says no.
   const canPaymentDesk = summary?.capabilities?.canPaymentDesk;
+  // One allowed-tab answer from server capabilities/decisions,
+  // shared by the sidebar, deep-link redirect and mount gate.
+  const tabAllowed = (id: string) => !roleKnown || accessDenied ? false
+    : moderatorOnly ? id === "overview"
+    : assignedModerator ? (id === "overview" || id === "members")
+    : (id === "classroom" || id === "events") ? canClassroom !== false
+    : id === "payment" ? canPaymentDesk !== false
+    : true;
+  const routeAllowed = tabAllowed(route.tab);
   useEffect(() => {
-    if (summary && canClassroom === false && routeRef.current.tab === "classroom")
-      navigate("overview");
-    if (summary && canPaymentDesk === false && routeRef.current.tab === "payment")
-      navigate("overview");
+    if (!roleKnown || accessDenied) return;
+    if (!tabAllowed(routeRef.current.tab)) { navigate("overview"); return; }
+    setVisited((prev) => (prev.has(routeRef.current.tab)
+      ? prev : new Set(prev).add(routeRef.current.tab)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [summary, canClassroom, canPaymentDesk]);
-  const groups = visibleManageGroups((id) =>
-    (id === "classroom" || id === "events") && canClassroom === false ? false
-    : id === "payment" && canPaymentDesk === false ? false
-    : assignedModerator ? (id === "overview" || id === "members") : !moderatorOnly || id === "overview");
+  }, [roleKnown, accessDenied, summary, moderatorOnly, route.tab]);
+  const groups = roleKnown && !accessDenied
+    ? visibleManageGroups(tabAllowed) : [];
   const badgeFor = (id: string) =>
     id === "overview" ? (props.pendingModeration ?? 0)
     : id === "quests" ? (props.pendingQuests ?? 0) : 0;
@@ -197,6 +206,13 @@ export function CommunityAdmin(props: {
         aria-label="Manage"
         className="flex gap-4 overflow-x-auto pb-1 md:sticky md:top-[calc(env(safe-area-inset-top)+16px)] md:max-h-[calc(100dvh-env(safe-area-inset-top)-32px)] md:flex-col md:overflow-x-visible md:overflow-y-auto md:pb-0"
       >
+        {!roleKnown && (
+          <div role="status" aria-label="Loading your role…" className="w-full space-y-2 py-2">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-4/5" />
+            <Skeleton className="h-9 w-3/5" />
+          </div>
+        )}
         {groups.map((group, groupIndex) => (
           <div className="flex shrink-0 flex-col gap-1" key={group.items[0].id}>
             {groupIndex > 0 && (
@@ -244,7 +260,18 @@ export function CommunityAdmin(props: {
         ))}
       </nav>
       <div className="min-w-0">
-      <Suspense fallback={(
+      {!roleKnown && (
+        <div role="status" aria-label="Loading Manage…" className="w-full space-y-3 py-7">
+          <Skeleton className="h-5 w-2/5" />
+          <Skeleton className="h-[120px] w-full rounded-xl border" />
+        </div>
+      )}
+      {accessDenied && (
+        <p role="alert" className="py-7 text-sm text-muted-foreground">
+          Manage is for the team and moderators only.
+        </p>
+      )}
+      {routeAllowed && <Suspense fallback={(
         <div role="status" aria-label="Loading tab…" className="w-full space-y-3 py-7">
           <Skeleton className="h-5 w-2/5" />
           <Skeleton className="h-3.5 w-full" />
@@ -252,57 +279,57 @@ export function CommunityAdmin(props: {
           <Skeleton className="h-[120px] w-full rounded-xl border" />
         </div>
       )}>
-      {visited.has("overview") && (
+      {visited.has("overview") && tabAllowed("overview") && (
         <div hidden={route.tab !== "overview"}>
-          <OverviewTab notify={notify} moderatorOnly={moderatorOnly || assignedModerator}
+          <OverviewTab notify={notify} active={route.tab === "overview"} moderatorOnly={moderatorOnly || assignedModerator}
             onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
         </div>
       )}
-      {visited.has("members") && (
+      {visited.has("members") && tabAllowed("members") && (
         <div hidden={route.tab !== "members"}>
-          <MembersTab {...tabProps} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport} canBanPermanent={summary?.capabilities?.canBanPermanent === true}
+          <MembersTab {...tabProps} active={route.tab === "members"} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport} canBanPermanent={summary?.capabilities?.canBanPermanent === true}
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
-      {visited.has("classroom") && canClassroom !== false && (
+      {visited.has("classroom") && tabAllowed("classroom") && (
         <div hidden={route.tab !== "classroom"}>
-          <ClassroomTab {...tabProps} isOwner={isOwner}
+          <ClassroomTab {...tabProps} active={route.tab === "classroom"} isOwner={isOwner}
             selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
-      {visited.has("events") && (
+      {visited.has("events") && tabAllowed("events") && (
         <div hidden={route.tab !== "events"}>
           <EventsTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.events?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
-      {visited.has("quests") && (
+      {visited.has("quests") && tabAllowed("quests") && (
         <div hidden={route.tab !== "quests"}>
-          <QuestsTab {...tabProps} isOwner={isOwner} canManageQuests={summary?.capabilities?.canManageQuests !== false}
+          <QuestsTab {...tabProps} active={route.tab === "quests"} isOwner={isOwner} canManageQuests={summary?.capabilities?.canManageQuests !== false}
             selection={tabState.current.quests?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
-      {visited.has("plans") && (
+      {visited.has("plans") && tabAllowed("plans") && (
         <div hidden={route.tab !== "plans"}>
           <PlansTab {...tabProps} isOwner={isOwner} params={tabState.current.plans?.params ?? ""} />
         </div>
       )}
-      {visited.has("payment") && canPaymentDesk !== false && (
+      {visited.has("payment") && tabAllowed("payment") && (
         <div hidden={route.tab !== "payment"}>
           <PaymentTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
-      {visited.has("access") && (
+      {visited.has("access") && tabAllowed("access") && (
         <div hidden={route.tab !== "access"}>
           <ResourcesTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
-      {visited.has("settings") && (
+      {visited.has("settings") && tabAllowed("settings") && (
         <div hidden={route.tab !== "settings"}>
-          <SettingsTab {...tabProps} summary={summary} />
+          <SettingsTab {...tabProps} active={route.tab === "settings"} summary={summary} />
         </div>
       )}
-      </Suspense>
+      </Suspense>}
       </div>
       </div>
     </div>

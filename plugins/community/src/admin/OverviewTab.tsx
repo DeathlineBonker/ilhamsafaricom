@@ -224,14 +224,19 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   );
 }
 
-export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
+export function OverviewTab({ notify, moderatorOnly, onNavigate, active = true }: {
   notify: (msg: string) => void;
   moderatorOnly?: boolean;
   onNavigate?: (tab: string, selection?: string) => void;
+  /** Keep-alive tab is visible again (Batch N stale refetch). */
+  active?: boolean;
 }) {
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [error, setError] = useState("");
+  const [statsError, setStatsError] = useState("");
+  const [hiddenError, setHiddenError] = useState("");
+  const [logError, setLogError] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [focusIdx, setFocusIdx] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -242,7 +247,8 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
   const [hidden, setHidden] = useState<{ items: HiddenItem[]; total: number; page: number; pages: number } | null>(null);
   const [hiddenShowAll, setHiddenShowAll] = useState(false);
   const [reason, setReason] = useState("");
-  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; body_pt?: string; status: string }[]>([]);
+  const [reviews, setReviews] = useState<{ id: string; author_name: string; rating: number; body: string; body_pt?: string; status: string }[] | null>(null);
+  const [reviewsError, setReviewsError] = useState("");
   const [reviewsPage, setReviewsPage] = useState(1);
   const [reviewsPages, setReviewsPages] = useState(1);
   const [reviewsTotal, setReviewsTotal] = useState(0);
@@ -251,46 +257,66 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       const r = await call<{ reviews: typeof reviews; total: number; page: number; pages: number }>(
         "overview", { action: "reviews", page });
       setReviews(r.reviews); setReviewsTotal(r.total);
-      setReviewsPage(r.page); setReviewsPages(r.pages);
-    } catch { /* admin only */ }
+      setReviewsPage(r.page); setReviewsPages(r.pages); setReviewsError("");
+    } catch (e) {
+      setReviewsError(e instanceof Error ? e.message : "Could not load reviews.");
+    }
   }, []);
   useEffect(() => { if (!moderatorOnly) void loadReviews(); }, [moderatorOnly, loadReviews]);
   const queueRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (page = 1, withStats = true) => {
-    try {
-      // Parallel (Stage 8 perf): queue + stats in one round trip window,
-      // not sequential awaits.
-      const [q, , st] = await Promise.all([
-        call<Queue>("moderation", { page }),
-        call<{ items: HiddenItem[]; total: number; page: number; pages: number }>("moderation", { action: "hidden", page: 1 })
-          .then(setHidden).catch(() => setHidden(null)),
-        withStats && !moderatorOnly
-          ? call<OverviewStats>("overview", {})
-          : Promise.resolve(null),
-      ]);
-      setQueue(q);
-      if (st) setStats(st);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load overview.");
-    }
+    // Batch N: queue, hidden and stats fail independently — one
+    // failing section never blanks the others.
+    const jobs: Promise<void>[] = [
+      call<Queue>("moderation", { page })
+        .then((q) => { setQueue(q); setError(""); })
+        .catch((e) => setError(e instanceof Error ? e.message : "Could not load moderation queue.")),
+      call<{ items: HiddenItem[]; total: number; page: number; pages: number }>(
+        "moderation", { action: "hidden", page: 1 })
+        .then((h) => { setHidden(h); setHiddenError(""); })
+        .catch((e) => setHiddenError(
+          e instanceof Error ? e.message : "Could not load hidden content.")),
+    ];
+    if (withStats && !moderatorOnly) jobs.push(
+      call<OverviewStats>("overview", {})
+        .then((st) => { setStats(st); setStatsError(""); })
+        .catch((e) => setStatsError(
+          e instanceof Error ? e.message : "Could not load overview stats.")),
+    );
+    await Promise.all(jobs);
   }, [moderatorOnly]);
 
   useEffect(() => { void load(); }, [load]);
   const loadLog = useCallback(async (page = 1, filter = logFilter) => {
     try {
       setLog(await call("overview", { action: "log", page, filter: filter || undefined }));
-    } catch { /* log is admin-only; moderator view simply omits it */ }
+      setLogError("");
+    } catch (e) {
+      setLogError(e instanceof Error ? e.message : "Could not load admin actions.");
+    }
   }, [logFilter]);
   useEffect(() => { if (!moderatorOnly) void loadLog(1, ""); }, [moderatorOnly]); // eslint-disable-line
 
   const loadHidden = async (page: number) => {
     try {
       setHidden(await call("moderation", { action: "hidden", page }));
+      setHiddenError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load hidden content.");
+      setHiddenError(e instanceof Error ? e.message : "Could not load hidden content.");
     }
   };
+  // Batch N keep-alive: returning refetches queue/stats/log/reviews
+  // instead of showing stale data from the last visit.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const returned = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returned) return;
+    void load(queue?.page ?? 1);
+    if (!moderatorOnly) { void loadLog(log?.page ?? 1); void loadReviews(reviewsPage); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   const moderate = async (action: string, targetType: string, targetId: string) => {
     setBusy(true);
@@ -337,7 +363,6 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
     }
   };
 
-  if (!stats && !moderatorOnly) return <div>{error ? <ErrorAlert>{error}</ErrorAlert> : <Skeleton label="Loading overview…" />}</div>;
   const stat = (value: number, label: string, tab: string) => (
     <button type="button" onClick={() => onNavigate?.(tab)} title={`Open ${label}`}
       className="flex min-h-11 flex-col items-start gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -351,7 +376,11 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       {error && !reviewing && <ErrorAlert>{error}</ErrorAlert>}
       <Card>
         <SectionHeader title={<>Moderation queue{queue ? <span className={mutedClass}> ({formatNumber(queue.total)})</span> : ""}</>} />
-        {!queue && <Skeleton label="Loading moderation queue…" />}
+        {!queue && !error && <Skeleton label="Loading moderation queue…" />}
+        {!queue && error && (
+          <Button type="button" variant="outline" size="sm"
+            onClick={() => void load()}>Retry</Button>
+        )}
         {queue && queue.total === 0 && <EmptyState compact>Nothing waiting.</EmptyState>}
         {queue && queue.items.length > 0 && (
           <>
@@ -434,6 +463,16 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       </Card>
 
       {/* M4: moderation queue first; stats are secondary on mobile (and desktop). */}
+      {!moderatorOnly && !stats && (
+        <Card>
+          {statsError
+            ? <ErrorAlert>{statsError}{" "}
+                <Button type="button" variant="outline" size="sm"
+                  onClick={() => void load(queue?.page ?? 1)}>Retry</Button>
+              </ErrorAlert>
+            : <Skeleton label="Loading overview stats…" />}
+        </Card>
+      )}
       {stats && <Card>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
           {stat(stats.member_count, "Members", "members")}
@@ -485,8 +524,12 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
 
       <Card>
         <SectionHeader title={<>Hidden content{hidden ? <span className={mutedClass}> ({formatNumber(hidden.total)})</span> : ""}</>} />
-        {!hidden && <Skeleton label="Loading hidden content…" />}
-        {hidden && hidden.total === 0 && <EmptyState compact>Nothing hidden.</EmptyState>}
+        {!hidden && !hiddenError && <Skeleton label="Loading hidden content…" />}
+        {hiddenError && <ErrorAlert>{hiddenError}{" "}
+          <Button type="button" variant="outline" size="sm"
+            onClick={() => void loadHidden(hidden?.page ?? 1)}>Retry</Button>
+        </ErrorAlert>}
+        {hidden && hidden.total === 0 && !hiddenError && <EmptyState compact>Nothing hidden.</EmptyState>}
         {(hiddenShowAll ? hidden?.items : hidden?.items.slice(0, 5))?.map((item) => (
           <Row key={`${item.kind}:${item.id}`} title={item.title || "(untitled)"}
             badges={<><Badge variant="muted">{item.kind}</Badge>
@@ -588,8 +631,13 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
       {!moderatorOnly && (
         <Card>
           <SectionHeader title={<>Member reviews{reviewsTotal > 0 && <span className={mutedClass}> ({formatNumber(reviewsTotal)})</span>}</>} />
-          {reviews.length === 0 && <EmptyState compact>No reviews yet.</EmptyState>}
-          {reviews.map((r) => (
+          {reviews === null && !reviewsError && <Skeleton label="Loading reviews…" />}
+          {reviewsError && <ErrorAlert>{reviewsError}{" "}
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => void loadReviews(reviewsPage)}>Retry</Button>
+          </ErrorAlert>}
+          {reviews !== null && reviews.length === 0 && !reviewsError && <EmptyState compact>No reviews yet.</EmptyState>}
+          {(reviews ?? []).map((r) => (
             <Row key={r.id}
               title={<>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)} {r.author_name || "Member"}</>}
               badges={r.status === "hidden" ? <Badge variant="muted">hidden</Badge> : undefined}
@@ -654,7 +702,12 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate }: {
               <option value="moderator.">Moderator assignments</option>
             </NativeSelect>
           </div>
-          {log && log.entries.length === 0 && <EmptyState compact>No admin actions recorded.</EmptyState>}
+          {!log && !logError && <Skeleton label="Loading admin actions…" />}
+          {logError && <ErrorAlert>{logError}{" "}
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => void loadLog(log?.page ?? 1)}>Retry</Button>
+          </ErrorAlert>}
+          {log && log.entries.length === 0 && !logError && <EmptyState compact>No admin actions recorded.</EmptyState>}
           {log?.entries.map((entry, i) => (
             <Row
               key={i}
