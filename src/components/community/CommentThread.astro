@@ -412,12 +412,18 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       const reply = li.querySelector<HTMLElement>("[data-reply]");
       if (reply) { reply.dataset.replyTo = id; if (reply.dataset.replyLevel === "top") reply.dataset.reply = id; else reply.dataset.reply = rootId; }
     };
-    const highlightNode = (li: HTMLElement) => {
+    // Highlight mark and scroll landing are separate: the caller
+    // chooses where the scroll stops (deep link centers its target,
+    // Latest lands at the thread end).
+    const markHighlight = (li: HTMLElement) => {
       li.classList.remove("is-highlight");
       void li.offsetWidth;
       li.classList.add("is-highlight");
-      li.scrollIntoView({ block: "center", behavior: "smooth" });
       setTimeout(() => li.classList.remove("is-highlight"), 2600);
+    };
+    const highlightNode = (li: HTMLElement) => {
+      markHighlight(li);
+      li.scrollIntoView({ block: "center", behavior: "smooth" });
     };
     const expandThread = (li: HTMLElement) => {
       li.querySelectorAll<HTMLElement>(".comment-replies > li[hidden]")
@@ -541,10 +547,12 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
     // collapsed thread and paging in more threads until found.
     // Latest pill (Skool): visible while the reader is scrolled away
     // from the thread end; click pages in every remaining thread,
-    // scrolls to the newest comment and highlights it. The input
-    // sits in flow below that comment (Henry 2026-12-17: no
-    // floating bar), so landing on the latest comment puts the
-    // input right under it.
+    // highlights the newest comment and lands at the thread end.
+    // The input sits in flow below that comment (Henry 2026-12-17:
+    // no floating bar), so landing on the input (block: "end", the
+    // same landing as sending a comment) puts the newest comment
+    // right above it with no empty space below. Centering the
+    // newest comment instead stranded the input mid-modal.
     const syncLatestPill = () => {
       const scroller = document.getElementById("cm-post-content");
       const pill = document.querySelector<HTMLButtonElement>(
@@ -716,7 +724,14 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
             const replies = [...last.querySelectorAll<HTMLElement>(
               ".comment-replies > li")];
             if (replies.some((r) => r.hidden)) expandThread(last);
-            highlightNode(replies[replies.length - 1] ?? last);
+            const newest = replies[replies.length - 1] ?? last;
+            markHighlight(newest);
+            // Land at the thread end: the composer when the viewer
+            // can comment, else the newest comment itself.
+            const threadForm = section.querySelector<HTMLFormElement>(
+              "#comment-form");
+            (threadForm ?? newest).scrollIntoView(
+              { block: "end", behavior: "smooth" });
           }
           latestBtn.disabled = false;
           syncLatestPill();

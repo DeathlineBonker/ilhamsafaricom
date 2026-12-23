@@ -190,6 +190,18 @@ describe("skool modal structure (Henry 2026-12-17)", () => {
     expect(/syncLatestPill\(/.test(comment)).toBe(true);
     expect(/dataset\.hasMore === "1"/.test(comment)).toBe(true);
     expect(/\.comments__latest\{/.test(modalCss)).toBe(true);
+    // Latest lands at the thread end (composer, or newest comment
+    // when the viewer cannot comment) — centering the newest
+    // comment stranded the composer mid-modal with empty space
+    // below (Batch J acceptance fail, 2026-12-23). The center
+    // landing survives only for the ?comment= deep link.
+    const latestAt = comment.indexOf("const latestBtn");
+    const latestSlice = comment.slice(latestAt,
+      comment.indexOf("const replyBtn", latestAt));
+    expect(/markHighlight\(/.test(latestSlice)).toBe(true);
+    expect(/block: "end"/.test(latestSlice)).toBe(true);
+    expect(/highlightNode\(/.test(latestSlice)).toBe(false);
+    expect((comment.match(/block: "center"/g) ?? []).length).toBe(1);
   });
   test("comment input in flow below latest comment, never floating", () => {
     // Henry 2026-12-17 evening: scroll to the bottom, input under
