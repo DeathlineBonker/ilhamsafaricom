@@ -12,7 +12,7 @@ import {
 import { canMarkPaid, canRefundPaymentOrder, namespacedDedupeKey } from "../src/api";
 import { formatIdr } from "../../../src/lib/format";
 import { proofKeyFromUrl, proofUrlForKey, proofUrlForOrder, validateProofUpload } from "../src/proof";
-import { getOrder, listOrderCashierEmails, verifyGuestToken } from "../src/orders";
+import { getOrder, listOrderCashierEmails, paymentSiteOrigin, verifyGuestToken } from "../src/orders";
 // Admin transitions are internal since Tahap 4 §3.3 (desk door is the
 // public surface); these unit tests exercise the internals directly.
 import {
@@ -77,7 +77,6 @@ beforeAll(() => {
       apiToken: "moota-token", webhookSecret: "moota-secret", apiBase: "http://127.0.0.1:9",
       xenditSecretKey: "xnd_test",
       xenditWebhookToken: "xendit-token", alertEmails: "ops@example.com",
-      siteOrigin: "https://shop.example",
     },
   });
   registerSeller("ticket-shop", {
@@ -92,6 +91,22 @@ describe("P1 public contract primitives", () => {
     expect(formatIdr(150123)).toContain("150");
     expect(payPath("o1")).toBe("/pay/o1");
     expect(payPath("o1", "tok")).toBe("/pay/o1?t=tok");
+  });
+  test("Batch K origin door: empty/relative/wrong-env candidate never wins", async () => {
+    // No manual setting: empty or relative candidate falls through
+    // to the environment origin door (absolute https, own host).
+    for (const bad of ["", "/pay/x", "not a url", "http://ilhamsafari.com"]) {
+      const origin = await paymentSiteOrigin(bad);
+      expect(origin).toMatch(/^https:\/\//);
+      expect(origin).not.toContain("/pay");
+    }
+    // A canonical host from the wrong environment is refused:
+    // door in tests resolves production apex, dev candidate loses.
+    expect(await paymentSiteOrigin("https://dev.ilhamsafari.com"))
+      .toBe("https://ilhamsafari.com");
+    // Host-injected external origin (tests / other copies) honored.
+    expect(await paymentSiteOrigin("https://shop.example"))
+      .toBe("https://shop.example");
   });
   test("dedupe namespaced per seller, already-namespaced passes through", () => {
     expect(namespacedDedupeKey("ticket-shop", "u1:event")).toBe("ticket-shop:u1:event");
@@ -632,7 +647,7 @@ describe("Stage 2 payment slice (§3.1 proof route, §3.3 order jujur)", () => {
       .toContain("price is not set");
     expect(buyerOrderError(new Error("D1_ERROR: UNIQUE constraint failed")))
       .toBeNull();
-    // Redirect: buyer path is relative even with siteOrigin configured;
+    // Redirect: buyer path stays relative for the browser;
     // adapter/plan never hand the buyer the absolute payUrl.
     const created = await createOrder({
       seller: "ticket-shop",

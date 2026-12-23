@@ -180,11 +180,10 @@ export async function createOrder(
     dedupeKey: input.dedupeKey ?? null,
   });
   const path = payPath(order.id, order.guest_token);
-  const origin = deps.origin
-    ?? (await paymentSiteOrigin().catch(() => ""));
+  const origin = await paymentSiteOrigin(deps.origin);
   return {
     orderId: order.id,
-    payUrl: origin ? `${origin.replace(/\/$/, "")}${path}` : path,
+    payUrl: `${origin}${path}`,
     payPath: path,
     status: order.status,
     expiresAt: order.expires_at,
@@ -374,20 +373,21 @@ export async function deskTestConnection(actor: PaymentDeskActor) {
   return testConnection();
 }
 
-// Cashier settings: bank account + Moota + alertEmails + siteOrigin.
+// Cashier settings: bank account + Moota + alertEmails. No site
+// origin field (Batch K): email links take the environment origin door.
 // Edit is owner-only (contract §6 recommendation, adopted Tahap 4:
 // business decision; mark-paid stays team). Reads are owner-only too,
 // so the settings section never renders for staff.
 export interface CashierSettingsView {
   bankName: string; bankAccountNumber: string; bankAccountName: string;
-  apiBase: string; alertEmails: string; siteOrigin: string;
+  apiBase: string; alertEmails: string;
   bankTransferEnabled: boolean; bankConfigured: boolean;
   mootaConfigured: boolean;
   secretsSet: { apiToken: boolean; webhookSecret: boolean };
 }
 export interface CashierSettingsPatch {
   bankName?: string; bankAccountNumber?: string; bankAccountName?: string;
-  apiBase?: string; alertEmails?: string; siteOrigin?: string;
+  apiBase?: string; alertEmails?: string;
   bankTransferEnabled?: boolean;
   /** Write-only: blank/omitted keeps the saved credential. */
   apiToken?: string; webhookSecret?: string;
@@ -399,7 +399,7 @@ async function cashierSettingsView(): Promise<CashierSettingsView> {
   return {
     bankName: s.bankName, bankAccountNumber: s.bankAccountNumber,
     bankAccountName: s.bankAccountName, apiBase: s.apiBase,
-    alertEmails: s.alertEmails, siteOrigin: s.siteOrigin,
+    alertEmails: s.alertEmails,
     bankTransferEnabled: !disabled, bankConfigured: s.bankConfigured,
     mootaConfigured: s.configured && !!s.webhookSecret,
     secretsSet: { apiToken: !!s.apiToken, webhookSecret: !!s.webhookSecret },
@@ -413,7 +413,7 @@ export async function getCashierSettings(
 }
 const SETTINGS_TEXT_LIMITS: Record<string, number> = {
   bankName: 80, bankAccountNumber: 40, bankAccountName: 120,
-  apiBase: 300, alertEmails: 1000, siteOrigin: 300,
+  apiBase: 300, alertEmails: 1000,
   apiToken: 500, webhookSecret: 500,
 };
 export async function updateCashierSettings(
@@ -423,7 +423,7 @@ export async function updateCashierSettings(
   assertDeskOwner(actor, "edit cashier settings");
   const values: Record<string, string> = {};
   for (const key of ["bankName", "bankAccountNumber", "bankAccountName",
-    "apiBase", "alertEmails", "siteOrigin"] as const) {
+    "apiBase", "alertEmails"] as const) {
     if (patch[key] === undefined) continue;
     const value = String(patch[key]).trim();
     if (value.length > SETTINGS_TEXT_LIMITS[key])
@@ -436,7 +436,7 @@ export async function updateCashierSettings(
       throw new Error("Alert emails must be valid email addresses, comma separated.");
     values.alertEmails = emails.join(", ");
   }
-  for (const key of ["siteOrigin", "apiBase"] as const) {
+  for (const key of ["apiBase"] as const) {
     if (!values[key]) continue;
     let url: URL;
     try { url = new URL(values[key]); } catch {
@@ -449,7 +449,7 @@ export async function updateCashierSettings(
     if (key === "apiBase" && url.protocol !== "https:"
         && url.hostname !== "localhost" && url.hostname !== "127.0.0.1")
       throw new Error("apiBase must start with https:// (the Moota token is sent there).");
-    values[key] = key === "siteOrigin" ? url.origin : values[key].replace(/\/$/, "");
+    values[key] = values[key].replace(/\/$/, "");
   }
   if (patch.bankTransferEnabled !== undefined)
     values.disabledMethods = patch.bankTransferEnabled ? "" : "bank-transfer";

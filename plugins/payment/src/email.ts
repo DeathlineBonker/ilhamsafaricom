@@ -295,9 +295,12 @@ export function renderCashierEmail(
       + rowsHtml(rows),
     ctaLabel: c.cta,
     ctaUrl: opts.payUrl,
-    brandUrl: /^https?:\/\//.test(opts.payUrl)
-      ? opts.payUrl.replace(/^(https?:\/\/[^/]+).*$/, "$1")
-      : `https://${siteConfig.domain}`,
+    // Brand link follows the pay URL's own origin; a relative
+    // payUrl now fails the template link guard instead of
+    // silently branding the mail with the production host.
+    brandUrl: /^https:\/\//.test(opts.payUrl)
+      ? opts.payUrl.replace(/^(https:\/\/[^/]+).*$/, "$1")
+      : undefined,
   });
   // Text structure: block 1 heading (+ greeting), block 2 the
   // ≤2-sentence body, then detail rows, CTA link, footer reason.
@@ -319,6 +322,12 @@ const cashierOutbox: EmailOutboxConfig = {
   drainLogTable: "payment_email_drain_log",
   recipientColumn: "recipient",
   scopeName: "payment",
+  // Drain-time link guard expects this environment's origin —
+  // the one origin door, dynamically imported like orders.ts
+  // imports the brand reader (no static plugin cycle).
+  expectedOrigin: () => import("../../community/src/email")
+    .then((m) => m.resolveOrigin())
+    .catch(() => `https://${siteConfig.domain.replace(/^www\./, "")}`),
 };
 
 export async function ensureCashierEmailTable(db: any): Promise<void> {
@@ -347,6 +356,17 @@ export async function ensureCashierEmailTable(db: any): Promise<void> {
 /** Enqueue one cashier email. Dedupe key makes transition replays
  *  no-ops. Returns true when a new row was queued. Throws on DB error —
  *  callers on money paths wrap in .catch so email never blocks money. */
+/** The one dedupe-key shape; orders.ts pre-checks it before
+ *  rotating a guest token so a replay never kills the emailed
+ *  link (Batch K). */
+export function cashierDedupeKey(
+  kind: CashierEmailKind, orderId: string, recipient: string,
+  dedupeSuffix?: string,
+): string {
+  return `${kind}:${orderId}:${recipient.trim().toLowerCase()}`
+    + (dedupeSuffix ? `:${dedupeSuffix}` : "");
+}
+
 export async function enqueueCashierEmail(db: any, input: {
   kind: CashierEmailKind;
   order: CashierOrderInfo;
@@ -367,8 +387,8 @@ export async function enqueueCashierEmail(db: any, input: {
     input.outcomeLine ? { ...input.order, outcome_line: input.outcomeLine } : input.order,
     { payUrl: input.payUrl, brand: input.brand, brandLogo: input.brandLogo,
       accentColor: input.accentColor, bank: input.bank, contactEmail: input.contactEmail });
-  const dedupe = `${input.kind}:${input.order.id}:${recipient.toLowerCase()}`
-    + (input.dedupeSuffix ? `:${input.dedupeSuffix}` : "");
+  const dedupe = cashierDedupeKey(
+    input.kind, input.order.id, recipient, input.dedupeSuffix);
   return enqueueOutboxRow(db, cashierOutbox, {
     dedupeKey: dedupe,
     priority: cashierEmailPriority(input.kind),

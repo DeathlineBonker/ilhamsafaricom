@@ -9,7 +9,7 @@ import { absoluteBrandUrl } from "../../community/src/brand";
 import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {
-  cashierOutboxStatus, drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, requeueCashierOutbox, sweepCashierEmailRetention,
+  cashierDedupeKey, cashierOutboxStatus, drainCashierEmails, enqueueCashierEmail, ensureCashierEmailTable, listCashierEmails, requeueCashierOutbox, sweepCashierEmailRetention,
   MANUAL_REFUND_COPY, type CashierEmailKind, type EmailTransport,
 } from "./email";
 import {
@@ -295,7 +295,7 @@ export async function listPaymentAudit(orderId: string, page = 1, perPage = 50) 
  *  (or buyerPaymentSettings below); gateway credentials load only in
  *  dormantGatewaySettings(), called only from the dormant registry. */
 export async function paymentSettings() {
-  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, disabledMethods, methodOrder, alertEmails, siteOrigin] =
+  const [apiToken, webhookSecret, apiBase, bankName, bankAccountNumber, bankAccountName, disabledMethods, methodOrder, alertEmails] =
     coreDeps.settings && coreDeps.db
       ? Object.values(LIVE_SETTINGS_KEYS).map(() => undefined)
       : await Promise.all(Object.values(LIVE_SETTINGS_KEYS).map((k) => getPluginSetting(PLUGIN_ID, k)));
@@ -307,7 +307,7 @@ export async function paymentSettings() {
     bankName: s(bankName), bankAccountNumber: s(bankAccountNumber), bankAccountName: s(bankAccountName),
     bankConfigured: !!(s(bankName) && s(bankAccountNumber)),
     disabledMethods: s(disabledMethods), methodOrder: s(methodOrder),
-    alertEmails: s(alertEmails), siteOrigin: s(siteOrigin),
+    alertEmails: s(alertEmails),
   };
   // Injected override (tests/host): merge live fields only, then
   // re-derive configured flags. Gateway overrides never enter here.
@@ -402,13 +402,29 @@ export async function buyerPaymentSettings() {
   return base;
 }
 
-/** One setting without the other 21 (public door origin fallback). */
-export async function paymentSiteOrigin(): Promise<string> {
-  if (coreDeps.settings?.siteOrigin !== undefined)
-    return String(coreDeps.settings.siteOrigin ?? "").trim();
-  const v = await getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.siteOrigin)
-    .catch(() => null);
-  return typeof v === "string" ? v.trim() : "";
+/** THE payment origin (Batch K): the one environment origin door
+ *  (community resolveOrigin — canonical hosts, BETTER_AUTH_URL
+ *  pin), never a hand-typed setting. A host-injected candidate
+ *  (coreDeps.origin / request origin / tests) is honored only
+ *  when it is absolute https AND not one of this copy's canonical
+ *  hosts in the wrong environment; empty/invalid/wrong-env falls
+ *  through to the door, so a /pay link is never relative and
+ *  never points at the other environment. */
+export async function paymentSiteOrigin(candidate?: string): Promise<string> {
+  const door = await import("../../community/src/email")
+    .then((m) => m.resolveOrigin())
+    .catch(() => `https://${siteConfig.domain.replace(/^www\./, "")}`);
+  const raw = (candidate ?? coreDeps.origin ?? "").trim().replace(/\/$/, "");
+  if (!raw) return door;
+  let url: URL;
+  try { url = new URL(raw); } catch { return door; }
+  if (url.protocol !== "https:") return door;
+  const domain = siteConfig.domain.replace(/^www\./, "");
+  const canonical = [domain, `www.${domain}`, `dev.${domain}`];
+  if (canonical.includes(url.hostname)
+      && url.hostname.replace(/^www\./, "") !== new URL(door).hostname.replace(/^www\./, ""))
+    return door;
+  return url.origin;
 }
 
 /** Persist cashier settings (Tahap 4 §3.3, Manage payment desk).
@@ -492,10 +508,9 @@ export async function verifyGuestToken(
 // --- Cashier email hooks ----------------------------------------------------
 // Enqueue only on money paths (never blocks); cron drains via ctx.email.
 async function cashierPayUrl(order: Order, guestToken?: string): Promise<string> {
-  let origin = coreDeps.origin ?? "";
-  if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
+  const origin = await paymentSiteOrigin();
   const path = payPath(order.id) + (guestToken ? `?t=${encodeURIComponent(guestToken)}` : "");
-  return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
+  return `${origin}${path}`;
 }
 async function alertRecipients(seller = "", excludeEmail = ""): Promise<string[]> {
   const raw = coreDeps.alertEmails
@@ -529,16 +544,29 @@ async function enqueueCashier(
     if (!opts.toAlerts && order.email
       && order.status !== "pending" && order.status !== "paid"
       && await buyerAddressStopped(db, order.email)) return;
-    // Guest CTA carries a token where the buyer must act
-    // (expiry warning/expired/proof rejected): the plain token is
-    // never stored, so those emails rotate a fresh one and the
-    // newest link works. Informational mail (proof received,
-    // paid, refund) must NOT rotate — it would kill the token
-    // link the buyer already holds.
+    // Dedupe pre-check BEFORE any token rotation (Batch K): a
+    // replay (expiry sweep every cron minute, method re-select)
+    // must not rotate the guest token and kill the link already
+    // emailed, only to have the enqueue dedupe into a no-op.
+    if (!opts.toAlerts && order.email) {
+      const existing = await db.prepare(
+        "SELECT status FROM payment_email_outbox WHERE dedupe_key = ?",
+      ).bind(cashierDedupeKey(kind, order.id, order.email, opts.dedupeSuffix))
+        .first().catch(() => null) as { status: string } | null;
+      if (existing && existing.status !== "failed"
+          && existing.status !== "stale") return;
+    }
+    // Guest action CTA always carries a token (Batch K): the
+    // plain token is never stored, so action mail (order-created,
+    // expiry, expired, proof-rejected) without a supplied token
+    // rotates a fresh one. Informational mail rotates only when
+    // no live token exists — rotating there would kill the link
+    // the buyer is actively using in the browser.
     let guestToken = opts.guestToken;
+    const actionKind = kind === "order-created" || kind === "expiry-warning"
+      || kind === "expired" || kind === "proof-rejected";
     if (!opts.toAlerts && !guestToken && !order.user_id && order.email
-      && (kind === "expiry-warning" || kind === "expired"
-        || kind === "proof-rejected"))
+      && (actionKind || !order.guest_token_hash))
       guestToken = await issueGuestToken(db, order).catch(() => undefined);
     let payUrl = await cashierPayUrl(order, guestToken);
     // One brand door (media contract 2026-12-22): the community
@@ -547,22 +575,20 @@ async function enqueueCashier(
     // fed this door's db handle. Logo only — the cover never
     // doubles as the logo; empty logo renders the monogram.
     // Absolutizing is the shared absoluteBrandUrl, never a copy.
-    let origin = coreDeps.origin ?? "";
-    if (!origin) origin = (await paymentSettings().catch(() => null))?.siteOrigin ?? "";
+    const origin = await paymentSiteOrigin();
     const brandInfo = await import("../../community/src/email")
       .then((m) => m.communityBrand(db))
       .catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
     const brand = {
       brand: brandInfo.name?.trim() || siteConfig.community.name,
-      brandLogo: absoluteBrandUrl(brandInfo.logo, origin || payUrl) || undefined,
+      brandLogo: absoluteBrandUrl(brandInfo.logo, origin) || undefined,
       accentColor: brandInfo.accent?.trim() || undefined,
     };
     if (opts.toAlerts) {
       // Alert CTA goes to the seller desk (payment admin), never the
       // buyer /pay page — fulfillment-failed included (acceptance 14).
       const deskPath = resolveSellerAlertPath(order.source_plugin);
-      if (deskPath)
-        payUrl = origin ? `${origin.replace(/\/$/, "")}${deskPath}` : deskPath;
+      if (deskPath) payUrl = `${origin}${deskPath}`;
       for (const recipient of await alertRecipients(order.source_plugin, order.email ?? ""))
         await enqueueCashierEmail(db, { kind, order, recipient, payUrl, dedupeSuffix: opts.dedupeSuffix, ...brand });
     } else if (order.email) {
@@ -587,7 +613,14 @@ async function enqueueCashier(
         contactEmail: siteConfig.contactEmail,
       });
     }
-  } catch { /* email must never block a money transition */ }
+  } catch (e) {
+    // Email must never block a money transition — but the failure
+    // is recorded, never silent (Batch K). No recipient/token in
+    // the log line.
+    console.error(JSON.stringify({ event: "cashier_email_enqueue_failed",
+      kind, order_id: order.id,
+      error: (e instanceof Error ? e.message : String(e)).slice(0, 500) }));
+  }
 }
 export async function drainCashierEmailQueue(
   transport?: EmailTransport, opts: { limit?: number } = {},

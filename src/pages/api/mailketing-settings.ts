@@ -59,7 +59,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
     .then((m) => m.communityBrand())
     .catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
   const brand = brandInfo.name?.trim() || siteConfig.community.name;
-  const siteUrl = `https://${siteConfig.domain}`;
+  // Environment origin door (Batch K): a staging test email links
+  // staging, never the production domain from site.config.
+  const siteUrl = await import("../../../plugins/community/src/email")
+    .then((m) => m.resolveOrigin(new URL(request.url).origin))
+    .catch(() => `https://${siteConfig.domain}`);
   // One brand door: shared absolutize; empty logo = monogram.
   const brandLogo = absoluteBrandUrl(brandInfo.logo, siteUrl) || undefined;
   const sender = user as { name?: unknown; email?: unknown };
@@ -75,7 +79,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     { label: "Sent by", value: sentBy },
     ...(sentAt ? [{ label: "Sent", value: sentAt }] : []),
     { label: "Brand", value: brand },
-    { label: "Site", value: siteConfig.domain, href: siteUrl },
+    { label: "Site", value: new URL(siteUrl).hostname, href: siteUrl },
   ];
   const rowsHtml = `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:20px 0;font-family:Helvetica,Arial,sans-serif;font-size:14px">`
     + detailRows.map((r) => {

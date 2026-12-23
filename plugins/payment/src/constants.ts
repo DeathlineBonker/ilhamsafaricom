@@ -45,12 +45,10 @@ export const LIVE_SETTINGS_SCHEMA = {
     description: "Payment team addresses that receive proof-submitted and fulfillment-failed alerts. Buyer cashier email goes to the buyer automatically.",
     placeholder: "owner@example.com, team@example.com",
   },
-  siteOrigin: {
-    type: "string" as const,
-    label: "Site origin for payment email links",
-    description: `e.g. https://${siteConfig.domain} — used to build absolute /pay links (with guest token) in cashier email.`,
-    placeholder: "https://example.com",
-  },
+  // No siteOrigin setting (Batch K): the manual field, left empty,
+  // silently sent relative /pay links dead in inboxes. Email links
+  // take the one environment origin door (community resolveOrigin);
+  // a second hand-typed origin is a second system.
 };
 // Dormant gateway settings: stored for GW stages, never shown in any
 // desk and never read by live paths (see dormantGatewaySettings).
@@ -130,7 +128,6 @@ export const LIVE_SETTINGS_KEYS = {
   disabledMethods: "disabledMethods",
   methodOrder: "methodOrder",
   alertEmails: "alertEmails",
-  siteOrigin: "siteOrigin",
 } as const;
 export const DORMANT_GATEWAY_SETTINGS_KEYS = {
   xenditSecretKey: "xenditSecretKey",
