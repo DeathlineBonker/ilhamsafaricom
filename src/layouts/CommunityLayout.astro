@@ -193,12 +193,14 @@ const NOTICES: Record<string,string> = {
   "manage-staff": "Manage is for community staff only, so we brought you back here.",
   "already-member": "You are already a member — welcome back.",
   "join-unavailable": "Joining is not available for this account right now. Contact the admin if you think this is a mistake.",
+  "invite-email-mismatch": "That invite was sent to a different email address, so it was not applied. Sign in with the invited email, or ask for a new invite.",
+  "invite-unusable": "That invite link no longer works, so it was not applied. Ask for a new invite if you still need it.",
 };
 const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url || community.logo_url, Astro.url.origin) || null} robots={robotsFor(community.visibility, effectiveIndexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
+<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url || community.logo_url, Astro.url.origin) || null} robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
   <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (

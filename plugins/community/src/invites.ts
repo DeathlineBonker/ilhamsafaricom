@@ -136,6 +136,33 @@ export async function peekInvite(inviteCode: string, userEmail: string): Promise
   return !!invite && inviteUsable(invite, userEmail);
 }
 
+// Batch P: why an invite fails for THIS signed-in person, so the
+// join door can say so instead of failing silently. An email-bound
+// invite opened with the wrong account is "email-mismatch" (the
+// bound email itself is never revealed); dead/expired/exhausted/
+// unknown codes are "unusable". Pure over the row for testing.
+export type InviteVerdict = "ok" | "email-mismatch" | "unusable";
+export function inviteVerdictFor(
+  invite: InviteRow | null, userEmail: string,
+): InviteVerdict {
+  if (!invite) return "unusable";
+  if (inviteUsable(invite, userEmail)) return "ok";
+  return invite.email && inviteUsable({ ...invite, email: null }, "")
+    ? "email-mismatch" : "unusable";
+}
+export async function peekInviteVerdict(
+  inviteCode: string, userEmail: string,
+): Promise<InviteVerdict> {
+  const db = await getDb();
+  const invite = await db
+    .prepare(
+      "SELECT id, code, tier, email, max_uses, uses, status, created_at, expires_at, duration_days FROM community_invites WHERE code = ?",
+    )
+    .bind(inviteCode)
+    .first<InviteRow>();
+  return inviteVerdictFor(invite, userEmail);
+}
+
 // Anonymous peek (S1): is this code real and still usable, ignoring
 // any email binding (the visitor has not signed in yet, so we cannot
 // know their email)? Lets the sign-in door reject a bogus invite

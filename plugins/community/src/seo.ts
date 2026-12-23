@@ -1,15 +1,62 @@
 import { siteConfig } from "../../../site.config";
 import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
 
+/** Batch P: canonical identity is the production domain from
+ *  site.config, never the request host. Staging/preview/www renders
+ *  canonicalize to production, and only the production host (apex
+ *  or www) is indexable — every other host is noindex from code,
+ *  not from a dashboard toggle a copy can forget. */
+export const canonicalOrigin = (): string => `https://${siteConfig.domain}`;
+export function isIndexableHost(hostname: string | null | undefined): boolean {
+  const host = (hostname ?? "").toLowerCase();
+  return host === siteConfig.domain || host === `www.${siteConfig.domain}`;
+}
+export function canonicalUrl(pathname: string): string {
+  return `${canonicalOrigin()}${pathname.startsWith("/") ? pathname : `/${pathname}`}`;
+}
 /** OG/JSON-LD absolutizing is the one brand door
  *  (absoluteBrandUrl in src/lib/email-outbox.ts): scrapers cannot
  *  use relative URLs, so every image/logo/url field below leaves
- *  as absolute https or is omitted. Origin defaults to the
- *  canonical site domain when the page URL carries none. */
+ *  as absolute https or is omitted. Relative values and own-domain
+ *  hosts (staging/www subdomains) resolve to the canonical
+ *  production origin; genuinely external URLs keep their host. */
 export function absoluteSeoUrl(
   value: string | null | undefined, origin?: string | null,
 ): string {
-  return absoluteBrandUrl(value, origin || `https://${siteConfig.domain}`);
+  // Base for relative values: the canonical origin, unless the
+  // caller names a genuinely different site origin (a copy whose
+  // domain differs) — own staging/www hosts still canonicalize.
+  let base = canonicalOrigin();
+  if (origin) {
+    try {
+      const host = new URL(origin).hostname;
+      if (host !== siteConfig.domain
+        && !host.endsWith(`.${siteConfig.domain}`)) base = origin;
+    } catch { /* keep canonical */ }
+  }
+  const absolute = absoluteBrandUrl(value, base);
+  if (!absolute) return absolute;
+  try {
+    const url = new URL(absolute);
+    if (url.hostname === siteConfig.domain
+      || url.hostname.endsWith(`.${siteConfig.domain}`)) {
+      url.protocol = "https:";
+      url.hostname = siteConfig.domain;
+      url.port = "";
+      return url.toString();
+    }
+  } catch { /* absoluteBrandUrl already validated; keep as-is */ }
+  return absolute;
+}
+/** JSON-LD is inlined with set:html: a literal `</script>` inside
+ *  member-controlled text (name/description/review) would break
+ *  out of the script element. Escape the HTML-significant chars
+ *  as JSON unicode escapes — parsers read the same values. */
+export function serializeJsonLd(jsonLd: Record<string, unknown>): string {
+  return JSON.stringify(jsonLd)
+    .replace(/</g, "\\u003c").replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
 const seoUrl = (value: string, origin?: string | null): string =>
   absoluteSeoUrl(value, origin);
@@ -21,7 +68,13 @@ const seoUrl = (value: string, origin?: string | null): string =>
 // (+60s stale-while-revalidate), discovery files <=60s with NO stale
 // serving, media <=300s. Search/AI indexes update on their own crawl
 // schedule — no header can force that.
-export function robotsFor(visibility: string, indexable: boolean): string | undefined {
+export function robotsFor(
+  visibility: string, indexable: boolean, hostname?: string | null,
+): string | undefined {
+  // Batch P: a non-production host (staging/preview) is never
+  // indexable, whatever the surface decision says.
+  if (hostname !== undefined && !isIndexableHost(hostname))
+    return "noindex, nofollow";
   return visibility === "private" || !indexable ? "noindex, nofollow" : undefined;
 }
 // Phase H1: indexability is a system default owned here, not a
@@ -331,6 +384,19 @@ export const AI_CRAWLERS = [
   "Applebot-Extended", "Meta-ExternalAgent", "Bytespider",
 ];
 export function robotsTxt(origin: string, visibility: string): string {
+  // Batch P: staging/preview hosts disallow everything and offer
+  // no sitemap — indexability is a code decision, not a dashboard
+  // toggle. Callers pass visibility "private" when the community
+  // read fails (fail-closed, same as sitemap/llms omitting it).
+  let hostname = "";
+  try { hostname = new URL(origin).hostname; } catch { hostname = ""; }
+  if (!isIndexableHost(hostname)) {
+    return [
+      ...["*", ...AI_CRAWLERS].flatMap((agent) => [
+        `User-agent: ${agent}`, "Disallow: /", "",
+      ]),
+    ].join("\n");
+  }
   const block = (agent: string) => [
     `User-agent: ${agent}`,
     ...(visibility === "private" ? ["Disallow: /community/"] : ["Allow: /"]),
@@ -346,7 +412,7 @@ export function robotsTxt(origin: string, visibility: string): string {
   return [
     ...block("*"),
     ...AI_CRAWLERS.flatMap(block),
-    `Sitemap: ${origin}/sitemap.xml`,
+    `Sitemap: ${canonicalOrigin()}/sitemap.xml`,
     "",
   ].join("\n");
 }
