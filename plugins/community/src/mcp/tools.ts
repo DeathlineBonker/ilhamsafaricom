@@ -7,6 +7,9 @@
 // still enforce membership/tier/level gates per user. Identity is only
 // ctx.user; no write schema accepts an actor user_id.
 import { z } from "astro/zod";
+import {
+  canRoleNumber, isOwnerPerson, type Capability,
+} from "../capability";
 import { isSafeUrl } from "../rules";
 import {
   errorResult, isLessonVideoUrl, isOwnMediaImageUrl, type Caller,
@@ -560,10 +563,54 @@ export interface CommunityTool {
   description: string;
   input: z.ZodTypeAny;
   destructive: boolean;
-  /** Read tools: member reads + classroom-manager admin reads.
-   *  A read-scoped personal token may call only these. */
+  /** Read annotation: member reads + classroom-manager admin
+   *  reads mutate nothing. Scope is stricter than the annotation:
+   *  a read-scoped token may call member reads only, never the
+   *  privileged admin reads (drafts/lesson bodies). */
   readOnly: boolean;
+  /** Staff admin read (drafts): write-scoped token + classroom
+   *  manager only, even though it mutates nothing. */
+  privilegedRead: boolean;
+  /** Capability the caller must hold for this tool to be listed
+   *  or called at all; null = any active member. Mirrors the
+   *  handler gate, answered by the one capability table — the
+   *  handler still enforces per-action/target limits. */
+  requires: Capability | "owner" | null;
   handler: Handler;
+}
+
+/** Handler-gate mirror per tool group (Batch O): moderate is
+ *  moderation.queue (scoped moderators included), the other
+ *  staff writes are gate.view, classroom reads/writes (incl.
+ *  create_course) are classroom.manage, sensitive preview needs
+ *  a ban/mute/broadcast/owner action the caller may run
+ *  (member.ban row covers exactly those actors), confirm is the
+ *  owner person only. */
+function toolRequires(name: string): Capability | "owner" | null {
+  if (name in memberReadHandlers || name in memberWriteHandlers)
+    return null;
+  if (name === "moderate") return "moderation.queue";
+  if (name === "preview_sensitive_action") return "member.ban";
+  if (name === "confirm_sensitive_action") return "owner";
+  if (name === "create_course" || name in staffReadHandlers
+    || name in classroomWriteHandlers)
+    return "classroom.manage";
+  return "gate.view"; // remaining staff writes
+}
+
+/** May this caller see/call the tool at all? One answer for
+ *  tools/list and tools/call, from the capability table. */
+export function toolVisibleToCaller(
+  tool: CommunityTool, caller: Caller,
+): boolean {
+  if (!tool.requires) return caller.activeMember;
+  const owner = isOwnerPerson(
+    caller.personId, caller.community?.owner_user_id);
+  if (tool.requires === "owner") return owner;
+  return canRoleNumber(caller.role, tool.requires, {
+    isOwner: owner,
+    moderatorCategories: caller.moderatorCategories,
+  });
 }
 
 export function communityTools(): CommunityTool[] {
@@ -588,6 +635,8 @@ export function communityTools(): CommunityTool[] {
     input: schemas[name],
     destructive: !!destructive[name],
     readOnly: readNames.has(name),
+    privilegedRead: name in staffReadHandlers,
+    requires: toolRequires(name),
     handler: all[name],
   }));
 }

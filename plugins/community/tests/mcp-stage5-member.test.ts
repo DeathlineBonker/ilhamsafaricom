@@ -280,10 +280,20 @@ describe("stage5 token lifecycle + endpoint protocol", () => {
     expect(names).toContain("community__get_my_profile");
     expect(names).not.toContain("community__create_post");
     expect(names).not.toContain("community__moderate");
+    // Batch O: member read token = 22 member reads only, no
+    // staff admin (draft) reads; member write token adds the 7
+    // member writes and still sees no staff/owner tool.
+    expect(names).toHaveLength(22);
+    expect(names).not.toContain("community__list_courses_admin");
     const writeList = await (await call(write.token, {
       jsonrpc: "2.0", id: 3, method: "tools/list",
     })).json() as any;
-    expect(writeList.result.tools).toHaveLength(54);
+    expect(writeList.result.tools).toHaveLength(29);
+    const writeNames = writeList.result.tools.map((t: any) => t.name);
+    for (const staffTool of ["moderate", "pin_post", "create_event",
+      "create_course", "list_courses_admin", "update_course",
+      "preview_sensitive_action", "confirm_sensitive_action"])
+      expect(writeNames, staffTool).not.toContain(`community__${staffTool}`);
     expect(writeList.result.tools[0].inputSchema.type).toBe("object");
 
     // Read token write attempt: refused before the handler.
@@ -342,5 +352,94 @@ describe("stage5 token lifecycle + endpoint protocol", () => {
       new Request("https://dev.example.com/api/community/mcp"),
       { db, callerDeps: deps });
     expect(get.status).toBe(405);
+  });
+
+  // Batch O: tools/list is role-filtered and read scope never
+  // reads staff drafts; profile endpoint/create/error honesty.
+  test("role-filtered list; read token cannot call admin draft read", async () => {
+    const { db, member, setOwner, community, deps, raw } = await freshDb();
+    member("person-owner"); member("person-editor", "active", "editor");
+    member("person-mod"); member("person-gmod", "active", "moderator");
+    setOwner("person-owner"); community.owner_user_id = "person-owner";
+    raw.query(`INSERT INTO community_moderators
+      (community_id, user_id, category_id, assigned_by, created_at)
+      VALUES ('sdq', 'person-mod', 'cat-1', 'person-owner', ?)`)
+      .run(new Date().toISOString());
+    const listFor = async (personId: string, scope: string) => {
+      const { token } = await createMcpToken(personId, { scope }, db);
+      const res = await (await handleCommunityMcpRequest(rpc(token, {
+        jsonrpc: "2.0", id: 1, method: "tools/list",
+      }), { db, callerDeps: deps })).json() as any;
+      return {
+        token,
+        names: res.result.tools.map((t: any) => t.name) as string[],
+      };
+    };
+    // Scoped moderator: member tools + moderate + sensitive
+    // preview (ban/mute in category), nothing staff/classroom.
+    const mod = await listFor("person-mod", "write");
+    expect(mod.names).toHaveLength(31);
+    expect(mod.names).toContain("community__moderate");
+    expect(mod.names).toContain("community__preview_sensitive_action");
+    expect(mod.names).not.toContain("community__pin_post");
+    expect(mod.names).not.toContain("community__list_courses_admin");
+    expect(mod.names).not.toContain("community__confirm_sensitive_action");
+    // Global moderator: + gate.view staff writes, no classroom.
+    const gmod = await listFor("person-gmod", "write");
+    expect(gmod.names).toHaveLength(36);
+    expect(gmod.names).toContain("community__pin_post");
+    expect(gmod.names).not.toContain("community__create_course");
+    expect(gmod.names).not.toContain("community__confirm_sensitive_action");
+    // Editor: everything except owner confirm (53 of 54).
+    const editor = await listFor("person-editor", "write");
+    expect(editor.names).toHaveLength(53);
+    expect(editor.names).toContain("community__list_courses_admin");
+    expect(editor.names).not.toContain("community__confirm_sensitive_action");
+    // Owner: the whole registry.
+    const owner = await listFor("person-owner", "write");
+    expect(owner.names).toHaveLength(54);
+    // Editor read token: member reads only — admin draft reads
+    // are privileged, refused in list AND call before handler.
+    const editorRead = await listFor("person-editor", "read");
+    expect(editorRead.names).toHaveLength(22);
+    expect(editorRead.names).not.toContain("community__list_courses_admin");
+    const draftCall = await (await handleCommunityMcpRequest(
+      rpc(editorRead.token, {
+        jsonrpc: "2.0", id: 2, method: "tools/call",
+        params: { name: "community__list_courses_admin", arguments: {} },
+      }), { db, callerDeps: deps })).json() as any;
+    expect(draftCall.result.isError).toBe(true);
+    expect(draftCall.result.structuredContent.error).toBe("FORBIDDEN");
+    expect(draftCall.result.structuredContent.message)
+      .toContain("read-only");
+    // Registry flags: admin reads stay readOnly-annotated but
+    // privileged; requires mirrors the handler gate.
+    const byName = new Map(communityTools().map((t) => [t.name, t]));
+    expect(byName.get("list_courses_admin")?.privilegedRead).toBe(true);
+    expect(byName.get("list_courses_admin")?.requires)
+      .toBe("classroom.manage");
+    expect(byName.get("get_my_profile")?.privilegedRead).toBe(false);
+    expect(byName.get("moderate")?.requires).toBe("moderation.queue");
+    expect(byName.get("pin_post")?.requires).toBe("gate.view");
+    expect(byName.get("confirm_sensitive_action")?.requires).toBe("owner");
+    expect(byName.get("create_post")?.requires).toBeNull();
+  });
+
+  test("profile: absolute endpoint, anti double-create, honest counts", () => {
+    const profile = readFileSync(
+      "src/pages/community/[slug]/profile.astro", "utf8");
+    // Endpoint rendered absolute server-side, never the bare path.
+    expect(profile).toContain(
+      "const mcpEndpoint = `${Astro.url.origin}/api/community/mcp`");
+    expect(profile).not.toContain('id="mcp-endpoint">/api/community/mcp<');
+    expect(profile).not.toContain(">Read only</option>");
+    // Create token: button disabled while the request flies;
+    // the old unguarded click handler stays dead.
+    expect(profile).toContain("if (btn.disabled) return");
+    expect(profile).not.toContain(
+      'getElementById("mcp-create")?.addEventListener("click", function () {');
+    // Activity error is unknown, not a fake zero.
+    expect(profile).not.toContain("posts: 0, comments: 0");
+    expect(profile).toContain("memberActivityCounts(user.id).catch(() => null)");
   });
 });
