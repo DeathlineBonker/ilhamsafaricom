@@ -1300,16 +1300,17 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__pref small{display:block;font-size:13px;color:var(--color-muted)}
   [data-pref-retry]{border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;border-radius:8px;padding:6px 12px;cursor:pointer;min-height:44px}
   .cm__leave{border:0;background:none;color:var(--color-danger);font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
-  /* Post modal (Henry 2026-12-17): bigger + full height, Skool
-     column — 1120px wide, viewport-tall, square corners, backdrop
+  /* Post modal (Henry 2026-12-17; Batch J 2026-12-23): full
+     height, Skool column — 960px wide around the 800px content
+     column (--max-width), viewport-tall, square corners, backdrop
      only on the sides. Phone/short-landscape fullscreen rule below
      still owns those viewports. */
-  .cm__post-modal{width:min(1120px,100vw);max-width:100vw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);padding:0;border:0;border-radius:0;background:var(--color-surface);color:var(--color-text);overflow:hidden;box-sizing:border-box}
+  .cm__post-modal{width:min(960px,100vw);max-width:100vw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);padding:0;border:0;border-radius:0;background:var(--color-surface);color:var(--color-text);overflow:hidden;box-sizing:border-box}
   #cm-post-content{height:100%;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
   /* Cold-click skeleton (contract A): fixed height, neutral bars,
      no hero/excerpt — the fragment swaps in exactly once. Warm
      (prefetched) clicks never see this. */
-  :global(#cm-post-content .cm-post-skeleton){padding:28px 36px 40px;box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:14px}
+  :global(#cm-post-content .cm-post-skeleton){padding:28px max(36px,calc((100% - var(--max-width)) / 2)) 40px;box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:14px}
   :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent)}
   :global(#cm-post-content .cm-post-skeleton__bar--meta){width:220px;height:14px;margin-top:8px}
   :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:6px}
@@ -1318,7 +1319,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   @media(min-width:641px) and (max-width:1024px){
     /* Match the tablet content padding (post-modal.css) so the
        skeleton-to-fragment swap does not shift. */
-    :global(#cm-post-content .cm-post-skeleton){padding:24px 24px 32px}
+    :global(#cm-post-content .cm-post-skeleton){padding:24px max(24px,calc((100% - var(--max-width)) / 2)) 32px}
   }
   @media(max-width:640px){
     :global(#cm-post-content .cm-post-skeleton){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}

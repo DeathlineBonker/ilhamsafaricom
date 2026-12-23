@@ -149,7 +149,7 @@
 		--spacing-16: 4rem; /* 64px */
 
 		/* Layout */
-		--max-width: 720px; /* reading column */
+		--max-width: 800px; /* post-modal content column (Batch J) */
 		--wide-width: 1200px; /* content container */
 		--gutter: 24px; /* container edge on narrow screens */
 		--sheet-inset: clamp(8px, 1vw, 16px); /* viewport edge to sheet */

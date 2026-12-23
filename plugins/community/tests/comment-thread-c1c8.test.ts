@@ -21,6 +21,7 @@ const wysiwyg = read("../src/wysiwyg.ts");
 const loader = read("../src/editor-loader.ts");
 const threadAstro = read("../../../src/components/community/CommentThread.astro");
 const modalCss = read("../../../src/styles/post-modal.css");
+const tokensCss = read("../../../src/styles/tokens.css");
 const postModalAstro = read("../../../src/components/community/PostModal.astro");
 const shareButton = read("../../../src/components/community/ShareButton.astro");
 const shareCss = read("../../../src/styles/share-button.css");
@@ -573,6 +574,59 @@ describe("Batch C count/edit/align", () => {
     // editor starts +42 like a comment bubble.
     expect(css.includes("padding-inline: max(36px, calc((100% - var(--max-width)) / 2 + 36px))")).toBe(true);
     expect(css.includes("grid-template-columns: 32px minmax(0, 1fr) 44px")).toBe(true);
+  });
+  test("Batch J: composer arithmetic flush at 960/1024/768/360, zero bottom space", () => {
+    // Reason (Henry 2026-12-23, measured in his Chrome): modal
+    // 1120 + column 720 left ±200px empty sides and the composer
+    // row measured 645px vs the 720px column, send 75px short of
+    // the bubble edge, because bleed width was assumed from
+    // negative margins. Batch J: modal 960, column 800, bleed
+    // width explicit, one bottom variable. This guard computes
+    // the geometry from the parsed numbers, not pinned sentences.
+    const columnMax = Number(tokensCss.match(/--max-width:\s*(\d+)px/)?.[1]);
+    const modalW = Number(layout.match(/\.cm__post-modal\{width:min\((\d+)px/)?.[1]);
+    expect(columnMax).toBe(800);
+    expect(modalW).toBe(960);
+    // Explicit bleed widths in source order: desktop, phone, tablet.
+    const bleeds = [...css.matchAll(/#comment-form\s*\{[^}]*?width:\s*calc\(100% \+ (\d+)px\)/gs)]
+      .map((m) => Number(m[1]));
+    expect(bleeds).toEqual([72, 32, 48]);
+    const cases = [
+      { dialog: modalW, pad: 36, bleed: bleeds[0] }, // desktop
+      { dialog: 1024, pad: 24, bleed: bleeds[2] }, // tablet fullscreen
+      { dialog: 768, pad: 24, bleed: bleeds[2] }, // tablet fullscreen
+      { dialog: 360, pad: 16, bleed: bleeds[1] }, // phone
+    ];
+    for (const { dialog, pad, bleed } of cases) {
+      expect(bleed).toBe(2 * pad);
+      const containing = dialog - 2 * pad;
+      const column = Math.min(containing, columnMax);
+      const columnLeft = pad + (containing - column) / 2;
+      // Form border box starts at the dialog edge (margin -pad),
+      // spans containing + bleed; one symmetric padding-inline
+      // value lands its content on the column.
+      const padInline = Math.max(pad, (containing - columnMax) / 2 + pad);
+      const contentLeft = padInline;
+      const contentWidth = containing + bleed - 2 * padInline;
+      expect(contentLeft).toBe(columnLeft); // avatar on column left line
+      expect(contentWidth).toBe(column); // composer content = column
+      expect(contentLeft + contentWidth).toBe(columnLeft + column); // send flush right
+    }
+    // Desktop side space: (960 - 800) / 2 = 80px, not ±200px.
+    expect((modalW - columnMax) / 2).toBe(80);
+    // Zero bottom space from ONE variable: content padding and
+    // form margin read it; phone/tablet override it once each;
+    // the old hand-matched numbers are dead.
+    expect(css.includes("padding:28px 36px var(--postmodal-bottom-pad)")).toBe(true);
+    expect(css.includes("margin: auto -36px calc(-1 * var(--postmodal-bottom-pad))")).toBe(true);
+    expect([...css.matchAll(/--postmodal-bottom-pad:/g)].length).toBe(3);
+    expect(css).not.toContain("margin-bottom:-32px");
+    expect(css).not.toContain("margin-bottom:calc(-24px");
+    expect(css).not.toContain("-40px");
+    // No asymmetric inline padding anywhere on the form.
+    const form = declsFor("#comment-form");
+    expect(form.some((d) => d.prop === "padding-left"
+      || d.prop === "padding-right")).toBe(false);
   });
   test("no numeric && render chain in any astro/tsx (stray 0)", () => {
     // {reply_total && ...} rendered a literal 0 for comments with

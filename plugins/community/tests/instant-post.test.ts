@@ -7,6 +7,7 @@ const layout = read("../../../src/layouts/CommunityLayout.astro");
 const postModal = read("../../../src/components/community/PostModal.astro");
 const comment = read("../../../src/components/community/CommentThread.astro");
 const modalCss = read("../../../src/styles/post-modal.css");
+const tokensCss = read("../../../src/styles/tokens.css");
 const postCard = read("../../../src/components/community/PostCard.astro");
 const feed = read("../src/feed.ts");
 const api = read("../../../src/pages/api/community/feed.ts");
@@ -119,7 +120,8 @@ describe("post modal contract (instant paint dead, Kontrak A)", () => {
     const imports = new Set([...layout.matchAll(/import\s+"([^"]+)"/g)].map((m) => m[1]));
     expect(imports.has("../styles/post-modal.css")).toBe(true);
     expect(imports.has("../styles/share-button.css")).toBe(true);
-    expect(modalCss.includes(".cm-postmodal-content{padding:28px 36px 40px")).toBe(true);
+    // Batch J: bottom padding reads the one bottom variable.
+    expect(modalCss.includes(".cm-postmodal-content{--postmodal-bottom-pad:40px;padding:28px 36px var(--postmodal-bottom-pad)")).toBe(true);
     expect(postModal.includes("<style>")).toBe(false);
     expect(comment.includes("<style>")).toBe(false);
   });
@@ -163,13 +165,16 @@ describe("composer fill contract", () => {
 
 describe("skool modal structure (Henry 2026-12-17)", () => {
   test("bigger full-height modal, one token column (Batch F)", () => {
-    // Henry 2026-12-17 evening: 1120px, viewport-tall column.
-    // Henry 2026-12-23: one proportional column (existing
-    // --max-width token) for post + comments + media, balanced
-    // margins; 68ch copies and full-width media are dead.
-    expect(layout.includes("width:min(1120px,100vw)")).toBe(true);
+    // Henry 2026-12-17 evening: viewport-tall column.
+    // Henry 2026-12-23 Batch J: modal 960px around an 800px
+    // column (existing --max-width token) for post + comments +
+    // media, balanced margins; the 1120/720 pair left ±200px of
+    // empty side space, measured in his Chrome. 68ch copies and
+    // full-width media are dead.
+    expect(layout.includes("width:min(960px,100vw)")).toBe(true);
+    expect(layout.includes("width:min(1120px")).toBe(false);
+    expect(tokensCss.includes("--max-width: 800px")).toBe(true);
     // Full-height --vvh guarded in mobile-n3.test.ts.
-    expect(layout.includes("width:min(800px")).toBe(false);
     expect(modalCss.includes("width: min(100%, var(--max-width)); margin-inline: auto")).toBe(true);
     expect(modalCss.includes("68ch")).toBe(false);
   });
