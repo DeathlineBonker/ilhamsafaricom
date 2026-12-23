@@ -8,6 +8,7 @@ import {
   matchesMagicBytes, mediaAccessAllowed, mediaHeaders, parseRange,
   sanitizeDownloadName, uploadAccept, uploadCapBytes, uploadSpecForMime,
 } from "../src/media/registry";
+import { mediaAccessForKey } from "../src/media/model";
 import { validateUploadFile } from "../src/media/upload-client";
 import { extractMediaKeys, isOrphan } from "../src/uploads";
 
@@ -178,5 +179,114 @@ describe("deletion wave 2 dead code stays dead", () => {
         : /\.(ts|tsx|astro)$/.test(e.name) ? [readFileSync(new URL(e.name, dir), "utf8")] : []);
     const all = roots.flatMap((r) => walk(new URL(r + "/", import.meta.url))).join("\n");
     for (const name of dead) expect(all).not.toMatch(new RegExp("\\b" + name + "\\b"));
+  });
+});
+
+// Batch L (2026-12-23): unreferenced/draft/deleted media is never
+// public and never cached; gated course/event description media
+// follows the resource gate; covers and avatars stay teaser/member.
+describe("Batch L media leak guard", () => {
+  const community = { id: "c1", visibility: "public", logo_url: null, cover_url: null };
+  const row = (over: Record<string, unknown>) => ({
+    kind: "post", ref_id: "r1", course_id: null, author_id: "author",
+    published: 1, g1_tier: null, g1_level: null, g1_mode: null,
+    g2_tier: null, g2_level: null, g2_mode: null,
+    g3_tier: null, g3_level: null, g3_mode: null,
+    cat_tier: null, cat_level: null, ...over,
+  });
+  const rank = (t: string | null | undefined) =>
+    t === "vip" ? 3 : t === "premium" ? 2 : t === "member" || t === "standard" ? 1 : 0;
+  const deps = (rows: unknown[], uploader: string | null = null) => ({
+    getDb: async () => ({
+      prepare: (sql: string) => ({
+        bind: () => ({
+          all: async () => ({
+            results: sql.includes("community_uploads")
+              ? (uploader ? [{ user_id: uploader }] : []) : rows,
+          }),
+        }),
+      }),
+    }),
+    gateContext: async (userId: string | null) => ({
+      activeMember: !!userId,
+      tier: userId === "premium-user" ? "premium" : "standard",
+      level: 0, overrides: new Set<string>(),
+    }),
+    canRoleNumber: (role: number) => role >= 20,
+    effectiveGate: (chain: { gate_tier?: string | null; gate_level?: number | null }[]) => ({
+      tier: chain[0]?.gate_tier ?? "member", level: chain[0]?.gate_level ?? 0,
+    }),
+    gateForResource: (r: { gate_tier?: string | null; gate_level?: number | null }) => ({
+      tier: r.gate_tier ?? "member", level: r.gate_level ?? 0,
+    }),
+    postGate: (p: { gate_tier?: string | null; gate_level?: number | null;
+      category_gate_tier?: string | null; category_gate_level?: number | null }) => ({
+      tier: rank(p.gate_tier) >= rank(p.category_gate_tier)
+        ? (p.gate_tier ?? p.category_gate_tier ?? "free")
+        : (p.category_gate_tier ?? "free"),
+      level: Math.max(p.gate_level ?? 0, p.category_gate_level ?? 0),
+    }),
+    resolveEffectiveGate: (
+      gate: { tier: string; level: number },
+      actor: { loggedIn: boolean; activeMember: boolean; tier: string;
+        level: number; staff: boolean; override: boolean },
+    ) => ({
+      allowed: actor.staff || actor.override
+        || (rank(gate.tier) === 0 && gate.level === 0)
+        || (actor.activeMember && rank(actor.tier) >= rank(gate.tier)
+          && actor.level >= gate.level),
+    }),
+    gateTierRank: rank,
+  });
+  const decide = (rows: unknown[], viewer: { id: string; role: number } | null,
+    uploader: string | null = null) =>
+    mediaAccessForKey("community/x.png", community, viewer, deps(rows, uploader) as never);
+
+  test("unreferenced: visitor and other members denied, uploader/staff no-store", async () => {
+    expect((await decide([], null, "uploader")).allowed).toBe(false);
+    expect((await decide([], { id: "other", role: 10 }, "uploader")).allowed).toBe(false);
+    const own = await decide([], { id: "uploader", role: 10 }, "uploader");
+    expect(own).toEqual({ accessClass: "unreferenced", allowed: true,
+      cachePublic: false, noStore: true });
+    expect((await decide([], { id: "staff", role: 40 })).allowed).toBe(true);
+    // Legacy file with no upload record: staff only.
+    expect((await decide([], { id: "other", role: 10 })).allowed).toBe(false);
+  });
+  test("draft/deleted-only reference: author/staff only, never cached", async () => {
+    const draft = [row({ published: 0 })];
+    expect((await decide(draft, null)).allowed).toBe(false);
+    expect((await decide(draft, { id: "other", role: 10 })).allowed).toBe(false);
+    const own = await decide(draft, { id: "author", role: 10 });
+    expect(own.allowed).toBe(true);
+    expect(own.cachePublic).toBe(false);
+    expect(own.noStore).toBe(true);
+  });
+  test("gated course/event description follows gate; cover stays teaser", async () => {
+    const desc = [row({ kind: "course", course_id: "r1", g1_tier: "premium" })];
+    expect((await decide(desc, null)).allowed).toBe(false);
+    expect((await decide(desc, { id: "std", role: 10 })).allowed).toBe(false);
+    const prem = await decide(desc, { id: "premium-user", role: 10 });
+    expect(prem.allowed).toBe(true);
+    expect(prem.cachePublic).toBe(false);
+    const evDesc = [row({ kind: "event", g1_tier: "premium" })];
+    expect((await decide(evDesc, null)).allowed).toBe(false);
+    const cover = [row({ kind: "course-cover", course_id: "r1", g1_tier: "premium" })];
+    const coverDecision = await decide(cover, null);
+    expect(coverDecision.allowed).toBe(true);
+    expect(coverDecision.cachePublic).toBe(true);
+    expect(coverDecision.noStore).toBe(false);
+  });
+  test("published free post and avatar stay public; headers cannot upgrade no-store", async () => {
+    const free = await decide([row({ g1_tier: "free" })], null);
+    expect(free.allowed).toBe(true);
+    expect(free.cachePublic).toBe(true);
+    const avatar = await decide(
+      [row({ kind: "profile", ref_id: "u1", author_id: "u1" })], null);
+    expect(avatar.allowed).toBe(true);
+    expect(avatar.cachePublic).toBe(true);
+    expect(mediaHeaders("image/png", false, null,
+      { accessClass: "unreferenced" })["Cache-Control"]).toBe("private, no-store");
+    expect(mediaHeaders("image/png", false, null,
+      { noStore: true })["Cache-Control"]).toBe("private, no-store");
   });
 });

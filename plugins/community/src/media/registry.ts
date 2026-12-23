@@ -318,29 +318,40 @@ export function sanitizeDownloadName(name: string): string {
  *  referencing content's gate. The class is decided per object in
  *  model.ts (mediaAccessForKey); this table only owns its caching. */
 export const MEDIA_CACHE_CONTROL: Record<MediaAccessClass, string> = {
-  // UUID keys are immutable content: brand + public member media.
+  // UUID keys are immutable content: brand always, and member media
+  // only when a visitor-public reference legitimately exists (the
+  // decision's cachePublic, passed here as isPrivate=false).
   brand: "public, max-age=31536000, immutable",
-  member: "public, max-age=31536000, immutable",
+  member: "private, max-age=300",
   // Gated bytes must never enter a shared cache; a short private
   // cache with revalidation keeps video seek usable without letting
   // a downgraded member keep serving themselves from cache forever.
   gated: "private, max-age=300, must-revalidate",
+  // Batch L: no legitimate published reference yet — no cache at
+  // all may keep the bytes (the old member fallback cached
+  // unreferenced media publicly for a year).
+  unreferenced: "private, no-store",
 };
 /** Serve headers: cache follows the access class (member media in a
  *  private community passes isPrivate for the private variant);
  *  CSP sandbox neutralises script in a navigated legacy SVG. */
 export function mediaHeaders(
   contentType: string, isPrivate: boolean, disposition?: string | null,
-  opts: { accessClass?: MediaAccessClass; etag?: string } = {},
+  opts: { accessClass?: MediaAccessClass; etag?: string; noStore?: boolean } = {},
 ): Record<string, string> {
-  // isPrivate=false means a visitor-public context legitimately
-  // references the file (brand, free post) even if a gated context
-  // also does — the public cache wins, the bytes are already public.
-  const cache = !isPrivate
-    ? MEDIA_CACHE_CONTROL.brand
-    : opts.accessClass === "gated"
-      ? MEDIA_CACHE_CONTROL.gated
-      : "private, max-age=300";
+  // Batch L guard: unreferenced / no-store decisions can never be
+  // upgraded to a public cache by a caller passing isPrivate=false.
+  // Otherwise isPrivate=false means a visitor-public context
+  // legitimately references the file (brand, free post) even if a
+  // gated context also does — the public cache wins, the bytes are
+  // already public.
+  const cache = opts.noStore || opts.accessClass === "unreferenced"
+    ? MEDIA_CACHE_CONTROL.unreferenced
+    : !isPrivate
+      ? MEDIA_CACHE_CONTROL.brand
+      : opts.accessClass === "gated"
+        ? MEDIA_CACHE_CONTROL.gated
+        : MEDIA_CACHE_CONTROL.member;
   return {
     "Content-Type": contentType,
     "Cache-Control": cache,
