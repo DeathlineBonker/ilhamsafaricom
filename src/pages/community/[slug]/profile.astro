@@ -20,8 +20,10 @@ const referral = isActiveMember ? await referralStats(user.id).catch(() => null)
 const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
 const [memberCount, activity] = await Promise.all([
   countMembers(community.id),
-  memberActivityCounts(user.id).catch(() => ({ posts: 0, comments: 0 })),
+  // Error is unknown, never a fake 0 (Batch O).
+  memberActivityCounts(user.id).catch(() => null),
 ]);
+const mcpEndpoint = `${Astro.url.origin}/api/community/mcp`;
 // Level + tier from the bundle (layout gate materializes the plan).
 const level = levelProgress(viewer?.status === "active" ? viewer.points : 0, parseLevelConfig(community.level_config));
 const tier = viewer?.tier ?? "standard";
@@ -48,8 +50,8 @@ const joinedLabel = viewer?.joined_at
     <dl class="profile-card__facts">
       {isActiveMember ? <div><dt>Plan</dt><dd>{TIER_LABELS[tier as TierSlot]}</dd></div> : <div><dt>Membership</dt><dd>Not a member yet</dd></div>}
       {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
-      <div><dt>Posts</dt><dd>{activity.posts}</dd></div>
-      <div><dt>Comments</dt><dd>{activity.comments}</dd></div>
+      <div><dt>Posts</dt><dd>{activity ? activity.posts : "—"}</dd></div>
+      <div><dt>Comments</dt><dd>{activity ? activity.comments : "—"}</dd></div>
       {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
     </dl>
     {referral?.enabled && referralLink && offerTruth.buyable.length > 0 && (
@@ -67,11 +69,11 @@ const joinedLabel = viewer?.joined_at
       <section class="mcp-tokens" aria-label="Connect your AI">
         <h2>Connect your AI</h2>
         <p>Your AI assistant acts as you — nothing more.</p>
-        <details class="mcp-advanced"><summary>Connection details</summary><p>Endpoint: <code id="mcp-endpoint">/api/community/mcp</code> · Header: <code>Authorization: Bearer &lt;token&gt;</code></p></details>
+        <details class="mcp-advanced"><summary>Connection details</summary><p>Endpoint: <code id="mcp-endpoint">{mcpEndpoint}</code> · Header: <code>Authorization: Bearer &lt;token&gt;</code></p></details>
         <div class="mcp-tokens__row">
           <input id="mcp-label" maxlength="80" placeholder="Label, e.g. Claude" aria-label="Token label" />
           <select id="mcp-scope" aria-label="Token scope">
-            <option value="read">Read only</option>
+            <option value="read">Read only (no drafts)</option>
             <option value="write">Read + write</option>
           </select>
           <button type="button" id="mcp-create">Create token</button>
@@ -144,7 +146,10 @@ const joinedLabel = viewer?.joined_at
         render(r.data.tokens);
       }).catch(function () { status.textContent = "Could not load tokens."; });
     }
-    document.getElementById("mcp-create")?.addEventListener("click", function () {
+    document.getElementById("mcp-create")?.addEventListener("click", function (e) {
+      var btn = e.currentTarget;
+      if (btn.disabled) return; // anti double-click: one token per click
+      btn.disabled = true;
       var label = document.getElementById("mcp-label").value;
       var scope = document.getElementById("mcp-scope").value;
       call("POST", { label: label, scope: scope }).then(function (r) {
@@ -153,7 +158,8 @@ const joinedLabel = viewer?.joined_at
         document.getElementById("mcp-new-token").value = r.data.token;
         status.textContent = "";
         load();
-      }).catch(function () { status.textContent = "Could not create token."; });
+      }).catch(function () { status.textContent = "Could not create token."; })
+        .finally(function () { btn.disabled = false; });
     });
     document.getElementById("mcp-copy")?.addEventListener("click", async function (e) {
       var input = document.getElementById("mcp-new-token");

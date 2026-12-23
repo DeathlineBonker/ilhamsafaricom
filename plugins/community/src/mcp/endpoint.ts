@@ -6,17 +6,22 @@
 // — the door Better-Auth-only members can actually connect
 // through, since the EmDash host MCP authenticates only EmDash
 // users. Tool names match the host door (community__<tool>; the
-// bare name is also accepted). A read-scoped token lists and calls
-// read tools only; a write-scoped token still acts inside the
+// bare name is also accepted). Tools are listed only inside the
 // person's capability (member / moderator category / staff /
-// owner), enforced by the same handlers the host door runs.
+// owner): a member never sees staff or owner tools. A
+// read-scoped token lists and calls member read tools only —
+// staff admin reads (drafts) need a write-scoped token, so
+// "read only" never reads a draft. Handlers still enforce
+// per-action/target limits.
 import { z } from "astro/zod";
 import type { D1DatabaseLike } from "../schema";
 import {
   authenticateMcpToken, type AuthenticatedMcpToken,
 } from "./access-token";
 import { errorResult, McpToolError } from "./guard";
-import { callCommunityTool, communityTools } from "./tools";
+import {
+  callCommunityTool, communityTools, toolVisibleToCaller,
+} from "./tools";
 
 export const MCP_PROTOCOL_VERSIONS = [
   "2025-06-18", "2025-03-26", "2024-11-05",
@@ -38,7 +43,8 @@ const rpcError = (id: unknown, code: number, message: string) => ({
 
 function toolList(auth: AuthenticatedMcpToken) {
   return communityTools()
-    .filter((t) => auth.scope === "write" || t.readOnly)
+    .filter((t) => toolVisibleToCaller(t, auth.caller)
+      && (auth.scope === "write" || (t.readOnly && !t.privilegedRead)))
     .map((t) => {
       let inputSchema: Record<string, unknown>;
       try {
@@ -90,10 +96,21 @@ async function handleOne(
         ? rawName.slice("community__".length) : rawName;
       const tool = communityTools().find((t) => t.name === name);
       if (!tool) return rpcError(id, -32602, `Unknown tool: ${rawName}`);
-      if (auth.scope === "read" && !tool.readOnly) {
+      if ((auth.scope === "read" && !tool.readOnly)
+        || (auth.scope === "read" && tool.privilegedRead)) {
         const out = {
           ok: false, error: "FORBIDDEN",
-          message: "This MCP token is read-only. Create a write token in your profile to make changes.",
+          message: "This MCP token is read-only: published member content only, no changes and no staff drafts. Create a write token in your profile for those.",
+        };
+        return rpcResult(id, {
+          content: [{ type: "text", text: JSON.stringify(out) }],
+          structuredContent: out, isError: true,
+        });
+      }
+      if (!toolVisibleToCaller(tool, auth.caller)) {
+        const out = {
+          ok: false, error: "FORBIDDEN",
+          message: "This tool is outside your role. Your agent acts as you; tools outside that role are rejected, never queued.",
         };
         return rpcResult(id, {
           content: [{ type: "text", text: JSON.stringify(out) }],
