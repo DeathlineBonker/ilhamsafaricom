@@ -89,3 +89,54 @@ describe("access-owner predicates (tier one owner)", () => {
     expect(resolveGate([course("vip")], grace).allowed).toBe(false);
   });
 });
+
+import { gateOfferTruthFrom, questForViewer, upgradeTargetTier } from "../src/gamification";
+import { readFileSync } from "node:fs";
+
+describe("Batch M gate honesty", () => {
+  const tiers = (standard: number, premium: number, vip: number) => [
+    { slot: "standard", active: standard },
+    { slot: "premium", active: premium },
+    { slot: "vip", active: vip },
+  ];
+  test("buyable needs active tier AND priced active offer", () => {
+    const truth = gateOfferTruthFrom(tiers(1, 1, 1), [
+      { tier: "premium", price_idr: 49000, active: 1 },
+    ]);
+    expect(truth.buyable).toEqual(["premium"]);
+    expect(truth.freeJoin).toBe(true);
+    const unsold = gateOfferTruthFrom(tiers(0, 1, 1), [
+      { tier: "vip", price_idr: 99000, active: 0 },
+    ]);
+    expect(unsold.buyable).toEqual([]);
+    expect(unsold.freeJoin).toBe(false);
+  });
+  test("upgrade target never promotes unsold tier, may skip it", () => {
+    const vipOnly = gateOfferTruthFrom(tiers(1, 1, 1), [
+      { tier: "vip", price_idr: 99000, active: 1 },
+    ]);
+    expect(upgradeTargetTier("standard", vipOnly)).toBe("vip");
+    expect(upgradeTargetTier("premium", vipOnly)).toBe("vip");
+    const none = gateOfferTruthFrom(tiers(1, 1, 1), []);
+    expect(upgradeTargetTier("standard", none)).toBeNull();
+    expect(upgradeTargetTier("premium", none)).toBeNull();
+    expect(upgradeTargetTier("vip", vipOnly)).toBeNull();
+  });
+  test("locked quest is title only: description redacted", () => {
+    const q = { title: "T", description: "SECRET", description_pt: "[]" };
+    expect(questForViewer(q, false).description).toBe("");
+    expect(questForViewer(q, false).description_pt).toBeNull();
+    expect(questForViewer(q, true).description).toBe("SECRET");
+  });
+  test("surfaces consume offer truth, no hardcoded Join free CTA", () => {
+    const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+    const quests = read("../../../src/pages/community/[slug]/quests.astro");
+    expect(quests).not.toContain(">Join free to start<");
+    const layout = read("../../../src/layouts/CommunityLayout.astro");
+    expect(layout).not.toContain("isMember && !showUpgrade");
+    const members = read("../../../src/pages/community/[slug]/members.astro");
+    expect(members).not.toContain('ctaLabel="Join free"');
+    const profile = read("../../../src/pages/community/[slug]/profile.astro");
+    expect(profile.includes("Not a member yet")).toBe(true);
+  });
+});

@@ -13,7 +13,7 @@ import { listOffers, listTiers, type GateContext } from "../../plugins/community
 import { actionLevelAllowed, canReadInside, isPrivateCommunity, joinPricePromise, parseCommunityLinks, soldPlanSlots } from "../../plugins/community/src/rules";
 import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
-import { leaderboard } from "../../plugins/community/src/gamification";
+import { gateOfferTruth, leaderboard, upgradeTargetTier } from "../../plugins/community/src/gamification";
 import { absoluteSeoUrl, indexableForTab, robotsFor } from "../../plugins/community/src/seo";
 import { brandInitials, brandLogoSrc, brandStyleVars } from "../../plugins/community/src/brand";
 import { pendingCounts } from "../../plugins/community/src/feed";
@@ -172,10 +172,11 @@ const joinLabel = joinPrice === "Free" ? "Join free"
 // Private community, non-member: rail is name + CTA only — cover,
 // tagline, links, counts and avatars must not leak (phase H1).
 const railPrivate = isPrivate && !canInside;
-const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
-const upgradeLabel = viewerTier === "premium"
-  ? `UPGRADE TO ${TIER_LABELS.vip.toUpperCase()}`
-  : `UPGRADE TO ${TIER_LABELS.premium.toUpperCase()}`;
+const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
+const upgradeTarget = upgradeTargetTier(viewerTier, offerTruth);
+const showUpgrade = !!isMember && !!upgradeTarget && viewer?.is_owner !== 1;
+const upgradeLabel = upgradeTarget
+  ? `UPGRADE TO ${TIER_LABELS[upgradeTarget].toUpperCase()}` : "";
 // P1-10 truthful UI: a signed-in account that left (or was banned) is
 // NOT a member — show Rejoin / suspended, never Join+Sign-in as if new.
 const viewerStatus = viewer?.status ?? null;
@@ -304,9 +305,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
                 {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </a>
             )}
-            {showUpgrade && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" ? true : undefined}>{upgradeLabel}</a>}
+            {showUpgrade && upgradeTarget && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" && upgradeTarget === "vip" ? true : undefined}>{upgradeLabel}</a>}
             {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>}
-            {isMember && !showUpgrade && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
+            {isMember && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="notifications">SETTINGS</button>}
             </div>
           </div>

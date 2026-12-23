@@ -7,6 +7,8 @@ import { displayDate, fullDateTime } from "../../lib/format";
 import Avatar from "./Avatar.astro";
 import { firstMediaPreview } from "../../../plugins/community/src/portable";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
+import { gateOfferTruth } from "../../../plugins/community/src/gamification";
+import { TIER_LABELS } from "../../../plugins/community/src/rules";
 
 interface Props { post: FeedPostRow; base: string; canPin?: boolean; viewerId?: string; viewerRole?: number; viewerIsOwner?: boolean; viewerIsMember?: boolean; joinHref?: string; mentionNames?: Record<string, string | null>; levelConfig?: LevelConfig }
 const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner = false, viewerIsMember = false, joinHref, mentionNames, levelConfig = DEFAULT_LEVEL_CONFIG } = Astro.props;
@@ -16,14 +18,19 @@ const { post, base, canPin = false, viewerId = "", viewerRole = 0, viewerIsOwner
 // upgrade CTA (same wording/doors as the PostModal locked state).
 const teaser = post.locked_teaser === true;
 const teaserGate = teaser ? postGate(post) : null;
+const truth = teaser ? await gateOfferTruth().catch(() => null) : null;
+const gateTierBuyable = !!teaserGate && (teaserGate.tier === "premium" || teaserGate.tier === "vip")
+  && !!truth?.buyable.includes(teaserGate.tier);
 const teaserCta = !teaserGate ? null
-  : (teaserGate.tier === "premium" || teaserGate.tier === "vip") && viewerIsMember
-    ? { href: checkoutPath(teaserGate.tier), label: `Upgrade to ${teaserGate.tier === "vip" ? "VIP" : "Premium"}` }
-  : (teaserGate.tier === "premium" || teaserGate.tier === "vip") && !viewerId
-    ? { href: `${base}/sign-in?plan=${teaserGate.tier}`, label: `Upgrade to ${teaserGate.tier === "vip" ? "VIP" : "Premium"}` }
-  : viewerIsMember
-    ? { href: `${base}/plans`, label: "Upgrade" }
-    : { href: joinHref ?? `${base}/sign-in?returnTo=${encodeURIComponent(`${base}/feed/${post.slug ?? post.id}`)}`, label: "Join free" };
+  : gateTierBuyable && viewerIsMember
+    ? { href: checkoutPath(teaserGate.tier as "premium" | "vip"), label: `Upgrade to ${TIER_LABELS[teaserGate.tier as "premium" | "vip"]}` }
+  : gateTierBuyable && !viewerId
+    ? { href: `${base}/sign-in?plan=${teaserGate.tier}`, label: `Upgrade to ${TIER_LABELS[teaserGate.tier as "premium" | "vip"]}` }
+  : viewerIsMember || (teaserGate.tier === "premium" || teaserGate.tier === "vip")
+    ? { href: `${base}/plans`, label: "See plans" }
+    : { href: joinHref ?? `${base}/sign-in?returnTo=${encodeURIComponent(`${base}/feed/${post.slug ?? post.id}`)}`,
+        label: truth?.freeJoin ? "Join free"
+          : truth?.cheapestBuyable ? `Join ${TIER_LABELS[truth.cheapestBuyable]}` : "Join" };
 const isAuthor = !!viewerId && viewerId === post.author_id;
 const canDelete = isAuthor || canRoleNumber(viewerRole, "gate.view", { isOwner: viewerIsOwner });
 const href = `${base}/feed/${post.slug ?? post.id}`;

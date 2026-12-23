@@ -9,7 +9,7 @@ import { longDate, fullDateTime } from "../../../lib/format";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { directoryCounts, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
+import { directoryCounts, gateOfferTruth, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
   TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, parseLevelConfig, pointsToNextLevel,
   type TierSlot } from "../../../../plugins/community/src/rules";
@@ -41,6 +41,9 @@ const pillHref = (t: string, page = 1) => {
 };
 const filterKey = filter;
 const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
+const offerTruth = !isActiveMember ? await gateOfferTruth().catch(() => null) : null;
+const joinLabel = offerTruth?.freeJoin ? "Join free"
+  : offerTruth?.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]}` : "Join";
 const levelConfig = parseLevelConfig(community.level_config);
 ---
 
@@ -61,8 +64,8 @@ const levelConfig = parseLevelConfig(community.level_config);
       : <button type="button" class="invite" data-gate-open="gate-invite">INVITE</button>}
     {!isActiveMember && (
       <GateModal id="gate-invite" title={`Join ${community.name}`}
-        body="Join free to invite people to this community."
-        ctaLabel="Join free"
+        body={`${joinLabel} to invite people to this community.`}
+        ctaLabel={joinLabel}
         ctaHref={`${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`} />
     )}
   </div>
