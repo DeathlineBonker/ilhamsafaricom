@@ -186,11 +186,11 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
           {collapsed && (
             <button type="button" class="comment__more-replies" data-more-replies={c.id}
               aria-expanded="false">
-              Show {replies.length - COLLAPSE_SHOW} more replies{(c as { reply_total?: number }).reply_total && (c as { reply_total?: number }).reply_total! > replies.length
+              Show {replies.length - COLLAPSE_SHOW} more replies{((c as { reply_total?: number }).reply_total ?? 0) > replies.length
                 ? ` (showing ${replies.length} of ${(c as { reply_total?: number }).reply_total})` : ""}
             </button>
           )}
-          {!collapsed && (c as { reply_total?: number }).reply_total && (c as { reply_total?: number }).reply_total! > replies.length && (
+          {!collapsed && ((c as { reply_total?: number }).reply_total ?? 0) > replies.length && (
             <p class="comment__more-replies" role="status">
               Showing {replies.length} of {(c as { reply_total?: number }).reply_total} replies
             </p>
@@ -220,7 +220,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         <button type="button" id="reply-cancel" aria-label="Cancel reply">Cancel</button>
       </span>
       <span class="comment-form__avatar">
-        <Avatar name={viewerName || "You"} avatarUrl={viewerAvatarUrl} size={28} />
+        <Avatar name={viewerName || "You"} avatarUrl={viewerAvatarUrl} size={32} />
       </span>
       <div data-wys data-name="body" data-surface="comment" data-content-id={postId}
         data-enter-send data-label="Write a comment"
