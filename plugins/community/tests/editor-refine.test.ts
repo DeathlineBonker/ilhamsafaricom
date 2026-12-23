@@ -202,8 +202,13 @@ describe("editor refine defects: alt panel + slash viewport", () => {
     // onStart items are empty until items() resolves; without the
     // seed the first position fits an empty menu below the cursor
     // and the full list paints clipped at the bottom edge.
-    expect(wys).toContain('initialItems: filterSlashCommands("", profile.name)');
+    expect(wys).toContain('initialItems: filterSlashCommands("", profile.name, root.dataset.surface)');
     expect(filterSlashCommands("", false).length).toBeGreaterThan(0);
+    // Batch C: member post surfaces offer headings, comment stays lean.
+    const ids = (surface: string) => filterSlashCommands("", "member", surface).map((c) => c.id);
+    expect(ids("composer")).toContain("heading2");
+    expect(ids("post")).toContain("heading3");
+    expect(ids("comment")).not.toContain("heading2");
     // Single padded flip: plugin default flip must not prepend an
     // unpadded one ahead of floatingMiddleware (slash + mention).
     expect(wys.match(/flip: false,/g)).toHaveLength(2);

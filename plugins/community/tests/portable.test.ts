@@ -88,14 +88,14 @@ describe("validatePortableText allowlist", () => {
     expect(validatePortableText([], "member")).toEqual({ ok: true, value: [] });
   });
 
-  test("table/task/heading/code/divider rejected below their profile", () => {
+  test("table/task/code/divider rejected below their profile; heading is member post content (Batch C)", () => {
     const table = lessonDoc.filter((b) => b._type === "table");
     expect(validatePortableText(table, "member").ok).toBe(false);
     expect(validatePortableText(table, "admin").ok).toBe(false);
     const task = lessonDoc.filter((b) => b._type === "block" && b.listItem === "task");
     expect(validatePortableText(task, "admin").ok).toBe(false);
     const h2 = lessonDoc.filter((b) => b._type === "block" && b.style === "h2");
-    expect(validatePortableText(h2, "member").ok).toBe(false);
+    expect(validatePortableText(h2, "member").ok).toBe(true);
     expect(validatePortableText(h2, "admin").ok).toBe(true);
     expect(validatePortableText([{ _type: "divider" }], "member").ok).toBe(false);
     expect(validatePortableText([{ _type: "divider" }], "admin").ok).toBe(true);

@@ -315,8 +315,8 @@ export function validatePortableText(
         const style = (b.style ?? "normal") as string;
         if (!["normal", "h2", "h3", "blockquote"].includes(style))
           return fail(p, `unknown style "${style}"`);
-        if (rank < 1 && (style === "h2" || style === "h3"))
-          fail(p, `style "${style}" is not allowed in ${profile} profile`);
+        // Batch C: headings are member post content (WYSIWYG), not
+        // admin-only; code/divider/table stay profile-gated.
         let listItem: PortableListItem | undefined;
         if (b.listItem !== undefined) {
           if (!["bullet", "number", "task"].includes(b.listItem as string))
@@ -588,9 +588,19 @@ export function tiptapJsonToPortable(doc: unknown): PortableText {
         case "doc":
           walk(node.content, quote);
           break;
-        case "paragraph":
-          blocks.push(textBlock(node, quote ? "blockquote" : "normal"));
+        case "paragraph": {
+          const plain = (node.content ?? []).map((c) => c.type === "text" ? c.text ?? "" : "").join("").trim();
+          const ref = !quote ? recognizeEmbed(plain) : null;
+          const md = !quote ? plain.match(/^(#{1,3})\s+(.+)$/) : null;
+          if (ref) blocks.push({ _type: "media", _key: key(), kind: "embed",
+            provider: ref.provider, providerId: ref.providerId,
+            ...(ref.vertical ? { width: 9, height: 16 } : {}) });
+          else if (md) blocks.push({ _type: "block", _key: key(),
+            style: md[1].length === 3 ? "h3" : "h2", markDefs: [],
+            children: [{ _type: "span", _key: key(), text: md[2], marks: [] }] });
+          else blocks.push(textBlock(node, quote ? "blockquote" : "normal"));
           break;
+        }
         case "heading": {
           const level = Number(node.attrs?.level) || 2;
           blocks.push(textBlock(node, level <= 2 ? "h2" : "h3"));
@@ -1118,10 +1128,10 @@ export function legacyTextToPortable(text: string): PortableText {
       blocks.push({ _type: "media", _key: key(), kind: "embed", provider: ref.provider, providerId: ref.providerId, ...(ref.vertical ? { width: 9, height: 16 } : {}) });
       continue;
     }
-    const heading = trimmed.match(/^(#{2,3})\s+(.*)$/);
+    const heading = trimmed.match(/^(#{1,3})\s+(.*)$/);
     if (heading) {
       flushPara();
-      pushText(heading[2], heading[1].length === 2 ? "h2" : "h3");
+      pushText(heading[2], heading[1].length === 3 ? "h3" : "h2");
       continue;
     }
     if (trimmed.startsWith("> ")) {
@@ -1489,7 +1499,7 @@ export function downgradePortableToProfile(
     switch (b._type) {
       case "block": {
         const { children, markDefs } = cleanInline(b.children, b.markDefs);
-        const style = rank < 1 && (b.style === "h2" || b.style === "h3") ? "normal" : b.style;
+        const style = b.style; // headings survive member downgrade (Batch C)
         const listItem = b.listItem === "task" && rank < 2 ? "bullet" : b.listItem;
         out.push({ ...b, style, children, markDefs,
           ...(listItem ? { listItem } : {}),
