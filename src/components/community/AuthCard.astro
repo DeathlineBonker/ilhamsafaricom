@@ -106,9 +106,14 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
             newUserCallbackURL: callbackURL,
             errorCallbackURL: `${callbackURL}?error=magic-link` }),
         }).catch(() => null);
+        const detail = res && !res.ok ? await res.text().catch(() => "") : "";
         if (status) status.textContent = res?.ok
           ? "If this email can be used, a link is on its way — check your inbox and spam. It works for 15 minutes."
-          : "Could not send the link. Complete the verification check if shown, wait a few minutes and try again, or continue with Google.";
+          : detail.includes("transport not configured")
+            ? "Email sign-in isn't available right now. Continue with Google, or try again later."
+            : res?.status === 400
+              ? "Could not send the link. Complete the verification check if shown, then try again, or continue with Google."
+              : "Could not send the link. Wait a few minutes and try again, or continue with Google.";
         btn.disabled = false;
         return;
       }

@@ -8,6 +8,7 @@ import {
 } from "../src/mcp/guard";
 import { communityTools, memberReadSchemas } from "../src/mcp/tools";
 import { memberReadHandlers } from "../src/mcp/member-read";
+import { redactLockedEvent } from "../src/rules";
 
 const community = (visibility = "public", join_mode = "open") => ({
   id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
@@ -38,8 +39,8 @@ const lesson = {
   gate_level: null, gate_mode: "inherit", done: 0,
 };
 const event = {
-  id: "e1", title: "Live", description: "", starts_at: "2026-12-20T00:00:00Z",
-  ends_at: "2026-12-20T01:00:00Z", timezone: "Asia/Makassar", location: "Online",
+  id: "e1", title: "Live", description: "SECRET DESCRIPTION", starts_at: "2026-12-20T00:00:00Z",
+  ends_at: "2026-12-20T01:00:00Z", timezone: "Asia/Makassar", location: "SECRET PLACE",
   join_url: "https://meet.example/secret", cover_url: "",
   status: "published",
   going_count: 3, my_rsvp: null,
@@ -123,6 +124,13 @@ describe("mcp anti-leak filters", () => {
     expect("join_url" in locked).toBe(false);
     expect(JSON.stringify(locked)).not.toContain("secret");
     expect(filterEvent(event, true).join_url).toBe("https://meet.example/secret");
+  });
+
+  test("locked event redaction removes description and location too", () => {
+    const locked = redactLockedEvent(
+      filterEvent(event, false) as unknown as Record<string, unknown>, false);
+    expect(JSON.stringify(locked)).not.toContain("SECRET");
+    expect(JSON.stringify(locked)).not.toContain("secret");
   });
 
   test("member rows never carry email", () => {

@@ -142,6 +142,11 @@ function canonicalBaseUrl(env: MemberAuthEnv): { baseURL: string; origin: string
  * Failure is loud but leak-free: log + throw a category only. The email
  * address, magic-link URL, and token never reach logs or errors.
  */
+export const MAGIC_LINK_TRANSPORT_NOT_CONFIGURED =
+	"member-auth: magic-link email transport not configured";
+export const MAGIC_LINK_SEND_FAILED =
+	"member-auth: magic-link email send failed";
+
 export async function sendMagicLinkViaMailketing(
 	data: MagicLinkEmail,
 	locals?: unknown,
@@ -204,13 +209,13 @@ export async function sendMagicLinkViaMailketing(
 		);
 	} catch (err) {
 		if (err instanceof SiteEmailNotConfiguredError) {
-			console.error("[member-auth] magic-link email: transport not configured");
-			throw new Error("member-auth: magic-link email transport not configured");
+			console.error("[member-auth] magic-link email failed category=transport-not-configured");
+			throw new Error(MAGIC_LINK_TRANSPORT_NOT_CONFIGURED);
 		}
 		// Provider error detail can echo recipient data; log the
 		// category only (contract §11.8) and fail the request loudly.
-		console.error("[member-auth] magic-link email: send failed");
-		throw new Error("member-auth: magic-link email send failed");
+		console.error("[member-auth] magic-link email failed category=send-failed");
+		throw new Error(MAGIC_LINK_SEND_FAILED);
 	}
 }
 

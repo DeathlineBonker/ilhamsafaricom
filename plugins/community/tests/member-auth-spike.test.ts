@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import {
 	CAPTCHA_ENDPOINTS,
 	MAGIC_LINK_EXPIRES_IN_SECONDS,
+	MAGIC_LINK_SEND_FAILED,
+	MAGIC_LINK_TRANSPORT_NOT_CONFIGURED,
 	MEMBER_AUTH_TABLES,
 	MemberAuthConfigError,
 	SESSION_EXPIRES_IN_SECONDS,
@@ -463,7 +465,13 @@ describe("B1 magic-link flow (D1-shaped shim)", () => {
 		} catch (err) {
 			message = (err as Error).message;
 		}
-		expect(message).toContain("member-auth:");
+		// Category is machine-readable and distinct per failure kind,
+		// so the sign-in card can tell "email unavailable" from a
+		// verification-check failure without leaking detail.
+		expect([MAGIC_LINK_TRANSPORT_NOT_CONFIGURED,
+			MAGIC_LINK_SEND_FAILED]).toContain(message);
+		expect(MAGIC_LINK_TRANSPORT_NOT_CONFIGURED)
+			.not.toBe(MAGIC_LINK_SEND_FAILED);
 		expect(message).not.toContain("member@example.com");
 		expect(message).not.toContain("rawtokenvalue");
 	});

@@ -491,3 +491,19 @@ describe("Batch A menu/tooltip/edit (behaviour + absence)", () => {
       || d.prop === "padding-right")).toBe(false);
   });
 });
+
+describe("Batch A reply never travels by GET", () => {
+  test("comment form parses as explicit POST to the feed endpoint", () => {
+    const tag = threadAstro.match(/<form id="comment-form"([^>]*)>/)?.[1] ?? "";
+    const attrs = Object.fromEntries(
+      [...tag.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    expect(attrs.method).toBe("post");
+    expect(attrs.action).toBe("/api/community/feed");
+  });
+  test("feed endpoint refuses GET mutations", async () => {
+    const { GET } = await import(
+      "../../../src/pages/api/community/feed");
+    const res = await (GET as (ctx: unknown) => Promise<Response>)({});
+    expect(res.status).toBe(405);
+  });
+});

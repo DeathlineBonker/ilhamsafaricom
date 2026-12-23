@@ -69,6 +69,12 @@ const json = (data: unknown, status = 200) =>
   apiResult(data as { ok?: boolean; error?: string }, status, HEADERS);
 const fail = (message: string, status: number) => apiFail(message, status, { headers: HEADERS });
 
+// Mutations are POST-only: a GET here (e.g. a form that lost its
+// intercept) is refused, never treated as a write, and comment
+// bodies never travel in a URL query string.
+export const GET: APIRoute = async () =>
+  fail("Use POST for feed actions.", 405);
+
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = viewerUser(locals);
   if (!user) return fail("Sign in first", 401);

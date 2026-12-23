@@ -97,6 +97,9 @@ describe("payment desk authorization", () => {
     const refunded = await deskOrderAction(owner, "refund", orderId);
     expect(refunded.order?.status).toBe("refunded");
     expect(refunded.message).toContain("Manual refund");
+    // A second refund changes nothing and must not report success.
+    await expect(deskOrderAction(owner, "refund", orderId))
+      .rejects.toThrow(/Only a paid order can be refunded/);
   });
 
   test("owner identity alone (no EmDash role) is team + owner", async () => {

@@ -212,7 +212,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
     </section>
   )}
   {canComment && (
-    <form id="comment-form" data-post={postId} data-viewer={viewerName}>
+    <form id="comment-form" method="post" action="/api/community/feed" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
       <input type="hidden" name="reply_to_id" />
       <span class="replying" hidden>

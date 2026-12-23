@@ -1310,6 +1310,17 @@ export function gateForResource(row: {
     : "member";
   return { tier, level: Math.min(9, Math.max(0, row.gate_level ?? 0)) };
 }
+/** Batch A redaction owner: a locked event's details never leave
+ *  the server in any form — no excerpt teaser. Calendar and MCP are
+ *  consumers; neither re-implements which fields are secret. */
+export function redactLockedEvent<T extends Record<string, unknown>>(
+  row: T, allowed: boolean,
+): T {
+  if (allowed) return row;
+  const { join_url: _join, ...rest } = row;
+  return { ...rest, description: "", description_pt: null,
+    location: "" } as unknown as T;
+}
 /** Post gate: the stricter of per-post audience and category gate.
  *  A member-chosen audience can narrow a post, never widen it past
  *  the category the admin gated (no Free post inside Premium). */
