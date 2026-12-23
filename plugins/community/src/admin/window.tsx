@@ -734,7 +734,9 @@ const CATEGORY_COPY: Record<CategoryKind, { title: string; noun: string; unit: s
  * The ONE category manager (batch 4): one table, one route, one
  * component. Three doors call it with a kind — feed in Overview,
  * course in Classroom, quest in Quests. Settings has no copy.
- * Slowmode and gate badge are feed-only, as before.
+ * Post-wait (slowmode) and gate badge are feed-only, as before.
+ * Batch D: the label is human — "Wait between posts" — the
+ * word slowmode stays in the API/action name only.
  */
 export function CategoryManager({ kind, notify }: {
   kind: CategoryKind;
@@ -813,15 +815,15 @@ export function CategoryManager({ kind, notify }: {
                   onClick={() => move("down")}><ArrowDown aria-hidden="true" className="size-4" /></Button>
                 <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(c.id); setRenameLabel(c.label); }}>Rename</Button>
                 {kind === "feed" && (
-                  <NativeSelect aria-label={`Slowmode for ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
+                  <NativeSelect aria-label={`Wait between posts in ${c.label}`} value={String(c.slowmode_seconds ?? 0)}
                     onChange={(e) => void call<Category[]>("categories", { action: "slowmode", id: c.id, slowmode_seconds: Number(e.target.value) })
-                      .then((rows) => { setCategories(rows); notify("Slowmode saved."); })
-                      .catch(() => setError("Could not save slowmode."))}>
-                    <option value="0">Slowmode off</option>
-                    <option value="60">Slowmode 1m</option>
-                    <option value="300">Slowmode 5m</option>
-                    <option value="900">Slowmode 15m</option>
-                    <option value="3600">Slowmode 1h</option>
+                      .then((rows) => { setCategories(rows); notify("Post wait saved."); })
+                      .catch(() => setError("Could not save the post wait."))}>
+                    <option value="0">No wait between posts</option>
+                    <option value="60">Wait 1 minute between posts</option>
+                    <option value="300">Wait 5 minutes between posts</option>
+                    <option value="900">Wait 15 minutes between posts</option>
+                    <option value="3600">Wait 1 hour between posts</option>
                   </NativeSelect>
                 )}
                 <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={deleting === c.id} onClick={async () => {

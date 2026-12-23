@@ -78,6 +78,7 @@ import {
   type ActorContext,
 } from "./admin-team";
 import { longDate, sha256 } from "../../../src/lib/format";
+import { purgeCategoryCaches } from "./shared-cache";
 
 const store = () => import("./store");
 const feed = () => import("./feed");
@@ -992,13 +993,22 @@ export async function handleManageRoute(
       else if (i.action === "slowmode")
         requireManageFields(i, i.action, ["id", "slowmode_seconds"]);
       else if (i.action !== "list") unknownManageAction("categories", i.action);
+      // Batch D: every category mutation purges the shared
+      // categories+rail parts (one door in shared-cache.ts), so a
+      // rename/reorder/delete lands in the feed nav immediately
+      // instead of after the 300s TTL.
+      const mutated = async <T,>(run: () => Promise<T>): Promise<T> => {
+        const out = await run();
+        await purgeCategoryCaches().catch(() => {});
+        return out;
+      };
       if (i.action === "create" && i.label) {
-        return f.createCategory(i.label, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only, kind: i.kind }, actorId, reason);
+        return mutated(() => f.createCategory(i.label!, { gate_tier: i.gate_tier, gate_level: i.gate_level, gate_read_only: i.gate_read_only, kind: i.kind }, actorId, reason));
       }
-      if (i.action === "rename" && i.id && i.label) return f.renameCategory(i.id, i.label, actorId, reason);
-      if (i.action === "reorder" && i.id && i.direction) return f.reorderCategory(i.id, i.direction, actorId, reason);
-      if (i.action === "delete" && i.id) return f.deleteCategory(i.id, actorId, reason);
-      if (i.action === "slowmode" && i.id) return f.setCategorySlowmode(i.id, i.slowmode_seconds ?? 0, actorId, reason);
+      if (i.action === "rename" && i.id && i.label) return mutated(() => f.renameCategory(i.id!, i.label!, actorId, reason));
+      if (i.action === "reorder" && i.id && i.direction) return mutated(() => f.reorderCategory(i.id!, i.direction!, actorId, reason));
+      if (i.action === "delete" && i.id) return mutated(() => f.deleteCategory(i.id!, actorId, reason));
+      if (i.action === "slowmode" && i.id) return mutated(() => f.setCategorySlowmode(i.id!, i.slowmode_seconds ?? 0, actorId, reason));
       if (i.action === "list") return f.listCategories(i.kind ?? "feed");
       return unknownManageAction("categories", i.action);
     }

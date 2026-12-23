@@ -1,22 +1,53 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { memberWhere, membersCsv } from "../src/members";
+import { ACTIVE_MEMBER_STATUS, activeMemberCountSql, memberWhere, membersCsv } from "../src/members";
+import { CATEGORY_CACHE_PARTS, memberCountCacheParts } from "../src/shared-cache";
+import { readFileSync } from "node:fs";
 
 describe("memberWhere", () => {
-  test("empty query filters only by community", () => {
+  test("empty query = the one active-member definition (Batch D)", () => {
+    // Manage default total must equal the rail count: active
+    // only, never all statuses (banned/left inflated Manage).
     const { where, binds } = memberWhere({});
-    expect(where).toBe("m.community_id = ?");
-    expect(binds).toEqual(["sdq"]);
+    expect(where).toBe("m.community_id = ? AND m.status = ?");
+    expect(binds).toEqual(["sdq", ACTIVE_MEMBER_STATUS]);
+    expect(ACTIVE_MEMBER_STATUS).toBe("active");
+  });
+  test("explicit status filters; status all is the every-status door", () => {
+    expect(memberWhere({ status: "banned" }).binds).toEqual(["sdq", "banned"]);
+    const all = memberWhere({ status: "all" });
+    expect(all.where).toBe("m.community_id = ?");
+    expect(all.binds).toEqual(["sdq"]);
+  });
+  test("active count SQL is the same definition, one owner", () => {
+    expect(activeMemberCountSql()).toContain("status = 'active'");
+    expect(activeMemberCountSql()).toContain("community_id = ?");
+    // store.ts rail/count build on it, no copied count WHERE.
+    const store = readFileSync("plugins/community/src/store.ts", "utf8");
+    expect(store.indexOf("countMembers(COMMUNITY_ID)")).toBeGreaterThan(-1);
+    expect(store).not.toContain("knownMemberCount");
+    const layout = readFileSync("src/layouts/CommunityLayout.astro", "utf8");
+    expect(layout.indexOf("{railInfo.members}</strong> Members")).toBeGreaterThan(-1);
+    expect(layout).not.toContain("memberCount ?? railInfo.members");
+  });
+  test("cache purge parts: category + member count drop together", () => {
+    expect([...CATEGORY_CACHE_PARTS]).toEqual(["categories", "rail"]);
+    expect(memberCountCacheParts("sdq")).toEqual(["rail", "member-count:sdq"]);
+    const routes = readFileSync("plugins/community/src/manage-routes.ts", "utf8");
+    // Every category mutation (5) goes through the purge wrapper.
+    expect(routes.split("mutated(() => f.").length - 1).toBe(5);
+    expect(routes.indexOf("purgeCategoryCaches()"))
+      .toBeLessThan(routes.indexOf("mutated(() => f.createCategory("));
   });
   test("search matches name only by default (no email oracle)", () => {
     const { where, binds } = memberWhere({ search: " Ilham " });
     expect(where).not.toContain("m.email");
-    expect(binds).toEqual(["sdq", "%ilham%"]);
+    expect(binds).toEqual(["sdq", "%ilham%", "active"]);
   });
   test("staff opt-in search also matches email, lowercased", () => {
     const { where, binds } = memberWhere({ search: " Ilham ", search_email: true });
     expect(where).toContain("LOWER(m.email) LIKE ?");
-    expect(binds).toEqual(["sdq", "%ilham%", "%ilham%"]);
+    expect(binds).toEqual(["sdq", "%ilham%", "%ilham%", "active"]);
   });
   test("tier, status, trusted combine", () => {
     const { where, binds } = memberWhere({ tier: "premium", status: "banned", trusted: true });

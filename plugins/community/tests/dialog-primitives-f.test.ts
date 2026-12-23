@@ -414,3 +414,37 @@ describe("O2 attach synchronous + theme one owner + edit escape", () => {
     expect(wys.includes("showTopLayer(bubble)")).toBe(true);
   });
 });
+
+describe("batch D Settings Escape", () => {
+  test("auto-focus on a tooltip trigger moves to the dialog, Escape closes", () => {
+    // Settings: showModal auto-focuses the Close button, which
+    // carries data-tooltip; the tooltip layer then stole the
+    // first Escape. openDialog must move focus to the dialog
+    // itself so no tooltip layer registers above it.
+    const dlg = new FakeDialog() as any;
+    dlg.tabIndex = 0;
+    const closeBtn = new FakeEl() as any;
+    closeBtn.dataset = { tooltip: "Close" };
+    const origShow = dlg.showModal.bind(dlg);
+    dlg.showModal = () => { origShow(); doc.activeElement = closeBtn; };
+    expect(openDialog(dlg, { returnFocus: false })).toBe(true);
+    expect(dlg.focused).toBe(true); // focus moved off the tooltip trigger
+    expect(dlg.tabIndex).toBe(0); // existing tabindex respected
+    escape();
+    expect(dlg.open).toBe(false);
+    doc.activeElement = null;
+  });
+
+  test("auto-focus on a plain field is left alone", () => {
+    const dlg = new FakeDialog() as any;
+    const field = new FakeEl() as any;
+    field.dataset = {};
+    const origShow = dlg.showModal.bind(dlg);
+    dlg.showModal = () => { origShow(); doc.activeElement = field; };
+    openDialog(dlg, { returnFocus: false });
+    expect(dlg.focused).toBe(false);
+    escape();
+    expect(dlg.open).toBe(false);
+    doc.activeElement = null;
+  });
+});

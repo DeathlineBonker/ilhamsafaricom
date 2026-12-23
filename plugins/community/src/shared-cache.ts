@@ -136,6 +136,33 @@ export async function purgeShared(
   await Promise.all(keys.map((key) => store.delete!(key).catch(() => {})));
 }
 
+/** Category mutation purge (Batch D): the feed nav reads the
+ *  shared "categories" part and the rail rides "rail", so a
+ *  rename/create/reorder/delete/slowmode that skips this purge
+ *  leaves the old label/order in the nav for up to the TTL.
+ *  One list, one door — manage-routes calls this, never a
+ *  hand-copied part list. */
+export const CATEGORY_CACHE_PARTS = ["categories", "rail"] as const;
+export async function purgeCategoryCaches(
+  kv?: SharedKv | null,
+): Promise<void> {
+  await purgeShared([...CATEGORY_CACHE_PARTS], kv);
+}
+
+/** Member-count purge (Batch D): rail + member-count are two
+ *  cached copies of the one active-member count (members.ts owns
+ *  the definition); every join/leave/ban/remove/reinstate drops
+ *  both together so rail, About and Manage never disagree. */
+export function memberCountCacheParts(communityId: string): string[] {
+  return ["rail", `member-count:${communityId}`];
+}
+export async function purgeMemberCountCaches(
+  communityId: string,
+  kv?: SharedKv | null,
+): Promise<void> {
+  await purgeShared(memberCountCacheParts(communityId), kv);
+}
+
 /** Request memo: one computation per (locals, key) per request.
  *  Page + layout sharing one Astro locals object never re-run the
  *  same viewer/bundle/snapshot work twice. WeakMap keyed by the

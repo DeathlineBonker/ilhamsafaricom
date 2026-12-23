@@ -378,6 +378,30 @@ export async function markAllRead(userId: string): Promise<{ ok: true }> {
   return { ok: true };
 }
 
+/** Email prefs door (Batch D): the two optional toggles
+ *  (daily_summary, announcements) read/write through here so
+ *  notification surfaces have one named door. The implementation
+ *  stays in email.ts (the one prefs owner — token rotation,
+ *  mandatory-mail rules); dynamic import because email.ts reads
+ *  the registry above, so a static import back would cycle.
+ *  Mandatory email has no toggle anywhere. */
+export interface NotificationPrefs {
+  daily_summary: boolean;
+  announcements: boolean;
+}
+export async function getNotificationPrefs(
+  userId: string,
+): Promise<NotificationPrefs> {
+  const { getPrefs } = await import("./email");
+  return getPrefs(userId);
+}
+export async function updateNotificationPrefs(
+  userId: string, patch: Partial<NotificationPrefs>,
+): Promise<NotificationPrefs> {
+  const { updatePrefs } = await import("./email");
+  return updatePrefs(userId, patch);
+}
+
 // Reports moved to reports.ts (Batch 2); re-exported so existing
 // importers outside this batch keep working.
 export {

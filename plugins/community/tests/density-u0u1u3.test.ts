@@ -140,3 +140,65 @@ describe("batch 5 label dedup", () => {
     expect(profile.split("border-top: 1px solid").length - 1).toBeGreaterThanOrEqual(3);
   });
 });
+
+// Batch D (2026-12-23): data konsisten — one progress, honest
+// paid CTA naming its tier, Join above the fold, compact
+// leaderboard, human post-wait label, prefs reachable.
+// Assertions are absence/order/behaviour (Kontrak I ratchet:
+// no new positive source locks).
+describe("batch D data konsisten", () => {
+  const course = read("../../../src/pages/community/[slug]/classroom/[course].astro");
+  const about = read("../../../src/pages/community/[slug]/about.astro");
+  const windowTsx = read("../src/admin/window.tsx");
+  const notifPage = read("../../../src/pages/community/[slug]/notifications.astro");
+
+  test("classroom: progress once (outline bar), position once", () => {
+    expect(course.split("data-progress-bar>").length - 1).toBe(1);
+    expect(course).not.toContain("% complete");
+    expect(course).not.toContain("done_count}/{course.lesson_count} done");
+    expect(course.split("lessonPosition").length - 1).toBe(2); // def + coursebar
+    expect(course).not.toContain("lesson__pos");
+  });
+  test("classroom: paid CTA names the tier via the access owner", () => {
+    // Raw tier decisions are banned by architecture-gate; the
+    // paid branch must ask isPaidTier and name TIER_LABELS.
+    expect(course).not.toContain('gate.tier === "premium"');
+    expect(course.indexOf("isPaidTier(currentGate.gate.tier)"))
+      .toBeLessThan(course.indexOf('label: "Join free"'));
+    expect(course.indexOf("previewPaidTier"))
+      .toBeLessThan(course.indexOf("Join free to continue"));
+  });
+  test("about: Join above the cover, paid label names tier", () => {
+    expect(about.indexOf('class="join"')).toBeLessThan(about.indexOf("about-cover"));
+    expect(about.indexOf("joinTargetTier"))
+      .toBeLessThan(about.indexOf('class="join"'));
+    expect(about).not.toContain('priceLine === "Paid" ? "Join"');
+  });
+  test("layout: Join free only when free; paid names target tier", () => {
+    expect(layout).not.toContain('!joinPrice || joinPrice === "Free"');
+    expect(layout.indexOf("joinPromise.tierLabel"))
+      .toBeLessThan(layout.indexOf('hasLeft ? "Rejoin" : joinLabel'));
+    expect(layout).not.toContain('viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE"');
+  });
+  test("leaderboard: compact profile card + grid rows", () => {
+    expect(leaderboard).not.toContain(".board li { display: flex");
+    expect(leaderboard).not.toContain(".ring { width: 88px");
+    expect(leaderboard.indexOf("max-width: 560px"))
+      .toBeGreaterThan(leaderboard.indexOf(".top {"));
+  });
+  test("slowmode label is human, API name unchanged", () => {
+    expect(windowTsx).not.toContain("Slowmode");
+    expect(windowTsx.split("between posts").length - 1).toBeGreaterThanOrEqual(5);
+    expect(windowTsx.indexOf('action: "slowmode"')).toBeGreaterThan(-1);
+  });
+  test("prefs: state on notifications page, toggles in one Settings", () => {
+    expect(notifPage.indexOf("getNotificationPrefs(user.id)"))
+      .toBeLessThan(notifPage.indexOf('data-settings-open="notifications"'));
+    // Prefetch on intent: checkboxes enabled when dialog opens.
+    const settingsWiring = layout.slice(
+      layout.indexOf('querySelectorAll("[data-settings-open]")'));
+    expect(settingsWiring.indexOf('addEventListener("pointerover"'))
+      .toBeLessThan(settingsWiring.indexOf('addEventListener("click"'));
+    expect(layout).not.toContain('data-pref-retry" disabled');
+  });
+});

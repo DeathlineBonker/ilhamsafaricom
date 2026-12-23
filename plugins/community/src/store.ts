@@ -5,7 +5,7 @@ import { canRoleNumber } from "./capability";
 import { BRAND_COVER_MAX_BYTES, BRAND_COVER_MAX_HEIGHT, BRAND_COVER_MAX_WIDTH, BRAND_LOGO_MAX_BYTES, BRAND_LOGO_MAX_DIMENSION, autoJoinAllowed, avatarUrlFromIdentity, brandCoverError, brandLogoError, communityLinksJson, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
-import { purgeShared, sharedCached } from "./shared-cache";
+import { purgeMemberCountCaches, purgeShared, sharedCached } from "./shared-cache";
 import { notifyEvent, sendWelcome } from "./email";
 import { fullDateTime, sha256 } from "../../../src/lib/format";
 
@@ -389,6 +389,10 @@ export async function joinCommunity(
   // got welcomed) under the row that owns the email.
   if (membershipEmail === email)
     void sendWelcome(user).catch(() => {});
+  // New active member: rail/member-count caches drop together so
+  // the count the rail shows matches Manage immediately.
+  if (!dbOverride)
+    await purgeMemberCountCaches(communityId).catch(() => {});
   return "active";
 }
 
@@ -402,12 +406,20 @@ export async function isMember(communityId: string, userId: string): Promise<boo
 }
 
 
+/** The one active-member count SQL, owned by members.ts (Batch
+ *  D). Dynamic import: members.ts imports this module, so a
+ *  static import back would be a cycle. */
+async function activeMemberCountSql(): Promise<string> {
+  const { activeMemberCountSql: sql } = await import("./members");
+  return sql();
+}
+
 /** Live homepage proof counts; fail-open handled by caller. */
 export async function communityProofCounts(): Promise<{members:number;courses:number;events:number}> {
   const db = await getDb();
   const one = async (sql: string) => (await db.prepare(sql).bind(COMMUNITY_ID).first<{n:number}>())?.n ?? 0;
   const [members, courses, events] = await Promise.all([
-    one("SELECT COUNT(*) AS n FROM community_memberships WHERE community_id=? AND status='active'"),
+    one(await activeMemberCountSql()),
     one("SELECT COUNT(*) AS n FROM community_courses WHERE community_id=? AND status='published'"),
     one("SELECT COUNT(*) AS n FROM community_events WHERE community_id=? AND starts_at > datetime('now')"),
   ]);
@@ -452,9 +464,7 @@ export async function countMembers(communityId: string): Promise<number> {
   return sharedCached(`member-count:${communityId}`, async () => {
     const db = await getDb();
     const row = await db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM community_memberships WHERE community_id = ? AND status = 'active'",
-      )
+      .prepare(await activeMemberCountSql())
       .bind(communityId)
       .first<{ n: number }>();
     return row?.n ?? 0;
@@ -570,7 +580,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
   return after;
 }
 
-export async function railData(knownMemberCount?: number) {
+export async function railData() {
   const db = await getDb();
   // Kontrak D: admins count by LIVE role (+ explicit owner).
   // Dynamic import: identity imports store.
@@ -592,15 +602,12 @@ export async function railData(knownMemberCount?: number) {
     }
     return n;
   })();
-  const [counts, avatars, admins] = await Promise.all([
+  const [counts, avatars, admins, members] = await Promise.all([
     db.prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM community_courses
-           WHERE community_id = ? AND status = 'published') AS courses,
-         (SELECT COUNT(*) FROM community_memberships
-           WHERE community_id = ? AND status = 'active') AS members`,
-    ).bind(COMMUNITY_ID, COMMUNITY_ID)
-      .first<{ courses: number; members: number }>(),
+      `SELECT COUNT(*) AS courses FROM community_courses
+        WHERE community_id = ? AND status = 'published'`,
+    ).bind(COMMUNITY_ID)
+      .first<{ courses: number }>(),
     db.prepare(
       `SELECT COALESCE(p.display_name, '') AS display_name,
               COALESCE(p.avatar_url, '') AS avatar_url
@@ -608,9 +615,13 @@ export async function railData(knownMemberCount?: number) {
        WHERE m.community_id = ? AND m.status = 'active' ORDER BY m.joined_at DESC LIMIT 8`,
     ).bind(COMMUNITY_ID).all<{ display_name: string; avatar_url: string }>(),
     adminsP,
+    // One count, one definition (members.ts via countMembers):
+    // the rail never bakes a page prop or its own SQL copy, so
+    // rail = About = Manage default total.
+    countMembers(COMMUNITY_ID),
   ]);
   return {
-    members: knownMemberCount ?? counts?.members ?? 0,
+    members,
     courses: counts?.courses ?? 0,
     team: admins,
     avatars: avatars.results ?? [],
@@ -910,6 +921,7 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
        pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
      WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
+  await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
   return { ok: true };
 }
 
@@ -937,7 +949,10 @@ export async function reactivateIfLeft(
            AND other.status IN ('active', 'banned'))`,
   ).bind(new Date().toISOString(), COMMUNITY_ID, userId, COMMUNITY_ID, userId)
     .run() as { meta?: { changes?: number } };
-  return (res.meta?.changes ?? 0) > 0;
+  const reactivated = (res.meta?.changes ?? 0) > 0;
+  if (reactivated && !dbOverride)
+    await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
+  return reactivated;
 }
 
 // --- Critical settings guard (visibility / join mode) ---
