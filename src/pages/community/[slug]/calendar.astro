@@ -8,7 +8,7 @@ import CommunityLayout from "../../../layouts/CommunityLayout.astro";
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { listEventsRange } from "../../../../plugins/community/src/events";
+import { eventForViewer, listEventsRange } from "../../../../plugins/community/src/events";
 import { TIER_LABELS, addToCalendarLinks, gateForResource, gateLabel, monthCells, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 import { bodyExcerpt, parsePortableText, renderBodyHtml } from "../../../../plugins/community/src/portable";
@@ -16,7 +16,7 @@ import { eventJsonLd } from "../../../../plugins/community/src/seo";
 import { collectMemberMentions, mentionNameMap } from "../../../../plugins/community/src/member-mentions";
 import { countMembers } from "../../../../plugins/community/src/store";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
-import { calendarGridWindow, dateKeyInTimeZone, escapeHtml, parseCalendarMonth, validTimeZone } from "../../../lib/format";
+import { calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone } from "../../../lib/format";
 
 import { uploadAccept } from "../../../../plugins/community/src/media/registry";
 // Cover picker accept comes from the media registry (R4), staff row.
@@ -92,17 +92,17 @@ const rsvpBlocked = (e: (typeof events)[number]) =>
 // 2): descriptions render server-side once into this JSON (mention
 // names batched in one lookup), instead of one hidden dialog with
 // full markup per event in the grid window.
-const parsedBodies = events.map((e) => parsePortableText(e.description_pt));
+const safeEvents = events.map((e, i) => eventForViewer(e, unlocked[i]));
+const parsedBodies = safeEvents.map((e, i) =>
+  unlocked[i] ? parsePortableText(e.description_pt) : null);
 const mentionNames = parsedBodies.some(
     (b) => b && collectMemberMentions(b).length)
   ? await mentionNameMap(parsedBodies.flatMap((b) => b ?? []))
       .catch(() => undefined)
   : undefined;
-// Phase H2 redaction: a locked event's full description and
-// location never leave the server — anon/lower-tier viewers get a
-// plain-text excerpt teaser only (same excerpt door as cards/meta,
-// so no media/embed URLs or link targets leak through it).
-const modalData = events.map((e, i) => ({
+// Batch A redaction: a locked event's description, location, and
+// join link never leave the server in any form — no excerpt teaser.
+const modalData = safeEvents.map((e, i) => ({
   id: e.id, title: e.title, cover: coverOf(e), locked: !unlocked[i],
   gate: gateLabel(gateOf(e)),
   when: `${fmtDay(e.starts_at, e.timezone)} @ ${fmtTime(e.starts_at, e.timezone)} - ${fmtTime(e.ends_at, e.timezone)}`,
@@ -110,8 +110,7 @@ const modalData = events.map((e, i) => ({
   location: unlocked[i] ? e.location : "",
   descHtml: unlocked[i]
     ? renderBodyHtml(e.description, e.description_pt, { mentionNames })
-    : (() => { const ex = bodyExcerpt(e.description, e.description_pt, 160);
-        return ex ? `<p>${escapeHtml(ex)}</p>` : ""; })(),
+    : "",
   going: e.going_count, spots: spotsLabel(e), capacity: e.capacity,
   myRsvp: e.my_rsvp,
   joinUrl: unlocked[i] ? e.join_url : "",
@@ -331,7 +330,7 @@ const calendarJsonLd = freeEvents.length ? {
           <button type="submit" class="event-editor__save" data-editor-save>Save event</button>
         </div>
       </form>
-      <script type="application/json" id="event-editor-data" set:html={JSON.stringify(events).replace(/</g, '\\u003c')} />
+      <script type="application/json" id="event-editor-data" set:html={JSON.stringify(safeEvents).replace(/</g, '\\u003c')} />
     </dialog>
   )}
 </CommunityLayout>

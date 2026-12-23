@@ -1,7 +1,7 @@
 // @ts-ignore bun:test types are not in this project's tsconfig
 import { describe, expect, test } from "bun:test";
 import { siteConfig } from "../../../site.config";
-import { addToCalendarLinks, eventInputSchema, monthCells, validEventTimes } from "../src/rules";
+import { addToCalendarLinks, eventInputSchema, monthCells, redactLockedEvent, validEventTimes } from "../src/rules";
 
 describe("monthCells", () => {
   test("42 Mon-first cells, Dec 2026 starts Mon 30 Nov", () => {
@@ -50,5 +50,20 @@ describe("addToCalendarLinks", () => {
     expect(ics).toContain(`PRODID:-//${siteConfig.community.name}//Calendar//EN`);
     expect(ics).toContain("SUMMARY:Live\\, Q&A\\; weekly");
     expect(ics).toContain("DTSTART:20261220T100000Z");
+  });
+});
+
+describe("redactLockedEvent (Batch A)", () => {
+  const ev = { id: "e1", title: "Live", description: "SECRET DESCRIPTION",
+    description_pt: [{ _type: "block" }], location: "SECRET PLACE",
+    join_url: "https://meet.example/secret" };
+  test("locked event carries no description, location, or join link", () => {
+    const out = redactLockedEvent(ev, false);
+    expect(JSON.stringify(out)).not.toContain("SECRET");
+    expect(JSON.stringify(out)).not.toContain("secret");
+    expect(out.title).toBe("Live");
+  });
+  test("allowed event is untouched", () => {
+    expect(redactLockedEvent(ev, true)).toBe(ev);
   });
 });

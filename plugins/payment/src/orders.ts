@@ -1310,12 +1310,19 @@ export async function adminRefundOrder(
   const refunded = await db.prepare(
     "UPDATE payment_orders SET status = 'refunded' WHERE id = ? AND status = 'paid'",
   ).bind(id).run();
-  if (refunded.meta?.changes) {
-    await logPaymentAudit(db, order, actor, "order.refunded",
-      `manual refund; no provider refund sent. ${MANUAL_REFUND_COPY}`);
-    await enqueueCashier(db, "refund", { ...order, status: "refunded" });
+  if (!refunded.meta?.changes) {
+    const now = await getOrder(id);
+    throw new Error(
+      `Refund did not change this order (it is ${now?.status ?? "missing"}). Nothing was marked refunded.`);
   }
-  return getOrder(id);
+  await logPaymentAudit(db, order, actor, "order.refunded",
+    `manual refund; no provider refund sent. ${MANUAL_REFUND_COPY}`);
+  await enqueueCashier(db, "refund", { ...order, status: "refunded" });
+  const done = await getOrder(id);
+  if (done?.status !== "refunded")
+    throw new Error(
+      `Refund did not stick (order is ${done?.status ?? "missing"}). Check the order before retrying.`);
+  return done;
 }
 
 /** Reject a submitted proof: seller handler first (missing handler =

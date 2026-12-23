@@ -17,7 +17,7 @@ import {
   listCourses, listCoursesAdminPage, listLessons, listLessonsAdmin,
   listModules, orderedLessons, searchCourses,
 } from "../classroom";
-import { listEvents } from "../events";
+import { eventForViewer, listEvents } from "../events";
 import {
   directoryMember, leaderboard, levelDistribution, listDirectory,
   listQuests, memberLevel,
@@ -316,29 +316,34 @@ export const memberReadHandlers = {
     const fetched = await listEvents(c.userId,
       { limit: 101, offset: (page - 1) * 100 });
     const events = fetched.slice(0, 100);
+    const visible = await publicEvents(events, c);
     return { ok: true, page, per_page: 100, has_next: fetched.length > 100,
-      events: await publicEvents(events, c) };
+      events: visible.map((e) => eventForViewer(
+        e as never, e.allowed)) };
   },
 
   async get_event(c: Caller, input: any) {
     assertCanReadInside(c);
     const event = (await listEvents(c.userId)).find((e) => e.id === input.event_id);
     if (!event) fail("NOT_FOUND", "Event not found.");
-    return { ok: true, event: await publicEvent(event!, c) };
+    const visible = await publicEvent(event!, c);
+    return { ok: true,
+      event: eventForViewer(visible as never, visible.allowed) };
   },
 
   async get_event_calendar_links(c: Caller, input: any) {
     assertCanReadInside(c);
     const event = (await listEvents(c.userId)).find((e) => e.id === input.event_id);
     if (!event) fail("NOT_FOUND", "Event not found.");
-    const visible = await publicEvent(event!, c);
-    // Calendar links embed join_url in details: build them from the
-    // filtered row so a locked event never leaks its join link.
+    const raw = await publicEvent(event!, c);
+    const visible = eventForViewer(raw as never, raw.allowed);
+    // Calendar links embed description/location/join_url: build them
+    // from the redacted row so a locked event leaks none of them.
     const links = addToCalendarLinks({
-      ...event!,
+      ...visible,
       join_url: "join_url" in visible ? String(visible.join_url) : "",
     });
-    return { ok: true, event_id: event!.id, allowed: visible.allowed, links };
+    return { ok: true, event_id: event!.id, allowed: raw.allowed, links };
   },
 
   async list_quests(c: Caller) {

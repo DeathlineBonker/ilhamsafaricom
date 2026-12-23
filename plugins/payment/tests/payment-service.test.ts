@@ -286,6 +286,10 @@ describe("P6 second seller end-to-end (no community anywhere)", () => {
     const refundEmail = emails.find((e: any) => e.kind === "refund");
     expect(refundEmail?.text).toContain("processed manually");
     expect(refundEmail?.text).toContain("not automatically by the payment provider");
+    // Refunding again is an honest error, never a second success.
+    await expect(adminRefundOrder(
+      created.orderId, "owner-1", { id: "owner-1", isOwner: true, canRefund: true }))
+      .rejects.toThrow(/Only a paid order can be refunded/);
   });
 
   test("createOrder requires buyer email", async () => {

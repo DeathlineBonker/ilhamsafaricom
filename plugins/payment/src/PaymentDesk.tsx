@@ -200,8 +200,13 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
   const runAction = async (action: string, order: DeskOrder) => {
     setBusy(order.id + action); setError("");
     try {
-      const data = await call<{ message: string }>(
+      const data = await call<{ message: string; order?: DeskOrder | null }>(
         "payment-desk", { action, id: order.id });
+      // The desk shows the status the action actually returned
+      // before any success toast — never a stale paid row.
+      if (data.order)
+        setOrders((prev) => prev?.map((o) =>
+          o.id === data.order!.id ? { ...o, ...data.order } : o) ?? prev);
       notify(data.message ?? "Done.");
       await load();
     } catch (e) {

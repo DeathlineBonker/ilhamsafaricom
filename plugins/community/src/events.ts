@@ -5,7 +5,7 @@ import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { notifyEvent } from "./email";
 import { canRoleNumber } from "./capability";
 import { normalizeRichBody } from "./portable";
-import { gateForResource, isSafeUrl, resolveEffectiveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
+import { gateForResource, isSafeUrl, redactLockedEvent, resolveEffectiveGate, validEventTimes, type EventInput, type EventRow } from "./rules";
 import { assertActiveMember, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
 import { clampLimit, pageMeta } from "../../../src/lib/pagination";
@@ -90,6 +90,13 @@ export async function listEventsRange(
   ]);
   const events = rows.results ?? [];
   return { events, total: countRow?.n ?? events.length };
+}
+
+/** Viewer serialization door: locked events carry no description,
+ *  location, or join link (redaction rule owned by rules.ts). */
+export function eventForViewer(e: EventRow, allowed: boolean): EventRow {
+  return redactLockedEvent(e as unknown as Record<string, unknown>,
+    allowed) as unknown as EventRow;
 }
 
 export async function nextEvent(userId: string | null): Promise<EventRow | null> {

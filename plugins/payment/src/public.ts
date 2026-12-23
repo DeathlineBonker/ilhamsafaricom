@@ -338,6 +338,14 @@ export async function deskOrderAction(
   }[action];
   if (!run) throw new Error("Unknown payment desk action.");
   const order = await run(orderId, actor.id, actor);
+  // Success copy follows the final state, never the assumption:
+  // a refund/cancel that did not change the order is an error.
+  if (action === "refund" && order?.status !== "refunded")
+    throw new Error(
+      `Refund did not change this order (it is ${order?.status ?? "missing"}).`);
+  if (action === "cancel" && order?.status !== "cancelled")
+    throw new Error(
+      `Cancel did not change this order (it is ${order?.status ?? "missing"}).`);
   // Cashier email queued by the transition drains now when the host
   // gave a transport; otherwise the payment cron drains it.
   if (deps.emailTransport)
