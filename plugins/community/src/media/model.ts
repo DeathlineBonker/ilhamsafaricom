@@ -38,12 +38,21 @@ export interface UploadedMedia {
  *  - brand:  community logo/cover — always public, even when the
  *            community is private (sign-in page, email, OG scrapers
  *            have no session).
- *  - member: ordinary post/comment/course/event/quest media — public
- *            in a public community, active-member/staff in a private
- *            one. Also the fallback when nothing references the file
- *            yet (fresh upload being composed, avatar, rules image).
- *  - gated:  referenced by tier/level-gated lesson/post/quest content — served only to a viewer who
- *            passes that content's own gate, 404 otherwise.
+ *  - member: ordinary published post/comment/review/avatar media and
+ *            course/event COVERS (teaser surfaces) — public in a
+ *            public community, active-member/staff in a private one.
+ *  - gated:  referenced by tier/level-gated lesson/post/quest
+ *            content or a gated course/event DESCRIPTION — served
+ *            only to a viewer who passes that content's own gate,
+ *            404 otherwise.
+ *  - unreferenced: nothing published references the file yet (fresh
+ *            upload being composed, orphan, media whose only
+ *            references are draft/deleted). Batch L (2026-12-23):
+ *            never public — uploader/staff only, no-store cache,
+ *            until a legitimate published reference exists. Before
+ *            this, an unreferenced file in a public community was
+ *            visitor-public with a 1-year immutable cache, so draft,
+ *            deleted, or later-gated media stayed open forever.
  * A file referenced from several places is as public as its most
  * permissive legitimate reference: the same image in a free post and
  * a Premium lesson is already public via the post, so any context
@@ -56,7 +65,7 @@ export interface UploadedMedia {
  * Imports are dynamic: model.ts is read by portable/wysiwyg, and a
  * static store/tiers import would cycle (store -> portable -> model)
  * and drag server code toward the client bundle. */
-export type MediaAccessClass = "brand" | "member" | "gated";
+export type MediaAccessClass = "brand" | "member" | "gated" | "unreferenced";
 export interface MediaViewer { id: string; role: number }
 export interface MediaCommunityRef {
   id: string; visibility: string;
@@ -69,6 +78,12 @@ export interface MediaAccessDecision {
    *  shared cache may keep it. Anything member/gated/private is
    *  private-cached even when this viewer is allowed. */
   cachePublic: boolean;
+  /** True when no published reference legitimately grants this
+   *  serve (unreferenced, draft/deleted-only, quest submission):
+   *  the response must be private, no-store so no cache — shared
+   *  or browser — can keep the bytes alive past the reference
+   *  state that allowed them. */
+  noStore: boolean;
 }
 
 interface GateFieldsLike {
@@ -105,12 +120,18 @@ LEFT JOIN community_modules m ON m.id = l.module_id
 WHERE l.community_id = ? AND (l.body LIKE ? ESCAPE '\\' OR l.body_pt LIKE ? ESCAPE '\\'
   OR l.video_url LIKE ? ESCAPE '\\')
 UNION ALL
+SELECT 'course-cover', c.id, c.id, NULL, (c.status = 'published'),
+  c.gate_tier, c.gate_level, c.gate_mode,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_courses c
+WHERE c.community_id = ? AND c.cover_url LIKE ? ESCAPE '\\'
+UNION ALL
 SELECT 'course', c.id, c.id, NULL, (c.status = 'published'),
   c.gate_tier, c.gate_level, c.gate_mode,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_courses c
-WHERE c.community_id = ? AND (c.cover_url LIKE ? ESCAPE '\\'
-  OR c.description LIKE ? ESCAPE '\\' OR c.description_pt LIKE ? ESCAPE '\\')
+WHERE c.community_id = ? AND (c.description LIKE ? ESCAPE '\\'
+  OR c.description_pt LIKE ? ESCAPE '\\')
 UNION ALL
 SELECT 'post', p.id, NULL, p.author_id,
   (p.status = 'published' AND p.deleted_at IS NULL),
@@ -138,12 +159,18 @@ FROM community_quests q
 WHERE q.community_id = ? AND (q.description LIKE ? ESCAPE '\\'
   OR q.description_pt LIKE ? ESCAPE '\\')
 UNION ALL
+SELECT 'event-cover', e.id, NULL, NULL, (e.status = 'published'),
+  e.gate_tier, e.gate_level, NULL,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_events e
+WHERE e.community_id = ? AND e.cover_url LIKE ? ESCAPE '\\'
+UNION ALL
 SELECT 'event', e.id, NULL, NULL, (e.status = 'published'),
   e.gate_tier, e.gate_level, NULL,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM community_events e
-WHERE e.community_id = ? AND (e.cover_url LIKE ? ESCAPE '\\'
-  OR e.description LIKE ? ESCAPE '\\' OR e.description_pt LIKE ? ESCAPE '\\')
+WHERE e.community_id = ? AND (e.description LIKE ? ESCAPE '\\'
+  OR e.description_pt LIKE ? ESCAPE '\\')
 UNION ALL
 SELECT 'submission', s.id, NULL, s.user_id, 0,
   NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
@@ -160,9 +187,18 @@ SELECT 'community', com.id, NULL, NULL, 1,
 FROM community com
 WHERE com.id = ? AND (com.description LIKE ? ESCAPE '\\'
   OR com.description_pt LIKE ? ESCAPE '\\' OR com.rules_pt LIKE ? ESCAPE '\\'
-  OR com.welcome_message LIKE ? ESCAPE '\\')`;
+  OR com.welcome_message LIKE ? ESCAPE '\\')
+UNION ALL
+SELECT 'profile', pr.user_id, NULL, pr.user_id, 1,
+  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+FROM community_profiles pr
+WHERE ? IS NOT NULL AND pr.avatar_url LIKE ? ESCAPE '\\'`;
 // LIKE placeholders per UNION branch, in order (community_id + patterns).
-const REFERENCE_LIKES = [3, 3, 3, 2, 2, 3, 2, 2, 4];
+// The profile branch has no community_id column; its first bind is a
+// dummy non-null community id so every branch binds the same shape.
+// Avatar was missing from this scan before Batch L and only served
+// through the old unreferenced-public fallback.
+const REFERENCE_LIKES = [3, 1, 2, 3, 2, 2, 1, 2, 2, 2, 4, 1];
 
 /** The serve route injects the server doors (store/tiers/rules/
  *  capability); shapes are the real functions' contracts, narrowed
@@ -206,7 +242,7 @@ export async function mediaAccessForKey(
   // keep working) even if the reference scan below would fail.
   const brand = [community.logo_url, community.cover_url]
     .some((u) => !!u && u.includes(key));
-  if (brand) return { accessClass: "brand", allowed: true, cachePublic: true };
+  if (brand) return { accessClass: "brand", allowed: true, cachePublic: true, noStore: false };
 
   const staff = !!viewer && deps.canRoleNumber(viewer.role, "gate.view");
   const ctx = await deps.gateContext(viewer?.id ?? null);
@@ -227,16 +263,29 @@ export async function mediaAccessForKey(
     .all<RefContext>()).results ?? [];
 
   if (!rows.length) {
-    // Nothing references it (yet): member class, per contract.
+    // Nothing references it (yet): Batch L — never public. Only the
+    // uploader (fresh upload being composed/previewed) or staff may
+    // see it, and never through a cache. A legacy file with no
+    // upload record is staff-only until referenced legitimately.
+    let uploader = false;
+    if (viewer && !staff) {
+      const up = (await db.prepare(
+        "SELECT user_id FROM community_uploads WHERE key = ?",
+      ).bind(key).all<{ user_id: string }>()).results ?? [];
+      uploader = up.some((r) => r.user_id === viewer.id);
+    }
     return {
-      accessClass: "member", allowed: memberAllowed,
-      cachePublic: !isPrivateCommunity,
+      accessClass: "unreferenced", allowed: staff || uploader,
+      cachePublic: false, noStore: true,
     };
   }
 
   let sawGated = false;
   let allowed = false;
   let cachePublic = false;
+  // A serve granted only by draft/deleted/submission references
+  // must not be cached anywhere (Batch L).
+  let publishedGrant = false;
   for (const row of rows) {
     const isAuthor = !!viewer && row.author_id === viewer.id;
     // Effective gate for gated kinds; null = plain member context.
@@ -248,11 +297,13 @@ export async function mediaAccessForKey(
         { gate_tier: row.g3_tier, gate_level: row.g3_level, gate_mode: row.g3_mode },
       ];
       gate = deps.effectiveGate(chain);
-    } else if (row.kind === "quest") {
-      // Course/event cover+description are teaser surfaces shown to
-      // visitors (locked cover, meta excerpt), so they stay member
-      // class below; the gated content inside them (lessons) carries
-      // its own gate. Quest description is gated content per contract.
+    } else if (row.kind === "quest" || row.kind === "course"
+      || row.kind === "event") {
+      // Description media follows the resource's own gate (Batch L:
+      // a gated course/event description's images were member-public
+      // before, even though the description text itself is redacted
+      // for locked viewers). Covers are separate rows
+      // (course-cover/event-cover) and stay teaser/member class.
       gate = deps.gateForResource(
         { gate_tier: row.g1_tier, gate_level: row.g1_level });
     } else if (row.kind === "post" || row.kind === "comment") {
@@ -295,10 +346,12 @@ export async function mediaAccessForKey(
     if (contextAllowed) {
       allowed = true;
       if (contextPublic) cachePublic = true;
+      if (row.published && row.kind !== "submission") publishedGrant = true;
     }
   }
   return {
     accessClass: sawGated ? "gated" : "member",
     allowed, cachePublic: allowed && cachePublic,
+    noStore: allowed && !publishedGrant,
   };
 }

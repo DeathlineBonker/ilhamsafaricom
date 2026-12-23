@@ -1,6 +1,7 @@
-// Serves community media from R2 MEDIA: three access classes
+// Serves community media from R2 MEDIA: four access classes
 // (brand always public; member follows community visibility; gated
-// follows the referencing content's gate — model.ts decides per
+// follows the referencing content's gate; unreferenced is
+// uploader/staff only with no-store cache — model.ts decides per
 // object), Range/206/416/HEAD so video+audio seek, ETag/304
 // revalidation, Content-Type sniffed from magic bytes (never stored
 // client metadata). Authorization runs BEFORE any range is
@@ -36,7 +37,7 @@ const notFound = () => new Response("Not found", { status: 404 });
 
 async function serve(
   media: R2Like | undefined, key: string,
-  access: { accessClass: MediaAccessClass; cachePublic: boolean },
+  access: { accessClass: MediaAccessClass; cachePublic: boolean; noStore?: boolean },
   request: Request, headOnly: boolean,
 ): Promise<Response> {
   const meta = await media?.head(key).catch(() => null);
@@ -63,7 +64,7 @@ async function serve(
   const headers = mediaHeaders(
     serveContentType(head, key), !access.cachePublic,
     meta.httpMetadata?.contentDisposition,
-    { accessClass: access.accessClass, etag });
+    { accessClass: access.accessClass, etag, noStore: access.noStore });
   // Conditional revalidation (after authorization above): a matching
   // validator answers 304 with no body. Range requests skip it —
   // the client asked for specific bytes, not freshness.
