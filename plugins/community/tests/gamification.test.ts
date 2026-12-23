@@ -136,3 +136,18 @@ describe("phase H1 quest filters", () => {
     expect(srcText).not.toContain("c.id = q.related_course_id) AS related_course_title");
   });
 });
+
+describe("batch D leaderboard rows", () => {
+  test("row grid is rank/avatar/name/points, profile card compact", () => {
+    const page = readFileSync(
+      "src/pages/community/[slug]/leaderboard.astro", "utf8");
+    const row = page.slice(page.indexOf('class:list={[{ "row--me"'));
+    const order = ['class:list={["rank"', "<Avatar", 'class="name"', 'class="pts"']
+      .map((needle) => row.indexOf(needle));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(page).not.toContain(".board li { display: flex");
+    expect(page.indexOf("max-width: 560px"))
+      .toBeGreaterThan(page.indexOf(".top {"));
+  });
+});

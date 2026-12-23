@@ -144,6 +144,19 @@ export function openDialog(dlg: HTMLDialogElement, opts: OpenDialogOptions = {})
   dlg.addEventListener("close", state.onCloseEvent);
   if (state.locked) lockScroll();
   dlg.showModal();
+  // Batch D (Settings Escape): showModal auto-focuses the first
+  // focusable — in Settings that is the Close button, which
+  // carries a tooltip. The tooltip layer then registers ABOVE
+  // the dialog on the Escape stack, so the first Escape only
+  // hid the tooltip and Settings looked unclosable. When the
+  // auto-focused element is a tooltip trigger, focus the dialog
+  // itself instead; surfaces that focus a field after open
+  // (composer, editors) still win, they run after this returns.
+  const focused = document.activeElement as HTMLElement | null;
+  if (focused && focused !== dlg && focused.dataset?.tooltip) {
+    if (dlg.tabIndex < 0) dlg.tabIndex = -1;
+    dlg.focus({ preventScroll: true });
+  }
   return true;
 }
 

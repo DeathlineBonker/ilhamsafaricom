@@ -10,7 +10,25 @@ import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorAc
 import { membershipRoleOf, membershipStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
 import { canRoleNumber } from "./capability";
 import { notifyEvent } from "./email";
+import { purgeMemberCountCaches } from "./shared-cache";
 import { fullDateTime } from "../../../src/lib/format";
+
+/** THE active-member definition (Batch D): a member counts iff
+ *  their membership status is active. Manage Members (default
+ *  list), the rail, About and every count surface read this one
+ *  definition — Manage used to default to ALL statuses (banned/
+ *  left included) while the rail counted active only, so the
+ *  same community showed 9 in Manage and 7 in the rail. */
+export const ACTIVE_MEMBER_STATUS = "active";
+
+/** Pure: the one active-member count SQL. `communityExpr` is the
+ *  SQL expression for the community id (a bind placeholder or a
+ *  column); callers bind the id themselves. store.ts railData/
+ *  countMembers build on this instead of copying the WHERE. */
+export function activeMemberCountSql(communityExpr = "?"): string {
+  return `SELECT COUNT(*) AS n FROM community_memberships
+    WHERE community_id = ${communityExpr} AND status = '${ACTIVE_MEMBER_STATUS}'`;
+}
 
 // Re-exported for existing importers; implementation lives in store.ts
 // (tiers.ts logs grants through it without an import cycle).
@@ -54,7 +72,13 @@ export function memberWhere(q: MemberQuery): { where: string; binds: unknown[] }
   // Tier filter is plan-honest: the one active plan (pending due and
   // grace included), never a fallback grant.
   if (q.tier) { clauses.push(`${effectiveTierSql("m.community_id", "m.user_id")} = ?`); binds.push(q.tier); }
-  if (q.status) { clauses.push("m.status = ?"); binds.push(q.status); }
+  // Default = the one active-member definition, so the Manage
+  // total matches the rail count. An explicit status filters to
+  // it (banned/left stay reachable for unban/reinstate);
+  // status "all" is the explicit every-status door (export/audit).
+  if (q.status === "all") { /* every status, asked for by name */ }
+  else if (q.status) { clauses.push("m.status = ?"); binds.push(q.status); }
+  else { clauses.push("m.status = ?"); binds.push(ACTIVE_MEMBER_STATUS); }
   if (q.trusted !== undefined) { clauses.push("m.trusted = ?"); binds.push(q.trusted ? 1 : 0); }
   return { where: clauses.join(" AND "), binds };
 }
@@ -358,6 +382,7 @@ export async function setStatus(actor: string, userId: string, status: string, o
     await db.prepare("DELETE FROM community_memberships WHERE community_id = ? AND user_id = ?").bind(COMMUNITY_ID, userId).run();
     await logAdmin(actor, "member.removed", userId, opts.hideContent ? "content hidden" : "", opts.reason ?? "");
     await notifyMemberStatus(actor, userId, targetEmail, "removed", opts);
+    await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
     return null;
   }
   let banExpiresAt: string | null = null;
@@ -398,6 +423,9 @@ export async function setStatus(actor: string, userId: string, status: string, o
   await logAdmin(actor, `member.${status}`, userId,
     [opts.hideContent ? "content hidden" : opts.purgeContent ? "content purged" : "",
      opts.banDays ? `${opts.banDays}d` : ""].filter(Boolean).join("; "), opts.reason ?? "");
+  // Ban/reinstate changes the active count: rail + member-count
+  // caches drop together (Batch D), TTL is only the backstop.
+  await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
   return memberDetail(userId);
 }
 
@@ -558,5 +586,7 @@ export async function bulkMembers(
             expiresAt: bulkExpiresAt, eventAt: banEventAt.get(id) })));
   }
   await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
+  if (opts.action === "ban" || opts.action === "remove")
+    await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
   return { count: ids.length };
 }

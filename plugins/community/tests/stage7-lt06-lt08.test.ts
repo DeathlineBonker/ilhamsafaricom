@@ -26,9 +26,11 @@ describe("Stage 7 LT-06 calendar rail", () => {
 
 describe("Stage 7 LT-07 signed-out rail label", () => {
   test("rail/join-bar CTA is Join free, honest price when paid", () => {
-    expect(layout).toContain(
-      'const joinLabel = !joinPrice || joinPrice === "Free" ? "Join free" : `Join · ${joinPrice}`',
-    );
+    // Batch D: free only when actually free; paid names the
+    // target tier; unknown price never reads free.
+    expect(layout).toContain('joinPrice === "Free" ? "Join free"');
+    expect(layout).not.toContain('!joinPrice || joinPrice === "Free"');
+    expect(layout.indexOf("joinPromise.tierLabel")).toBeGreaterThan(-1);
     expect(layout).not.toContain("Sign in · ${joinPrice}");
     expect(layout).toContain('hasLeft ? "Rejoin" : joinLabel');
     // Mobile join bar: price text only for a signed-in non-member.

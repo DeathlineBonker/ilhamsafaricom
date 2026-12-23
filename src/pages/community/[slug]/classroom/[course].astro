@@ -6,7 +6,7 @@ import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons, relatedCourses } from "../../../../../plugins/community/src/classroom";
-import { bloomBand, gateLabel, parseLevelConfig, resolveGate, linkify } from "../../../../../plugins/community/src/rules";
+import { bloomBand, gateLabel, parseLevelConfig, resolveGate, linkify, isPaidTier, TIER_LABELS } from "../../../../../plugins/community/src/rules";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
@@ -53,7 +53,9 @@ const current = ordered.find((l) => l.id === wanted)
   ?? ordered[0] ?? null;
 const nav = lessonNeighbors(ordered, current?.id ?? null);
 const pct = course.lesson_count ? Math.round((course.done_count / course.lesson_count) * 100) : 0;
-const progressPrefix = current ? `Lesson ${nav.index + 1} of ${nav.total} · ` : "";
+// Batch D: progress stated ONCE (the outline bar). The coursebar
+// carries only the lesson position, never a second percent.
+const lessonPosition = current ? `Lesson ${nav.index + 1} of ${nav.total}` : "";
 const currentGate = current ? gateFor(current) : courseGate;
 const showLocked = !currentGate.allowed && lessons.length === 0;
 const showLayout = lessons.length > 0 || currentGate.allowed;
@@ -105,10 +107,16 @@ let lessonHtml = "";
   }
 }
 const deny = currentGate.denyReason;
-const cta = deny === "login" ? { label: "Join free", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
+// Batch D: a paid gate names its tier on the join CTA too —
+// "Join free" on a Premium/VIP lesson was a false promise.
+const paidGateTier = isPaidTier(currentGate.gate.tier)
+  ? currentGate.gate.tier : null;
+const cta = deny === "login" && paidGateTier ? { label: `Join ${TIER_LABELS[paidGateTier]}`, href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
+  : deny === "login" ? { label: "Join free", href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` }
+  : deny === "join" && paidGateTier ? { label: `Join ${TIER_LABELS[paidGateTier]}`, href: `${COMMUNITY_PATH}/join` }
   : deny === "join" ? { label: "Join community", href: `${COMMUNITY_PATH}/join` }
-  : deny === "tier:premium" ? { label: "Upgrade to Premium", href: checkoutPath("premium") }
-  : deny === "tier:vip" ? { label: "Upgrade to VIP", href: checkoutPath("vip") }
+  : deny === "tier:premium" ? { label: `Upgrade to ${TIER_LABELS.premium}`, href: checkoutPath("premium") }
+  : deny === "tier:vip" ? { label: `Upgrade to ${TIER_LABELS.vip}`, href: checkoutPath("vip") }
   : deny ? { label: `Reach Level ${currentGate.gate.level}`, href: `${COMMUNITY_PATH}/leaderboard` }
   : null;
 const levelTarget = parseLevelConfig(community.level_config).thresholds[currentGate.gate.level - 1] ?? 0;
@@ -176,9 +184,13 @@ const jsonLd = course.status === "published" ? {
   ],
 } : null;
 // Visitor preview CTA: after a free lesson, joining continues to
-// the next lesson (returnTo), not a generic landing.
+// the next lesson (returnTo), not a generic landing. Batch D:
+// when the next lesson sits behind a paid tier, the CTA names
+// that tier instead of promising free.
+const nextGateTier = nav.next ? gateFor(nav.next).gate.tier : null;
+const previewPaidTier = isPaidTier(nextGateTier) ? nextGateTier : null;
 const previewCta = !user && currentGate.allowed && course.has_preview === 1
-  ? { label: "Join free to continue",
+  ? { label: previewPaidTier ? `Join ${TIER_LABELS[previewPaidTier]} to continue` : "Join free to continue",
       href: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(nav.next ? lessonPath(course.id, nav.next.id) : `${COMMUNITY_PATH}/classroom/${course.id}`)}` }
   : null;
 ---
@@ -201,7 +213,7 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
       <BackButton href={`${COMMUNITY_PATH}/classroom`} label="Classroom" />
       <div class="coursebar__title">
         <strong>{course.title}</strong>
-        <small data-course-progress data-progress-prefix={progressPrefix}>{showLocked ? gateLabel(courseGate.gate) : `${progressPrefix}${pct}% complete`}</small>
+        <small>{showLocked ? gateLabel(courseGate.gate) : lessonPosition}</small>
       </div>
       {canManageClassroom && (
         <span class="staff-menu" data-staff-menu>
@@ -251,7 +263,6 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
       <aside class="side" id="course-outline" data-outline-panel aria-label="Course outline">
         <div class="side__head">
           <h2>Course outline</h2>
-          <small>{course.done_count}/{course.lesson_count} done</small>
           {ordered.length > OUTLINE_LIMIT && (
             <small>{outlineAll
               ? <>{ordered.length} lessons · <a href={outlineHref(false)}>Show less</a></>
@@ -290,7 +301,6 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
       <section class="lesson" data-lesson-section>
         {current ? (
           <>
-            <p class="lesson__pos">Lesson {nav.index + 1} of {nav.total}</p>
             <div class="lesson__head">
               <h3>{current.title}</h3>
               {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
@@ -352,7 +362,7 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
   )}
   {previewCta && (
     <div class="preview-cta">
-      <p>Enjoying the preview? Join free to keep learning in {community.name}.</p>
+      <p>Enjoying the preview? {previewPaidTier ? `Join ${TIER_LABELS[previewPaidTier]}` : "Join free"} to keep learning in {community.name}.</p>
       <a href={previewCta.href} data-astro-reload>{previewCta.label}</a>
     </div>
   )}
@@ -525,10 +535,6 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
         if (fill) fill.style.width = `${data.pct}%`;
         if (label) label.textContent = `${data.pct}%`;
         bar?.setAttribute("aria-valuenow", String(data.pct));
-        const courseProgress = document.querySelector<HTMLElement>("[data-course-progress]");
-        if (courseProgress) {
-          courseProgress.textContent = `${courseProgress.dataset.progressPrefix ?? ""}${data.pct}% complete`;
-        }
       } finally {
         siblings.forEach((b) => { b.disabled = false; });
       }
@@ -616,7 +622,6 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
   .side__row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
   .side__row.active { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); font-weight: 600; }
   .side__lesson { flex: 1; min-width: 0; display: block; padding: 10px; color: inherit; text-decoration: none; font-size: 14px; overflow-wrap: anywhere; }
-  .lesson__pos { margin: 0 0 6px; font-size: 12.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color:var(--color-muted); }
   .prevnext { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
   .prevnext__card { display: flex; flex-direction: column; gap: 3px; min-height: 64px; justify-content: center; padding: 12px 16px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
   a.prevnext__card:hover { background: color-mix(in srgb, currentColor 6%, transparent); }

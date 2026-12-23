@@ -10,7 +10,7 @@ import { isActiveMember as isActiveMemberOf } from "../../plugins/community/src/
 import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
-import { actionLevelAllowed, canReadInside, isPrivateCommunity, joinPricePromise, parseCommunityLinks } from "../../plugins/community/src/rules";
+import { actionLevelAllowed, canReadInside, isPrivateCommunity, joinPricePromise, parseCommunityLinks, soldPlanSlots } from "../../plugins/community/src/rules";
 import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
@@ -57,7 +57,9 @@ interface Props {
   // memasang ClientRouter.
   router?: boolean;
 }
-const { title, community, memberCount, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true } = Astro.props;
+// memberCount prop accepted for callers; rail count reads
+// railInfo.members (one definition, Batch D), never the prop.
+const { title, community, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 // Better Auth cutover: shell identity is the resolved viewer
@@ -93,7 +95,7 @@ const settingsIsTeam = canRoleNumber(effectiveRole, "moderation.queue", { isOwne
 const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
   // Rail + board are identical for every viewer: shared KV cache
   // TTL 300s instead of D1 statements per member render.
-  rail ? sharedCached("rail", () => railData(memberCount), undefined, { waitUntil: defer }) : Promise.resolve(null),
+  rail ? sharedCached("rail", () => railData(), undefined, { waitUntil: defer }) : Promise.resolve(null),
   railBoardAllowed ? leaderboard("30d", 5).catch(() => []) : Promise.resolve([]),
   Promise.resolve(gateCtx),
   Promise.resolve(viewerStatusProp !== undefined
@@ -114,10 +116,22 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
           || (!!community.owner_user_id && community.owner_user_id === personId),
         moderatorCategories: bundle.moderatorCategories }
     : null),
-  // Rail join price: the one promise from sold ladder + offers
-  // (joinPricePromise, same as About/Plans), shared-cached.
-  !isMemberProp && !focus && activeTab !== "plans" ? sharedCached("join-price", async () =>
-    joinPricePromise(await listTiers(), await listOffers(true)), undefined, { waitUntil: defer }).catch(() => "") : Promise.resolve(""),
+  // Rail join price + target tier: the one promise from sold
+  // ladder + offers (joinPricePromise, same as About/Plans),
+  // shared-cached. Batch D: the CTA names the paid tier it
+  // leads to, never "Join free" for a paid door. Legacy cached
+  // strings (pre-Batch-D shape) normalize below.
+  !isMemberProp && !focus && activeTab !== "plans" ? sharedCached("join-price", async () => {
+    const [tiers, offers] = await Promise.all([listTiers(), listOffers(true)]);
+    const price = joinPricePromise(tiers, offers);
+    if (price === "Free") return { price, tierLabel: "" };
+    const sold = soldPlanSlots(tiers);
+    const cheapest = offers
+      .filter((o) => o.active === 1 && o.price_idr > 0 && sold.includes(o.tier))
+      .sort((a, b) => a.price_idr - b.price_idr)[0];
+    const target = cheapest?.tier ?? sold[0];
+    return { price, tierLabel: target ? TIER_LABELS[target] : "" };
+  }, undefined, { waitUntil: defer }).catch(() => "") : Promise.resolve(""),
   // Perf Stage C: bell items / referral are lazy — loaded
   // from /api/community/shell on first open, not on every render.
 ]);
@@ -137,17 +151,31 @@ const viewerTier = viewerGate.tier;
 // Private/invite-only: non-members only see tabs they can actually open
 // (About landing + Plans), never six tabs that redirect without a word.
 const canInside = canReadInside(community, shellUser, viewer?.status ?? null);
-const joinPrice = typeof railJoinPrice === "string" ? railJoinPrice : "";
+const joinPromise = typeof railJoinPrice === "string"
+  ? { price: railJoinPrice, tierLabel: "" }
+  : railJoinPrice && typeof railJoinPrice === "object"
+    ? railJoinPrice as { price: string; tierLabel: string }
+    : { price: "", tierLabel: "" };
+const joinPrice = joinPromise.price;
 // Phase H1 capture: visitor CTA says what sign-in does — joining.
-// Honest price: "Join free" only when joining is actually free.
+// Honest price (Batch D): "Join free" ONLY when joining is
+// actually free; a paid door names its target tier + price; an
+// unknown/failed price read says plain "Join", never free.
 // Header persona stays "Sign in" for returning members: one door,
 // two labels by intent (LT-05 reconciled, not reversed).
-const joinLabel = !joinPrice || joinPrice === "Free" ? "Join free" : `Join · ${joinPrice}`;
+const joinLabel = joinPrice === "Free" ? "Join free"
+  : joinPromise.tierLabel && joinPrice && joinPrice !== "Paid"
+    ? `Join ${joinPromise.tierLabel} · ${joinPrice}`
+    : joinPromise.tierLabel ? `Join ${joinPromise.tierLabel}`
+    : joinPrice && joinPrice !== "Paid" ? `Join · ${joinPrice}`
+    : "Join";
 // Private community, non-member: rail is name + CTA only — cover,
 // tagline, links, counts and avatars must not leak (phase H1).
 const railPrivate = isPrivate && !canInside;
 const showUpgrade = !!isMember && viewerTier !== "vip" && viewer?.is_owner !== 1;
-const upgradeLabel = viewerTier === "premium" ? "UPGRADE TO VIP" : "UPGRADE";
+const upgradeLabel = viewerTier === "premium"
+  ? `UPGRADE TO ${TIER_LABELS.vip.toUpperCase()}`
+  : `UPGRADE TO ${TIER_LABELS.premium.toUpperCase()}`;
 // P1-10 truthful UI: a signed-in account that left (or was banned) is
 // NOT a member — show Rejoin / suspended, never Join+Sign-in as if new.
 const viewerStatus = viewer?.status ?? null;
@@ -267,7 +295,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
               </p>
             )}
             {!railPrivate && <p class="cm__stats-row">
-              <a href={`${base}/members`}><strong>{memberCount ?? railInfo.members}</strong> Members</a>
+              <a href={`${base}/members`}><strong>{railInfo.members}</strong> Members</a>
               <span aria-hidden="true">|</span>
               <a href={`${base}/members?t=team`}><strong>{railInfo.team}</strong> Team</a>
             </p>}
@@ -299,7 +327,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
     {showJoinBar && (
     <div class="cm__join-bar">
-      {shellUser && joinPrice && <span class="cm__join-bar-text">{joinPrice}</span>}
+      {shellUser && joinPrice && joinPrice !== "Paid" && joinPrice !== "Free" && <span class="cm__join-bar-text">{joinPrice}</span>}
       <a class="cm__join-bar-btn" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>
     </div>
     )}
@@ -760,14 +788,21 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       (panel as HTMLElement).hidden = (panel as HTMLElement).dataset.settingsPanel !== tab;
     });
   };
-  document.querySelectorAll("[data-settings-open]").forEach((el) =>
+  document.querySelectorAll("[data-settings-open]").forEach((el) => {
+    // Batch D: prefetch on intent (hover/focus) so the email
+    // prefs checkboxes are already enabled with real values when
+    // the dialog opens, instead of sitting disabled while the
+    // settings fetch runs after the click.
+    el.addEventListener("pointerover", () => { void loadSettings(); }, { once: true });
+    el.addEventListener("focusin", () => { void loadSettings(); }, { once: true });
     el.addEventListener("click", () => {
       const meMenu = document.getElementById("cm-me-menu");
       if (meMenu && el.closest(".cm__me")) closeMenu(meMenu);
       showSettingsTab((el as HTMLElement).dataset.settingsOpen || "invite");
       void loadSettings();
       if (settings) openDialog(settings, { returnFocus: el as HTMLElement });
-    }));
+    });
+  });
   settings?.querySelectorAll("[data-settings-tab]").forEach((b) =>
     b.addEventListener("click", () => showSettingsTab((b as HTMLElement).dataset.settingsTab || "invite")));
   settings?.querySelector("[data-settings-close]")?.addEventListener("click", () => closeDialog(settings));

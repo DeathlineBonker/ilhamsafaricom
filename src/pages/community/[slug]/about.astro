@@ -10,7 +10,7 @@ import { communityOwner, countMembers } from "../../../../plugins/community/src/
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviewsCursor, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { absoluteSeoUrl, communityJsonLd, videoObjectJsonLd } from "../../../../plugins/community/src/seo";
-import { isPrivateCommunity, isPublicCommunity, joinPricePromise, parseCommunityLinks } from "../../../../plugins/community/src/rules";
+import { isPrivateCommunity, isPublicCommunity, joinPricePromise, parseCommunityLinks, soldPlanSlots, TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt, parsePortableText } from "../../../../plugins/community/src/portable";
 import { legacyToMedia } from "../../../../plugins/community/src/media/model";
 import { embedCategory, embedSrc, embedThumbnail, isSafeMediaSrc } from "../../../../plugins/community/src/media/registry";
@@ -36,13 +36,22 @@ const stars = (n: number) =>
 const priceLine = joinPricePromise(tiers, offers);
 const communityLinks = parseCommunityLinks(community.links_json);
 const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
-// Phase H2: CTA mirrors the rail promise (Join free / Join · price)
-// from the same joinPricePromise. "Paid" carries no number, so the
-// label stays plain "Join" rather than inventing one; a private
-// gate never shows the price at all.
+// Phase H2: CTA mirrors the rail promise from the same
+// joinPricePromise. Batch D: a paid door names its target tier
+// (cheapest sold offer, same derivation as the rail); "Paid"
+// carries no number, so the label names the tier without
+// inventing a price; a private gate never shows either.
+const joinTargetTier = priceLine === "Free" ? null
+  : offers.filter((o) => o.active === 1 && o.price_idr > 0
+      && soldPlanSlots(tiers).includes(o.tier))
+      .sort((a, b) => a.price_idr - b.price_idr)[0]?.tier
+    ?? soldPlanSlots(tiers)[0] ?? null;
 const joinLabel = privateGate ? "Join"
   : priceLine === "Free" ? "Join free"
-  : priceLine === "Paid" ? "Join" : `Join · ${priceLine}`;
+  : joinTargetTier && priceLine !== "Paid"
+    ? `Join ${TIER_LABELS[joinTargetTier]} · ${priceLine}`
+    : joinTargetTier ? `Join ${TIER_LABELS[joinTargetTier]}`
+    : "Join";
 // Phase H2: VideoObject from the first video block the owner put in
 // the visible description (uploaded video or video embed; slides/
 // canva presentations are not videos). Nothing is invented: name is
@@ -106,18 +115,20 @@ const aboutJsonLd = privateGate ? null : {
     {!privateGate && reviewData.count > 0 && (
       <p class="about-rating"><span aria-hidden="true" set:html={stars(Math.round(reviewData.average))}></span> {reviewData.average.toFixed(1)} average</p>
     )}
-    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" onerror="this.remove()" />}
     <p class="about-meta">
       {isPrivateCommunity(community) ? "Private" : "Public"}{!privateGate && ` · ${memberCount} member${memberCount === 1 ? "" : "s"} · ${priceLine}`}
     </p>
-    {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span></p>}
-    {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
-      <p class="about-meta"><a href={`${COMMUNITY_PATH}/manage#settings`} data-astro-reload>Manage settings</a></p>
-    )}
+    {/* Batch D: Join above the fold — before the 16/9 cover,
+        not after it. */}
     {memberStatus === "banned" ? (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
     ) : !isActiveMember && (
       <a class="join" href={user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/about`)}`} data-astro-reload>{memberStatus === "left" ? "Rejoin group" : joinLabel}</a>
+    )}
+    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" onerror="this.remove()" />}
+    {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span></p>}
+    {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && (
+      <p class="about-meta"><a href={`${COMMUNITY_PATH}/manage#settings`} data-astro-reload>Manage settings</a></p>
     )}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
     {!privateGate && communityLinks.length > 0 && (
