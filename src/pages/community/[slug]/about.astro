@@ -184,7 +184,7 @@ const aboutJsonLd = privateGate ? null : {
         <p class="review-empty" role="status">No more reviews.</p>
       )}
       {user && (
-        <form id="review-form" method="post" hidden>
+        <form id="review-form" method="post" hidden data-viewer-name={user.name || user.email} data-viewer-avatar={(user as { avatarUrl?: string | null }).avatarUrl ?? undefined}>
           <label>Your rating
             <select name="rating" required>
               <option value="5">5 stars</option><option value="4">4 stars</option>
@@ -206,6 +206,15 @@ const aboutJsonLd = privateGate ? null : {
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
     onPageLoad(() => {
+    // Batch H: client-built nodes in this page's scoped styles must
+    // carry the section's Astro cid or they render unstyled.
+    const stampScope = (from: HTMLElement | null, root: HTMLElement) => {
+      const attr = from && [...from.attributes]
+        .find((a) => a.name.startsWith("data-astro-cid"));
+      if (!attr) return;
+      root.setAttribute(attr.name, attr.value);
+      root.querySelectorAll("*").forEach((el) => el.setAttribute(attr.name, attr.value));
+    };
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -251,6 +260,7 @@ const aboutJsonLd = privateGate ? null : {
           btn.remove();
           const end = document.createElement("p");
           end.className = "review-empty";
+          stampScope(section, end);
           end.setAttribute("role", "status");
           end.textContent = "No more reviews.";
           section.appendChild(end);
@@ -285,8 +295,8 @@ const aboutJsonLd = privateGate ? null : {
       const { data: out } = await readEnvelope<{ body?: string; body_pt?: string; mention_names?: Record<string, string | null> }>(res);
       if (!out) { msg.textContent = "Could not post review."; if (submitBtn) submitBtn.disabled = false; return; }
       // Insert (or refresh, on resubmit) the review in place and close
-      // the form — no page reload. Author name/avatar are not known
-      // client-side, so the fresh card is labelled "You".
+      // the form — no page reload. Batch H: real viewer name/avatar
+      // ride the form, and the card carries the section's cid.
       const list = document.getElementById("review-list");
       const existing = list?.querySelector<HTMLElement>("[data-own-review]") ?? null;
       const article = existing ?? document.createElement("article");
@@ -298,7 +308,7 @@ const aboutJsonLd = privateGate ? null : {
       const head = document.createElement("p");
       head.className = "review-head";
       const name = document.createElement("strong");
-      name.textContent = "You";
+      name.textContent = f.dataset.viewerName || "Member";
       const starSpan = document.createElement("span");
       starSpan.setAttribute("role", "img");
       starSpan.setAttribute("aria-label", `${rating} of 5`);
@@ -312,7 +322,24 @@ const aboutJsonLd = privateGate ? null : {
       date.className = "review-date";
       date.textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
       wrap.appendChild(head); wrap.appendChild(body); wrap.appendChild(date);
+      // Avatar first, same shape as the server review card.
+      const avatar = document.createElement("span");
+      avatar.className = "cavatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.style.cssText = "width:36px;height:36px;font-size:12px";
+      avatar.textContent = (f.dataset.viewerName || "?").split(" ")
+        .map((w) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase() || "?";
+      if (f.dataset.viewerAvatar) {
+        const img = document.createElement("img");
+        img.src = f.dataset.viewerAvatar; img.alt = "";
+        img.width = 36; img.height = 36; img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.onerror = () => img.remove();
+        avatar.appendChild(img);
+      }
+      article.appendChild(avatar);
       article.appendChild(wrap);
+      stampScope(document.querySelector<HTMLElement>(".reviews"), article);
       if (!existing && list) {
         list.insertBefore(article, list.firstChild);
         document.querySelector(".review-empty")?.remove();

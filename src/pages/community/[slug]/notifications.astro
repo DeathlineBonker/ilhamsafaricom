@@ -178,6 +178,9 @@ const olderHref = nextCursor
           // End of the list (or the 1,000-row retention cap): say so.
           const end = document.createElement("p");
           end.className = "nt-more__end";
+          // Batch H: scoped style needs ntMore's Astro cid.
+          for (const a of ntMore.attributes)
+            if (a.name.startsWith("data-astro-cid")) end.setAttribute(a.name, "");
           end.textContent = "No more notifications";
           loadOlder.replaceWith(end);
         }

@@ -99,11 +99,11 @@ const preview = teaser ? null : firstMediaPreview(post.body_pt, post.image_url, 
   <footer class="post__foot">
     <button type="button" class:list={["post__count", "post__like", { "is-liked": post.liked_by_me === 1 }]} data-like-post={post.id} data-tooltip={post.liked_by_me === 1 ? "Unlike" : "Like"} aria-label={`${post.liked_by_me === 1 ? "Unlike" : "Like"} post, ${post.like_count} likes`} aria-pressed={post.liked_by_me === 1 ? "true" : "false"}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 22V11M3 13v8a1 1 0 0 0 1 1h3V11H4a1 1 0 0 0-1 1Zm4-2 4.2-8.2c1.6 0 2.8 1.2 2.8 2.7L13.4 9H20a1 1 0 0 1 1 1.2l-1.2 7A2 2 0 0 1 17.8 19H7"/></svg>
-      <span data-like-count>{post.like_count}</span>
+      <span data-like-count hidden={post.like_count === 0}>{post.like_count}</span>
     </button>
     <a class="post__count" href={href}>
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg>
-      <span data-card-comment-count>{post.comment_count}</span>
+      <span data-card-comment-count hidden={post.comment_count === 0}>{post.comment_count}</span>
     </a>
     {commenters.length > 0 && (
       <span class="post__commenters">
