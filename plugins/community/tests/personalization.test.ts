@@ -4,6 +4,10 @@ import { accentContrastOk, addToCalendarLinks, parseCommunityLinks, renderWelcom
 import { communityJsonLd } from "../src/seo";
 import { BUSINESS_SETTING_FIELDS, businessSettingChanges } from "../src/admin-team";
 import { renderEmailTemplate } from "../../../src/lib/email-outbox";
+import {
+  DEFAULT_BRAND_COLOR, brandColorError, brandPalette, brandStyleVars,
+  contrastRatio,
+} from "../src/brand";
 
 const base = { name: "Renamed", description: "About" };
 describe("personalization phase 1", () => {
@@ -77,5 +81,42 @@ describe("personalization phase 2", () => {
     expect(businessSettingChanges(current, { links: [{ label: "A", url: "https://x.test" }] })).toEqual([]);
     expect(businessSettingChanges(current, { links: [] })).toEqual(["links"]);
     expect(businessSettingChanges(current, { welcome_message: "Hi" })).toEqual(["welcome_message"]);
+  });
+});
+
+describe("batch B one brand owner", () => {
+  test("empty pick = system default everywhere, reset value", () => {
+    const p = brandPalette("");
+    expect(p.isDefault).toBe(true);
+    expect(p.brand).toBe(DEFAULT_BRAND_COLOR);
+    expect(brandPalette("not-a-color").brand).toBe(DEFAULT_BRAND_COLOR);
+    expect(brandStyleVars("")).toContain("--color-brand:light-dark(#3f5244,#7c9282)");
+    expect(brandStyleVars("").toLowerCase()).not.toContain("#b7791f");
+    expect(brandStyleVars("").toLowerCase()).not.toContain("#c99a2b");
+  });
+  test("extreme valid picks derive readable light/dark/email pairs", () => {
+    // Edges of the validation band: pale, deep, saturated.
+    for (const pick of ["#1d4ed8", "#b45309", "#15803d", "#be185d", "#0f766e", "#7c3aed"]) {
+      expect(brandColorError(pick)).toBeNull();
+      const p = brandPalette(pick);
+      expect(contrastRatio(p.light.onBrand, p.light.brand)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.dark.onBrand, p.dark.brand)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.dark.brand, "#181816")).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.email.buttonText, p.email.accent)).toBeGreaterThanOrEqual(4.5);
+      const vars = brandStyleVars(pick);
+      for (const role of ["--color-brand:", "--color-brand-soft:", "--color-on-brand:",
+        "--color-focus:", "--color-mark:", "--color-highlight:"])
+        expect(vars).toContain(role);
+      expect(vars).toContain(pick);
+    }
+  });
+  test("guard speaks human, not ratios", () => {
+    expect(brandColorError("")).toBeNull();
+    expect(brandColorError("#ffffff")).toContain("too light");
+    expect(brandColorError("#000000")).toContain("too dark");
+    expect(brandColorError("red")).toContain("hex");
+    const bad = updateInputSchema.safeParse({ ...base, accent_color: "#ffffff" });
+    expect(bad.success).toBe(false);
+    if (!bad.success) expect(bad.error.issues[0].message).toContain("too light");
   });
 });

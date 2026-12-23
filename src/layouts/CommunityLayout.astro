@@ -15,7 +15,7 @@ import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { leaderboard } from "../../plugins/community/src/gamification";
 import { absoluteSeoUrl, indexableForTab, robotsFor } from "../../plugins/community/src/seo";
-import { accentStyleVars, brandInitials, brandLogoSrc } from "../lib/email-outbox";
+import { brandInitials, brandLogoSrc, brandStyleVars } from "../../plugins/community/src/brand";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { isModeratorActor } from "../../plugins/community/src/admin-team";
 import { longDate } from "../lib/format";
@@ -171,7 +171,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
 <Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url || community.logo_url, Astro.url.origin) || null} robots={robotsFor(community.visibility, effectiveIndexable)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
-  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={accentStyleVars(community.accent_color) || undefined} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={base} aria-label={`${community.name} home`}>

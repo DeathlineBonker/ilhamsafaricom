@@ -25,7 +25,9 @@
   --color-secondary-foreground: var(--color-text);
   --color-muted: var(--color-sunken);
   --color-muted-foreground: var(--color-muted);
-  --color-accent: var(--color-sunken);
+  /* shadcn hover role = brand-soft (Batch B): accent here is not
+     a second brand voice, it is the soft tint of the one brand. */
+  --color-accent: var(--color-brand-soft);
   --color-accent-foreground: var(--color-text);
   --color-destructive: var(--color-danger-solid);
   --color-destructive-foreground: var(--color-on-danger);

@@ -66,3 +66,74 @@ describe("architecture gate: one access owner", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+// Batch B one color system (2026-12-23): brand.ts is the one
+// brand owner; every surface consumes it, the old email-door
+// accentStyleVars and the ochre highlight voice stay dead, and
+// hex literals outside the color owners (tokens/theme/brand)
+// only shrink from the post-batch ceiling.
+describe("architecture gate: one brand owner", () => {
+  const CONSUMERS = [
+    "src/layouts/CommunityLayout.astro",
+    "src/layouts/Base.astro",
+    "src/components/community/AuthCard.astro",
+    "src/pages/pay/[order].astro",
+    "plugins/community/src/admin/SettingsTab.tsx",
+    "plugins/community/src/rules.ts",
+    "plugins/community/src/email.ts",
+    "plugins/payment/src/orders.ts",
+    "src/lib/member-auth.ts",
+    "src/pages/api/mailketing-settings.ts",
+    "src/lib/email-outbox.ts",
+  ];
+  test("every surface consumes brand.ts; old door + ochre dead", () => {
+    for (const rel of CONSUMERS)
+      expect(readFileSync(join(ROOT, rel), "utf8").includes("brand")).toBe(true);
+    const offenders: string[] = [];
+    for (const root of ["plugins", "src"]) {
+      for (const file of walk(join(ROOT, root))) {
+        if (file.includes("/tests/")) continue;
+        const text = readFileSync(file, "utf8");
+        if (/accentStyleVars/.test(text))
+          offenders.push(`${relative(ROOT, file)}: accentStyleVars`);
+        // Recorded debt outside Batch B scope, ratcheted by count:
+        // PayPage fallback hex (never renders — the pay host always
+        // sets brand vars) and Mailketing admin warning status.
+        const ochre = (text.match(/#b7791f|#c99a2b/gi) ?? []).length;
+        const ochreAllowed: Record<string, number> = {
+          "plugins/payment/src/PayPage.astro": 8,
+          "plugins/mailketing/src/admin.tsx": 1,
+        };
+        if (ochre > (ochreAllowed[relative(ROOT, file)] ?? 0))
+          offenders.push(`${relative(ROOT, file)}: ochre highlight`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+  test("hex literals outside color owners only shrink", () => {
+    const OWNERS = new Set([
+      "src/styles/tokens.css", "src/styles/theme.css",
+      "plugins/community/src/brand.ts",
+    ]);
+    let total = 0;
+    const walkAll = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (name !== "node_modules" && name !== "tests") walkAll(path);
+        } else if (/\.(ts|tsx|astro|css)$/.test(name)) {
+          const rel = relative(ROOT, path);
+          if (!OWNERS.has(rel))
+            total += (readFileSync(path, "utf8")
+              .match(/#[0-9a-fA-F]{6}\b/g) ?? []).length;
+        }
+      }
+    };
+    walkAll(join(ROOT, "src"));
+    walkAll(join(ROOT, "plugins"));
+    // Post-Batch-B ceiling (Google logo + producer email colors
+    // included). Lower it when a batch cleans a surface; never
+    // raise it to make this pass.
+    expect(total).toBeLessThanOrEqual(107);
+  });
+});

@@ -19,6 +19,14 @@
 // the non-email sweeps. Actual throughput is min(batch, budget /
 // real Mailketing latency); the budget gate, not hope, enforces it.
 import { escapeHtml } from "./format";
+import {
+  absoluteBrandUrl, brandInitials, brandPalette,
+} from "../../plugins/community/src/brand";
+// Brand door lives in plugins/community/src/brand.ts (Batch B);
+// re-exported here only for consumers outside that batch's scope.
+export {
+  absoluteBrandUrl, brandInitials, brandLogoSrc, contrastRatio,
+} from "../../plugins/community/src/brand";
 import { clampLimit, pageMeta } from "./pagination";
 
 export interface OutboxDb {
@@ -104,93 +112,6 @@ export function extractMessageId(result: unknown): string | null {
 }
 
 
-/** Relative luminance + WCAG contrast, so button text is computed
- *  from the accent instead of assumed light: a pale accent gets dark
- *  text, a dark accent gets light text, whichever contrasts more. */
-function luminance(hex: string): number {
-  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-}
-export function contrastRatio(hexA: string, hexB: string): number {
-  const [hi, lo] = [luminance(hexA), luminance(hexB)].sort((a, b) => b - a);
-  return (hi + 0.05) / (lo + 0.05);
-}
-/** Readable foreground on an accent background (unit-testable). */
-export function accentTextColor(accent: string): string {
-  return contrastRatio(accent, "#ffffff") >= contrastRatio(accent, "#1c1a18")
-    ? "#ffffff" : "#1c1a18";
-}
-const HEX6 = /^#[0-9a-fA-F]{6}$/;
-/** THE one brand door (media contract 2026-12-22): every surface
- *  that must absolutize a stored brand/SEO media value — community
- *  email, payment cashier email, magic link, Mailketing test,
- *  OG/JSON-LD — calls this, never a local copy. It lives in this
- *  shared lib because community, payment and src/ already import
- *  it; neither plugin imports the other for it. A relative path is
- *  absolutized against the given origin/URL, http upgrades to
- *  https (localhost stays http for dev), anything else (empty,
- *  javascript:, data:, bare relative) yields "" so callers render
- *  the monogram / omit the field instead of a broken <img>. */
-export function absoluteBrandUrl(
-  value: string | null | undefined, origin?: string | null,
-): string {
-  const raw = (value ?? "").trim();
-  if (!raw || /[\s<>"'`\\]/.test(raw)) return "";
-  if (/^https:\/\//i.test(raw)) return raw;
-  if (/^http:\/\//i.test(raw)) {
-    try {
-      const u = new URL(raw);
-      if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return raw;
-    } catch { return ""; }
-    return `https://${raw.slice(7)}`;
-  }
-  if (raw.startsWith("//")) return `https:${raw}`;
-  if (raw.startsWith("/") && origin) {
-    try {
-      const u = new URL(origin);
-      const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
-      return `${local ? u.protocol : "https:"}//${u.host}${raw}`;
-    } catch { return ""; }
-  }
-  return "";
-}
-/** The one brand-media path shape: a file this system uploaded.
- *  Returns its extension, or null for empty/external/foreign
- *  values. Save-time validation (rules.ts) builds its errors on
- *  this; renderers use brandLogoSrc so a legacy external or
- *  WebP/SVG logo already in the DB renders as the monogram
- *  instead of a hotlinked / inbox-broken image. */
-export function brandMediaExt(value: string | null | undefined): string | null {
-  const m = (value ?? "").trim()
-    .match(/^\/api\/community\/media\/community\/[A-Za-z0-9-]+\.([a-z0-9]+)$/);
-  return m ? m[1].toLowerCase() : null;
-}
-/** Renderable logo src: uploaded PNG/JPG only, else "" (monogram). */
-export function brandLogoSrc(value: string | null | undefined): string {
-  const ext = brandMediaExt(value);
-  return ext === "png" || ext === "jpg" ? (value ?? "").trim() : "";
-}
-/** Monogram for a brand with no (or a broken) logo: up to two
- *  initials, same derivation on email and web surfaces. */
-export function brandInitials(name: string | null | undefined): string {
-  const initials = (name ?? "").trim().split(/\s+/)
-    .map((w) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
-  return initials || "?";
-}
-/** Accent as CSS variables for web surfaces (sign-in/join, pay,
- *  community shell): the accent paints brand/highlight surfaces
- *  and the on-* text is contrast-computed from it, never assumed.
- *  Invalid/empty accent yields "" — theme defaults stay. */
-export function accentStyleVars(accent: string | null | undefined): string {
-  const value = (accent ?? "").trim();
-  if (!HEX6.test(value)) return "";
-  const on = accentTextColor(value);
-  return `--color-brand:${value};--color-accent:${value};`
-    + `--color-highlight:${value};--color-on-brand:${on};`
-    + `--color-on-highlight:${on}`;
-}
-
 /** The one warm-paper template wrapper for every queued email.
  *  Callers supply already-escaped bodyHtml/footerHtml; heading,
  *  brand, CTA label and URL are escaped here. Table layout with a
@@ -223,12 +144,13 @@ export function renderEmailTemplate(opts: {
   unsubscribeUrl?: string | null;
   lang?: string;
 }): string {
-  const accent = opts.accentColor && HEX6.test(opts.accentColor)
-    ? opts.accentColor : "#3f5244";
-  const buttonText = accentTextColor(accent);
-  // Brand eyebrow sits on the card: only use the accent as text
-  // when it stays readable there, else the muted ink.
-  const eyebrow = contrastRatio(accent, "#fbf9f5") >= 4.5 ? accent : "#5e5953";
+  // Colors come from the one brand owner (brand.ts): owner pick
+  // or system default, derived button/eyebrow/dark palette. This
+  // template owns layout only, never a copied palette.
+  const e = brandPalette(opts.accentColor).email;
+  const accent = e.accent;
+  const buttonText = e.buttonText;
+  const eyebrow = e.eyebrow;
   const brandUrl = opts.brandUrl
     || opts.ctaUrl.replace(/^(https?:\/\/[^/]+).*$/i, "$1");
   const logo = absoluteBrandUrl(opts.brandLogo, brandUrl);
@@ -247,12 +169,12 @@ export function renderEmailTemplate(opts: {
     : "";
   const footerBits: string[] = [];
   if (opts.brand)
-    footerBits.push(`<a href="${escapeHtml(brandUrl)}" style="color:#5e5953;text-decoration:underline">${escapeHtml(opts.brand)}</a>`);
+    footerBits.push(`<a href="${escapeHtml(brandUrl)}" style="color:${e.muted};text-decoration:underline">${escapeHtml(opts.brand)}</a>`);
   if (opts.footerReason) footerBits.push(escapeHtml(opts.footerReason));
   if (opts.unsubscribeUrl)
-    footerBits.push(`<a href="${escapeHtml(opts.unsubscribeUrl)}" style="color:#5e5953;text-decoration:underline">Unsubscribe</a>`);
+    footerBits.push(`<a href="${escapeHtml(opts.unsubscribeUrl)}" style="color:${e.muted};text-decoration:underline">Unsubscribe</a>`);
   const footer = (opts.footerHtml || footerBits.length)
-    ? `<tr><td class="e-muted e-border" style="padding:20px 32px 28px;border-top:1px solid #e3ddd3;font-size:12px;line-height:1.6;color:#5e5953;font-family:Helvetica,Arial,sans-serif">` +
+    ? `<tr><td class="e-muted e-border" style="padding:20px 32px 28px;border-top:1px solid ${e.border};font-size:12px;line-height:1.6;color:${e.muted};font-family:Helvetica,Arial,sans-serif">` +
       (opts.footerHtml ? `${opts.footerHtml}\n` : "") +
       (footerBits.length ? `<p style="margin:0">${footerBits.join(" &middot; ")}</p>` : "") +
       `</td></tr>\n`
@@ -268,37 +190,37 @@ export function renderEmailTemplate(opts: {
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
 <style>
 @media (prefers-color-scheme: dark) {
-  .e-bg { background:#171512 !important; }
-  .e-card { background:#221f1b !important; }
-  .e-text { color:#f0ebe2 !important; }
-  .e-muted { color:#b8b0a2 !important; }
-  .e-brand { color:#d8cfc0 !important; }
-  .e-border { border-color:#3a352e !important; }
-  .e-link { color:#cfe0d2 !important; }
+  .e-bg { background:${e.darkBg} !important; }
+  .e-card { background:${e.darkCard} !important; }
+  .e-text { color:${e.darkText} !important; }
+  .e-muted { color:${e.darkMuted} !important; }
+  .e-brand { color:${e.darkBrand} !important; }
+  .e-border { border-color:${e.darkBorder} !important; }
+  .e-link { color:${e.darkLink} !important; }
   /* Producer body copy carries light inline colors; the template
      owner remaps that one palette in dark instead of every
      producer growing its own dark classes. Scoped to the body
      cell so the CTA button text is never remapped. */
-  .e-body [style*="color:#1c1a18"] { color:#f0ebe2 !important; }
-  .e-body [style*="color:#5e5953"] { color:#b8b0a2 !important; }
-  .e-body [style*="color:#3f5244"] { color:#cfe0d2 !important; }
-  .e-muted a { color:#b8b0a2 !important; }
+  .e-body [style*="color:#1c1a18"] { color:${e.darkText} !important; }
+  .e-body [style*="color:#5e5953"] { color:${e.darkMuted} !important; }
+  .e-body [style*="color:#3f5244"] { color:${e.darkLink} !important; }
+  .e-muted a { color:${e.darkMuted} !important; }
 }
 a { text-decoration: underline; }
 </style>
 </head>
-<body class="e-bg" style="margin:0;padding:0;background:#f4f0e8">
+<body class="e-bg" style="margin:0;padding:0;background:${e.bg}">
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${escapeHtml(preheader)}${"&#847;&zwnj;&nbsp;".repeat(12)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="e-bg" style="background:#f4f0e8">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="e-bg" style="background:${e.bg}">
 <tr><td align="center" style="padding:32px 16px">
-<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" class="e-card e-text" style="width:100%;max-width:560px;background:#fbf9f5;color:#1c1a18;font-family:Georgia,'Times New Roman',serif;border-radius:12px">
-${brandCell}<tr><td style="padding:${opts.brand ? "18px" : "32px"} 32px 0"><h1 class="e-text" style="font-size:26px;line-height:1.25;margin:0;color:#1c1a18">${escapeHtml(opts.heading)}</h1></td></tr>
-<tr><td class="e-text e-body" style="padding:16px 32px 0;font-size:16px;line-height:1.6;color:#1c1a18">${opts.bodyHtml}</td></tr>
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" class="e-card e-text" style="width:100%;max-width:560px;background:${e.card};color:${e.text};font-family:Georgia,'Times New Roman',serif;border-radius:12px">
+${brandCell}<tr><td style="padding:${opts.brand ? "18px" : "32px"} 32px 0"><h1 class="e-text" style="font-size:26px;line-height:1.25;margin:0;color:${e.text}">${escapeHtml(opts.heading)}</h1></td></tr>
+<tr><td class="e-text e-body" style="padding:16px 32px 0;font-size:16px;line-height:1.6;color:${e.text}">${opts.bodyHtml}</td></tr>
 <tr><td style="padding:24px 32px 28px">
 <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${escapeHtml(opts.ctaUrl)}" style="width:240px;height:46px;v-text-anchor:middle" arcsize="10%" fillcolor="${accent}" strokecolor="${accent}"><v:textbox inset="0,0,0,0"><center style="font-family:Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:${buttonText}">${escapeHtml(opts.ctaLabel)}</center></v:textbox></v:roundrect><![endif]-->
 <!--[if !mso]><!--><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="${accent}" style="border-radius:6px"><a href="${escapeHtml(opts.ctaUrl)}" style="display:inline-block;padding:13px 26px;font-family:Helvetica,Arial,sans-serif;font-size:15px;font-weight:bold;color:${buttonText};text-decoration:none;border-radius:6px">${escapeHtml(opts.ctaLabel)}</a></td></tr></table><!--<![endif]-->
 </td></tr>
-${opts.afterCtaHtml ? `<tr><td class="e-muted" style="padding:0 32px 24px;font-size:13px;line-height:1.6;color:#5e5953;font-family:Helvetica,Arial,sans-serif">${opts.afterCtaHtml}</td></tr>\n` : ""}${footer}</table>
+${opts.afterCtaHtml ? `<tr><td class="e-muted" style="padding:0 32px 24px;font-size:13px;line-height:1.6;color:${e.muted};font-family:Helvetica,Arial,sans-serif">${opts.afterCtaHtml}</td></tr>\n` : ""}${footer}</table>
 </td></tr>
 </table>
 </body>

@@ -22,6 +22,7 @@ import NavMenuItem from "../components/NavMenuItem.astro";
 import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
+import { brandStyleVars } from "../../plugins/community/src/brand";
 
 interface Props {
 	title?: string;
@@ -125,7 +126,8 @@ const toolsLinks = (footerCompanyResult.data?.items ?? []).filter((item) =>
 
 const isId=currentLocale==="id";
 let communityName = siteConfig.community.name;
-if (chrome) { try { communityName = (await getCommunityBySlug(COMMUNITY_SLUG))?.name || communityName; } catch {} }
+let communityAccent = "";
+if (chrome) { try { const c = await getCommunityBySlug(COMMUNITY_SLUG); communityName = c?.name || communityName; communityAccent = c?.accent_color ?? ""; } catch {} }
 const ui=isId?{site:"Situs",community:"Komunitas",door:communityName,account:"Akun",tools:"Alat",social:"Media sosial",search:"Cari...",searchBtn:"Cari",searchLabel:"Cari di situs",signout:"Keluar",signoutFail:"Keluar gagal — kamu mungkin masih masuk. Coba lagi.",terms:"Ketentuan",privacy:"Privasi",skip:"Lewati ke konten",menu:"Menu",theme:"Tema",toDark:"Mode gelap"}:{site:"Site",community:"Community",door:communityName,account:"Account",tools:"Tools",social:"Social media",search:"Search...",searchBtn:"Search",searchLabel:"Search the site",signout:"Sign out",signoutFail:"Sign out failed — you may still be signed in. Try again.",terms:"Terms",privacy:"Privacy",skip:"Skip to content",menu:"Menu",theme:"Theme",toDark:"Switch to dark mode"};
 // Footer order: Site first, then Services/Support, Community last (below).
 const footerColumns = [footerCompanyResult, footerProductResult, footerSupportResult]
@@ -254,7 +256,7 @@ const wordmarkLength = [...siteTitle].length;
 			})();
 		</script>
 	</head>
-	<body>
+	<body style={chrome ? brandStyleVars(communityAccent) : undefined}>
 		<EmDashBodyStart page={pageCtx} />
 		<a href="#main" class="skip-link">{ui.skip}</a>
 		{chrome && (

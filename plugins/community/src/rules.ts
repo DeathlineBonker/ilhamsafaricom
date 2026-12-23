@@ -1,6 +1,6 @@
 import { siteConfig } from "../../../site.config";
 import { formatIdr, longDate } from "../../../src/lib/format";
-import { brandMediaExt } from "../../../src/lib/email-outbox";
+import { brandColorError, brandContrastOk, brandMediaExt } from "./brand";
 import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
 export { TIER_SLOTS, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
@@ -201,12 +201,9 @@ export interface CommunitySummary {
 
 export const summaryInputSchema = z.object({}).passthrough();
 
-export function accentContrastOk(hex: string): boolean {
-  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
-  const rgb = [1,3,5].map((i)=>parseInt(hex.slice(i,i+2),16)/255).map((v)=>v<=0.03928?v/12.92:((v+0.055)/1.055)**2.4);
-  const lum = 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2];
-  return (1.05/(lum+0.05)) >= 3 && ((lum+0.05)/0.05) >= 3;
-}
+// Brand color validation lives with the brand owner (brand.ts,
+// Batch B); this alias keeps existing callers/tests on one rule.
+export const accentContrastOk = brandContrastOk;
 export interface CommunityLink { label: string; url: string }
 export const COMMUNITY_LINKS_MAX = 8;
 /** Lenient read of stored links JSON: corrupt/unsafe entries drop,
@@ -290,7 +287,7 @@ export const updateInputSchema = z.object({
   cover_url: brandField(brandCoverError),
   logo_url: brandField(brandLogoError),
   tagline: z.string().trim().max(150).optional(),
-  accent_color: z.string().trim().refine((v) => v === "" || accentContrastOk(v), "Accent color needs at least 3:1 contrast against white and black").optional(),
+  accent_color: z.string().trim().superRefine((v, ctx) => { const e = brandColorError(v); if (e) ctx.addIssue({ code: "custom", message: e }); }).optional(),
   links: z.array(z.object({
     label: z.string().trim().min(1).max(40),
     url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Link must start with https://"),

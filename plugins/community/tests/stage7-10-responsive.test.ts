@@ -218,6 +218,9 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
     for (const r of ["pay-root", "mk-root", "ei-root", "ca-root"])
       expect(roots.has(r)).toBe(true);
     expect((customProps(skin).get("--pa-sage") ?? "").startsWith("var(--color-brand")).toBe(true);
+    // Batch B: no copied hex palette in the shared skin; the
+    // token-less EmDash host falls back to system colors.
+    expect(skin.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
     for (const p of ["../../mailketing/src/admin.tsx",
       "../../email-inbox/src/admin.tsx", "../../connected-apps/src/admin.tsx"]) {
       expect(/plugin-admin\.css\?raw/.test(read(p))).toBe(true);

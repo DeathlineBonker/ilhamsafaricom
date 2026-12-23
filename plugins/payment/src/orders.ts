@@ -5,7 +5,7 @@
 import { encryptPluginSetting, getPluginSetting, resolvePluginEncryptionKeys } from "emdash";
 import { siteConfig } from "../../../site.config";
 import { sha256 } from "../../../src/lib/format";
-import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
+import { absoluteBrandUrl } from "../../community/src/brand";
 import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { DORMANT_GATEWAY_SETTINGS_KEYS, EXPIRY_WARNING_HOURS, FULFILLMENT_CLAIM_STALE_MINUTES, FULFILLMENT_MAX_ATTEMPTS, LATE_PAYMENT_GRACE_HOURS, LIVE_SETTINGS_KEYS, MOOTA_DEFAULT_BASE, ORDER_EXPIRY_HOURS, PLUGIN_ID, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import {

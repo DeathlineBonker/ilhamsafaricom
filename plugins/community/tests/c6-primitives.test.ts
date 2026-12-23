@@ -57,7 +57,7 @@ describe("batch 1 token owner", () => {
     "../../../src/layouts/CommunityLayout.astro": 8,
     "../../../src/styles/post-modal.css": 0,
     "../../../src/styles/rich-body.css": 4,
-    "../../../src/styles/plugin-admin.css": 17,
+    "../../../src/styles/plugin-admin.css": 0,
     "../../../src/components/community/Avatar.astro": 0,
     "../../../src/components/community/PostCard.astro": 1,
     "../../../src/pages/community/[slug]/index.astro": 0,
@@ -108,7 +108,7 @@ describe("batch 1 token owner", () => {
       const [x, y] = [lum(a), lum(b)];
       return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
     };
-    // theme.css brand values: bg/surface/brand/muted/danger/highlight
+    // theme.css brand values: bg/surface/brand/muted/danger/on-brand
     const pairs: [string, string][] = [
       ["#3F5244", "#FBF9F5"], ["#7C9282", "#181816"], // link/points/liked
       ["#7C9282", "#23221E"], // liked on dark surface
@@ -116,7 +116,7 @@ describe("batch 1 token owner", () => {
       ["#C0392B", "#FBF9F5"], ["#E5735F", "#23221E"], // danger text
       ["#FFFFFF", "#C0392B"], // on-danger on danger-solid
       ["#6B655C", "#F4F0E8"], ["#9A948A", "#23221E"], // muted secondary
-      ["#1C1A18", "#B7791F"], ["#1C1A18", "#C99A2B"], // on-highlight
+      ["#FBF9F5", "#3F5244"], ["#181816", "#7C9282"], // on-brand (highlight alias)
     ];
     for (const [fg, bg] of pairs) expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
@@ -159,5 +159,22 @@ describe("batch 3 P1 functional, one owner each", () => {
       ".post--pinned .post__head{padding-right:88px}");
     has(read("../../../src/layouts/Base.astro"),
       ".nav__logo { flex: 1 1 auto; font-size: 22px; }");
+  });
+});
+
+describe("batch B one color system", () => {
+  test("highlight/accent alias brand; ochre second voice dead", () => {
+    const tokens = read("../../../src/styles/tokens.css");
+    const theme = read("../../../src/styles/theme.css");
+    for (const css of [tokens, theme]) {
+      expect(css.toLowerCase()).not.toContain("#b7791f");
+      expect(css.toLowerCase()).not.toContain("#c99a2b");
+      expect(css.includes("--color-highlight: var(--color-brand)")).toBe(true);
+      expect(css.includes("--color-accent: var(--color-brand)")).toBe(true);
+    }
+    expect(theme).not.toContain("!important");
+    expect(manageCss.includes("--color-accent: var(--color-brand-soft)")).toBe(true);
+    const skin = read("../../../src/styles/plugin-admin.css");
+    expect(skin.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
   });
 });
