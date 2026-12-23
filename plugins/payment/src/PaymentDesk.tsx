@@ -4,6 +4,7 @@
 // Host injects transport (call), notify, confirm and dirty tracking;
 // authorization is enforced server-side in payment's desk door.
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { replaceUrl } from "../../community/src/url-state";
 import { Eye, MoreHorizontal } from "lucide-react";
 import { formatIdr } from "../../../src/lib/format";
 import { Badge } from "../../../src/components/ui/badge";
@@ -93,8 +94,7 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
   useEffect(() => { onDirtyChange(settingsDirty); }, [settingsDirty, onDirtyChange]);
   useEffect(() => {
     const base = window.location.hash.split("?")[0] || "#payment";
-    window.history.replaceState(null, "",
-      page > 1 ? `${base}?page=${page}` : base);
+    replaceUrl(page > 1 ? `${base}?page=${page}` : base);
   }, [page]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 

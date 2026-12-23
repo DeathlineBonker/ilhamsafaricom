@@ -171,7 +171,7 @@ function syncOpen(state: MenuState, open: boolean): void {
       closeState(state, true);
     });
     if (state.opts.focusFirst) {
-      menu.querySelector<HTMLElement>("button:not([hidden]), a[href]")?.focus();
+      menu.querySelector<HTMLElement>("button:not([hidden]), a[href]")?.focus({ preventScroll: true });
     }
   } else {
     openStates.delete(state);
@@ -199,7 +199,7 @@ function closeState(state: MenuState, focusTrigger: boolean): void {
     syncOpen(state, false);
     dispatchToggle(state.menu, false);
   }
-  if (focusTrigger) state.trigger.focus();
+  if (focusTrigger && state.trigger.isConnected) state.trigger.focus({ preventScroll: true });
 }
 
 function openState(state: MenuState): void {

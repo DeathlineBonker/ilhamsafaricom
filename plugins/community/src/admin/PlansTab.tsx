@@ -11,6 +11,7 @@ import { Input } from "../../../../src/components/ui/input";
 import { Label } from "../../../../src/components/ui/label";
 import { NativeSelect } from "../../../../src/components/ui/native-select";
 import { confirmDialog } from "../confirm-dialog";
+import { replaceUrl } from "../url-state";
 import {
   Badge, EditorWindow, EmptyState, ErrorAlert, Field, Row, SectionHeader,
   Skeleton, bulkBarClass, checkInputClass, checkLabelClass, filtersClass,
@@ -77,7 +78,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
     if (search.trim()) p.set("q", search.trim());
     if (invitePage > 1) p.set("page", String(invitePage));
     const qs = p.toString();
-    window.history.replaceState(null, "", `#plans${qs ? `?${qs}` : ""}`);
+    replaceUrl(`#plans${qs ? `?${qs}` : ""}`);
   }, [filterStatus, search, invitePage]);
   const ask = confirmDialog;
   const savedOffers = offers.filter((o) => o.tier === offerDraftSlot)

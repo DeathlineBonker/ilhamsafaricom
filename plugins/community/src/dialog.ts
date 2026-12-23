@@ -53,14 +53,17 @@ const states = new WeakMap<HTMLDialogElement, DialogState>();
 let lockCount = 0;
 let prevOverflow = "";
 
-function lockScroll(): void {
+/** The one scroll-lock refcount: dialogs and non-dialog layers
+ *  (media viewer, classroom drawer, Manage windows) all acquire
+ *  here, so nested layers unlock only when the last one closes. */
+export function lockScroll(): void {
   if (lockCount++ === 0) {
     prevOverflow = document.body.style.overflow ?? "";
     document.body.style.overflow = "hidden";
   }
 }
 
-function unlockScroll(): void {
+export function unlockScroll(): void {
   if (--lockCount === 0) document.body.style.overflow = prevOverflow;
 }
 
@@ -76,7 +79,7 @@ function cleanup(dlg: HTMLDialogElement): void {
   dlg.removeEventListener("close", state.onCloseEvent);
   if (state.locked) unlockScroll();
   state.onClose?.();
-  if (state.returnFocus?.isConnected) state.returnFocus.focus();
+  if (state.returnFocus?.isConnected) state.returnFocus.focus({ preventScroll: true });
 }
 
 /** Open a dialog through the one wiring. Returns false when the

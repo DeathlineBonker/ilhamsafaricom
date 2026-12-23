@@ -55,10 +55,16 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
   test("post native modal: no post page, slug redirects to feed+modal", () => {
     const ids = new Set([...layout.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
     expect(ids.has("cm-post-modal")).toBe(true);
-    expect(/history\.pushState\(\{[^}]*cmPost:/.test(layout)).toBe(true);
+    // Scroll restoration revision (2026-12-23, Henry: Back/X/
+    // backdrop close the modal, zero scroll-to-top): the modal
+    // owns one marked layer entry and traversal is delegated by
+    // the Base guard registered before ClientRouter — no racing
+    // popstate listener in the layout anymore.
+    expect(/cmPostLayer: true/.test(layout)).toBe(true);
+    expect(layout.includes("__cmPostLayerHandler")).toBe(true);
     const events = new Set([...layout.matchAll(/addEventListener\("([\w-]+)"/g)]
       .map((m) => m[1]));
-    expect(events.has("popstate")).toBe(true);
+    expect(events.has("popstate")).toBe(false);
     expect(/partial=1/.test(layout)).toBe(true);
     expect(layout).not.toContain("<iframe");
     // modifier clicks / new tab keep native navigation
