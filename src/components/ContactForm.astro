@@ -16,7 +16,7 @@ const t = isId
 ---
 <section class="container contact-form" aria-labelledby="contact-form-heading">
   <h2 id="contact-form-heading" class="section-headline">{t.heading}</h2>
-  <form id="contact-form" novalidate data-locale={isId ? "id" : "en"} data-sending={t.sending} data-ok={t.ok} data-fail={t.fail}>
+  <form id="contact-form" method="post" novalidate data-locale={isId ? "id" : "en"} data-sending={t.sending} data-ok={t.ok} data-fail={t.fail}>
     <label>{t.name}<input name="name" type="text" autocomplete="name" required maxlength="120" /></label>
     <label>{t.email}<input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
     <label>{t.message}<textarea name="message" rows="6" required minlength="10" maxlength="5000" placeholder={t.placeholder}></textarea></label>

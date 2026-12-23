@@ -292,7 +292,7 @@ const calendarJsonLd = freeEvents.length ? {
     <dialog class="event-editor cm-work" id="event-editor" aria-label="Event editor">
       <form method="dialog"><button class="event-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
       <h2 data-editor-title>New event</h2>
-      <form data-editor-form>
+      <form data-editor-form method="dialog">
         <input type="hidden" name="id" />
         <label>Title<input name="title" maxlength="200" required placeholder="Weekly live session" /></label>
         <div class="event-editor__desc">Description<div data-wys data-name="description" data-profile="admin" data-surface="event" data-no-draft data-hint data-label="Event description" data-placeholder="What is this event about?"></div></div>

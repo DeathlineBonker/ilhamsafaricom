@@ -1,7 +1,7 @@
 // Geometry reason (mega P2): safe core primitives + one token owner; retained locks pin token/primitive wiring.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
@@ -176,5 +176,33 @@ describe("batch B one color system", () => {
     expect(manageCss.includes("--color-accent: var(--color-brand-soft)")).toBe(true);
     const skin = read("../../../src/styles/plugin-admin.css");
     expect(skin.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
+  });
+});
+
+// Batch G (Henry 2026-12-23, Batch E finding): a mutation form
+// must never navigate the browser to a JSON API or put its body
+// in the URL when the JS intercept is dead. Every form declares
+// its method; GET is only for declared search/filter/navigation
+// forms; no form action points at /api/.
+describe("Batch G form fallback guard", () => {
+  test("all src forms declare method, none action to /api/", () => {
+    const root = new URL("../../../src/", import.meta.url).pathname;
+    const files = readdirSync(root, { recursive: true })
+      .filter((f) => String(f).endsWith(".astro"));
+    const getAllowed = /role="search"|class="[^"]*(search|filters__search|plan__offer-form)/;
+    const bad: string[] = [];
+    for (const f of files) {
+      const src = readFileSync(root + f, "utf8");
+      for (const m of src.matchAll(/<form\b[^>]*>/gs)) {
+        const tag = m[0];
+        const method = tag.match(/method="([^"]+)"/i)?.[1]?.toLowerCase();
+        if (!method) bad.push(`${f}: no method ${tag.slice(0, 80)}`);
+        else if (method === "get" && !getAllowed.test(tag))
+          bad.push(`${f}: undeclared GET ${tag.slice(0, 80)}`);
+        if (/action=(?:"|\{)[^">]*\/api\//.test(tag))
+          bad.push(`${f}: action to api ${tag.slice(0, 80)}`);
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });

@@ -363,7 +363,7 @@ const wordmarkLength = [...siteTitle].length;
 											)}
 										{isLoggedIn && (
 											<li class="panel__item">
-												<form id="panel-signout" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}>
+												<form id="panel-signout" method="post" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}>
 													<button type="submit" class="panel__link panel__link--muted panel__signout">
 														{ui.signout}
 													</button>

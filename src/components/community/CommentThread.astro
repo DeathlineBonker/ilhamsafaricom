@@ -212,7 +212,7 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
     </section>
   )}
   {canComment && (
-    <form id="comment-form" method="post" action="/api/community/feed" data-post={postId} data-viewer={viewerName}>
+    <form id="comment-form" method="dialog" data-post={postId} data-viewer={viewerName}>
       <input type="hidden" name="parent_id" />
       <input type="hidden" name="reply_to_id" />
       <span class="replying" hidden>
@@ -252,7 +252,6 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
   // MutationObserver serve every post opened afterwards.
   const w = window as unknown as { __cmCommentsBound?: boolean };
   if (!w.__cmCommentsBound) {
-    w.__cmCommentsBound = true;
     const editors = new WeakMap<HTMLElement, Wysiwyg>();
     const api = feedApi;
     const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
@@ -551,6 +550,93 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
         - scroller.clientHeight > 600;
       pill.hidden = !away;
     };
+    document.addEventListener("submit", async (e) => {
+      const form = e.target as HTMLFormElement;
+      if (form.id !== "comment-form") return;
+      e.preventDefault();
+      if (form.dataset.sending) return;
+      const section = sectionOf(form);
+      if (!section) return;
+      form.dataset.sending = "1";
+      const submitBtn = form.querySelector<HTMLButtonElement>("button[type=submit]");
+      if (submitBtn) submitBtn.disabled = true;
+      const editor = await ensureEditor(form);
+      const data = new FormData(form);
+      const note = form.querySelector<HTMLElement>(".form-note");
+      const bodyText = editor?.getText() ?? String(data.get("body") ?? "");
+      const bodyPt = String(data.get("body_pt") ?? "");
+      const rootId = String(data.get("parent_id") ?? "");
+      const replyToId = String(data.get("reply_to_id") ?? "");
+      const isReply = !!rootId;
+      // Optimistic node from the shared builder, placed in its thread.
+      const { li, body: para } = buildCommentNode(section, {
+        id: `pending-${Date.now()}`, isReply, rootId, bodyText, bodyPt,
+      });
+      if (isReply) {
+        const root = section.querySelector<HTMLElement>(
+          `.comment-list > li[data-comment-id="${CSS.escape(rootId)}"]`);
+        if (root) {
+          let replies = root.querySelector<HTMLElement>(".comment-replies");
+          if (!replies) {
+            replies = document.createElement("ol");
+            replies.className = "comment-replies";
+            replies.dataset.repliesFor = rootId;
+            stampCid(replies, section);
+            root.appendChild(replies);
+          }
+          replies.appendChild(li);
+          expandThread(root);
+        } else section.querySelector(".comment-list")?.appendChild(li);
+      } else section.querySelector(".comment-list")?.appendChild(li);
+      li.scrollIntoView({ block: "nearest" });
+      bumpCount(section, 1); // optimistic: count moves with the node
+      const res = await api({ action: "create-comment", post_id: form.dataset.post,
+        parent_id: rootId || undefined, reply_to_id: replyToId || undefined,
+        body: bodyText, body_pt: bodyPt });
+      const parsed = res ? await readEnvelope<{
+        id?: string; status?: string; body?: string; body_pt?: string;
+        parent_id?: string | null; mention_names?: Record<string, string | null>;
+      }>(res) : null;
+      const out = parsed?.data ?? null;
+      if (res?.ok && out?.status === "published") {
+        if (out.id) retargetNode(li, out.id, out.parent_id ?? rootId);
+        if (out.body_pt) {
+          para.innerHTML = renderBodyHtml(out.body ?? bodyText, out.body_pt, { mentionNames: out.mention_names });
+          para.dataset.raw = out.body ?? bodyText; para.dataset.rawPt = out.body_pt;
+        }
+        announce(section, isReply ? "Reply posted." : "Comment posted.");
+        form.reset(); editor?.clear(); clearReply(form);
+        if (note) note.hidden = true;
+        invalidate();
+      } else if (res?.ok) {
+        // Saved but held (spam/AutoMod/raid): keep the author's own
+        // node visible, marked pending — removing it read as "not
+        // saved". It is not counted and not shown to anyone else
+        // until a moderator approves it.
+        bumpCount(section, -1); // held: not counted until approved
+        if (out?.id) retargetNode(li, out.id, out.parent_id ?? rootId);
+        li.dataset.pending = "1";
+        const time = li.querySelector(".comment__time");
+        if (time) time.textContent = "Waiting for approval";
+        announce(section, "Comment saved, waiting for approval.");
+        form.reset(); editor?.clear(); clearReply(form);
+        if (note) note.hidden = true;
+        invalidate();
+      } else {
+        bumpCount(section, -1);
+        li.remove();
+        if (note) {
+          note.hidden = false;
+          note.textContent = parsed?.error ?? "Failed to save. Your text is still here — try again.";
+        }
+      }
+      delete form.dataset.sending;
+      if (submitBtn) submitBtn.disabled = false;
+      // Land at the thread end: latest comment + input bar at the
+      // modal bottom, no empty space below the bar.
+      if (res?.ok) form.scrollIntoView({ block: "end" });
+    });
+    w.__cmCommentsBound = true;
     const initSection = (section: HTMLElement) => {
       if (section.dataset.cmInit) return;
       section.dataset.cmInit = "1";
@@ -885,92 +971,6 @@ const likeSvg = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
       }
     });
 
-    document.addEventListener("submit", async (e) => {
-      const form = e.target as HTMLFormElement;
-      if (form.id !== "comment-form") return;
-      e.preventDefault();
-      if (form.dataset.sending) return;
-      const section = sectionOf(form);
-      if (!section) return;
-      form.dataset.sending = "1";
-      const submitBtn = form.querySelector<HTMLButtonElement>("button[type=submit]");
-      if (submitBtn) submitBtn.disabled = true;
-      const editor = await ensureEditor(form);
-      const data = new FormData(form);
-      const note = form.querySelector<HTMLElement>(".form-note");
-      const bodyText = editor?.getText() ?? String(data.get("body") ?? "");
-      const bodyPt = String(data.get("body_pt") ?? "");
-      const rootId = String(data.get("parent_id") ?? "");
-      const replyToId = String(data.get("reply_to_id") ?? "");
-      const isReply = !!rootId;
-      // Optimistic node from the shared builder, placed in its thread.
-      const { li, body: para } = buildCommentNode(section, {
-        id: `pending-${Date.now()}`, isReply, rootId, bodyText, bodyPt,
-      });
-      if (isReply) {
-        const root = section.querySelector<HTMLElement>(
-          `.comment-list > li[data-comment-id="${CSS.escape(rootId)}"]`);
-        if (root) {
-          let replies = root.querySelector<HTMLElement>(".comment-replies");
-          if (!replies) {
-            replies = document.createElement("ol");
-            replies.className = "comment-replies";
-            replies.dataset.repliesFor = rootId;
-            stampCid(replies, section);
-            root.appendChild(replies);
-          }
-          replies.appendChild(li);
-          expandThread(root);
-        } else section.querySelector(".comment-list")?.appendChild(li);
-      } else section.querySelector(".comment-list")?.appendChild(li);
-      li.scrollIntoView({ block: "nearest" });
-      bumpCount(section, 1); // optimistic: count moves with the node
-      const res = await api({ action: "create-comment", post_id: form.dataset.post,
-        parent_id: rootId || undefined, reply_to_id: replyToId || undefined,
-        body: bodyText, body_pt: bodyPt });
-      const parsed = res ? await readEnvelope<{
-        id?: string; status?: string; body?: string; body_pt?: string;
-        parent_id?: string | null; mention_names?: Record<string, string | null>;
-      }>(res) : null;
-      const out = parsed?.data ?? null;
-      if (res?.ok && out?.status === "published") {
-        if (out.id) retargetNode(li, out.id, out.parent_id ?? rootId);
-        if (out.body_pt) {
-          para.innerHTML = renderBodyHtml(out.body ?? bodyText, out.body_pt, { mentionNames: out.mention_names });
-          para.dataset.raw = out.body ?? bodyText; para.dataset.rawPt = out.body_pt;
-        }
-        announce(section, isReply ? "Reply posted." : "Comment posted.");
-        form.reset(); editor?.clear(); clearReply(form);
-        if (note) note.hidden = true;
-        invalidate();
-      } else if (res?.ok) {
-        // Saved but held (spam/AutoMod/raid): keep the author's own
-        // node visible, marked pending — removing it read as "not
-        // saved". It is not counted and not shown to anyone else
-        // until a moderator approves it.
-        bumpCount(section, -1); // held: not counted until approved
-        if (out?.id) retargetNode(li, out.id, out.parent_id ?? rootId);
-        li.dataset.pending = "1";
-        const time = li.querySelector(".comment__time");
-        if (time) time.textContent = "Waiting for approval";
-        announce(section, "Comment saved, waiting for approval.");
-        form.reset(); editor?.clear(); clearReply(form);
-        if (note) note.hidden = true;
-        invalidate();
-      } else {
-        bumpCount(section, -1);
-        li.remove();
-        if (note) {
-          note.hidden = false;
-          note.textContent = parsed?.error ?? "Failed to save. Your text is still here — try again.";
-        }
-      }
-      delete form.dataset.sending;
-      if (submitBtn) submitBtn.disabled = false;
-      // Land at the thread end: latest comment + input bar at the
-      // modal bottom, no empty space below the bar.
-      if (res?.ok) form.scrollIntoView({ block: "end" });
-    });
   }
 </script>
 

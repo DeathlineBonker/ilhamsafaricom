@@ -492,13 +492,27 @@ describe("Batch A menu/tooltip/edit (behaviour + absence)", () => {
   });
 });
 
-describe("Batch A reply never travels by GET", () => {
-  test("comment form parses as explicit POST to the feed endpoint", () => {
+describe("Batch G form mutasi tidak pernah navigasi", () => {
+  // Reason (Batch E 2026-12-23): Batch A locked action=/api/feed,
+  // but a native form can never satisfy that JSON endpoint, so a
+  // dead intercept navigated the browser to the JSON error page.
+  // Dialog forms use method=dialog like the composer: JS dead =
+  // dialog closes, never navigation, never body in URL.
+  test("comment form is dialog-method with no API action", () => {
     const tag = threadAstro.match(/<form id="comment-form"([^>]*)>/)?.[1] ?? "";
     const attrs = Object.fromEntries(
       [...tag.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
-    expect(attrs.method).toBe("post");
-    expect(attrs.action).toBe("/api/community/feed");
+    expect(attrs.method).toBe("dialog");
+    expect(attrs.action).toBeUndefined();
+  });
+  test("submit listener binds before init loop, guard set after", () => {
+    const submit = threadAstro.indexOf('document.addEventListener("submit"');
+    const init = threadAstro.indexOf('querySelectorAll<HTMLElement>(".comments").forEach(initSection)');
+    const guard = threadAstro.indexOf("w.__cmCommentsBound = true");
+    expect(submit).toBeGreaterThan(-1);
+    expect(submit).toBeLessThan(init);
+    expect(guard).toBeGreaterThan(submit);
+    expect(guard).toBeLessThan(init);
   });
   test("feed endpoint refuses GET mutations", async () => {
     const { GET } = await import(

@@ -184,7 +184,7 @@ const aboutJsonLd = privateGate ? null : {
         <p class="review-empty" role="status">No more reviews.</p>
       )}
       {user && (
-        <form id="review-form" hidden>
+        <form id="review-form" method="post" hidden>
           <label>Your rating
             <select name="rating" required>
               <option value="5">5 stars</option><option value="4">4 stars</option>

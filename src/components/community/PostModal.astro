@@ -94,7 +94,7 @@ const date = displayDate(post.created_at);
   {!postLocked && post.image_url && <img class="post-image" src={post.image_url} alt={display.title} width="1200" height="675" decoding="async" fetchpriority="high" />}
   {!postLocked && <RichBody class="body" body={display.body} pt={display.body === post.body ? post.body_pt : undefined} mentionNames={mentionNames} />}
   {user && user.id === post.author_id && (
-    <form id="edit-post" hidden data-post-id={post.id} aria-label="Edit post">
+    <form id="edit-post" method="dialog" hidden data-post-id={post.id} aria-label="Edit post">
       <strong class="edit-post__head">Edit post</strong>
       <input name="title" value={display.title} maxlength="200" required aria-label="Post title" />
       <div data-wys data-name="body" data-surface="post" data-pt={display.body === post.body ? post.body_pt : undefined} data-hint data-label="Post body" data-placeholder="Write…">{display.body}</div>
@@ -147,7 +147,6 @@ const date = displayDate(post.created_at);
   // 10 posts adds zero listeners and never re-executes this module.
   const w = window as unknown as { __cmPostModalBound?: boolean };
   if (!w.__cmPostModalBound) {
-    w.__cmPostModalBound = true;
     const invalidate = () => document.dispatchEvent(new CustomEvent("cm:post-invalidate"));
     const api = feedApi;
     // O1: post menu is a popover owned by overlay.ts (top layer,
@@ -302,6 +301,7 @@ const date = displayDate(post.created_at);
       }
       submit.disabled = false;
     });
+    w.__cmPostModalBound = true;
   }
 </script>
 
