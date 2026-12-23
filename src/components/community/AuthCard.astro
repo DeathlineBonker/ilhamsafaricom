@@ -45,7 +45,7 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
         </a>
         )}
         <div class="auth__divider" aria-hidden="true"><span>or</span></div>
-        <form class="auth__email" data-magic-form data-member-auth={memberAuth ? "1" : "0"} data-callback={callbackURL}>
+        <form class="auth__email" method="post" data-magic-form data-member-auth={memberAuth ? "1" : "0"} data-callback={callbackURL}>
           <label class="auth__label" for="auth-email">Email</label>
           <input id="auth-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" />
           {memberAuth && turnstileSiteKey && (
