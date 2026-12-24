@@ -41,7 +41,11 @@ class FakeDialog extends FakeEl {
     if (!this.open) return;
     this.open = false;
     if (v !== undefined) this.returnValue = v;
-    this.dispatch("close");
+    // Acceptance 2026-12-24: a real browser QUEUES the close
+    // event as a task; it never fires synchronously inside
+    // close(). The old synchronous fake hid the two-close-orders
+    // bug (X/backdrop/Escape closed first, traversed later).
+    queueMicrotask(() => this.dispatch("close"));
   }
 }
 
@@ -58,7 +62,7 @@ const { openDialog, closeDialog, lockScroll, unlockScroll } = await import("../s
 // overlay.ts registerOverlayLayer; importing overlay here would
 // pull Floating UI into this fake-DOM file (menu/tooltip behaviour
 // itself is proven in menu-position.test.ts).
-const { pushEscape } = await import("../src/escape-stack");
+const { pushEscape, closeTopEscapeLayerExcept } = await import("../src/escape-stack");
 
 const escape = () => doc.dispatch("keydown", { key: "Escape" });
 
@@ -136,11 +140,13 @@ describe("dialog.ts one wiring", () => {
     expect(dlg.open).toBe(false);
   });
 
-  test("close bypassing closeDialog (form method=dialog) releases lock", () => {
+  test("close bypassing closeDialog (form method=dialog) releases lock", async () => {
     const dlg = new FakeDialog() as any;
     openDialog(dlg, { returnFocus: false });
     expect(body.style.overflow).toBe("hidden");
-    dlg.close(); // native path
+    dlg.close(); // native path; close event is queued, not sync
+    expect(body.style.overflow).toBe("hidden");
+    await Promise.resolve();
     expect(body.style.overflow).toBe("");
   });
 });
@@ -165,6 +171,66 @@ describe("escape layer one order (overlay registers here)", () => {
     const e = escape();
     expect(e.defaultPrevented).toBeUndefined();
     unregister();
+  });
+});
+
+describe("acceptance 2026-12-24 one close order, one stack", () => {
+  test("veto request: dialog + lock stay until owner traverses, then closes", async () => {
+    const dlg = new FakeDialog() as any;
+    const order: string[] = [];
+    dlg.addEventListener("close", () => order.push("close-event"));
+    openDialog(dlg, {
+      returnFocus: false,
+      onRequestClose: () => {
+        // Traversal-first door: at request time nothing has
+        // closed or unlocked yet (the Back order that passed).
+        order.push(`request open=${dlg.open} lock=${body.style.overflow}`);
+        return false;
+      },
+    });
+    escape();
+    expect(dlg.open).toBe(true);
+    expect(body.style.overflow).toBe("hidden");
+    order.push("traversal-landed");
+    closeDialog(dlg); // popstate handler closes now
+    expect(dlg.open).toBe(false);
+    expect(body.style.overflow).toBe("");
+    expect(order).toEqual([
+      "request open=true lock=hidden", "traversal-landed",
+    ]); // close event still queued, like a real browser
+    await Promise.resolve();
+    expect(order[2]).toBe("close-event");
+  });
+
+  test("closeTopEscapeLayerExcept closes one layer above, never the owner", () => {
+    const modal = new FakeDialog() as any;
+    openDialog(modal, { returnFocus: false });
+    let menuOpen = true;
+    const unregister = pushEscape(() => { menuOpen = false; unregister(); });
+    expect(closeTopEscapeLayerExcept(modal)).toBe(true); // menu first
+    expect(menuOpen).toBe(false);
+    expect(modal.open).toBe(true);
+    expect(closeTopEscapeLayerExcept(modal)).toBe(false); // top is modal itself
+    expect(modal.open).toBe(true);
+    escape();
+    expect(modal.open).toBe(false);
+  });
+
+  test("stack + lock are window singletons across bundle instances", async () => {
+    // A second import specifier stands in for a second script
+    // bundle carrying its own module instance.
+    const stack2 = await import("../src/escape-stack?bundle2" as any);
+    const dialog2 = await import("../src/dialog?bundle2" as any);
+    let closed = false;
+    const unregister = pushEscape(() => { closed = true; unregister(); });
+    expect(stack2.closeTopEscapeLayerExcept(null)).toBe(true);
+    expect(closed).toBe(true);
+    lockScroll();
+    dialog2.lockScroll();
+    unlockScroll();
+    expect(body.style.overflow).toBe("hidden"); // second bundle still holds
+    dialog2.unlockScroll();
+    expect(body.style.overflow).toBe("");
   });
 });
 

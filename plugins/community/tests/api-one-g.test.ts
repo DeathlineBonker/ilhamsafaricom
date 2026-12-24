@@ -156,15 +156,19 @@ describe("inventory: fetch/CSRF/locals.user only in declared owners", () => {
       .map((f) => f.rel).sort();
     expect(actual).toEqual(declared.sort());
   });
-  test("Escape: viewer + ResourcePicker on the stack, no own handler", () => {
-    for (const rel of [
-      "plugins/community/src/media/viewer.ts",
-      "plugins/community/src/admin/ResourcePicker.tsx",
-    ]) {
-      const f = files.find((x) => x.rel === rel)!;
-      expect(f.code, rel).toContain("pushEscape");
-      expect(f.code, rel).not.toContain('key === "Escape"');
-    }
+  test("Escape: viewer via dialog owner, ResourcePicker on the stack, no own handler", () => {
+    // Acceptance fix 2026-12-24: viewer is a real <dialog> opened through
+    // the dialog owner (top layer above the post modal), so Escape comes
+    // from that owner, not a viewer pushEscape registration. ResourcePicker
+    // is not a dialog and stays on the escape stack directly.
+    const viewer = files.find((x) => x.rel === "plugins/community/src/media/viewer.ts")!;
+    expect(viewer.code).toContain("openDialog");
+    expect(viewer.code).toContain("closeDialog");
+    expect(viewer.code).not.toContain("pushEscape");
+    expect(viewer.code).not.toContain('key === "Escape"');
+    const picker = files.find((x) => x.rel === "plugins/community/src/admin/ResourcePicker.tsx")!;
+    expect(picker.code).toContain("pushEscape");
+    expect(picker.code).not.toContain('key === "Escape"');
   });
   test("sign-out: layouts call the one implementation, never the endpoints", () => {
     for (const rel of ["src/layouts/Base.astro", "src/layouts/CommunityLayout.astro"]) {

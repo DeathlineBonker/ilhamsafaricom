@@ -385,6 +385,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // (hover/focus/click on an editor or its open trigger).
   import { installLazyEditors } from "../../plugins/community/src/editor-loader";
   import { closeDialog, installViewportSync, openDialog } from "../../plugins/community/src/dialog";
+  import { closeTopEscapeLayerExcept } from "../../plugins/community/src/escape-stack";
   import { replaceUrl, syncHistoryScroll } from "../../plugins/community/src/url-state";
   import { showToast } from "../../plugins/community/src/toast";
   import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
@@ -410,11 +411,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // from. postLayer = that entry while the modal is open;
   // closedPostLayer = the same entry after Back/X/backdrop/Escape
   // traversed off it, so Forward can reopen the same post.
-  // pendingLayerCloseSeq = a close that called history.back() and
-  // whose popstate has not landed yet (close A -> open B race).
+  // pendingLayerCloseSeq = a close request (X/backdrop/Escape/
+  // delete) that called history.back() FIRST and whose popstate
+  // has not landed yet; the dialog closes in that popstate, the
+  // exact order Back already proved (acceptance 2026-12-24).
   // popstateClosingSeq = a Back traversal currently closing the
   // modal, so its close event must not history.back() again.
-  type PostLayer = { seq: number; href: string; baseHref: string };
+  type PostLayer = { seq: number; href: string; baseHref: string; scrollX: number; scrollY: number };
   let postLayer: PostLayer | null = null;
   let closedPostLayer: PostLayer | null = null;
   let pendingLayerCloseSeq = 0;
@@ -968,12 +971,35 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   };
   const layerHistoryState = (layer: PostLayer) => ({
     ...(history.state && typeof history.state === "object" ? history.state : { index: 0 }),
-    scrollX: window.scrollX,
-    scrollY: window.scrollY,
+    scrollX: layer.scrollX,
+    scrollY: layer.scrollY,
     cmPost: layer.href,
     cmPostLayer: true,
     seq: layer.seq,
   });
+  // Invariant guard in the same owner (not a second restore
+  // system): history owns traversal; this only undoes a shift the
+  // scroll-lock/unlock itself caused, back to the position
+  // captured before the lock. Instant, never the smooth glide.
+  const restoreLayerScroll = (layer: PostLayer) => {
+    if (window.scrollX !== layer.scrollX || window.scrollY !== layer.scrollY)
+      window.scrollTo({ left: layer.scrollX, top: layer.scrollY,
+        behavior: "instant" as ScrollBehavior });
+  };
+  // The one close-request door. With a layer entry, traversal
+  // happens FIRST and the dialog closes in the popstate handler —
+  // identical order to Back. Returns false = veto (dialog must
+  // stay open until that traversal lands). Without a layer
+  // (direct link), returns true: close normally, no traversal.
+  const requestClosePost = (): boolean => {
+    if (!postLayer) return true;
+    if (pendingLayerCloseSeq !== postLayer.seq) {
+      pendingLayerCloseSeq = postLayer.seq;
+      history.back();
+    }
+    return false;
+  };
+  const postCloseVeto = () => (requestClosePost() ? undefined : false);
   const openPost = async (href: string, trigger: HTMLElement, editIntent = false, reopenLayer: PostLayer | null = null) => {
     refreshPostEls();
     if (!postModal || !postContent) return false;
@@ -1012,6 +1038,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       // PostModal owns opening its editor (idempotent).
       if (edit) document.dispatchEvent(new CustomEvent("cm:edit-post", { detail: { href } }));
     };
+    // Capture the reading position BEFORE the dialog locks
+    // scroll; syncing after the lock stored a shifted position
+    // (search reset to top, acceptance 2026-12-24).
+    const capturedScroll = { x: window.scrollX, y: window.scrollY };
     const warm = warmPostHtml(slug, extra);
     if (warm) {
       // Prefetched: real fragment in the same frame as the click —
@@ -1023,10 +1053,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     } else {
       content.replaceChildren(postSkeleton());
     }
-    // One dialog wiring; dialog.ts owns focus return
-    // (preventScroll, so closing never moves the page).
     const wasOpen = modal.open;
-    openDialog(modal, { returnFocus: trigger });
     if (reopenLayer) {
       // Forward traversal landed back on the layer entry: the
       // entry already exists, reopening must not push another.
@@ -1034,7 +1061,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     } else if (wasOpen && postLayer) {
       // Post-to-post inside the open modal: same single layer
       // entry, retargeted — Back still closes to the base page.
-      postLayer = { seq: ++layerSeq, href, baseHref: postLayer.baseHref };
+      postLayer = { seq: ++layerSeq, href, baseHref: postLayer.baseHref,
+        scrollX: postLayer.scrollX, scrollY: postLayer.scrollY };
       history.replaceState(layerHistoryState(postLayer), "", href);
     } else {
       // Sync the base entry's saved scroll to where the member
@@ -1042,10 +1070,15 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       // Index matches the base entry so the router's history
       // index never shifts under the layer.
       syncHistoryScroll();
-      postLayer = { seq: ++layerSeq, href, baseHref: location.href };
+      postLayer = { seq: ++layerSeq, href, baseHref: location.href,
+        scrollX: capturedScroll.x, scrollY: capturedScroll.y };
       history.pushState(layerHistoryState(postLayer), "", href);
     }
     closedPostLayer = null;
+    // One dialog wiring; dialog.ts owns focus return
+    // (preventScroll). Escape/backdrop requests veto into the
+    // traversal-first door above instead of closing directly.
+    openDialog(modal, { returnFocus: trigger, onRequestClose: postCloseVeto });
     if (warm) return true;
     try {
       const html = await fetchPostPartial(slug, extra);
@@ -1128,22 +1161,25 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // dipakai router untuk halaman member no-store / anon max-age=0,
   // jadi hover membayar render SSR yang dibuang lalu klik membayar
   // lagi tanpa feedback (klik kedua me-restart transisi).
-  const closePost = () => closeDialog(postModal);
+  const closePost = () => { if (requestClosePost()) closeDialog(postModal); };
   postModal?.addEventListener("close", () => {
     openSeq++;
     // Cache survives close; explicit invalidation on mutation below
     // (cm:post-invalidate) keeps like/comment/edit from replaying stale.
     // Focus return is dialog.ts's (preventScroll); no second owner.
     if (postLayer && popstateClosingSeq === postLayer.seq) {
-      // Back already traversed off the layer entry: record it for
-      // Forward, never history.back() a second time.
+      // Traversal already landed (Back, or X/backdrop/Escape via
+      // the request door): record the layer for Forward, never
+      // history.back() a second time, undo any lock shift.
       closedPostLayer = postLayer;
+      restoreLayerScroll(postLayer);
       postLayer = null;
       popstateClosingSeq = 0;
     } else if (postLayer) {
-      // X / backdrop / Escape: one path — traverse off the layer
-      // entry; the guard consumes the popstate (no navigation,
-      // no swap, scroll untouched).
+      // Bypass close only (form method="dialog", a surface calling
+      // dlg.close()): the dialog is already closed, so traverse
+      // off the layer entry now; the pending handler finalises.
+      // Every designed close path goes through requestClosePost.
       pendingLayerCloseSeq = postLayer.seq;
       history.back();
     } else if (directPost) {
@@ -1166,25 +1202,35 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         history.replaceState(layerHistoryState(postLayer), "", postLayer.href);
         return true;
       }
-      if (!postModal?.open && postLayer?.seq === pending) {
-        closedPostLayer = postLayer;
-        postLayer = null;
+      if (postLayer?.seq === pending) {
+        // Traversal-first close landed on the base entry: NOW the
+        // dialog closes — same order Back proved. The close event
+        // finalises the layer for Forward.
+        popstateClosingSeq = pending;
+        const layer = postLayer;
+        if (postModal?.open) closeDialog(postModal);
+        else { closedPostLayer = layer; postLayer = null; popstateClosingSeq = 0; }
+        restoreLayerScroll(layer);
         return true;
       }
       return false;
     }
     if (postModal?.open && postLayer) {
-      // Back from the layer entry. Close the topmost layer first
-      // through the one Escape stack (viewer/menu/confirm/edit
-      // above the modal, else the modal itself).
-      popstateClosingSeq = postLayer.seq;
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      if (postModal.open) {
-        // A layer above consumed it; modal stays, so the layer
-        // entry goes back on the stack for the next Back.
-        popstateClosingSeq = 0;
+      // Back from the layer entry. A layer above the modal
+      // (viewer/menu/confirm/edit) closes first, one per Back,
+      // through the explicit stack API — the synthetic Escape
+      // keydown is dead (untrusted events never trigger native
+      // popover/dialog behaviour).
+      if (closeTopEscapeLayerExcept(postModal)) {
+        // Modal stays, so the layer entry goes back on the stack
+        // for the next Back.
         history.pushState(layerHistoryState(postLayer), "", postLayer.href);
+        return true;
       }
+      popstateClosingSeq = postLayer.seq;
+      const layer = postLayer;
+      closeDialog(postModal);
+      restoreLayerScroll(layer);
       return true;
     }
     if (!postModal?.open && closedPostLayer
@@ -1209,6 +1255,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   postModal?.querySelector("[data-post-close]")?.addEventListener("click", closePost);
   // Card body clicks arrive here from postcard-actions: same modal,
   // same fragment, never a document navigation.
+  // Delete-from-modal (PostModal) closes through the same door.
+  if (once) document.addEventListener("cm:close-post", () => {
+    refreshPostEls();
+    if (requestClosePost()) closeDialog(postModal);
+  });
   if (once) document.addEventListener("cm:open-post", (e) => {
     const detail = (e as CustomEvent<{ href: string; trigger: HTMLElement; edit?: boolean }>).detail;
     if (detail?.href) void openPost(detail.href, detail.trigger, detail.edit === true);
@@ -1231,7 +1282,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const directParams = new URLSearchParams(location.search);
     const slug = directParams.get("post");
     const directEdit = directParams.get("edit") === "1";
-    openDialog(postModal, { returnFocus: false });
+    openDialog(postModal, { returnFocus: false, onRequestClose: postCloseVeto });
     directPost = true;
     if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; replaceUrl(currentPostHref); }
     if (directEdit) document.dispatchEvent(new CustomEvent("cm:edit-post", { detail: { href: currentPostHref } }));

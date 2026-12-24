@@ -1,16 +1,18 @@
 ---
 // The one media viewer (R2), mounted once from CommunityLayout.
-// Plain fixed element, not a <dialog>: geometry lives in media.css.
+// A real <dialog> (acceptance 2026-12-24): as a plain fixed element
+// it rendered behind the post modal's top layer. Geometry lives in
+// media.css; wiring lives in dialog.ts via viewer.ts.
 import "../../styles/media.css";
 ---
-<div class="media-viewer" data-media-viewer hidden role="dialog" aria-modal="true" aria-label="Media viewer">
+<dialog class="media-viewer cm-work" data-media-viewer aria-label="Media viewer">
   <span class="media-viewer__counter" data-media-viewer-counter></span>
   <button type="button" class="media-viewer__close" data-media-viewer-close aria-label="Close media">×</button>
   <button type="button" class="media-viewer__prev" data-media-viewer-prev aria-label="Previous image" hidden>‹</button>
   <img class="media-viewer__img" data-media-viewer-img alt="" />
   <button type="button" class="media-viewer__next" data-media-viewer-next aria-label="Next image" hidden>›</button>
   <p class="media-viewer__caption" data-media-viewer-caption hidden></p>
-</div>
+</dialog>
 <script>
   import { installMediaViewer } from "../../../plugins/community/src/media/viewer";
   import { onPageLoad } from "../../../plugins/community/src/page-init";

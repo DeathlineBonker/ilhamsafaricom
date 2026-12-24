@@ -49,28 +49,49 @@ interface DialogState {
   onClose?: () => void;
 }
 
-const states = new WeakMap<HTMLDialogElement, DialogState>();
-let lockCount = 0;
-let prevOverflow = "";
+// Acceptance 2026-12-24: lock refcount + dialog state live on
+// window, not module scope — this module is imported by many
+// separate script bundles, and two refcounts unlock the page
+// while a layer above is still open (and closeDialog from one
+// bundle must find the state another bundle registered).
+interface DialogOwnerState {
+  states: WeakMap<HTMLDialogElement, DialogState>;
+  lockCount: number;
+  prevOverflow: string;
+  viewportSyncInstalled: boolean;
+}
+function owner(): DialogOwnerState {
+  const host = (typeof window !== "undefined" ? window : globalThis) as unknown as {
+    __cmDialogOwner?: DialogOwnerState;
+  };
+  host.__cmDialogOwner ??= {
+    states: new WeakMap(), lockCount: 0, prevOverflow: "",
+    viewportSyncInstalled: false,
+  };
+  return host.__cmDialogOwner;
+}
 
 /** The one scroll-lock refcount: dialogs and non-dialog layers
  *  (media viewer, classroom drawer, Manage windows) all acquire
  *  here, so nested layers unlock only when the last one closes. */
 export function lockScroll(): void {
-  if (lockCount++ === 0) {
-    prevOverflow = document.body.style.overflow ?? "";
+  const o = owner();
+  if (o.lockCount++ === 0) {
+    o.prevOverflow = document.body.style.overflow ?? "";
     document.body.style.overflow = "hidden";
   }
 }
 
 export function unlockScroll(): void {
-  if (--lockCount === 0) document.body.style.overflow = prevOverflow;
+  const o = owner();
+  if (o.lockCount > 0 && --o.lockCount === 0)
+    document.body.style.overflow = o.prevOverflow;
 }
 
 function cleanup(dlg: HTMLDialogElement): void {
-  const state = states.get(dlg);
+  const state = owner().states.get(dlg);
   if (!state) return;
-  states.delete(dlg);
+  owner().states.delete(dlg);
   state.popEscape();
   dlg.removeEventListener("click", state.onClick);
   dlg.removeEventListener("change", state.onPickerDone);
@@ -113,11 +134,13 @@ export function openDialog(dlg: HTMLDialogElement, opts: OpenDialogOptions = {})
     },
     // Registered before showModal so a layer opened above this
     // dialog later (menu, confirm) sits above it on the stack.
+    // Owner identity = the dialog itself, so a history Back can
+    // close a layer above this dialog without closing this one.
     popEscape: pushEscape(() => {
       if (!dlg.open) return false;
       if (pickerGuardActive()) return;
       requestClose("escape");
-    }),
+    }, dlg),
     onClick: (e) => {
       if (opts.backdropClose !== false && e.target === dlg) {
         if (pickerGuardActive()) return;
@@ -139,7 +162,7 @@ export function openDialog(dlg: HTMLDialogElement, opts: OpenDialogOptions = {})
     locked: opts.scrollLock !== false,
     onClose: opts.onClose,
   };
-  states.set(dlg, state);
+  owner().states.set(dlg, state);
   dlg.addEventListener("click", state.onClick);
   dlg.addEventListener("change", state.onPickerDone);
   dlg.addEventListener("cancel", state.onPickerDone);
@@ -179,12 +202,11 @@ export function closeDialog(dlg: HTMLDialogElement | null | undefined, returnVal
  *  so a bottom sheet/fullscreen work dialog can sit on top of it.
  *  Android Chrome resizes content, landing as inset 0 + shorter
  *  --vvh. No-op without visualViewport: CSS falls back to 100dvh. */
-let viewportSyncInstalled = false;
 export function installViewportSync(): void {
-  if (viewportSyncInstalled || typeof window === "undefined") return;
+  if (typeof window === "undefined" || owner().viewportSyncInstalled) return;
   const vv = window.visualViewport;
   if (!vv) return;
-  viewportSyncInstalled = true;
+  owner().viewportSyncInstalled = true;
   const sync = () => {
     const rootEl = document.documentElement;
     rootEl.style.setProperty("--vvh", `${Math.round(vv.height)}px`);

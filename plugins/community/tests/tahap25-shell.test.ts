@@ -62,6 +62,16 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // popstate listener in the layout anymore.
     expect(/cmPostLayer: true/.test(layout)).toBe(true);
     expect(layout.includes("__cmPostLayerHandler")).toBe(true);
+    // Acceptance 2026-12-24: every close way traverses FIRST via
+    // the request door (veto), Back closes layers above through
+    // the explicit stack API — no synthetic Escape, ever.
+    expect(layout).not.toContain("new KeyboardEvent");
+    expect(layout.includes("closeTopEscapeLayerExcept(postModal)")).toBe(true);
+    expect(layout.includes("onRequestClose: postCloseVeto")).toBe(true);
+    expect(layout.includes('addEventListener("cm:close-post"')).toBe(true);
+    const postModal = readFileSync("src/components/community/PostModal.astro", "utf8");
+    expect(postModal.includes('new CustomEvent("cm:close-post")')).toBe(true);
+    expect(postModal).not.toContain("closeDialog(");
     const events = new Set([...layout.matchAll(/addEventListener\("([\w-]+)"/g)]
       .map((m) => m[1]));
     expect(events.has("popstate")).toBe(false);

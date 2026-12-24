@@ -3,8 +3,7 @@
 // INLINE everywhere with player controls — no forced fullscreen/landscape.
 import { embedCategory, embedSrc } from "./registry";
 import type { EmbedProvider } from "./model";
-import { pushEscape } from "../escape-stack";
-import { lockScroll, unlockScroll } from "../dialog";
+import { closeDialog, openDialog } from "../dialog";
 
 // Watermark penonton (kontrak media 2026-12-22, keputusan Henry):
 // nama member sebagai lapisan samar di atas player video — embed
@@ -159,14 +158,14 @@ export function installMediaViewer(root: Document = document) {
   // yang masuk belakangan; berjalan walau viewer gambar absen.
   enhanceVideoFigures(root, root);
   observeVideoFigures(root);
-  const viewer = root.querySelector<HTMLElement>("[data-media-viewer]");
+  const viewer = root.querySelector<HTMLDialogElement>("[data-media-viewer]");
   if (!viewer || viewer.dataset.installed) return;
   viewer.dataset.installed = "1";
   const img = viewer.querySelector<HTMLImageElement>("[data-media-viewer-img]")!;
   const captionEl = viewer.querySelector<HTMLElement>("[data-media-viewer-caption]")!;
   const counter = viewer.querySelector<HTMLElement>("[data-media-viewer-counter]")!;
   let gallery: { src: string; alt: string; caption: string }[] = [];
-  let index = 0, scale = 1, tx = 0, ty = 0, trigger: HTMLElement | null = null;
+  let index = 0, scale = 1, tx = 0, ty = 0;
   const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`; };
   const show = () => {
     const item = gallery[index]; if (!item) return;
@@ -177,27 +176,26 @@ export function installMediaViewer(root: Document = document) {
     viewer.querySelectorAll("[data-media-viewer-prev],[data-media-viewer-next]")
       .forEach((el) => ((el as HTMLElement).hidden = gallery.length < 2));
   };
-  let popEscape: (() => void) | null = null;
+  // Acceptance 2026-12-24: the viewer is a real <dialog> opened
+  // through dialog.ts, so it lives in the browser top layer above
+  // the post modal. As a fixed div it rendered BEHIND the modal
+  // whatever its z-index. Dismissal, scroll-lock and focus return
+  // are dialog.ts's — no viewer-owned layer wiring remains.
   const open = (items: typeof gallery, at: number, from: HTMLElement) => {
-    gallery = items; index = at; trigger = from;
-    viewer.hidden = false; lockScroll();
-    // Kontrak G: Escape closes only the topmost layer (viewer above
-    // the post modal closes first, modal on the next press).
-    popEscape ??= pushEscape(() => close());
-    show(); viewer.querySelector<HTMLElement>("[data-media-viewer-close]")?.focus({ preventScroll: true });
+    gallery = items; index = at;
+    show();
+    openDialog(viewer, {
+      returnFocus: from,
+      onClose: () => img.removeAttribute("src"),
+    });
+    viewer.querySelector<HTMLElement>("[data-media-viewer-close]")?.focus({ preventScroll: true });
   };
-  const close = () => {
-    if (viewer.hidden) return;
-    popEscape?.(); popEscape = null;
-    viewer.hidden = true; img.removeAttribute("src");
-    unlockScroll();
-    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-  };
+  const close = () => closeDialog(viewer);
   const step = (d: number) => { index = (index + d + gallery.length) % gallery.length; show(); };
   // LT-17: swap membuang viewer ini; tutup resmi supaya Escape
   // stack + scroll-lock tidak bocor ke halaman berikutnya.
   root.addEventListener("astro:before-swap", () => {
-    if (viewer.isConnected && !viewer.hidden) close();
+    if (viewer.isConnected && viewer.open) close();
   });
 
   root.addEventListener("click", (e) => {
@@ -245,13 +243,14 @@ export function installMediaViewer(root: Document = document) {
   });
   viewer.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest("[data-media-viewer-close]") || t === viewer) close();
+    // Backdrop clicks are dialog.ts's request-close path.
+    if (t.closest("[data-media-viewer-close]")) close();
     else if (t.closest("[data-media-viewer-prev]")) step(-1);
     else if (t.closest("[data-media-viewer-next]")) step(1);
   });
   root.addEventListener("keydown", (e) => {
     if (!viewer.isConnected) return;
-    if (viewer.hidden) return;
+    if (!viewer.open) return;
     if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);
   });
