@@ -42,6 +42,17 @@ describe("search cache key", () => {
   test("key is versioned so a shape change cannot serve stale pages", () => {
     expect(searchCacheKey("q", "community", 1, member)).toMatch(/^search:v\d+:/);
   });
+  test("preview slice has its own key, same audience rules", () => {
+    // Search one system (2026-12-24): the realtime preview hydrates
+    // 5 rows/kind through this same cache; its slice is keyed
+    // "preview" so it can never serve as a 20-row page or reverse.
+    const preview = searchCacheKey("q", "preview", 1, member);
+    expect(preview).not.toBe(searchCacheKey("q", "community", 1, member));
+    expect(preview).not.toBe(searchCacheKey("q", "preview", 1,
+      { activeMember: false }));
+    expect(searchCacheKey("q", "preview", 1, { ...member, staff: true }))
+      .toBeNull();
+  });
   test("staff and empty query bypass the cache entirely", () => {
     expect(searchCacheKey("q", "community", 1, { ...member, staff: true })).toBeNull();
     expect(searchCacheKey("   ", "community", 1, member)).toBeNull();

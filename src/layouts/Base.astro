@@ -334,6 +334,9 @@ const wordmarkLength = [...siteTitle].length;
 								action={localizePath("/search", currentLocale)}
 								method="get"
 								role="search"
+								data-search-scope="site"
+								data-search-locale={currentLocale}
+								data-search-panel="flow"
 							>
 								<input
 									id="panel-search-input"
@@ -495,6 +498,22 @@ const wordmarkLength = [...siteTitle].length;
 
 		<script>
 			import { pushEscape } from "../../plugins/community/src/escape-stack";
+			import { initSearchBox } from "../lib/search-box";
+			// Realtime site search (one controller, search-box.ts):
+			// public pages/posts only, results in the panel, menu
+			// stays below. Only this overlay form — the community
+			// header box is bound by CommunityLayout. Rebind after
+			// ClientRouter swaps.
+			const bindSiteSearch = () => {
+				const form = document.querySelector<HTMLFormElement>(
+					"form.panel-search[data-search-scope]");
+				return form ? initSearchBox(form) : { destroy: () => {} };
+			};
+			let searchBox = bindSiteSearch();
+			document.addEventListener("astro:page-load", () => {
+				searchBox.destroy();
+				searchBox = bindSiteSearch();
+			});
 			const header = document.querySelector<HTMLElement>(".site-header");
 			const menuButton =
 				header?.querySelector<HTMLButtonElement>(".nav__menu-btn");
@@ -1453,6 +1472,7 @@ const wordmarkLength = [...siteTitle].length;
 
 			.panel-search {
 				display: flex;
+				flex-wrap: wrap;
 				gap: 8px;
 			}
 

@@ -17,6 +17,7 @@ const classroom = read("../../../src/pages/community/[slug]/classroom/index.astr
 const course = read("../../../src/pages/community/[slug]/classroom/[course].astro");
 const calendar = read("../../../src/pages/community/[slug]/calendar.astro");
 const search = read("../../../src/pages/community/[slug]/search.astro");
+const searchOwner = read("../src/search.ts");
 const mediaPicker = read("../src/admin/MediaPicker.tsx");
 const upload = read("../src/media/upload-client.ts");
 const classroomTab = read("../src/admin/ClassroomTab.tsx");
@@ -117,7 +118,12 @@ describe("N1 one locked treatment", () => {
   });
 
   test("search Classroom rows carry the lock label via resolveGate", () => {
-    expect(search).toContain("resolveGate([c]");
+    // Search realtime contract: gate resolution moved to the search
+    // owner door (plugins/community/src/search.ts) so the page and
+    // the realtime endpoint share one answer; the page only renders
+    // the label. Pin follows the owner, not the old page location.
+    expect(searchOwner).toContain("resolveGate([c]");
+    expect(search).not.toContain("resolveGate([c]");
     // C15 S1: lock icon is inline SVG next to the gate label.
     expect(search).toContain("{gateLabel(courseGates[i].gate)}");
     expect(search).not.toContain("🔒");

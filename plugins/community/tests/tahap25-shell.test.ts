@@ -179,6 +179,11 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     const hrefs = new Set([...search.matchAll(/href\("([^"]+)"\)/g)].map((m) => m[1]));
     for (const h of ["community", "classroom", "members"])
       expect(hrefs.has(h)).toBe(true);
+    // Search one system (2026-12-24): the search page carries no
+    // second bar — the header box (filled on this page) is the one
+    // search input, typing updates results in place.
+    expect(search).not.toContain("<form");
+    expect(/data-search-results-target/.test(layout)).toBe(true);
     expect(/title="Plans"/.test(plans)).toBe(true);
     expect(/rail=\{false\}/.test(plans)).toBe(true);
   });

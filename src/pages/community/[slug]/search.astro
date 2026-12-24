@@ -7,13 +7,10 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import PostCard from "../../../components/community/PostCard.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
-import { hydrateSearchPosts, listPosts } from "../../../../plugins/community/src/feed";
-import { hydrateSearchCourses, searchCourses } from "../../../../plugins/community/src/classroom";
-import { hydrateSearchMembers, listMembers } from "../../../../plugins/community/src/members";
-import { readSearchCache, searchCacheKey, searchKvFromEnv, writeSearchCache } from "../../../../plugins/community/src/search-cache";
-import { gateLabel, parseLevelConfig, resolveGate } from "../../../../plugins/community/src/rules";
+import { gateLabel, parseLevelConfig, TIER_LABELS, type TierSlot } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
+import { searchCommunityPage } from "../../../../plugins/community/src/search";
 
 // NOTE: AsyncLocalStorage render instrumentation (PR #141) made this
 // route 404 in production Workers; do not re-add node:async_hooks here.
@@ -36,77 +33,23 @@ const pageParam = Math.max(1, Math.min(500, Number(Astro.url.searchParams.get("p
 // ?cursor= — no comment cursor lives on this page). Classroom and
 // Members tabs stay offset Prev/Next, clamped server-side.
 const cursorParam = tab === "community" ? Astro.url.searchParams.get("cursor") : null;
-// Contract 4: FTS relevance + real pagination on every tab. Only the
-// active tab pays for its page; counts come from total-only queries.
-// Orchestrate step 1: hot-query IDs cached in KV 45s per audience;
-// hits re-hydrate through D1 gate clauses (see search-cache.ts).
-const viewer = { userId: user?.id, tier: ctx.tier, level: ctx.level,
-  activeMember: ctx.activeMember, staff: canRoleNumber(user?.role, "gate.view", { isOwner }) };
-// Cursor pages never read/write the page-keyed ID cache: their
-// slice is named by the cursor, not by a page number.
-const cacheKey = q && !cursorParam ? searchCacheKey(q, tab, pageParam,
-  { activeMember: ctx.activeMember, userId: user?.id, tier: ctx.tier, level: ctx.level, staff: viewer.staff }) : null;
-const searchKv = cacheKey ? searchKvFromEnv(await getEnv().catch(() => null)) : null;
-const cached = await readSearchCache(searchKv, cacheKey);
-Astro.response.headers.set("X-Search-Cache",
-  !q ? "NOQUERY" : viewer.staff ? "BYPASS" : !searchKv ? "NOKV" : cached ? "HIT" : "MISS");
-const [feed, coursePage, members] = await (async () => !q
-  ? [{ posts: [], total: 0, hasMore: false, nextCursor: null }, { courses: [], total: 0, page: 1, pages: 1 },
-     { members: [], total: 0, page: 1, page_size: PER_PAGE }]
-  : cached
-  ? await Promise.all([
-      // Only the active tab renders; non-active totals come from cache.
-      tab === "community"
-        ? hydrateSearchPosts(cached.postIds, viewer)
-            // Cache stores IDs+total only, no cursor: a cached slice
-            // continues by page (nextCursor null + hasMore), a fresh
-            // slice continues by cursor. Client dedupes either way.
-            .then((posts) => ({ posts, total: cached.feedTotal, hasMore: cached.feedHasMore, nextCursor: null }))
-        : Promise.resolve({ posts: [], total: cached.feedTotal, hasMore: cached.feedHasMore, nextCursor: null }),
-      tab === "classroom"
-        ? hydrateSearchCourses(cached.courseIds, user?.id ?? null)
-            .then((courses) => ({ courses, total: cached.courseTotal, page: pageParam,
-              pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) }))
-        : Promise.resolve({ courses: [], total: cached.courseTotal, page: pageParam,
-            pages: Math.max(1, Math.ceil(cached.courseTotal / PER_PAGE)) }),
-      tab === "members" && isActiveMember
-        ? hydrateSearchMembers(cached.memberIds)
-            .then((rows) => ({ members: rows, total: cached.memberTotal, page: pageParam, page_size: PER_PAGE }))
-        : Promise.resolve({ members: [], total: cached.memberTotal, page: pageParam, page_size: PER_PAGE }),
-    ])
-  : await Promise.all([
-      listPosts(null, tab === "community" ? pageParam : 1, PER_PAGE, q, "default",
-        viewer, { countOnly: tab !== "community",
-          // Honest community count (contract phase 2): exact COUNT,
-          // not the capped/lower-bound total. Non-active tab keeps
-          // the capped countOnly badge (100+).
-          exactTotal: tab === "community", cursor: cursorParam }),
-      searchCourses(user?.id ?? null, q, tab === "classroom" ? pageParam : 1, PER_PAGE,
-        { countOnly: tab !== "classroom" }),
-      isActiveMember
-        ? listMembers({ search: q, status: "active", page: tab === "members" ? pageParam : 1, page_size: PER_PAGE, countOnly: tab !== "members" })
-        : Promise.resolve({ members: [], total: 0, page: 1, page_size: PER_PAGE }),
-    ]).then(async (result) => {
-      const [f, c, m] = result;
-      // Cache write never blocks the response (waitUntil when present).
-      const write = writeSearchCache(searchKv, cacheKey, {
-        postIds: f.posts.map((p) => p.id), feedTotal: f.total, feedHasMore: f.hasMore,
-        courseIds: c.courses.map((x) => x.id), courseTotal: c.total,
-        memberIds: m.members.map((x) => x.user_id), memberTotal: m.total,
-      }).catch(() => null);
-      const ctxWait = (Astro.locals as { cfContext?: { waitUntil?: (p: Promise<unknown>) => void }; runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } }).cfContext
-        ?? (Astro.locals as { runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } }).runtime?.ctx;
-      if (ctxWait?.waitUntil) ctxWait.waitUntil(write); else void write;
-      return result;
-    })
-)();
+// Search one system (2026-12-24): orchestration (FTS, cache, tab,
+// count, hydrate, gate labels) lives in the search owner door;
+// this page and the realtime endpoint are both consumers. The
+// header box in CommunityLayout is the ONE search bar here —
+// typing updates #search-results in place, Enter lands here.
+const localsAny = Astro.locals as { cfContext?: { waitUntil?: (p: Promise<unknown>) => void }; runtime?: { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } };
+const waitCtx = localsAny.cfContext ?? localsAny.runtime?.ctx;
+const result = await searchCommunityPage({
+  q, tab, page: pageParam, cursor: cursorParam,
+  viewer: { userId: user?.id, role: user?.role, isOwner,
+    isActiveMember, tier: ctx.tier, level: ctx.level },
+  env: await getEnv().catch(() => null),
+  waitUntil: waitCtx?.waitUntil ? (p) => waitCtx.waitUntil!(p) : undefined,
+});
+Astro.response.headers.set("X-Search-Cache", result.cacheState);
+const { feed, coursePage, courseGates, members, counts } = result;
 const courses = coursePage.courses;
-// N1: gated courses stay catalog-searchable, but the row must say so
-// (same resolveGate answer as the classroom grid).
-const courseGates = courses.map((c) => resolveGate([c],
-  { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level,
-    staff: canRoleNumber(user?.role, "gate.view", { isOwner }), override: false }));
-const counts = { community: feed.total, classroom: coursePage.total, members: members.total };
 const activeTotal = tab === "classroom" ? coursePage.total : tab === "members" ? members.total : feed.total;
 // Offset tabs: the server already clamped the page (pageMeta in
 // searchCourses/listMembers); cached slices clamp here for display.
@@ -122,11 +65,8 @@ const loadMoreHref = feed.nextCursor
 ---
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Search" community={community} isMember={isActiveMember} role={user?.role ?? 0} activeTab="none" rail={false}>
   <h1 class="sr-only">Search</h1>
-  <form class="sr__form" method="get" role="search">
-    <input type="search" name="q" value={q} placeholder={isActiveMember ? "Search posts, courses, members" : "Search posts, courses"} aria-label="Search community" maxlength="100" data-search-input />
-    {q && <a class="sr__clear" href={`${COMMUNITY_PATH}/search`}>Clear</a>}
-    <button type="submit">Search</button>
-  </form>
+  <div id="search-results">
+  {!q && <p class="sr__empty">Type in the search box above — results appear as you type.</p>}
   {q && (
     <nav class="sr__tabs" aria-label="Search results">
       <a href={href("community")} class:list={[{ "is-active": tab === "community" }]}>Community {counts.community}{tab !== "community" && feed.hasMore ? "+" : ""}</a>
@@ -158,7 +98,7 @@ const loadMoreHref = feed.nextCursor
     ? <p class="sr__empty">0 results for "{q}". <a href={`${COMMUNITY_PATH}/search`}>Clear search</a></p>
     : <div class="sr__list">{members.members.map((m) => (
         <a class="sr__row" href={m.display_name ? `${COMMUNITY_PATH}/members?q=${encodeURIComponent(m.display_name)}` : `${COMMUNITY_PATH}/members`}>
-          <strong>{m.display_name || "Member"}</strong><span>{m.tier}</span>
+          <strong>{m.display_name || "Member"}</strong><span>{TIER_LABELS[m.tier as TierSlot] ?? "Member"}</span>
         </a>))}</div>)}
   {q && tab !== "community" && pages > 1 && (
     <nav class="sr__pager" aria-label="Search pages">
@@ -167,14 +107,12 @@ const loadMoreHref = feed.nextCursor
       {page < pages && <a href={href(tab, page + 1)}>Next →</a>}
     </nav>
   )}
+  </div>
   <style>
-    .sr__form { display: flex; gap: 8px; margin-bottom: 16px; }
-    .sr__form input { flex: 1; min-width: 0; min-height: 48px; box-sizing: border-box; padding: 11px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; font: inherit; }
-    .sr__form button { flex: none; min-height: 48px; box-sizing: border-box; padding: 11px 20px; border-radius: 999px; border: 0; background: var(--color-brand); color: var(--color-on-brand); font: inherit; font-weight: 650; cursor: pointer; }
     .sr__tabs { display: flex; gap: 20px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; max-width: 100%; box-sizing: border-box; padding-right: 32px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); margin-bottom: 18px; -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
     .sr__tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 8px 2px;  color:var(--color-muted); text-decoration: none; font-weight: 600; }
     .sr__tabs a.is-active { color: var(--color-text); opacity: 1; box-shadow: inset 0 -3px 0 currentColor; }
-    .sr__empty { opacity: .7; } .sr__clear { flex: none; display: inline-flex; align-items: center; min-height: 48px; padding: 11px 6px; box-sizing: border-box; color: inherit; font-weight: 650; } .sr__pager { display:flex; gap:16px; align-items:center; margin:16px 0; flex-wrap:wrap; } .sr__pager a { min-height:44px; display:inline-flex; align-items:center; }
+    .sr__empty { opacity: .7; } .sr__pager { display:flex; gap:16px; align-items:center; margin:16px 0; flex-wrap:wrap; } .sr__pager a { min-height:44px; display:inline-flex; align-items:center; }
     .sr__list { display: flex; flex-direction: column; gap: 12px; }
     .sr__count { margin: 0 0 12px; color: var(--color-muted); font-size: 14px; }
     .sr__more { display: flex; justify-content: center; margin-top: 20px; }
@@ -184,12 +122,9 @@ const loadMoreHref = feed.nextCursor
     @media (max-width: 640px) { .sr__more-btn { width: 100%; } }
     .sr__row { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; min-width: 0; box-sizing: border-box; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; color: inherit; text-decoration: none; }
     .sr__row strong, .sr__row span { overflow-wrap: anywhere; } .sr__row span { color:var(--color-muted);; font-size: 14px; }
-  @media(max-width:640px){.sr__tabs{overflow-x:auto;flex-wrap:nowrap}.sr__tabs a{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}.sr__form button{min-height:44px}}
+  @media(max-width:640px){.sr__tabs{overflow-x:auto;flex-wrap:nowrap}.sr__tabs a{white-space:nowrap;min-height:44px;display:inline-flex;align-items:center;box-sizing:border-box}}
     .sr__tabs::-webkit-scrollbar { display: none; }
-    .sr__form input, .sr__form button { min-height: 48px; }
     @media (max-width: 360px) {
-      .sr__form { gap: 6px; }
-      .sr__form button { padding: 11px 14px; }
       .sr__tabs { gap: 16px; }
       .sr__row { padding: 12px 14px; }
     }
@@ -204,6 +139,7 @@ const loadMoreHref = feed.nextCursor
   // (script module tidak jalan ulang sesudah router swap).
   onPageLoad(() => {
   initPostCardActions();
+  const bindLoadMore = () => {
   // Load more (pagination phase 2): append the next cursor slice.
   // Card actions are document-level delegation, so appended cards
   // work without re-binding. Fetch failure falls back to the link.
@@ -251,9 +187,15 @@ const loadMoreHref = feed.nextCursor
       }
     });
   });
+  };
+  bindLoadMore();
+  // Realtime typing swaps #search-results in place (search-box.ts);
+  // the fresh load-more link needs its binding, cards are delegated.
+  document.addEventListener("search:results-updated", bindLoadMore);
   // Autofocus only where a keyboard is expected: forcing focus on
-  // touch opens the on-screen keyboard over the results (S1).
+  // touch opens the on-screen keyboard over the results (S1). The
+  // header box is the one search bar on this page.
   if (window.matchMedia("(pointer: fine)").matches)
-    document.querySelector<HTMLInputElement>("[data-search-input]")?.focus();
+    document.querySelector<HTMLInputElement>(".cm__search input")?.focus();
   });
 </script>
