@@ -148,7 +148,6 @@ const date = displayDate(post.created_at);
 <script>
   import { closeMenu, installOverlay, registerOverlayLayer } from "../../../plugins/community/src/overlay";
   import { actionFeedback, reportWithReason, runOptimistic, syncPostLike, syncPostPin } from "../../../plugins/community/src/postcard-actions";
-  import { closeDialog } from "../../../plugins/community/src/dialog";
   import { api as memberApi, feedApi, readEnvelope } from "../../../plugins/community/src/member-api";
   // Perf Stage A: delegated once. Fragment scripts load a single time;
   // document listeners serve every post opened afterwards, so opening
@@ -273,7 +272,10 @@ const date = displayDate(post.created_at);
           invalidate();
           document.querySelectorAll(`[data-delete-post="${del.dataset.post}"]`)
             .forEach((el) => el.closest(".post")?.remove());
-          closeDialog(document.getElementById("cm-post-modal") as HTMLDialogElement | null);
+          // Acceptance 2026-12-24: delete closes through the post
+          // layer's one request door (traversal first), never a
+          // direct closeDialog that revives the scroll-jump order.
+          document.dispatchEvent(new CustomEvent("cm:close-post"));
         } else { del.disabled = false; actionFeedback(res, "Delete failed."); }
       }
     });

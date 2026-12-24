@@ -65,10 +65,15 @@ describe("perf contract A-D", () => {
   test("A: history race guard + cache invalidation, clear only on viewer change", () => {
     // Scroll restoration revision: the old expected-popstate
     // counter is dead; consumption/anti-double-back flags own the
-    // close A -> open B race instead.
+    // close A -> open B race instead. Acceptance 2026-12-24
+    // semantics: pendingLayerCloseSeq marks a traversal-first
+    // close request whose popstate closes the dialog (X/backdrop/
+    // Escape/delete), popstateClosingSeq a traversal already
+    // closing it — never close-first-then-back.
     expect(layout.includes("expectedPopstates")).toBe(false);
-    expect(layout.includes("pendingLayerCloseSeq")).toBe(true);
-    expect(layout.includes("popstateClosingSeq")).toBe(true);
+    expect(layout.includes("pendingLayerCloseSeq = postLayer.seq")).toBe(true);
+    expect(layout.includes("popstateClosingSeq = pending")).toBe(true);
+    expect(layout).not.toContain("new KeyboardEvent");
     expect(layout).toContain("cm:post-invalidate");
     // Fragment HTML is viewer-specific, so an account change must
     // clear it — but that is the ONLY clear: exactly one call,
