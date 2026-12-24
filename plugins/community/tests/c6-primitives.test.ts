@@ -205,4 +205,25 @@ describe("Batch G form fallback guard", () => {
     }
     expect(bad).toEqual([]);
   });
+
+  test("realtime search boxes stay GET forms without JS", () => {
+    // Search one system (2026-12-24): realtime is a layer above
+    // the GET form — every declared search box still submits to
+    // its full results page (Enter / no-JS / shareable link).
+    const root = new URL("../../../src/", import.meta.url).pathname;
+    const files = readdirSync(root, { recursive: true })
+      .filter((f) => String(f).endsWith(".astro"));
+    let boxes = 0;
+    for (const f of files) {
+      const src = readFileSync(root + f, "utf8");
+      for (const m of src.matchAll(/<form\b[^>]*data-search-scope[^>]*>/gs)) {
+        boxes++;
+        expect(/method="get"/i.test(m[0])).toBe(true);
+        expect(/role="search"/.test(m[0])).toBe(true);
+      }
+    }
+    // Community header, website overlay, website search page.
+    // The community search page reuses the header box — no 4th.
+    expect(boxes).toBe(3);
+  });
 });

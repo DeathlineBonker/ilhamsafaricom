@@ -141,6 +141,14 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
 const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole);
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const base = `/community/${community.slug}`;
+// Search one system (2026-12-24): the header box is the ONE
+// community search bar. Off the search page it previews realtime
+// results in a panel; on the search page it is filled with the
+// keyword and typing updates the results in place. Enter always
+// reaches the full results page (GET form, no-JS intact).
+const onSearchPage = Astro.url.pathname === `${base}/search`;
+const searchQuery = onSearchPage
+  ? (Astro.url.searchParams.get("q") ?? "").slice(0, 100) : "";
 // One persona entry for visitors: the single Sign in door, and
 // returnTo brings them back to the surface they acted from. Sign-in
 // auto-joins a public, open community, so a signed-in non-member
@@ -211,11 +219,14 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           <span class="cm__name">{community.name}</span>
         </span>
       </a>
-      <form class="cm__search" method="get" action={`${base}/search`} role="search">
-        <input type="search" name="q" placeholder="Search" aria-label="Search community" maxlength="100" />
+      <form class:list={["cm__search", { "cm__search--open": onSearchPage }]} method="get" action={`${base}/search`} role="search"
+        data-search-scope="community" data-search-viewer={personId ?? "anon"}
+        data-search-results-target={onSearchPage ? "#search-results" : undefined}
+        data-search-preserve-params={onSearchPage ? "t" : undefined}>
+        <input type="search" name="q" value={searchQuery} placeholder="Search" aria-label="Search community" maxlength="100" autocomplete="off" />
       </form>
       <div class="cm__head-right">
-      <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community" data-tooltip="Search"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
+      <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community" data-tooltip="Search" data-search-toggle><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
       {isMember && (
         <span class="cm__bell-wrap">
           <button type="button" class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-tooltip="Notifications" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-bell-pop" popovertarget="cm-bell-pop">
@@ -394,6 +405,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   import { closeMenu, installOverlay, isMenuOpen, refreshMenu } from "../../plugins/community/src/overlay";
   import { onPageLoad } from "../../plugins/community/src/page-init";
   import { installTabNav } from "../../plugins/community/src/tab-nav";
+  import { initSearchBoxes } from "../lib/search-box";
   import { buildNotificationGroups, NOTIFICATION_ICON_SVG } from "../../plugins/community/src/notification-row";
   import { navigate } from "astro:transitions/client";
   // LT-17 ClientRouter pilot: shell script ini jalan sekali sebagai
@@ -439,6 +451,21 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     `${postCacheViewer}\0${slug}${extra}`;
   let shellBound = false;
   onPageLoad(() => {
+  // Realtime search box (one controller, search-box.ts). Mobile
+  // icon opens the same header box; without JS it stays a link
+  // to the search page.
+  const searchBox = initSearchBoxes();
+  const searchToggle = document.querySelector<HTMLAnchorElement>("[data-search-toggle]");
+  const onSearchToggle = (e: MouseEvent) => {
+    if (!window.matchMedia("(max-width: 640px)").matches) return;
+    const form = document.querySelector<HTMLFormElement>(".cm__search");
+    if (!form) return;
+    e.preventDefault();
+    form.classList.toggle("cm__search--open");
+    if (form.classList.contains("cm__search--open"))
+      form.querySelector<HTMLInputElement>("input")?.focus();
+  };
+  searchToggle?.addEventListener("click", onSearchToggle);
   const viewerNow = document.querySelector<HTMLElement>(".cm[data-editor-account]")
     ?.dataset.editorAccount ?? "anon";
   if (viewerNow !== postCacheViewer) { postCacheViewer = viewerNow; postCache.clear(); }
@@ -1300,6 +1327,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // Cleanup sebelum swap: menu/observer/resize halaman lama tidak
   // menumpuk; status modal direset karena dialog lama dibuang DOM.
   return () => {
+    searchBox.destroy();
+    searchToggle?.removeEventListener("click", onSearchToggle);
     tabsCleanup?.();
     postIo?.disconnect();
     if (postModal?.open) openSeq++;
@@ -1694,6 +1723,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
        was cut off in short landscape). */
     .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);background:var(--color-bg)}
     .cm__search input{font-size:16px}
+    .cm__search--open{display:block;position:absolute;left:14px;right:64px;top:50%;transform:translateY(-50%);z-index:60}
+    .cm__search--open input{width:100%;box-sizing:border-box}
     .cm__me-menu{max-height:calc(var(--vvh,100dvh) - 76px);overflow-y:auto;overscroll-behavior:contain}
   }
   @media (min-width:641px) and (max-width:1024px){

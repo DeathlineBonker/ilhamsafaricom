@@ -67,6 +67,9 @@ const collectionLabel = (collection: string) =>
 				action={localizePath("/search", currentLocale)}
 				method="get"
 				role="search"
+				data-search-scope="site"
+				data-search-locale={currentLocale}
+				data-search-results-target="#site-search-results"
 			>
 				<input
 					class="search-form__input"
@@ -83,7 +86,7 @@ const collectionLabel = (collection: string) =>
 	</header>
 
 	<section class="section search-results">
-		<div class="container">
+		<div class="container" id="site-search-results">
 			{
 				query === "" ? (
 					<div class="empty-state">
@@ -148,6 +151,22 @@ const collectionLabel = (collection: string) =>
 		</div>
 	</section>
 </Base>
+<script>
+	// Same realtime controller as every other search box
+	// (search-box.ts): typing swaps the server-rendered results
+	// in place; Enter / no-JS keeps the GET form above.
+	import { initSearchBox } from "../lib/search-box";
+	const bind = () => {
+		const form = document.querySelector<HTMLFormElement>(
+			"form.search-form[data-search-scope]");
+		return form ? initSearchBox(form) : { destroy: () => {} };
+	};
+	let handle = bind();
+	document.addEventListener("astro:page-load", () => {
+		handle.destroy();
+		handle = bind();
+	});
+</script>
 
 <style>
 	.search-intro {
