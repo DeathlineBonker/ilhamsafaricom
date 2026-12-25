@@ -20,15 +20,19 @@ import { fetchMutations, matchMutations, type Mutation } from "./moota";
 import {
   availableMethods, parseMethodPrefs, canCancelOrder, canRefundOrder, canRetryFulfillment,
   canMarkPaid, canRefundPaymentOrder, canRejectProof, hasSellerHandler,
-  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchProofReject, dispatchProofSubmitted, dispatchRefund, resolveSellerAlertEmails, resolveSellerAlertPath, isHostedMethod,
+  bankProviderFor, confirmedOrderFromRow, dedupeDecision, dispatchConfirmation, dispatchDispute, dispatchPartialRefund, dispatchProofReject, dispatchProofSubmitted, dispatchRefund, resolveSellerAlertEmails, resolveSellerAlertPath, isHostedMethod,
   namespacedDedupeKey, normalizeCreateOrderInput, normalizeMethodInput, normalizeStoredMethodProvider, nullableId, orderDescription,
   uniqueCodeFor, payPath, type CreateOrderInput, type DormantGatewayId, type FulfillmentStatus,
   type OrderMethod, type OrderStatus, type PaymentActor, type PaymentMethodInput,
 } from "./api";
-import { createXenditInvoice, testXendit, validateXenditCallback, verifyCallbackToken, type XenditCallback } from "./providers/xendit";
-import { createMayarPayment, getMayarPayment, isMayarPaidEvent, mayarWebhookOrderId, testMayar, validateMayarPayment, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
-import { createStripeCheckoutSession, stripeEventOrderId, testStripe, validateStripeEvent, verifyStripeSignature, type StripeEvent } from "./providers/stripe";
-import { createSingaPayPaymentLink, singapayWebhookRefs, testSingaPay, validateSingaPayWebhook, verifySingaPayWebhook, SINGAPAY_DEFAULT_BASE, type SingaPayConfig, type SingaPayWebhook } from "./providers/singapay";
+import { classifyXenditCallback, createXenditInvoice, testXendit, verifyCallbackToken, type XenditCallback } from "./providers/xendit";
+import { classifyMayarPayment, classifyMayarWebhook, createMayarPayment, getMayarPayment, mayarWebhookOrderId, testMayar, MAYAR_DEFAULT_BASE, type MayarWebhook } from "./providers/mayar";
+import { classifyStripeEvent, createStripeCheckoutSession, stripeEventOrderId, testStripe, verifyStripeSignature, type StripeEvent } from "./providers/stripe";
+import { classifySingaPayWebhook, createSingaPayPaymentLink, singapayWebhookRefs, testSingaPay, verifySingaPayWebhook, SINGAPAY_DEFAULT_BASE, type SingaPayConfig, type SingaPayWebhook } from "./providers/singapay";
+import {
+  buildFact, drainPaymentFacts, emitFact, ensurePaymentFactTable, factStatement,
+  runBatch, type PaymentFact, type ProviderEvent,
+} from "./facts";
 
 export type { CreateOrderInput } from "./api";
 
@@ -66,6 +70,8 @@ export interface Order {
   proof_url?: string | null; claimed_at?: string | null;
   proof_reject_reason?: string | null;
   offer_id?: string | null; duration_days?: number | null;
+  refunded_amount?: number; dispute_status?: string | null;
+  dispute_id?: string | null; attribution?: string | null;
 }
 
 /** Normalize a raw DB row: legacy '' placeholders become null, and columns
@@ -93,6 +99,10 @@ function rowToOrder(row: any): Order {
     guest_token_hash: row.guest_token_hash ?? null,
     guest_token_expires_at: row.guest_token_expires_at ?? null,
     source_plugin: row.source_plugin ?? "",
+    refunded_amount: row.refunded_amount ?? 0,
+    dispute_status: row.dispute_status ?? null,
+    dispute_id: row.dispute_id ?? null,
+    attribution: row.attribution ?? null,
   } as Order;
 }
 
@@ -202,6 +212,10 @@ const getDb = async () => {
     ["proof_reject_reason", "TEXT"],
     ["guest_token_hash", "TEXT"],
     ["guest_token_expires_at", "TEXT"],
+    ["refunded_amount", "INTEGER NOT NULL DEFAULT 0"],
+    ["dispute_status", "TEXT"],
+    ["dispute_id", "TEXT"],
+    ["attribution", "TEXT"],
   ] as const) if (!names.has(name)) {
     await db.prepare(`ALTER TABLE payment_orders ADD COLUMN ${name} ${ddl}`).run();
     if (name === "fulfillment_status") {
@@ -236,6 +250,7 @@ const getDb = async () => {
     "CREATE INDEX IF NOT EXISTS idx_payment_audit_order ON payment_audit_log (order_id, created_at)",
   ).run();
   await ensureCashierEmailTable(db);
+  await ensurePaymentFactTable(db);
   // Bank-transfer totals are the matching key: enforce uniqueness for
   // pending bank orders in the DB, not only by the clash-check loop.
   // Guarded: a DB with duplicate pending totals must not brick
@@ -269,6 +284,24 @@ async function logPaymentAudit(
   ).bind(crypto.randomUUID(), order.id, actor || "system", action,
     detail.slice(0, 500), order.amount_idr ?? null, order.total ?? null,
     order.method ?? null, new Date().toISOString()).run().catch(() => {});
+}
+
+
+/** Fact insert guarded by the order's post-transition status, so a
+ *  race loser never births a fact for a transition that did not
+ *  happen. Batch it WITH the transition update (transactional). */
+function factIfStatus(db: any, fact: PaymentFact, status: string) {
+  return db.prepare(
+    `INSERT OR IGNORE INTO payment_fact_outbox
+       (fact_id, order_id, kind, payload, created_at)
+     SELECT ?, ?, ?, ?, ? WHERE EXISTS
+       (SELECT 1 FROM payment_orders WHERE id = ? AND status = ?)`,
+  ).bind(fact.factId, fact.orderId, fact.kind, JSON.stringify(fact),
+    fact.occurredAt, fact.orderId, status);
+}
+export { drainPaymentFacts };
+export async function drainFactOutbox(): Promise<unknown> {
+  return drainPaymentFacts(await getDb());
 }
 
 /** Audit trail, newest first, honestly paged (pagination phase 1):
@@ -649,9 +682,16 @@ async function expireStale(db: any): Promise<number> {
   ).bind(now).all();
   let expired = 0;
   for (const row of rows.results ?? []) {
-    const res = await db.prepare(
-      "UPDATE payment_orders SET status = 'expired' WHERE id = ? AND status = 'pending'",
-    ).bind(row.id).run();
+    const order0 = rowToOrder(row);
+    const [res] = await runBatch(db, [
+      db.prepare(
+        "UPDATE payment_orders SET status = 'expired' WHERE id = ? AND status = 'pending'",
+      ).bind(row.id),
+      factIfStatus(db, buildFact("payment_failed", order0, {
+        factId: `payment_failed:${row.id}:expired`,
+        detail: { reason: "expired" },
+      }), "expired"),
+    ]);
     if ((res.meta?.changes ?? 0) === 0) continue;
     expired++;
     const order = rowToOrder({ ...row, status: "expired" });
@@ -695,7 +735,7 @@ export async function expireOrdersSweep(): Promise<{ expired: number; warned: nu
  */
 export async function createOrderForProduct(input: CreateOrderInput): Promise<Order> {
   const normalized = normalizeCreateOrderInput(input);
-  const { buyer, snapshot, method, returnUrl, metadata } = normalized;
+  const { buyer, snapshot, method, returnUrl, metadata, attribution } = normalized;
   // Dedupe is namespaced per seller inside the cashier, always.
   const dedupeKey = namespacedDedupeKey(snapshot.sourcePlugin, normalized.dedupeKey);
   const settings = await buyerPaymentSettings();
@@ -739,10 +779,12 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
       // Same charge: refresh the caller-owned fields and hand it back.
       await db.prepare(
         `UPDATE payment_orders SET email = ?, buyer_name = ?, return_url = ?,
-           metadata = ?, product_title = ?, product_snapshot = ?
+           metadata = ?, product_title = ?, product_snapshot = ?, attribution = ?
          WHERE id = ? AND status = 'pending'`,
       ).bind(buyer.email, buyer.name, returnUrl, JSON.stringify(metadata),
-        snapshot.title, JSON.stringify(snapshot), existingRow.id).run();
+        snapshot.title, JSON.stringify(snapshot),
+        attribution ? JSON.stringify(attribution) : existingRow.attribution ?? null,
+        existingRow.id).run();
       // Confirmation provider follows current config (Moota connected
       // since creation -> auto-verify + check-now; removed -> proof).
       if (existingRow.method === "bank-transfer")
@@ -759,9 +801,17 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
       });
       return reused;
     }
-    if (decision === "retire") // method/product/price switch: retire first
-      await db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
-        .bind(existingRow.id).run();
+    if (decision === "retire") { // method/product/price switch: retire first, with fact
+      const retired = rowToOrder(existingRow);
+      await runBatch(db, [
+        db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
+          .bind(existingRow.id),
+        factIfStatus(db, buildFact("payment_failed", retired, {
+          factId: `payment_failed:${existingRow.id}:retired`,
+          detail: { reason: "retired" },
+        }), "expired"),
+      ]);
+    }
   }
   // Unique code 1..999, total must not collide with another pending order.
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -794,25 +844,30 @@ export async function createOrderForProduct(input: CreateOrderInput): Promise<Or
       fulfillment_status: "pending", fulfillment_error: null,
       mutation_id: null, created_at: now.toISOString(),
       expires_at: new Date(now.getTime() + ORDER_EXPIRY_HOURS * 3600_000).toISOString(),
-      paid_at: null,
+      paid_at: null, refunded_amount: 0, dispute_status: null,
+      dispute_id: null, attribution: attribution ? JSON.stringify(attribution) : null,
     };
     // user_id '' placeholder only for pre-A1 DBs whose user_id is NOT
     // NULL; rowToOrder reads it back as null (guest). No seller columns.
     try {
-    await db.prepare(
+    const insertStmt = db.prepare(
       `INSERT INTO payment_orders (id, user_id, email, buyer_name,
          amount_idr, unique_code, total, currency, status, provider, mutation_id,
          created_at, expires_at, paid_at, source_plugin, product_ref, product_title,
          product_snapshot, method, metadata, return_url,
-         dedupe_key, fulfillment_status, fulfillment_error, fulfillment_attempts)
+         dedupe_key, fulfillment_status, fulfillment_error, fulfillment_attempts,
+         attribution)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL,
-         ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0)`,
+         ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?)`,
     ).bind(order.id, order.user_id ?? "", order.email, order.buyer_name,
       order.amount_idr, order.unique_code, order.total, order.currency,
       order.provider, order.created_at, order.expires_at, order.source_plugin,
       order.product_ref, order.product_title, order.product_snapshot,
       order.method, order.metadata,
-      order.return_url, order.dedupe_key).run();
+      order.return_url, order.dedupe_key, order.attribution);
+    await runBatch(db, [insertStmt, factStatement(db, buildFact("order_created", order, {
+      factId: `order_created:${order.id}`, occurredAt: order.created_at,
+    }))]);
     } catch (e) {
       // Lost the unique-total race: allocate another code and retry.
       if (String(e).includes("UNIQUE") && attempt < 49) continue;
@@ -890,6 +945,9 @@ export async function selectOrderMethod(
     ).bind(method, provider, code, total, id).run();
     if ((updated.meta?.changes ?? 0) === 0)
       throw new Error("Proof already submitted — the admin is checking it. Do not pay again.");
+    await emitFact(db, buildFact("payment_attempt",
+      { ...order, method, provider, unique_code: code, total },
+      { factId: `payment_attempt:${id}:${method}` }));
     await logPaymentAudit(db, { ...order, method, total }, userId ?? "guest",
       "order.method-selected", `${order.method} -> ${method} (${provider})`);
   } else if (order.provider !== provider) {
@@ -1126,13 +1184,19 @@ async function markPaid(db: any, order: Order, mutationId: string | null, actor:
     if ((claim.meta?.changes ?? 0) === 0) return false;
   }
   const paidAt = new Date().toISOString();
-  const res = await db.prepare(
-    `UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ?,
-       fulfillment_status = 'pending', fulfillment_error = NULL,
-       fulfillment_attempts = 0, fulfillment_next_at = NULL,
-       fulfillment_claimed_at = NULL
-     WHERE id = ? AND status IN ('pending', 'expired')`,
-  ).bind(paidAt, mutationId, order.id).run();
+  const [res] = await runBatch(db, [
+    db.prepare(
+      `UPDATE payment_orders SET status = 'paid', paid_at = ?, mutation_id = ?,
+         fulfillment_status = 'pending', fulfillment_error = NULL,
+         fulfillment_attempts = 0, fulfillment_next_at = NULL,
+         fulfillment_claimed_at = NULL
+       WHERE id = ? AND status IN ('pending', 'expired')`,
+    ).bind(paidAt, mutationId, order.id),
+    factIfStatus(db, buildFact("payment_succeeded", fresh, {
+      factId: `payment_succeeded:${order.id}`, occurredAt: paidAt,
+      detail: mutationId ? { providerEventId: mutationId } : undefined,
+    }), "paid"),
+  ]);
   if ((res.meta?.changes ?? 0) === 0) {
     // Lost a race to a terminal transition: un-burn the mutation claim.
     if (mutationId)
@@ -1174,8 +1238,13 @@ export async function submitPaymentProof(
     throw new Error("Proof image not found. Upload it again.");
   const claimedAt = new Date().toISOString();
   const canonical = proofUrlForKey(key);
-  await db.prepare("UPDATE payment_orders SET proof_url = ?, claimed_at = ?, proof_reject_reason = NULL WHERE id = ?")
-    .bind(canonical, claimedAt, id).run();
+  await runBatch(db, [
+    db.prepare("UPDATE payment_orders SET proof_url = ?, claimed_at = ?, proof_reject_reason = NULL WHERE id = ?")
+      .bind(canonical, claimedAt, id),
+    factStatement(db, buildFact("payment_proof_submitted", order, {
+      factId: `proof:${id}:${claimedAt}`, occurredAt: claimedAt,
+    })),
+  ]);
   if (order.proof_url && proofKeyFromUrl(order.proof_url) !== key)
     await deleteProof(media, order.proof_url);
   await logPaymentAudit(db, order, userId ?? "guest", "order.proof-submitted");
@@ -1309,9 +1378,15 @@ export async function adminCancelOrder(
   if (!order) return null;
   if (!canCancelOrder(order.status))
     throw new Error(`Only a pending order can be cancelled (this one is ${order.status}).`);
-  const cancelled = await db.prepare(
-    "UPDATE payment_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
-  ).bind(id).run();
+  const [cancelled] = await runBatch(db, [
+    db.prepare(
+      "UPDATE payment_orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'",
+    ).bind(id),
+    factIfStatus(db, buildFact("payment_failed", order, {
+      factId: `payment_failed:${id}:cancelled`,
+      detail: { reason: "cancelled" },
+    }), "cancelled"),
+  ]);
   if (cancelled.meta?.changes) {
     await logPaymentAudit(db, order, actor, "order.cancelled");
     await enqueueCashier(db, "cancelled", { ...order, status: "cancelled" });
@@ -1319,13 +1394,15 @@ export async function adminCancelOrder(
   return getOrder(id);
 }
 
-/** Mark a paid order refunded. MANUAL refund (Henry decision): no
- *  provider refund call is made — bookkeeping + seller revoke here,
- *  money returned manually by the admin, buyer email says exactly
- *  that. Owner-identity-only when actor context is passed.
- *  Missing seller onRefund handler blocks the refund. */
+/** Refund a paid order, full or partial (Fase A). Manual desk refund
+ *  sends no provider call (money returns manually, email says so);
+ *  provider refunds arrive via webhook and share recordRefund.
+ *  Partial: status stays paid, seller partial policy runs (community:
+ *  access stays). Full (cumulative reaches value): status refunded,
+ *  seller onRefund revokes first. Cumulative never exceeds value. */
 export async function adminRefundOrder(
   id: string, actor: string, actorCtx?: PaymentActor,
+  opts: { amount?: number; reason?: string } = {},
 ): Promise<Order | null> {
   if (actorCtx && !canRefundPaymentOrder(actorCtx))
     throw new Error("Only the owner can refund orders.");
@@ -1334,28 +1411,126 @@ export async function adminRefundOrder(
   if (!order) return null;
   if (!canRefundOrder(order.status))
     throw new Error(`Only a paid order can be refunded (this one is ${order.status}).`);
-  if (!hasSellerHandler(order.source_plugin, "onRefund"))
+  const already = order.refunded_amount ?? 0;
+  const remaining = order.amount_idr - already;
+  const amount = opts.amount ?? remaining;
+  if (!Number.isInteger(amount) || amount <= 0 || amount > remaining)
+    throw new Error(`Refund amount must be between 1 and ${remaining}.`);
+  return recordRefund(db, order, amount, actor, "manual",
+    `manual:${id}:${already + amount}`, opts.reason);
+}
+
+async function recordRefund(
+  db: any, order: Order, amount: number, actor: string,
+  source: "manual" | "provider", refundId: string, reason?: string,
+): Promise<Order> {
+  const already = order.refunded_amount ?? 0;
+  const cumulative = already + amount;
+  const full = cumulative >= order.amount_idr;
+  if (full && !hasSellerHandler(order.source_plugin, "onRefund"))
     throw new Error(
       `No refund handler registered for seller "${order.source_plugin}" — refund blocked. Register onRefund via registerSeller first.`);
-  // Revoke first: if the selling plugin fails, order stays paid and the
-  // admin can retry — never refunded-but-still-entitled.
-  await dispatchRefund(confirmedOrderFromRow(order), actor);
-  const refunded = await db.prepare(
-    "UPDATE payment_orders SET status = 'refunded' WHERE id = ? AND status = 'paid'",
-  ).bind(id).run();
-  if (!refunded.meta?.changes) {
-    const now = await getOrder(id);
+  // Seller policy first: failure leaves money state untouched.
+  const projected = { ...order, refunded_amount: cumulative,
+    status: (full ? "refunded" : "paid") as OrderStatus };
+  if (full) await dispatchRefund(confirmedOrderFromRow(projected), actor);
+  else await dispatchPartialRefund(confirmedOrderFromRow(projected), actor);
+  const [res] = await runBatch(db, [
+    db.prepare(
+      `UPDATE payment_orders SET refunded_amount = ?, status = ?
+        WHERE id = ? AND status = 'paid' AND refunded_amount = ?`,
+    ).bind(cumulative, full ? "refunded" : "paid", order.id, already),
+    factStatement(db, buildFact("refund_succeeded", order, {
+      factId: `refund:${refundId}`,
+      detail: { refundAmount: amount, refundedTotal: cumulative,
+        refundRemaining: order.amount_idr - cumulative,
+        refundId, refundSource: source },
+    })),
+  ]);
+  if (!res.meta?.changes) {
+    const now = await getOrder(order.id);
     throw new Error(
       `Refund did not change this order (it is ${now?.status ?? "missing"}). Nothing was marked refunded.`);
   }
-  await logPaymentAudit(db, order, actor, "order.refunded",
-    `manual refund; no provider refund sent. ${MANUAL_REFUND_COPY}`);
-  await enqueueCashier(db, "refund", { ...order, status: "refunded" });
-  const done = await getOrder(id);
-  if (done?.status !== "refunded")
-    throw new Error(
-      `Refund did not stick (order is ${done?.status ?? "missing"}). Check the order before retrying.`);
+  await logPaymentAudit(db, order, actor, full ? "order.refunded" : "order.refund-partial",
+    `${source} refund ${amount} (cumulative ${cumulative}/${order.amount_idr})${reason ? `: ${reason.slice(0, 200)}` : ""}. ${source === "manual" ? MANUAL_REFUND_COPY : "Sent through the provider."}`);
+  await enqueueCashier(db, "refund",
+    { ...projected, refund_amount: amount, refund_source: source } as Order,
+    { dedupeSuffix: refundId });
+  const done = await getOrder(order.id);
+  if (!done || done.refunded_amount !== cumulative)
+    throw new Error("Refund did not stick. Check the order before retrying.");
   return done;
+}
+
+/** Apply a classified provider event (Fase A): non-paid events are
+ *  facts, never silently dropped. Returns true when handled (paid
+ *  or recorded); false = verified but not ours / not applicable. */
+export async function applyProviderEvent(
+  provider: string, ev: ProviderEvent, order: Order,
+): Promise<boolean> {
+  const db = await getDb();
+  const eventRef = ev.providerEventId ?? ev.invoiceRef ?? order.id;
+  if (ev.kind === "ignored" || ev.kind === "pending") return false;
+  if (ev.kind === "paid") {
+    if (ev.amount !== order.total) return false;
+    // SingaPay currency absent never passes silently (contract);
+    // Mayar recheck carries no currency field at all.
+    if (provider === "singapay" && !ev.currency) return false;
+    if (ev.currency && ev.currency.toUpperCase() !== "IDR") return false;
+    return markPaid(db, order, `${provider}:${eventRef}`, provider);
+  }
+  if (ev.kind === "failed" || ev.kind === "expired") {
+    if (order.status !== "pending") return false;
+    const reason = ev.kind === "expired" ? "provider_expired" : "provider_failed";
+    if (ev.kind === "expired") {
+      await runBatch(db, [
+        db.prepare("UPDATE payment_orders SET status='expired' WHERE id=? AND status='pending'")
+          .bind(order.id),
+        factIfStatus(db, buildFact("payment_failed", order, {
+          factId: `payment_failed:${order.id}:${provider}:${eventRef}`,
+          detail: { reason, providerEventId: eventRef },
+        }), "expired"),
+      ]);
+    } else {
+      await emitFact(db, buildFact("payment_failed", order, {
+        factId: `payment_failed:${order.id}:${provider}:${eventRef}`,
+        detail: { reason, providerEventId: eventRef },
+      }));
+    }
+    await logPaymentAudit(db, order, provider, `order.provider-${ev.kind}`,
+      `event ${eventRef}`);
+    return true;
+  }
+  if (ev.kind === "refund") {
+    if (order.status !== "paid") return false;
+    if (ev.currency && ev.currency.toUpperCase() !== "IDR") return false;
+    const amount = ev.amount ?? (order.amount_idr - (order.refunded_amount ?? 0));
+    if (!Number.isInteger(amount) || amount <= 0
+        || amount > order.amount_idr - (order.refunded_amount ?? 0)) return false;
+    await recordRefund(db, order, amount, provider, "provider",
+      `${provider}:${eventRef}`);
+    return true;
+  }
+  if (ev.kind === "dispute") {
+    const status = ev.disputeStatus ?? "opened";
+    const disputeId = eventRef;
+    const projected = { ...order, dispute_status: status, dispute_id: disputeId };
+    await dispatchDispute(confirmedOrderFromRow(projected), provider);
+    await runBatch(db, [
+      db.prepare("UPDATE payment_orders SET dispute_status = ?, dispute_id = ? WHERE id = ?")
+        .bind(status, disputeId, order.id),
+      factStatement(db, buildFact(
+        status === "opened" ? "dispute_opened" : "dispute_closed", order, {
+          factId: `dispute:${disputeId}:${status}`,
+          detail: { disputeId, disputeStatus: status, providerEventId: eventRef },
+        })),
+    ]);
+    await logPaymentAudit(db, order, provider, `order.dispute-${status}`,
+      `dispute ${disputeId}`);
+    return true;
+  }
+  return false;
 }
 
 /** Reject a submitted proof: seller handler first (missing handler =
@@ -1378,8 +1553,14 @@ export async function adminRejectProof(
   await dispatchProofReject(confirmedOrderFromRow(order), actor);
   const rejectReason =
     "Upload a clearer proof showing the exact total, date and destination account.";
-  await db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL, proof_reject_reason = ? WHERE id = ?")
-    .bind(`Proof was not accepted — ${rejectReason.charAt(0).toLowerCase()}${rejectReason.slice(1)}`, id).run();
+  await runBatch(db, [
+    db.prepare("UPDATE payment_orders SET proof_url = NULL, claimed_at = NULL, proof_reject_reason = ? WHERE id = ?")
+      .bind(`Proof was not accepted — ${rejectReason.charAt(0).toLowerCase()}${rejectReason.slice(1)}`, id),
+    factStatement(db, buildFact("payment_proof_rejected", order, {
+      factId: `proof-rejected:${id}:${order.claimed_at ?? order.proof_url}`,
+      detail: { reason: "proof_rejected" },
+    })),
+  ]);
   await deleteProof(await getProofMedia(), order.proof_url);
   await logPaymentAudit(db, order, actor, "order.proof-rejected");
   // AC-14: the reason goes in the email too, not only on /pay.
@@ -1425,7 +1606,7 @@ export async function applyMutations(mutations: Mutation[], actor = "moota"): Pr
     accountNumber: settings?.bankAccountNumber || undefined,
     lateGraceMs: LATE_PAYMENT_GRACE_HOURS * 3600_000,
   })) {
-    if (await markPaid(db, order, mutation.mutation_id ?? null, actor)) paid++;
+    if (await markPaid(db, order, mutation.mutation_id ? `moota:${mutation.mutation_id}` : null, actor)) paid++;
   }
   return paid;
 }
@@ -1496,8 +1677,14 @@ function assertInvoiceCreatable(order: Order, method: DormantGatewayId): void {
 }
 async function storeInvoice(order: Order, id: string, url: string): Promise<string> {
   const db = await getDb();
-  await db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
-    .bind(id, url, order.id).run();
+  await runBatch(db, [
+    db.prepare("UPDATE payment_orders SET provider_invoice_id=?, provider_invoice_url=? WHERE id=?")
+      .bind(id, url, order.id),
+    factStatement(db, buildFact("payment_attempt", order, {
+      factId: `payment_attempt:${order.id}:${order.method}:${id}`,
+      detail: { providerEventId: id },
+    })),
+  ]);
   return url;
 }
 const payReturn = (order: Order, origin: string) =>
@@ -1525,16 +1712,14 @@ export const DORMANT_GATEWAYS: Record<DormantGatewayId, DormantGateway> = {
       const settings = await dormantGatewaySettings();
       return verifyCallbackToken(settings.xenditWebhookToken, headers.get("x-callback-token"));
     },
-    // Invoice callback: validated + replay-guarded via mutation claim.
     applyWebhook: async (cb: XenditCallback) => {
       if (!cb.external_id) return false;
       const order = await getOrder(cb.external_id);
       if (!order || order.method !== "xendit") return false;
-      const invoiceId = validateXenditCallback(cb, order);
-      if (!invoiceId) return false;
-      if (order.provider_invoice_id && order.provider_invoice_id !== invoiceId) return false;
-      const db = await getDb();
-      return markPaid(db, order, `xendit:${invoiceId}`, "xendit");
+      const ev = classifyXenditCallback(cb);
+      if (order.provider_invoice_id && ev.invoiceRef
+          && order.provider_invoice_id !== ev.invoiceRef) return false;
+      return applyProviderEvent("xendit", ev, order);
     },
     testConnection: async () => {
       const settings = await dormantGatewaySettings();
@@ -1569,29 +1754,33 @@ export const DORMANT_GATEWAYS: Record<DormantGatewayId, DormantGateway> = {
       const settings = await dormantGatewaySettings();
       return verifyCallbackToken(settings.mayarWebhookToken, url.searchParams.get("token"));
     },
-    // Token checked in verifyWebhook; here re-check via API before
-    // fulfilling (Mayar does not sign payloads), amount-matched +
-    // replay-guarded.
+    // Token checked in verifyWebhook; paid is re-checked via API
+    // before fulfilling (Mayar does not sign payloads). Non-paid
+    // events are classified facts, never dropped.
     applyWebhook: async (wh: MayarWebhook) => {
-      if (!isMayarPaidEvent(wh)) return false;
       const db = await getDb();
       let order: Order | null = null;
       const orderId = mayarWebhookOrderId(wh);
       if (orderId) order = await getOrder(orderId);
       if (!order) {
         const pid = wh.data?.productId ?? wh.data?.id;
-        if (pid) order = (await db.prepare(
-          "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'mayar'",
-        ).bind(pid).first()) as Order | null;
+        if (pid) {
+          const row = await db.prepare(
+            "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'mayar'",
+          ).bind(pid).first();
+          order = row ? rowToOrder(row) : null;
+        }
       }
-      if (!order || order.method !== "mayar" || !order.provider_invoice_id) return false;
-      if (wh.data?.amount != null && wh.data.amount !== order.total) return false;
+      if (!order || order.method !== "mayar") return false;
+      const ev = classifyMayarWebhook(wh);
+      if (ev.kind !== "paid") return applyProviderEvent("mayar", ev, order);
+      if (!order.provider_invoice_id) return false;
       const settings = await dormantGatewaySettings();
       if (!settings.mayarApiKey) return false;
       const payment = await getMayarPayment(settings.mayarApiKey, settings.mayarApiBase, order.provider_invoice_id);
-      const paymentId = validateMayarPayment(payment, order);
-      if (!paymentId) return false;
-      return markPaid(db, order, `mayar:${paymentId}`, "mayar");
+      const checked = classifyMayarPayment(payment);
+      if (checked.kind !== "paid") return false;
+      return applyProviderEvent("mayar", checked, order);
     },
     testConnection: async () => {
       const settings = await dormantGatewaySettings();
@@ -1625,17 +1814,18 @@ export const DORMANT_GATEWAYS: Record<DormantGatewayId, DormantGateway> = {
       const settings = await dormantGatewaySettings();
       return verifyStripeSignature(settings.stripeWebhookSecret, raw, headers.get("stripe-signature"));
     },
-    // Signature verified in verifyWebhook; here amount/currency/
-    // metadata validated, replay-guarded via mutation claim, idempotent.
+    // Signature verified in verifyWebhook; classification carries
+    // amount/currency/metadata, orders validate + record facts.
     applyWebhook: async (ev: StripeEvent) => {
       const orderId = stripeEventOrderId(ev);
       if (!orderId) return false;
       const order = await getOrder(orderId);
       if (!order || order.method !== "stripe") return false;
-      const sessionId = validateStripeEvent(ev, order);
-      if (!sessionId) return false;
-      const db = await getDb();
-      return markPaid(db, order, `stripe:${sessionId}`, "stripe");
+      const classified = classifyStripeEvent(ev);
+      if (order.provider_invoice_id && classified.invoiceRef
+          && classified.kind === "paid"
+          && order.provider_invoice_id !== classified.invoiceRef) return false;
+      return applyProviderEvent("stripe", classified, order);
     },
     testConnection: async () => {
       const settings = await dormantGatewaySettings();
@@ -1675,21 +1865,23 @@ export const DORMANT_GATEWAYS: Record<DormantGatewayId, DormantGateway> = {
         partnerId: headers.get("x-partner-id"),
       });
     },
-    // HMAC verified in verifyWebhook; here amount/status/link
-    // validated, replay-guarded via mutation claim, idempotent.
+    // HMAC verified in verifyWebhook; classification + facts here.
     applyWebhook: async (wh: SingaPayWebhook) => {
       const refs = singapayWebhookRefs(wh);
       let order: Order | null = null;
       if (refs.orderId) order = await getOrder(refs.orderId);
       const db = await getDb();
-      if (!order && refs.paymentLinkId)
-        order = (await db.prepare(
+      if (!order && refs.paymentLinkId) {
+        const row = await db.prepare(
           "SELECT * FROM payment_orders WHERE provider_invoice_id = ? AND method = 'singapay'",
-        ).bind(refs.paymentLinkId).first()) as Order | null;
+        ).bind(refs.paymentLinkId).first();
+        order = row ? rowToOrder(row) : null;
+      }
       if (!order || order.method !== "singapay") return false;
-      const ref = validateSingaPayWebhook(wh, order);
-      if (!ref) return false;
-      return markPaid(db, order, `singapay:${ref}`, "singapay");
+      const ev = classifySingaPayWebhook(wh);
+      if (order.provider_invoice_id && ev.invoiceRef
+          && order.provider_invoice_id !== ev.invoiceRef) return false;
+      return applyProviderEvent("singapay", ev, order);
     },
     testConnection: async () => {
       const settings = await dormantGatewaySettings();

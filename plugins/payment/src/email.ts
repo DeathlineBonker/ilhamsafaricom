@@ -41,6 +41,12 @@ export interface CashierOrderInfo {
   proof_reject_reason?: string | null;
   /** Seller-declared outcome sentence for the paid receipt. */
   outcome_line?: string | null;
+  /** Fase A refund/dispute honesty: amount actually refunded this
+   *  time, cumulative, and who sent it (manual desk vs provider). */
+  refund_amount?: number | null;
+  refunded_amount?: number | null;
+  refund_source?: "manual" | "provider" | null;
+  dispute_status?: string | null;
 }
 
 /** Bank destination shown in the order-created email so the buyer
@@ -134,7 +140,7 @@ function detailRows(
     label: kind === "order-created" || kind === "expiry-warning"
       ? "Total to transfer"
       : kind === "refund" ? "Refund amount" : "Total",
-    value: formatIdr(o.total),
+    value: formatIdr(kind === "refund" && o.refund_amount != null ? o.refund_amount : o.total),
   });
   const method = methodLabel(o);
   if (method) rows.push({ label: "Payment method", value: method });
@@ -227,7 +233,17 @@ const COPY: Record<CashierEmailKind, CashierCopy> = {
     // subject/heading say "in progress", never "processed/refunded".
     subject: (t, b) => `${b} — refund in progress for ${t}`,
     heading: "Refund in progress",
-    body: (o) => `Access for this purchase has been removed and a refund of ${formatIdr(o.total)} is being returned to you. ${MANUAL_REFUND_COPY.replace(/\.$/, "")}, so please allow time for it to reach your account.`,
+    body: (o) => {
+      const amount = o.refund_amount ?? o.total;
+      const partial = amount < (o.amount_idr ?? o.total);
+      const access = partial
+        ? "Your access stays active"
+        : "Access for this purchase has been removed";
+      const how = o.refund_source === "provider"
+        ? "It was sent back through the payment provider, so please allow time for it to reach your account."
+        : `${MANUAL_REFUND_COPY.replace(/\.$/, "")}, so please allow time for it to reach your account.`;
+      return `${access} and a ${partial ? "partial " : ""}refund of ${formatIdr(amount)} is being returned to you. ${how}`;
+    },
     cta: "View order",
   },
   "expiry-warning": {

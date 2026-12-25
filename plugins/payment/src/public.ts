@@ -38,6 +38,10 @@ import {
 import type { EmailTransport } from "./email";
 
 export { registerSeller };
+export { registerPaymentFactSink } from "./facts";
+export type {
+  AttributionContext, PaymentFact, PaymentFactKind, ProviderEvent,
+} from "./facts";
 export type {
   BankProviderId, ConfirmedOrder, DormantGatewayId,
   OrderMethod, OrderStatus, PaymentActor, PaymentMethodId, PaymentMethodInput,
@@ -130,6 +134,9 @@ export interface CreateOrderPublicInput {
   buyer: { userId?: string | null; email: string; name?: string | null };
   returnUrl?: string | null;
   metadata?: Record<string, unknown>;
+  /** Declarative attribution context; stored by payment and
+   *  forwarded on payment facts. Never smuggled via metadata. */
+  attribution?: import("./facts").AttributionContext | null;
   /** Namespaced per seller automatically inside the cashier. */
   dedupeKey?: string | null;
   /** "bank-transfer" (dormant gateway ids are rejected as not
@@ -177,6 +184,7 @@ export async function createOrder(
     method: input.preselectMethod,
     returnUrl: input.returnUrl ?? null,
     metadata: input.metadata,
+    attribution: input.attribution ?? null,
     dedupeKey: input.dedupeKey ?? null,
   });
   const path = payPath(order.id, order.guest_token);
@@ -227,6 +235,7 @@ export interface PaymentDeskOrderView {
   fulfillment_status: string; fulfillment_error: string | null;
   proof_url: string | null; claimed_at: string | null;
   created_at: string; expires_at: string; paid_at: string | null;
+  refunded_amount: number; dispute_status: string | null;
 }
 export function paymentDeskOrderView(order: Order): PaymentDeskOrderView {
   return {
@@ -244,7 +253,8 @@ export function paymentDeskOrderView(order: Order): PaymentDeskOrderView {
     proof_url: proofUrlForOrder(order.proof_url, order.id),
     claimed_at: order.claimed_at ?? null,
     created_at: order.created_at, expires_at: order.expires_at,
-    paid_at: order.paid_at,
+    paid_at: order.paid_at, refunded_amount: order.refunded_amount ?? 0,
+    dispute_status: order.dispute_status ?? null,
   };
 }
 export interface PaymentDeskPermissions {
@@ -323,6 +333,9 @@ export async function deskOrderAction(
      *  ensures every seller it hosts; a seller still missing after
      *  this blocks explicitly in orders.ts before state moves. */
     ensureSeller?: () => void | Promise<void>;
+    /** Partial refund input (Fase A): omit amount = full remaining. */
+    refundAmount?: number;
+    refundReason?: string;
   } = {},
 ): Promise<{ order: PaymentDeskOrderView | null; message: string }> {
   if (action === "refund") assertDeskOwner(actor, "refund orders");
@@ -336,12 +349,14 @@ export async function deskOrderAction(
     "refund": adminRefundOrder,
   }[action];
   if (!run) throw new Error("Unknown payment desk action.");
-  const order = await run(orderId, actor.id, actor);
+  const order = action === "refund"
+    ? await adminRefundOrder(orderId, actor.id, actor,
+        { amount: deps.refundAmount, reason: deps.refundReason })
+    : await run(orderId, actor.id, actor);
   // Success copy follows the final state, never the assumption:
   // a refund/cancel that did not change the order is an error.
-  if (action === "refund" && order?.status !== "refunded")
-    throw new Error(
-      `Refund did not change this order (it is ${order?.status ?? "missing"}).`);
+  if (action === "refund" && !order)
+    throw new Error("Refund did not change this order (it is missing).");
   if (action === "cancel" && order?.status !== "cancelled")
     throw new Error(
       `Cancel did not change this order (it is ${order?.status ?? "missing"}).`);
@@ -360,7 +375,9 @@ export async function deskOrderAction(
       : action === "cancel" ? "Order cancelled. Buyer emailed."
       : action === "reject-proof"
         ? "Proof rejected. Buyer emailed and can upload a new proof."
-        : "Refunded and access revoked. Manual refund: no provider refund was sent — send the money back to the buyer manually. Buyer emailed.";
+        : order?.status === "refunded"
+          ? "Refunded and access revoked. Manual refund: no provider refund was sent — send the money back to the buyer manually. Buyer emailed."
+          : "Partial refund recorded; access stays. Manual refund: send the money back to the buyer manually. Buyer emailed.";
   return { order: order ? paymentDeskOrderView(order) : null, message };
 }
 
@@ -630,6 +647,9 @@ export async function handlePaymentRequest(
     let payload: any;
     try { payload = JSON.parse(raw); } catch { return json({ error: "Invalid JSON" }, 400); }
     try {
+      // Verified-but-ignored (not ours / already handled) = 200 so
+      // the provider stops retrying; transient failure throws = 500
+      // so it retries. Never 200 a failure, never 500 an ignore.
       const paid = await apply(payload);
       return json({ ok: true, paid });
     } catch (e) {

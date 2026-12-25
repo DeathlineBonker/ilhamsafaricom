@@ -4,6 +4,8 @@
 // Stripe-Signature: t=<unix>,v1=<HMAC-SHA256(secret, "<t>.<raw body>")>.
 // IDR is a two-decimal currency at Stripe (docs.stripe.com/currencies):
 // unit_amount / amount_total are in sen, i.e. rupiah x 100.
+import type { ProviderEvent } from "../facts";
+
 export const STRIPE_API = "https://api.stripe.com";
 export const STRIPE_WEBHOOK_TOLERANCE_SECONDS = 300;
 
@@ -27,6 +29,7 @@ export async function createStripeCheckoutSession(secretKey: string, input: {
     cancel_url: input.cancelUrl,
     client_reference_id: input.orderId,
     "metadata[order_id]": input.orderId,
+    "payment_intent_data[metadata][order_id]": input.orderId,
     expires_at: String(expires),
     "line_items[0][quantity]": "1",
     "line_items[0][price_data][currency]": "idr",
@@ -87,27 +90,61 @@ export async function verifyStripeSignature(
 }
 
 export interface StripeEvent {
+  id?: string;
   type?: string;
   data?: { object?: {
     id?: string; payment_status?: string; status?: string;
-    amount_total?: number; currency?: string;
+    amount_total?: number; amount?: number; amount_refunded?: number;
+    currency?: string; charge?: string;
     client_reference_id?: string; metadata?: { order_id?: string };
   } };
 }
-export function stripeEventOrderId(ev: StripeEvent): string | null {
+/** Classify an event into a typed provider event; orders decide.
+ *  Stripe amounts are sen (IDR x 100); ProviderEvent.amount is IDR
+ *  units, so every amount is divided by 100 here, once. */
+export function classifyStripeEvent(ev: StripeEvent): ProviderEvent {
   const o = ev.data?.object;
-  return o?.metadata?.order_id ?? o?.client_reference_id ?? null;
+  const base = {
+    providerEventId: ev.id ?? o?.id ?? null,
+    orderRef: o?.metadata?.order_id ?? o?.client_reference_id ?? null,
+    invoiceRef: o?.id ?? null,
+    currency: o?.currency ? o.currency.toUpperCase() : null,
+  };
+  const idr = (sen: number | undefined) =>
+    typeof sen === "number" && Number.isFinite(sen) ? sen / 100 : null;
+  switch (ev.type) {
+    case "checkout.session.completed":
+      return { ...base, amount: idr(o?.amount_total),
+        kind: o?.payment_status === "paid" ? "paid" : "pending" };
+    case "checkout.session.async_payment_succeeded":
+      return { ...base, amount: idr(o?.amount_total), kind: "paid" };
+    case "checkout.session.async_payment_failed":
+      return { ...base, amount: idr(o?.amount_total), kind: "failed" };
+    case "checkout.session.expired":
+      return { ...base, amount: idr(o?.amount_total), kind: "expired" };
+    case "charge.refunded":
+      return { ...base, amount: idr(o?.amount_refunded), kind: "refund" };
+    case "charge.dispute.created":
+      return { ...base, amount: idr(o?.amount), kind: "dispute",
+        disputeStatus: "opened" };
+    case "charge.dispute.closed":
+      return { ...base, amount: idr(o?.amount), kind: "dispute",
+        disputeStatus: o?.status === "won" || o?.status === "warning_closed"
+          ? "closed_won" : "closed_lost" };
+    default:
+      return { ...base, amount: null, kind: "ignored" };
+  }
 }
-/** Validate a completed session against our order. Returns session id. */
+export function stripeEventOrderId(ev: StripeEvent): string | null {
+  return classifyStripeEvent(ev).orderRef;
+}
+/** Validate a paid session against our order. Returns session id. */
 export function validateStripeEvent(
   ev: StripeEvent, order: { id: string; total: number; provider_invoice_id?: string | null },
 ): string | null {
-  if (ev.type !== "checkout.session.completed") return null;
-  const o = ev.data?.object;
-  if (!o?.id || stripeEventOrderId(ev) !== order.id) return null;
-  if (o.payment_status !== "paid") return null;
-  if ((o.currency ?? "").toLowerCase() !== "idr") return null;
-  if (o.amount_total !== order.total * 100) return null;
-  if (order.provider_invoice_id && o.id !== order.provider_invoice_id) return null;
-  return o.id;
+  const c = classifyStripeEvent(ev);
+  if (c.kind !== "paid" || !c.invoiceRef || c.orderRef !== order.id) return null;
+  if (c.currency !== "IDR" || c.amount !== order.total) return null;
+  if (order.provider_invoice_id && c.invoiceRef !== order.provider_invoice_id) return null;
+  return c.invoiceRef;
 }
