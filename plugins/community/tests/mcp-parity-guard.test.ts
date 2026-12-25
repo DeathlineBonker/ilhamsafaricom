@@ -13,17 +13,6 @@ import { communityTools, TOOL_PARITY } from "../src/mcp/tools";
  *  tool fails here before merge instead of becoming a gap
  *  Henry discovers live. */
 const EXCEPTIONS: Record<string, string> = {
-  // Fase 6 members
-  "manage:members:list": "Fase 6",
-  "manage:members:admin-list": "Fase 6",
-  "manage:members:detail": "Fase 6",
-  "manage:members:trusted": "Fase 6",
-  "manage:members:bulk": "Fase 6",
-  "manage:members:transfer-owner": "Fase 6",
-  "manage:members:sanction": "Fase 6",
-  "manage:members:sanction-lift": "Fase 6",
-  "manage:members:moderator": "Fase 6",
-  "manage:members:moderators": "Fase 6",
   // Fase 7 tiers/invites/resources
   "manage:tiers:update": "Fase 7",
   "manage:tiers:override": "Fase 7",
@@ -73,10 +62,9 @@ describe("mcp operator parity guard", () => {
       expect(required).toContain(key);
       expect(covered.has(key)).toBe(false);
     }
-    // Ratchet ceiling: Fase 5 covered overview/moderation/
-    // slowmode, so the actual exception count is 24; only
-    // shrinks to 0.
-    expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(24);
+    // Ratchet ceiling: Fase 6 covered members, so the actual
+    // exception count is 14; only shrinks to 0.
+    expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(14);
   });
 
   test("honest names: no draft that publishes, no banner alias", () => {

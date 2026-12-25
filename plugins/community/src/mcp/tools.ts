@@ -651,6 +651,22 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     confirm_token: confirmToken,
     reason,
   }).strict(),
+  // Fase 6 members admin (Manage members door; assigned
+  // moderators see names, never emails — the door redacts).
+  list_members_admin: z.object({
+    search: z.string().trim().max(120).optional(),
+    tier: z.enum(["standard", "premium", "vip"]).optional(),
+    status: z.enum(["active", "banned", "removed"]).optional(),
+    trusted: z.boolean().optional(),
+    sort: z.enum(["newest", "oldest", "name"]).optional(),
+    page, page_size: pageSize,
+  }).strict(),
+  get_member_admin: z.object({ member_id: id }).strict(),
+  list_team_admin: empty,
+  set_member_trusted: z.object({
+    member_id: id, trusted: z.boolean(), reason,
+  }).strict(),
+  reinstate_member: z.object({ member_id: id, reason }).strict(),
   // Fase 2 comprehensive staff tools.
   get_community_settings: empty,
   get_analytics_settings: empty,
@@ -778,6 +794,11 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   get_email_outbox_status: false,
   requeue_email_outbox: false,
   cleanup_orphan_uploads: true,
+  list_members_admin: false,
+  get_member_admin: false,
+  list_team_admin: false,
+  set_member_trusted: false,
+  reinstate_member: false,
   get_community_settings: false,
   get_analytics_settings: false,
   list_payment_orders: false,
@@ -917,6 +938,16 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Owner only: requeue failed/held email outbox rows for scope community or payment, optionally one row by id. Returns how many rows were requeued for the next drain.",
   cleanup_orphan_uploads:
     "Staff: find orphan upload files (unreferenced media past the grace window). dry_run defaults to true and deletes nothing, returning scanned/orphans counts. dry_run=false deletes, but every caller confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute. Referenced media is never touched.",
+  list_members_admin:
+    "Team and moderators: the Manage members list — search (name, and email for staff), tier/status/trusted filters, sort newest/oldest/name, page + page_size (default 25, max 100) with total. Assigned (category) moderators see names only, email redacted; staff and the owner see email exactly like Manage. Member list_members never shows email or non-active members.",
+  get_member_admin:
+    "Team and moderators: one member in full Manage detail — status, tier, role, trust, counts, overrides, sanctions, moderator categories, author history. Email is redacted for assigned moderators, visible to staff/owner like Manage.",
+  list_team_admin:
+    "Team and moderators: editors + owner (admins, transfer candidates) and every moderator assignment (global and per category) in one read. Email redacted for assigned moderators.",
+  set_member_trusted:
+    "Staff or global moderator: mark a member trusted (trusted=true, posts skip first-post approval) or untrusted. Category-scoped moderators are refused, same as Manage. Returns the member detail.",
+  reinstate_member:
+    "Team and moderators: bring a banned member back to active (unban) through the same Manage status door. The member is emailed; paid access follows their stored plan state. A removed member has no membership row left and rejoins as a new Standard member instead.",
   get_community_settings:
     "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
   get_analytics_settings:
@@ -932,7 +963,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   payment_order_action:
     "Staff: payment desk action on one order: mark-paid, reject-proof, cancel, or retry-fulfillment, inside your desk role (moderators may mark paid). Refund is not here: owner-only via preview_sensitive_action refund_order with confirm.",
   preview_sensitive_action:
-    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/export_members/set_member_role/refund_order are owner-only: staff are rejected. ban_member/mute_member/broadcast_announcement inside your capability execute immediately (staff ban permanent + broadcast, moderators ban up to 7 days / mute, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}. user_id is the target member, never the actor.",
+    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/export_members/set_member_role/refund_order/transfer_owner and bulk_members tier are owner-only: staff are rejected. ban_member/mute_member/remove_member/sanction_member/lift_sanction/bulk_members (trust/untrust/ban/remove)/set_category_moderator (editor+owner)/broadcast_announcement inside your capability execute immediately (staff ban/remove permanent + broadcast, moderators ban up to 7 days / mute / warn / timeout, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, search?, trusted?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}; remove_member {user_id, hide_content?, reason}; bulk_members {ids[1-500 explicit], bulk_action tier|trust|untrust|ban|remove, slot?, duration_days?, hide_content?, ban_days?, reason} (no all-filtered); transfer_owner {user_id, reason}; set_category_moderator {user_id, category_id? (omit = global), assign, reason}; sanction_member {user_id, kind warn|mute|timeout, duration_hours 1|24|168 (warn: none), reason}; lift_sanction {sanction_id, reason?}. user_id is the target member, never the actor.",
   confirm_sensitive_action:
     "Owner only, step 2 of 2: execute the sensitive action bound to confirm_token from preview_sensitive_action. Single-use, expires in 10 minutes, bound to the same owner and payload; a failed execution consumes the token, preview again. Staff cannot confirm.",
 };
@@ -1005,6 +1036,12 @@ function toolRequires(name: string): Capability | "owner" | null {
     return "gate.view";
   if (name === "get_email_outbox_status"
     || name === "requeue_email_outbox") return "owner";
+  // Fase 6 members admin: member.manage row (owner/editor/
+  // moderator incl. assigned; the Manage door redacts email
+  // for assigned moderators and limits trust to staff/global).
+  if (["list_members_admin", "get_member_admin", "list_team_admin",
+    "set_member_trusted", "reinstate_member"].includes(name))
+    return "member.manage";
   if (name in memberReadHandlers || name in memberWriteHandlers)
     return null;
   if (name === "moderate") return "moderation.queue";
@@ -1128,6 +1165,12 @@ export const TOOL_PARITY: Record<string, string[]> = {
   get_email_outbox_status: ["manage:overview:email-status"],
   requeue_email_outbox: ["manage:overview:email-requeue"],
   cleanup_orphan_uploads: ["manage:overview:cleanup-orphans"],
+  list_members_admin: ["manage:members:list"],
+  get_member_admin: ["manage:members:detail"],
+  list_team_admin: ["manage:members:admin-list",
+    "manage:members:moderators"],
+  set_member_trusted: ["manage:members:trusted"],
+  reinstate_member: ["manage:members:status"],
   get_community_settings: ["manage:summary:"],
   get_analytics_settings: ["manage:analytics:view"],
   list_payment_orders: ["mcp-only:payment desk list read"],
@@ -1140,6 +1183,9 @@ export const TOOL_PARITY: Record<string, string[]> = {
     "manage:tiers:revoke", "manage:tiers:revoke-tier",
     "manage:tiers:offer-upsert", "manage:members:export",
     "manage:members:set-role", "manage:members:status",
+    "manage:members:bulk", "manage:members:transfer-owner",
+    "manage:members:moderator", "manage:members:sanction",
+    "manage:members:sanction-lift",
     "payment:refund", "member:broadcast"],
   confirm_sensitive_action: ["mcp-only:confirm step of preview"],
 };

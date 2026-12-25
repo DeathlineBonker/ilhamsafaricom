@@ -82,7 +82,7 @@ describe("mcp member read declarations", () => {
     // reads + 15 staff admin reads (privileged: write-scoped
     // token + capability gate, never the read-scoped list).
     const all = communityTools();
-    expect(all).toHaveLength(94);
+    expect(all).toHaveLength(99);
     expect(all.filter((t) => t.readOnly)).toHaveLength(37);
     expect(Object.keys(staffReadHandlers).sort()).toEqual([
       "get_course_admin", "get_email_outbox_status",

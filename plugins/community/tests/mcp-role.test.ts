@@ -198,7 +198,7 @@ describe("operator Fase 2 tool visibility matrix", () => {
   ];
 
   test("requires + annotation pin per Fase 2 tool", () => {
-    expect(communityTools()).toHaveLength(94);
+    expect(communityTools()).toHaveLength(99);
     for (const name of classroomTools)
       expect(byName.get(name)?.requires, name).toBe("classroom.manage");
     for (const name of categoryTools)
@@ -530,5 +530,77 @@ describe("operator Fase 4 events/quests visibility matrix", () => {
       .toBe(false); // pending queue only, honestly
     expect(ok("withdraw_quest_submission",
       { submission_id: "s1" })).toBe(true);
+  });
+});
+
+describe("operator Fase 6 members visibility + schemas", () => {
+  const caller = (over: Partial<Caller> = {}): Caller => ({
+    userId: "u1", personId: "u1", door: "community-token",
+    role: 10, staff: false,
+    community: {
+      id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
+      visibility: "public", cover_url: "", join_mode: "open",
+      moderation_default: "first_time", post_min_level: 0,
+      comment_min_level: 0, leaderboard_min_level: 0,
+      owner_user_id: "owner1",
+    },
+    status: "active", activeMember: true,
+    gate: {
+      activeMember: true, tier: "standard", tier_expires_at: null,
+      points: 0, level: 1, overrides: new Set(), read_only: false,
+      pending_tier: null, pending_starts_at: null,
+    },
+    ...over,
+  });
+  const byName = new Map(communityTools().map((t) => [t.name, t]));
+  const visible = (name: string, c: Caller) =>
+    toolVisibleToCaller(byName.get(name)!, c);
+  const memberTools = ["list_members_admin", "get_member_admin",
+    "list_team_admin", "set_member_trusted", "reinstate_member"];
+
+  test("member.manage row: team + scoped moderator yes, member no", () => {
+    for (const name of memberTools)
+      expect(byName.get(name)?.requires, name).toBe("member.manage");
+    const member = caller();
+    const scoped = caller({ moderatorCategories: ["cat1"] });
+    const moderator = caller({ role: 20, staff: true });
+    const editor = caller({ role: 40, staff: true });
+    for (const name of memberTools) {
+      expect(visible(name, member), name).toBe(false);
+      // Scoped moderator sees the door; the Manage route redacts
+      // email and refuses trust for them (behavior test).
+      expect(visible(name, scoped), name).toBe(true);
+      expect(visible(name, moderator), name).toBe(true);
+      expect(visible(name, editor), name).toBe(true);
+    }
+  });
+
+  test("sensitive description names Fase 6 actions + classification", () => {
+    const d = byName.get("preview_sensitive_action")?.description ?? "";
+    const named = ["remove_member", "bulk_members",
+      "transfer_owner", "set_category_moderator", "sanction_member",
+      "lift_sanction"].filter((action) => d.includes(action));
+    expect(named).toHaveLength(6);
+    expect(/transfer_owner and bulk_members tier are owner-only/.test(d))
+      .toBe(true);
+    expect(/no all-filtered/.test(d)).toBe(true);
+    // Staff remove/transfer refused in handler classification:
+    // transfer falls to owner-only, remove is member.ban row.
+    const s = sensitive();
+    expect(/"remove_member"/.test(s)).toBe(true);
+    expect(/Moderators cannot remove members/.test(s)).toBe(true);
+    expect(/ownership transfer/.test(s)).toBe(true);
+  });
+
+  test("members admin schemas reject bad shapes", () => {
+    const list = writeSchemas.list_members_admin;
+    expect(list.safeParse({ search: "x", status: "banned" }).success)
+      .toBe(true);
+    expect(list.safeParse({ status: "gone" }).success).toBe(false);
+    expect(list.safeParse({ all_filtered: true }).success).toBe(false);
+    expect(writeSchemas.set_member_trusted.safeParse(
+      { member_id: "u2", trusted: true }).success).toBe(true);
+    expect(writeSchemas.set_member_trusted.safeParse(
+      { member_id: "u2" }).success).toBe(false);
   });
 });

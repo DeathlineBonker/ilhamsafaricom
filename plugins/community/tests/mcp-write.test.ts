@@ -58,6 +58,9 @@ const STAGE2 = [
   "upload_asset", "update_community_settings",
   "update_analytics_settings", "payment_order_action",
   "get_community_settings", "get_analytics_settings", "list_payment_orders",
+  // Fase 6 members admin.
+  "list_members_admin", "get_member_admin", "list_team_admin",
+  "set_member_trusted", "reinstate_member",
 ];
 const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
 // Kontrak H §3d: no approval polling tools; agent in person's role.
@@ -84,24 +87,23 @@ const CLASSROOM_WRITE = [
 ];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 8 member + 29 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
+  test("exactly 8 member + 34 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...STAFF_READ].sort());
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
-    // Fase 5: 12 new tools (6 staff reads, slowmode, bulk
-    // moderate, signal dismiss, review status, outbox requeue,
-    // orphan cleanup) on top of Fase 4.
+    // Fase 5: 12 new tools on top of Fase 4; Fase 6: 5 members
+    // admin tools (list/detail/team/trust/reinstate).
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(72);
-    expect(Object.keys(writeSchemas)).toHaveLength(72);
+    expect(tools).toHaveLength(77);
+    expect(Object.keys(writeSchemas)).toHaveLength(77);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(94); // 22 member reads + 72 above
+    expect(all).toHaveLength(99); // 22 member reads + 77 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -138,6 +140,10 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of ["get_email_outbox_status",
       "requeue_email_outbox"])
       expect(byName.get(t)?.requires, t).toBe("owner");
+    // Fase 6 capability row: members admin is member.manage.
+    for (const t of ["list_members_admin", "get_member_admin",
+      "list_team_admin", "set_member_trusted", "reinstate_member"])
+      expect(byName.get(t)?.requires, t).toBe("member.manage");
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.input).toBe(
@@ -319,6 +325,11 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       bulk_courses: { course_ids: ["c1", "c2"], action: "publish" },
       duplicate_course: { course_id: "c1" },
       duplicate_lesson: { lesson_id: "l1" },
+      list_members_admin: { search: "mem", status: "active", page: 1 },
+      get_member_admin: { member_id: "u2" },
+      list_team_admin: {},
+      set_member_trusted: { member_id: "u2", trusted: true },
+      reinstate_member: { member_id: "u2" },
       preview_sensitive_action: { action: "revoke_tier", payload: { user_id: "u2" } },
       confirm_sensitive_action: { confirm_token: "a".repeat(64) },
     };
@@ -554,18 +565,21 @@ describe("mcp write gates and audit", () => {
     const w = writeSrc();
     // via=mcp detail guarded in mcp-role.test.ts.
     expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
-    // 8 member + 26 staff writes (29 staff handlers minus the 3
-    // settings/payment reads) + 18 classroom handlers each audit
+    // 8 member + 28 staff writes (34 staff handlers minus the 3
+    // settings/payment reads and 3 Fase 6 members reads) + 18
+    // classroom handlers each audit
     // executed writes; owner delete/bulk previews audit via
     // confirmStep; Fase 5 cleanup audits dry-run, preview, and
     // delete (3 calls for 1 tool). Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(54);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(56);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
       ...STAGE1,
       ...STAGE2.filter((t) => !["get_community_settings",
-        "get_analytics_settings", "list_payment_orders"].includes(t)),
+        "get_analytics_settings", "list_payment_orders",
+        "list_members_admin", "get_member_admin",
+        "list_team_admin"].includes(t)),
       ...CLASSROOM_WRITE,
       // Fase 5 cleanup audits dry-run + preview + delete.
       "cleanup_orphan_uploads", "cleanup_orphan_uploads",
@@ -624,6 +638,7 @@ describe("mcp write gates and audit", () => {
     expect(w.includes('manageDoor(c, "categories"')).toBe(true);
     expect(w.includes('manageDoor(c, "events"')).toBe(true);
     expect(w.includes('manageDoor(c, "quests"')).toBe(true);
+    expect(w.includes('manageDoor(c, "members"')).toBe(true);
     const s = sensitiveSrc();
     for (const fn of [
       "assignTier(", "revokeTier(", "setStatus(", "issueSanction(",
@@ -657,6 +672,8 @@ describe("mcp sensitive two-step confirmation", () => {
       "grant_tier", "revoke_tier", "ban_member", "mute_member",
       "broadcast_announcement", "upsert_plan_offer",
       "export_members", "set_member_role", "refund_order",
+      "remove_member", "bulk_members", "transfer_owner",
+      "set_category_moderator", "sanction_member", "lift_sanction",
     ]);
   });
 
@@ -799,7 +816,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     // moderate/bulk/signal ride moderationGate.
     expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(10);
     expect(w.match(/await moderationGate\(c, ctx\)/g)).toHaveLength(3);
-    expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(8);
+    expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(13);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
       .toHaveLength(7);
@@ -1517,5 +1534,189 @@ describe("operator Fase 5 moderation/overview behavior (real DB)", () => {
       deleted: 0 });
     await expect(W.cleanup_orphan_uploads(mem, {}, ctx))
       .rejects.toMatchObject(forbidden);
+  });
+});
+
+describe("operator Fase 6 members behavior (real DB)", () => {
+  const S = sensitiveHandlers as any;
+
+  test("admin list/detail/team, scoped email redacted, trust, reinstate", async () => {
+    const { owner, ed, mod, mem, ctx, raw } = await freshDb();
+    raw.query(`INSERT INTO community_moderators
+      (community_id, user_id, category_id, assigned_by, created_at)
+      VALUES ('sdq', 'mem', 'cat1', 'owner1', ?)`)
+      .run(new Date().toISOString());
+    const scoped = { ...mem, moderatorCategories: ["cat1"] };
+    const list: any = await W.list_members_admin(ed,
+      { search: "mem@example.com" }, ctx);
+    expect(list.members.map((m: any) => m.user_id)).toEqual(["mem"]);
+    expect(list.members[0].email).toBe("mem@example.com");
+    // Assigned moderator: same door, email redacted, email
+    // search finds nothing (PII stays staff+).
+    const scopedList: any = await W.list_members_admin(scoped, {}, ctx);
+    expect(scopedList.members.length).toBeGreaterThan(0);
+    expect(scopedList.members.every((m: any) => m.email === ""))
+      .toBe(true);
+    const scopedSearch: any = await W.list_members_admin(scoped,
+      { search: "mem@example.com" }, ctx);
+    expect(scopedSearch.members).toEqual([]);
+    const detail: any = await W.get_member_admin(scoped,
+      { member_id: "mem" }, ctx);
+    expect(detail.member.email).toBe("");
+    await expect(W.list_members_admin(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    await expect(W.get_member_admin(ed, { member_id: "nope" }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    const team: any = await W.list_team_admin(ed, {}, ctx);
+    expect(team.admins.map((a: any) => a.user_id))
+      .toEqual(expect.arrayContaining(["owner1", "ed"]));
+    expect(Array.isArray(team.moderators)).toBe(true);
+    // Trust: editor yes, category-scoped moderator refused.
+    const trusted: any = await W.set_member_trusted(ed,
+      { member_id: "mem", trusted: true, reason: "zz" }, ctx);
+    expect(trusted.member.trusted).toBeTruthy();
+    await expect(W.set_member_trusted(scoped,
+      { member_id: "mem2", trusted: true }, ctx))
+      .rejects.toMatchObject(forbidden);
+    const untrusted: any = await W.set_member_trusted(owner,
+      { member_id: "mem", trusted: false }, ctx);
+    expect(untrusted.member.trusted).toBeFalsy();
+    // Reinstate: banned member returns to active via status door.
+    raw.query("UPDATE community_memberships SET status='banned' WHERE user_id='mem2'").run();
+    const back: any = await W.reinstate_member(mod,
+      { member_id: "mem2", reason: "zz" }, ctx);
+    expect(back.member.status).toBe("active");
+  });
+
+  test("sensitive: remove/sanction/lift/moderator/bulk in-role, owner confirms", async () => {
+    const { owner, ed, mod, mem, mem2, ctx, raw } = await freshDb();
+    // Editor removes directly in role; owner would confirm.
+    const removed: any = await S.preview_sensitive_action(ed, {
+      action: "remove_member",
+      payload: { user_id: "mem", reason: "zz test" },
+    }, ctx);
+    expect(removed.executed).toBe(true);
+    expect(removed.result.status).toBe("removed");
+    expect(removed.result.member?.email).toBeUndefined();
+    // Removed = membership row gone; reinstate is unban only.
+    await expect(W.reinstate_member(ed, { member_id: "mem" }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Moderator can warn + lift.
+    const warned: any = await S.preview_sensitive_action(mod, {
+      action: "sanction_member",
+      payload: { user_id: "mem2", kind: "warn", reason: "zz warn" },
+    }, ctx);
+    expect(warned.executed).toBe(true);
+    const detail: any = await W.get_member_admin(ed,
+      { member_id: "mem2" }, ctx);
+    const sanctionId = detail.member.sanctions[0].id;
+    const lifted: any = await S.preview_sensitive_action(mod, {
+      action: "lift_sanction",
+      payload: { sanction_id: sanctionId, reason: "zz lift" },
+    }, ctx);
+    expect(lifted.executed).toBe(true);
+    expect(lifted.result.lifted).toBe(true);
+    // Category-scoped moderator cannot remove (global moderator
+    // is staff in Manage and can).
+    raw.query(`INSERT INTO community_moderators
+      (community_id, user_id, category_id, assigned_by, created_at)
+      VALUES ('sdq', 'mem2', 'cat1', 'owner1', ?)`)
+      .run(new Date().toISOString());
+    const scoped = { ...mem2, moderatorCategories: ["cat1"] };
+    await expect(S.preview_sensitive_action(scoped, {
+      action: "remove_member",
+      payload: { user_id: "mem", reason: "zz" },
+    }, ctx)).rejects.toMatchObject(forbidden);
+    // Moderator assignment: editor yes, moderator refused.
+    await expect(S.preview_sensitive_action(mod, {
+      action: "set_category_moderator",
+      payload: { user_id: "mem2", assign: true, reason: "zz" },
+    }, ctx)).rejects.toMatchObject(forbidden);
+    const assigned: any = await S.preview_sensitive_action(ed, {
+      action: "set_category_moderator",
+      payload: { user_id: "mem2", assign: true, reason: "zz" },
+    }, ctx);
+    expect(assigned.executed).toBe(true);
+    expect(assigned.result.moderators.map((m: any) => m.user_id))
+      .toContain("mem2");
+    expect(assigned.result.moderators[0].email).toBeUndefined();
+    const unassigned: any = await S.preview_sensitive_action(ed, {
+      action: "set_category_moderator",
+      payload: { user_id: "mem2", assign: false, reason: "zz" },
+    }, ctx);
+    expect(unassigned.result.moderators
+      .filter((m: any) => m.user_id === "mem2")
+      .map((m: any) => m.category_id)).toEqual(["cat1"]);
+    // Bulk explicit ids: trust in-role; tier is owner-only.
+    const bulk: any = await S.preview_sensitive_action(ed, {
+      action: "bulk_members",
+      payload: { ids: ["mem", "mem2"], bulk_action: "trust",
+        reason: "zz bulk" },
+    }, ctx);
+    expect(bulk.executed).toBe(true);
+    expect(bulk.result.count).toBe(2);
+    await expect(S.preview_sensitive_action(ed, {
+      action: "bulk_members",
+      payload: { ids: ["mem2"], bulk_action: "tier", slot: "premium",
+        duration_days: 30, reason: "zz" },
+    }, ctx)).rejects.toMatchObject(forbidden);
+    // Owner bulk tier: preview changes nothing, confirm executes.
+    const preview: any = await S.preview_sensitive_action(owner, {
+      action: "bulk_members",
+      payload: { ids: ["mem2"], bulk_action: "tier", slot: "premium",
+        duration_days: 30, reason: "zz bulk tier" },
+    }, ctx);
+    expect(preview.executed).toBeUndefined();
+    expect(preview.confirm_token).toBeTruthy();
+    const done: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: preview.confirm_token }, ctx);
+    expect(done.result.count).toBe(1);
+    const after: any = await W.get_member_admin(owner,
+      { member_id: "mem2" }, ctx);
+    expect(after.member.tier).toBe("premium");
+    // Member agent: none of this is in role.
+    await expect(S.preview_sensitive_action(mem, {
+      action: "sanction_member",
+      payload: { user_id: "mem2", kind: "warn", reason: "zz" },
+    }, ctx)).rejects.toMatchObject(forbidden);
+  });
+
+  test("transfer owner owner-confirm only; export search/trusted filters", async () => {
+    const { owner, ed, ctx, raw } = await freshDb();
+    // Transfer candidates are editors; owner1 keeps editor role
+    // so the transfer back is possible too.
+    raw.query("UPDATE community_memberships SET role='editor' WHERE user_id='owner1'").run();
+    await expect(S.preview_sensitive_action(ed, {
+      action: "transfer_owner",
+      payload: { user_id: "ed", reason: "zz" },
+    }, ctx)).rejects.toMatchObject(forbidden);
+    const preview: any = await S.preview_sensitive_action(owner, {
+      action: "transfer_owner",
+      payload: { user_id: "ed", reason: "zz transfer" },
+    }, ctx);
+    expect(preview.confirm_token).toBeTruthy();
+    const done: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: preview.confirm_token }, ctx);
+    expect(done.result.transferred).toBe(true);
+    // New owner transfers back; old owner is staff now.
+    const backPreview: any = await S.preview_sensitive_action(ed, {
+      action: "transfer_owner",
+      payload: { user_id: "owner1", reason: "zz back" },
+    }, ctx);
+    const back: any = await S.confirm_sensitive_action(ed,
+      { confirm_token: backPreview.confirm_token }, ctx);
+    expect(back.result.transferred).toBe(true);
+    // Export with search + trusted filters (owner confirm).
+    await W.set_member_trusted(ed,
+      { member_id: "mem2", trusted: true }, ctx);
+    const expPreview: any = await S.preview_sensitive_action(owner, {
+      action: "export_members",
+      payload: { search: "mem2", trusted: true, reason: "zz export" },
+    }, ctx);
+    const exported: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: expPreview.confirm_token }, ctx);
+    expect(exported.result.count).toBe(1);
+    expect(exported.result.csv).toContain("mem2@example.com");
+    expect(exported.result.csv).not.toContain("mem@example.com");
   });
 });

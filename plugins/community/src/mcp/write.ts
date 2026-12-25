@@ -902,6 +902,67 @@ export const staffWriteHandlers = {
       `order:${input.order_id}`, reasonOf(input));
     return { ok: true, ...(out as object) };
   },
+  // Fase 6 members admin: same Manage members door as the human
+  // panel (one owner, one door) — search/filter, email redaction
+  // for assigned moderators, trust and reinstate rules all live
+  // there; MCP never re-implements them.
+  async list_members_admin(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "member.manage",
+      "Team and moderators only.");
+    const out = await manageDoor(c, "members", {
+      action: "list", search: input.search, tier: input.tier,
+      status: input.status, trusted: input.trusted, sort: input.sort,
+      page: input.page, page_size: input.page_size,
+    });
+    return { ok: true, ...out };
+  },
+
+  async get_member_admin(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "member.manage",
+      "Team and moderators only.");
+    const member = await manageDoor(c, "members",
+      { action: "detail", user_id: input.member_id });
+    if (!member) fail("NOT_FOUND", "Member not found.");
+    return { ok: true, member };
+  },
+
+  async list_team_admin(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "member.manage",
+      "Team and moderators only.");
+    const [admins, mods] = await Promise.all([
+      manageDoor(c, "members", { action: "admin-list" }),
+      manageDoor(c, "members", { action: "moderators" }),
+    ]);
+    return { ok: true, admins: admins.admins,
+      moderators: mods.moderators };
+  },
+
+  async set_member_trusted(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "member.manage",
+      "Team and moderators only.");
+    const member = await manageDoor(c, "members", {
+      action: "trusted", user_id: input.member_id,
+      trusted: input.trusted, reason: reasonOf(input),
+    });
+    if (!member) fail("NOT_FOUND", "Member not found.");
+    await auditMcp(c, "set_member_trusted",
+      `member:${input.member_id}`, reasonOf(input));
+    return { ok: true, member };
+  },
+
+  async reinstate_member(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "member.manage",
+      "Team and moderators only.");
+    const member = await manageDoor(c, "members", {
+      action: "status", user_id: input.member_id, status: "active",
+      reason: reasonOf(input),
+    });
+    if (!member) fail("NOT_FOUND", "Member not found.");
+    await auditMcp(c, "reinstate_member",
+      `member:${input.member_id}`, reasonOf(input));
+    return { ok: true, member };
+  },
+
   // Fase 2 comprehensive staff reads (write scope, like draft reads):
   // same Manage doors as the web.
   async get_community_settings(c: Caller, input: any, ctx: any) {
