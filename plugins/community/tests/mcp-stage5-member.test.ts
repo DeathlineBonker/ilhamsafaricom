@@ -18,6 +18,27 @@ import { resolveMcpCaller } from "../src/mcp/access-token";
 import { visibleTools } from "../src/mcp/endpoint";
 import { callerCan, isOwnerCaller } from "../src/mcp/guard";
 import { communityTools } from "../src/mcp/tools";
+// authorize.ts imports the Workers OAuth Provider, which needs
+// cloudflare:workers at import time; mock the module surface the
+// consent logic uses, then import the real handler.
+// @ts-ignore - bun:test types are supplied by Bun.
+import { mock } from "bun:test";
+mock.module("@cloudflare/workers-oauth-provider", () => {
+  class AuthorizationError extends Error {
+    code: string; description: string; redirectTo?: string;
+    constructor(code: string, options: any = {}) {
+      super(options.description ?? code);
+      this.code = code; this.description = options.description ?? code;
+      this.redirectTo = options.redirectTo;
+    }
+  }
+  class CimdFetchError extends Error {}
+  return { AuthorizationError, CimdFetchError,
+    getOAuthApi: () => { throw new Error("no provider in tests"); } };
+});
+const { handleAuthorize } = await import("../src/mcp/authorize");
+const { AuthorizationError } = await import(
+  "@cloudflare/workers-oauth-provider");
 
 function d1(db: any): D1DatabaseLike {
   return {
@@ -248,5 +269,145 @@ describe("fase2 cloudflare oauth foundation", () => {
     expect(profile).toContain("No token to copy");
     expect(profile).not.toContain("mcp-create");
     expect(profile).not.toContain("Create token");
+  });
+});
+
+// Consent behavior (2026-12-25 repair): GET parses + describes +
+// begins; POST carries ONLY the handle and must reach
+// approve/deny without re-parsing (the live bug: Allow and Deny
+// both answered "invalid"). Fake provider helpers record calls;
+// viewer/caller are the live-role seams.
+describe("oauth consent GET/POST behavior", () => {
+  const viewer = async () => ({
+    personId: "person-owner", email: "owner@example.com", name: "Owner",
+  });
+  const caller = async () => ({
+    activeMember: true, status: "active", role: 50,
+    community: { owner_user_id: "person-owner" },
+  });
+  function fakeOauth(overrides: Record<string, unknown> = {}) {
+    const calls: string[] = [];
+    const oauth = {
+      parseAuthRequest: async (req: Request) => {
+        calls.push(`parse:${req.method}`);
+        if (req.method !== "GET") throw new Error("POST must not parse");
+        return { scope: ["mcp:read", "mcp:write", "offline_access"] };
+      },
+      describeConsent: async () => {
+        calls.push("describe");
+        return {
+          clientId: "client-1", clientName: "Muse",
+          redirectUri: "https://agent.example/callback",
+          redirectHost: "agent.example", redirectIsLoopback: false,
+          scope: ["mcp:read", "mcp:write", "offline_access"],
+        };
+      },
+      beginConsent: async () => {
+        calls.push("begin");
+        return { handle: "handle-1",
+          headers: new Headers({ "Content-Security-Policy":
+            "frame-ancestors 'none'" }) };
+      },
+      approveConsent: async (_req: Request, handle: string,
+        opts: { scope: string[] }) => {
+        calls.push(`approve:${handle}:${opts.scope.join(",")}`);
+        return { request: { scope: opts.scope }, headers: new Headers() };
+      },
+      denyConsent: async (_req: Request, handle: string) => {
+        calls.push(`deny:${handle}`);
+        return { request: {}, headers: new Headers(),
+          redirectTo: "https://agent.example/callback?error=access_denied" };
+      },
+      completeAuthorization: async (opts: any) => {
+        calls.push(`complete:${opts.userId}:${JSON.stringify(opts.props)}`);
+        return { redirectTo: "https://agent.example/callback?code=x" };
+      },
+      ...overrides,
+    };
+    return { oauth: oauth as any, calls };
+  }
+  const post = (fields: Record<string, string[]>) => {
+    const body = new FormData();
+    for (const [k, vs] of Object.entries(fields))
+      for (const v of vs) body.append(k, v);
+    return new Request("https://dev.example/oauth/authorize",
+      { method: "POST", body });
+  };
+
+  test("GET consent view carries redirect host, account, role, scopes", async () => {
+    const { oauth, calls } = fakeOauth();
+    const out = await handleAuthorize(
+      new Request("https://dev.example/oauth/authorize?client_id=c1"),
+      {} as never, { oauth, viewer, caller });
+    expect(out.kind).toBe("consent");
+    if (out.kind !== "consent") throw new Error("unreachable");
+    expect(out.view).toMatchObject({
+      clientName: "Muse", clientDomain: null,
+      redirectHost: "agent.example", redirectIsLoopback: false,
+      account: "owner@example.com", roleLabel: "Owner",
+      handle: "handle-1", readChecked: true, writeChecked: true,
+      offlineAccess: true,
+    });
+    expect(out.headers.get("Content-Security-Policy")
+      ?.includes("frame-ancestors")).toBe(true);
+    expect(calls).toEqual(["parse:GET", "describe", "begin"]);
+  });
+
+  test("POST Allow with handle only (no query) approves and redirects", async () => {
+    const { oauth, calls } = fakeOauth();
+    const out = await handleAuthorize(
+      post({ handle: ["handle-1"], decision: ["approve"],
+        scope: ["mcp:read", "mcp:write", "offline_access"] }),
+      {} as never, { oauth, viewer, caller });
+    expect(out.kind).toBe("redirect");
+    if (out.kind !== "redirect") throw new Error("unreachable");
+    expect(out.response.status).toBe(302);
+    expect(out.response.headers.get("Location"))
+      .toBe("https://agent.example/callback?code=x");
+    expect(calls).toEqual([
+      "approve:handle-1:mcp:read,mcp:write,offline_access",
+      'complete:person-owner:{"person_id":"person-owner"}',
+    ]);
+  });
+
+  test("POST Deny redirects access_denied, never invalid", async () => {
+    const { oauth, calls } = fakeOauth();
+    const out = await handleAuthorize(
+      post({ handle: ["handle-1"], decision: ["deny"] }),
+      {} as never, { oauth, viewer, caller });
+    expect(out.kind).toBe("redirect");
+    if (out.kind !== "redirect") throw new Error("unreachable");
+    expect(out.response.headers.get("Location")
+      ?.includes("access_denied")).toBe(true);
+    expect(calls).toEqual(["deny:handle-1"]);
+  });
+
+  test("expired handle is an honest error outcome, not a 500", async () => {
+    const expired = async () => {
+      throw new AuthorizationError("invalid_request" as never,
+        { description: "expired" } as never);
+    };
+    const { oauth } = fakeOauth({ approveConsent: expired });
+    const out = await handleAuthorize(
+      post({ handle: ["stale"], decision: ["approve"],
+        scope: ["mcp:read"] }),
+      {} as never, { oauth, viewer, caller });
+    expect(out).toMatchObject({ kind: "error", status: 400,
+      heading: "This connection page has expired" });
+  });
+
+  test("no HTML in authorize.ts; page renders AuthCard slotOnly", () => {
+    const authorize = readFileSync(
+      "plugins/community/src/mcp/authorize.ts", "utf8");
+    expect(authorize).not.toContain("<!doctype");
+    expect(authorize).not.toContain("style=");
+    expect(authorize).not.toContain("text/plain");
+    const page = readFileSync("src/pages/oauth/authorize.astro", "utf8");
+    expect(page.includes("AuthCard")).toBe(true);
+    expect(page.includes("slotOnly")).toBe(true);
+    expect(page.includes("redirectHost")).toBe(true);
+    const card = readFileSync(
+      "src/components/community/AuthCard.astro", "utf8");
+    expect(card.includes("slotOnly")).toBe(true);
   });
 });
