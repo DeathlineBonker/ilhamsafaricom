@@ -733,9 +733,33 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   get_analytics_settings: empty,
   list_payment_orders: z.object({
     status: z.enum(["pending", "paid", "expired", "cancelled", "refunded"]).optional(),
+    seller: z.string().trim().min(1).max(80).optional(),
     search: z.string().trim().max(120).optional(),
     page,
   }).strict(),
+  // Fase 9 payment desk complete: audit/check/test/proof are
+  // team work; cashier settings are owner-only direct (secrets
+  // write-only, never through a confirm payload).
+  get_payment_order_audit: z.object({ order_id: id, page }).strict(),
+  check_payments: z.object({ reason }).strict(),
+  test_payment_connection: empty,
+  get_cashier_settings: empty,
+  update_cashier_settings: z.object({
+    settings: z.object({
+      bankName: z.string().trim().max(80).optional(),
+      bankAccountNumber: z.string().trim().max(40).optional(),
+      bankAccountName: z.string().trim().max(120).optional(),
+      apiBase: z.string().trim().max(300).optional(),
+      alertEmails: z.string().trim().max(1000).optional(),
+      bankTransferEnabled: z.boolean().optional(),
+      apiToken: z.string().trim().max(500).nullable().optional(),
+      webhookSecret: z.string().trim().max(500).nullable().optional(),
+    }).strict().refine(
+      (v) => Object.keys(v).length > 0,
+      "at least one cashier setting is required"),
+    reason,
+  }).strict(),
+  get_payment_proof: z.object({ order_id: id }).strict(),
   upload_asset: z.object({
     filename: z.string().trim().min(1).max(200),
     mime: z.string().trim().min(1).max(100),
@@ -887,6 +911,12 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   get_community_settings: false,
   get_analytics_settings: false,
   list_payment_orders: false,
+  get_payment_order_audit: false,
+  check_payments: true,
+  test_payment_connection: false,
+  get_cashier_settings: false,
+  update_cashier_settings: true,
+  get_payment_proof: false,
   upload_asset: false,
   update_community_settings: true,
   update_analytics_settings: true,
@@ -1054,7 +1084,19 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   get_analytics_settings:
     "Owner only: read analytics provider configuration. Secret values are write-only and never returned; only set/not-set booleans come back.",
   list_payment_orders:
-    "Staff: list payment desk orders (pending/paid/expired/cancelled/refunded), search, paged, with queues and your desk permissions. Refund is owner-only via preview_sensitive_action refund_order.",
+    "Staff: list payment desk orders (pending/paid/expired/cancelled/refunded), optional seller filter (source plugin id, e.g. community; sellers list in the reply names every seller), search, paged, with queues and your desk permissions. Refund is owner-only via preview_sensitive_action refund_order.",
+  get_payment_order_audit:
+    "Staff: audit trail for one payment order (order_id from list_payment_orders), paged — every desk/provider transition recorded for that order. Team only, same door as the Manage Payment tab audit view.",
+  check_payments:
+    "Staff: run the cashier payment check now (polls Moota mutations and applies matches, which can mark orders paid and fulfill them). Same Check payments button as Manage. Returns checked/message/counts honestly; with Moota unconfigured it reports that and changes nothing.",
+  test_payment_connection:
+    "Staff: test the saved Moota connection (uses the saved token, never a value you pass). Same Test Moota connection button as Manage; reports connected or the honest failure. Changes nothing.",
+  get_cashier_settings:
+    "Owner only: read cashier settings — bank name/account/holder, Moota API URL, alert emails, bank-transfer enabled, configured flags. Secret values are write-only and never returned; only secretsSet booleans (apiToken/webhookSecret) come back. Staff are rejected.",
+  update_cashier_settings:
+    "Owner only, direct (no confirm step; secrets never travel in a confirm payload): update cashier settings through the same payment door as Manage — bankName, bankAccountNumber, bankAccountName, apiBase (https Moota URL), alertEmails (comma-separated), bankTransferEnabled. Secrets apiToken/webhookSecret are write-only: blank/omitted keeps the saved secret, null revokes it, a value replaces it; saved secrets are never returned, only secretsSet booleans. Unknown keys are rejected. Staff are rejected, nothing queued.",
+  get_payment_proof:
+    "Staff: read one order's transfer proof image (order_id from list_payment_orders) as base64 with content_type and byte_length, capped at 5 MB, through the same payment door that serves the human proof link. Orders without proof are an honest error. Proof is buyer evidence: never share it outside the desk team.",
   upload_asset:
     "Staff: upload a new asset (image/video/audio/PDF/office/ZIP) as base64 into the same media registry as the web upload door. Returns the media URL to use in courses, lessons and posts. SVG is rejected; type is verified from file content.",
   update_community_settings:
@@ -1162,9 +1204,13 @@ function toolRequires(name: string): Capability | "owner" | null {
   if (name === "get_analytics_settings"
     || name === "update_analytics_settings"
     || name === "get_analytics_report"
-    || name === "send_analytics_test_event") return "owner";
+    || name === "send_analytics_test_event"
+    || name === "get_cashier_settings"
+    || name === "update_cashier_settings") return "owner";
   if (name === "list_categories_admin") return "gate.view";
   if (name === "get_community_settings" || name === "list_payment_orders"
+    || name === "get_payment_order_audit" || name === "check_payments"
+    || name === "test_payment_connection" || name === "get_payment_proof"
     || name === "upload_asset" || name === "update_community_settings"
     || name === "payment_order_action") return "gate.view";
   if (name === "create_course" || name in staffReadHandlers
@@ -1295,6 +1341,12 @@ export const TOOL_PARITY: Record<string, string[]> = {
   get_community_settings: ["manage:summary:"],
   get_analytics_settings: ["manage:analytics:view"],
   list_payment_orders: ["mcp-only:payment desk list read"],
+  get_payment_order_audit: ["mcp-only:payment desk audit read"],
+  check_payments: ["mcp-only:payment desk check"],
+  test_payment_connection: ["mcp-only:payment desk test connection"],
+  get_cashier_settings: ["mcp-only:cashier settings read"],
+  update_cashier_settings: ["mcp-only:cashier settings update"],
+  get_payment_proof: ["mcp-only:payment proof read"],
   upload_asset: ["member:upload"],
   update_community_settings: ["manage:update:"],
   update_analytics_settings: ["manage:analytics:save"],

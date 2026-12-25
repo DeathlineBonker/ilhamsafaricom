@@ -33,7 +33,7 @@ import {
 import { parseMutations, verifyWebhookSignature } from "./moota";
 import {
   canServeProof, getProofMedia, proofKeyFromUrl, proofUrlForOrder,
-  serveProof, type ProofMedia,
+  serveProof, PROOF_MAX_BYTES, type ProofMedia,
 } from "./proof";
 import type { EmailTransport } from "./email";
 
@@ -390,6 +390,43 @@ export async function deskTestConnection(actor: PaymentDeskActor) {
   return testConnection();
 }
 
+/** Fase 9: read one order's transfer proof as an image for the
+ *  desk team (human proof link and agent tool share this door;
+ *  canServeProof still requires the key to be that order's own
+ *  stored proof). Base64 with the same 5 MB cap as upload; the
+ *  stored key/URL never leaves payment. */
+export async function deskGetOrderProof(
+  actor: PaymentDeskActor, orderId: string,
+): Promise<{ order_id: string; content_type: string;
+  byte_length: number; submitted_at: string | null;
+  data_base64: string }> {
+  assertDeskTeam(actor);
+  if (!orderId) throw new Error("An order id is required.");
+  const order = await getOrder(orderId);
+  if (!order) throw new Error("Order not found.");
+  const key = proofKeyFromUrl(order.proof_url);
+  if (!key) throw new Error("This order has no payment proof.");
+  const media = await getProofMedia();
+  if (!media) throw new Error("Proof storage unavailable.");
+  const served = await serveProof(media,
+    { order, key, isTeam: true });
+  if (!served) throw new Error("This order has no payment proof.");
+  const bytes = new Uint8Array(served.body);
+  if (bytes.length > PROOF_MAX_BYTES)
+    throw new Error("Proof image is too large to return.");
+  if (!served.contentType.startsWith("image/"))
+    throw new Error("Proof is not an image.");
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return {
+    order_id: order.id, content_type: served.contentType,
+    byte_length: bytes.length,
+    submitted_at: order.claimed_at ?? null,
+    data_base64: btoa(binary),
+  };
+}
+
 // Cashier settings: bank account + Moota + alertEmails. No site
 // origin field (Batch K): email links take the environment origin door.
 // Edit is owner-only (contract §6 recommendation, adopted Tahap 4:
@@ -406,8 +443,10 @@ export interface CashierSettingsPatch {
   bankName?: string; bankAccountNumber?: string; bankAccountName?: string;
   apiBase?: string; alertEmails?: string;
   bankTransferEnabled?: boolean;
-  /** Write-only: blank/omitted keeps the saved credential. */
-  apiToken?: string; webhookSecret?: string;
+  /** Write-only: blank/omitted keeps the saved credential,
+   *  null revokes it, a value replaces it (Fase 9 parity with
+   *  analytics secrets; never through a confirm payload). */
+  apiToken?: string | null; webhookSecret?: string | null;
 }
 async function cashierSettingsView(): Promise<CashierSettingsView> {
   const s = await paymentSettings();
@@ -438,6 +477,14 @@ export async function updateCashierSettings(
   patch: CashierSettingsPatch,
 ): Promise<CashierSettingsView> {
   assertDeskOwner(actor, "edit cashier settings");
+  // Unknown keys are refused at the owner door, never silently
+  // dropped (a typo'd secret key must not look saved).
+  const known = new Set(["bankName", "bankAccountNumber",
+    "bankAccountName", "apiBase", "alertEmails",
+    "bankTransferEnabled", "apiToken", "webhookSecret"]);
+  for (const key of Object.keys(patch ?? {}))
+    if (!known.has(key))
+      throw new Error(`Unknown cashier setting: ${key}.`);
   const values: Record<string, string> = {};
   for (const key of ["bankName", "bankAccountNumber", "bankAccountName",
     "apiBase", "alertEmails"] as const) {
@@ -470,8 +517,10 @@ export async function updateCashierSettings(
   }
   if (patch.bankTransferEnabled !== undefined)
     values.disabledMethods = patch.bankTransferEnabled ? "" : "bank-transfer";
-  // Secrets are write-only: a non-blank value replaces, blank keeps.
+  // Secrets are write-only: null revokes (stored empty), a
+  // non-blank value replaces, blank/omitted keeps the saved one.
   for (const key of ["apiToken", "webhookSecret"] as const) {
+    if (patch[key] === null) { values[key] = ""; continue; }
     const value = String(patch[key] ?? "").trim();
     if (!value) continue;
     if (value.length > SETTINGS_TEXT_LIMITS[key])

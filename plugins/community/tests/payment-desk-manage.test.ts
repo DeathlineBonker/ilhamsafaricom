@@ -62,3 +62,15 @@ describe("payment tab + route registration", () => {
     expect(routes).toContain('"payment-desk"');
   });
 });
+
+describe("Fase 9 adapter forwards proof + null secret revoke", () => {
+  test("no second cashier logic in the adapter", () => {
+    const adapter = src("community/src/payment-adapter.ts");
+    // Revoke/proof behavior is proven at the payment door
+    // (payment-desk.test.ts) and live via MCP; the adapter must
+    // not grow its own secret handling or proof serving.
+    expect(adapter).not.toContain("apiToken");
+    expect(adapter).not.toContain("serveProof");
+    expect(adapter).not.toContain("data_base64");
+  });
+});

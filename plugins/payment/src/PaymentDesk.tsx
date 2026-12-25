@@ -66,7 +66,7 @@ const STATUSES = ["", "pending", "paid", "expired", "cancelled", "refunded"] as 
 const money = (o: DeskOrder) => (!o.currency || o.currency === "IDR")
   ? formatIdr(o.total) : `${o.currency} ${o.total.toLocaleString("id-ID")}`;
 
-export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: PaymentDeskHost) {
+export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, confirm: hostConfirm }: PaymentDeskHost) {
   const [orders, setOrders] = useState<DeskOrder[] | null>(null);
   // Pagination phase 1: honest page/total, state in the Manage hash
   // (#payment?page=2) so refresh/share keeps the place.
@@ -259,6 +259,33 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
     } finally { setBusy(""); }
   };
 
+  // Fase 9: revoke one saved secret (null at the payment door,
+  // same as the agent tool). Guarded like Test: unsaved edits
+  // first, so the refreshed settings never eat a dirty form.
+  const clearSecret = async (
+    key: "apiToken" | "webhookSecret", label: string,
+  ) => {
+    if (!settings || busy || settingsDirty
+      || secrets.apiToken.trim() || secrets.webhookSecret.trim()) return;
+    const ok = await hostConfirm({
+      title: `Clear ${label}?`,
+      body: "The saved credential is revoked at once. Moota auto-verification stops until a new one is saved. This cannot be undone.",
+      confirmLabel: "Clear secret", danger: true,
+    });
+    if (!ok) return;
+    setBusy(`clear-${key}`); setError("");
+    try {
+      const data = await call<{ settings: CashierSettings; message: string }>(
+        "payment-desk", {
+          action: "settings-update", settings: { [key]: null },
+        });
+      setSettings(data.settings);
+      notify(`${label} cleared.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Clear failed.");
+    } finally { setBusy(""); }
+  };
+
   const patchSettings = (patch: Partial<CashierSettings>) => {
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
     setSettingsDirty(true);
@@ -275,9 +302,22 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
   const secretField = (label: string, key: "apiToken" | "webhookSecret") => settings && (
     <div className="space-y-1.5">
       <label className="text-sm font-medium" htmlFor={`cashier-${key}`}>{label}{settings.secretsSet[key] ? " (saved)" : ""}</label>
-      <Input id={`cashier-${key}`} type="password" autoComplete="off" value={secrets[key]}
-        placeholder={settings.secretsSet[key] ? "••••••••" : ""}
-        onChange={(e) => { setSecrets({ ...secrets, [key]: e.target.value }); setSettingsDirty(true); }} />
+      <div className="flex gap-2">
+        <Input id={`cashier-${key}`} type="password" autoComplete="off" value={secrets[key]}
+          placeholder={settings.secretsSet[key] ? "••••••••" : ""}
+          onChange={(e) => { setSecrets({ ...secrets, [key]: e.target.value }); setSettingsDirty(true); }} />
+        {settings.secretsSet[key] && (
+          <Button type="button" variant="outline"
+            disabled={!!busy || settingsDirty
+              || !!secrets.apiToken.trim() || !!secrets.webhookSecret.trim()}
+            title={settingsDirty || secrets.apiToken.trim() || secrets.webhookSecret.trim()
+              ? "Save first — clear uses saved settings"
+              : `Revoke the saved ${label.toLowerCase()}`}
+            onClick={() => void clearSecret(key, label)}>
+            {busy === `clear-${key}` ? "Clearing…" : "Clear"}
+          </Button>
+        )}
+      </div>
     </div>
   );
 
