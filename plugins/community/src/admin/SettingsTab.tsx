@@ -22,6 +22,95 @@ import {
   mutedClass,
 } from "./window";
 
+
+// Analytics subtab (owner only; route 403s everyone else and this
+// component never fetches for non-owners). Secrets are write-only:
+// the server returns secretsSet booleans, never values.
+const ANALYTICS_FIELDS: [string, string, boolean][] = [
+  ["ga4Id", "GA4 measurement ID (G-…)", false],
+  ["ga4ApiSecret", "GA4 API secret", true],
+  ["metaDatasetId", "Meta dataset / pixel ID", false],
+  ["metaToken", "Meta Conversions API token", true],
+  ["metaTestCode", "Meta test event code (staging)", false],
+  ["tiktokPixelId", "TikTok pixel ID", false],
+  ["tiktokToken", "TikTok Events API token", true],
+  ["tiktokTestCode", "TikTok test event code (staging)", false],
+  ["googleAdsId", "Google Ads ID (AW-…)", false],
+  ["googleAdsConversionLabel", "Google Ads purchase label", false],
+  ["gtmId", "GTM container ID (GTM-…, GTM mode only)", false],
+  ["searchConsoleVerification", "Search Console verification", false],
+  ["bingVerification", "Bing verification", false],
+];
+function AnalyticsSettings({ notify }: { notify: (m: string) => void }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState("direct");
+  const [secretsSet, setSecretsSet] = useState<Record<string, boolean>>({});
+  const [health, setHealth] = useState<any>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    void call<any>("analytics", { action: "view" }).then((r) => {
+      if (!live) return;
+      setValues(r.settings ?? {}); setMode(r.settings?.mode ?? "direct");
+      setSecretsSet(r.settings?.secretsSet ?? {}); setHealth(r.health);
+      setLoaded(true);
+    }).catch(() => { if (live) setErr("Could not load analytics settings."); });
+    return () => { live = false; };
+  }, []);
+  if (!loaded) return <Card><p className={mutedClass} role="status">
+    {err || "Loading analytics…"}</p></Card>;
+  const save = async () => {
+    setErr("");
+    try {
+      const r = await call<any>("analytics",
+        { action: "save", settings: { ...values, mode } });
+      setSecretsSet(r.settings?.secretsSet ?? {});
+      notify("Analytics settings saved. Providers activate only with complete ID + token.");
+    } catch (e) { setErr(e instanceof Error ? e.message : "Save refused."); }
+  };
+  return (
+    <Card>
+      <SectionHeader title={<>Analytics &amp; marketing</>} />
+      <p className={mutedClass}>
+        One system: first-party funnel always on (aggregate, no content);
+        third-party pixels only on public/conversion pages after consent,
+        never in the member app. Direct providers XOR GTM — never both.
+        Leave empty = off. Staging stays isolated without test codes.
+      </p>
+      {health && <p className={mutedClass}>
+        Outbox pending {health.pending ?? 0} · parked {health.parked ?? 0}
+        {health.oldestPendingAt ? ` · oldest ${health.oldestPendingAt}` : ""}
+      </p>}
+      <Field label="Delivery mode" htmlFor="analytics-mode">
+        <NativeSelect id="analytics-mode" value={mode}
+          onChange={(e) => setMode(e.target.value)}>
+          <option value="direct">Direct providers</option>
+          <option value="gtm">Google Tag Manager</option>
+        </NativeSelect>
+      </Field>
+      {ANALYTICS_FIELDS.map(([key, label, secret]) => (
+        <Field key={key} label={label} htmlFor={`analytics-${key}`}>
+          <Input id={`analytics-${key}`} type={secret ? "password" : "text"}
+            autoComplete="off"
+            placeholder={secret && secretsSet[key] ? "Saved — leave blank to keep" : ""}
+            value={values[key] ?? ""}
+            onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))} />
+          {secret && secretsSet[key] && (
+            <Button type="button" variant="outline" size="sm"
+              onClick={() => setValues((v) => ({ ...v, [key]: null as never }))}>
+              Clear saved secret on save
+            </Button>)}
+        </Field>
+      ))}
+      {err && <ErrorAlert>{err}</ErrorAlert>}
+      <div className={actionsClass}>
+        <Button type="button" onClick={() => void save()}>Save analytics</Button>
+      </div>
+    </Card>
+  );
+}
+
 export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, active = true }: {
   notify: (msg: string) => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -275,7 +364,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
   return (
     <>
       <WindowTabs
-        tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"]]}
+        tabs={[["general", "General"], ["moderation", "Moderation"], ["levels", "Levels"], ...(isOwner ? [["analytics", "Analytics"] as [string, string]] : [])]}
         active={subtab} onChange={setSubtab} />
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {staleNote && (
@@ -555,7 +644,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
         {!levelsCheck.ok && <ErrorAlert>{levelsCheck.error}</ErrorAlert>}
       </Card>
       </>)}
-      {dirty && (
+      {subtab === "analytics" && isOwner && <AnalyticsSettings notify={notify} />}
+      {dirty && subtab !== "analytics" && (
         <StickySaveBar changes={changes} saving={busy}
           onSave={() => void save()} onDiscard={discard} />
       )}

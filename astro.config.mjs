@@ -13,6 +13,7 @@ import { mailketingDescriptor } from "./plugins/mailketing/src/index.ts";
 import { emailInboxDescriptor } from "./plugins/email-inbox/src/index.ts";
 import { communityDescriptor } from "./plugins/community/src/index.ts";
 import { paymentDescriptor } from "./plugins/payment/src/index.ts";
+import { analyticsDescriptor } from "./plugins/analytics/src/index.ts";
 
 // Canonical public origin per deploy environment (workflows set SITE_ENV at
 // build time). EmDash siteUrl pins OAuth/login redirects, CSRF origin and
@@ -206,7 +207,7 @@ export default defineConfig({
 			...(siteUrl ? { siteUrl } : {}),
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
-			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor],
+			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor, analyticsDescriptor],
 			authProviders: [google()],
 			toolbar: "client",
 		}),

@@ -39,6 +39,15 @@ const t = isId
       method: "POST", body: JSON.stringify({ ...data, locale }),
     }, fail);
     if (status) status.textContent = out.ok ? (ok ?? "") : (out.error ?? fail ?? "");
+    // Browser Lead copy, deduped with the server event by event_id,
+    // only after marketing consent (loaders exist only then).
+    const leadId = (out as any)?.data?.event_id;
+    if (out.ok && leadId) {
+      const w = window as any;
+      if (w.fbq) w.fbq("track", "Lead", {}, { eventID: leadId });
+      if (w.ttq?.track) w.ttq.track("Contact", {}, { event_id: leadId });
+      if (w.gtag) w.gtag("event", "generate_lead", { transaction_id: leadId });
+    }
     if (out.ok) form.reset();
     btn.disabled = false;
   });

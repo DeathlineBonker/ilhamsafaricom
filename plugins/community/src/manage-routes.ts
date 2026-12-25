@@ -41,6 +41,7 @@ import {
   OVERVIEW_ROUTE,
   QUESTS_ROUTE,
   RESOURCES_ROUTE,
+  ANALYTICS_ROUTE,
   SUMMARY_ROUTE,
   TIERS_ROUTE,
   UPDATE_ROUTE,
@@ -254,6 +255,12 @@ export const MANAGE_ROUTE_REGISTRY = {
   [RESOURCES_ROUTE]: { access: "team", input: resourceInputSchema },
   // Payment desk (Tahap 4 §3.3): team vs owner-identity (refund,
   // cashier settings) enforced inside payment's public desk door.
+  // Analytics settings carry provider secrets: owner-only inside
+  // the handler; team base gate keeps members out entirely.
+  [ANALYTICS_ROUTE]: {
+    access: "team",
+    websiteOnly: "Analytics config/report is owner work in Manage Settings; secrets never render in EmDash admin.",
+  },
   "payment-desk": {
     access: "team",
     websiteOnly: "Cashier desk is team work in Manage (incl. BA-only staff); the EmDash admin host is the internal CMS surface, not a second cashier desk.",
@@ -313,6 +320,22 @@ export async function handleManageRoute(
   const sendEmail = deps.sendEmail;
 
   switch (route as ManageRoute) {
+    case ANALYTICS_ROUTE: {
+      if (!actor.isOwner)
+        throw new ManageRouteError(403, "Only the community owner can manage analytics.");
+      const analytics = await import("../../analytics/src/public");
+      const action = String(body.action ?? "view");
+      if (action === "view") return analytics.analyticsOwnerView();
+      if (action === "save") {
+        try { return await analytics.analyticsSaveSettings(body.settings ?? {}); }
+        catch (e) { throw new ManageRouteError(400,
+          e instanceof Error ? e.message : "Analytics settings refused."); }
+      }
+      if (action === "report")
+        return analytics.analyticsReport(Number(body.days ?? 30));
+      if (action === "test") return analytics.analyticsTestEvent();
+      return unknownManageAction("analytics", action);
+    }
     // --- Payment desk (Tahap 4 §3.3), delimited slice: one case
     // delegating to payment-adapter -> payment public desk door.
     case "payment-desk": {

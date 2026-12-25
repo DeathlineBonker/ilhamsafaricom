@@ -21,8 +21,8 @@ const tsFiles = (dir: string): string[] =>
     e.isDirectory() ? tsFiles(`${dir}/${e.name}`) : e.name.endsWith(".ts") ? [`${dir}/${e.name}`] : []);
 
 describe("A0 seam: two getDb doors only", () => {
-  test("env.DB appears only in community store.ts and payment orders.ts", () => {
-    const hits = [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src")]
+  test("env.DB appears only in the three plugin store doors", () => {
+    const hits = [...tsFiles("plugins/community/src"), ...tsFiles("plugins/payment/src"), ...tsFiles("plugins/analytics/src")]
       .filter((f) => read(f).includes("env.DB"));
     // Named exception (kontrak tulang cron/email §3.1): each plugin.ts
     // boot self-heal upserts its one row in EmDash's CORE cron table
@@ -30,7 +30,10 @@ describe("A0 seam: two getDb doors only", () => {
     // plugin:activate fires only on first install. That is the core
     // book, not app data — it must not go through the app getDb doors
     // (and payment's door is unexported). No other env.DB anywhere.
+    // Analytics Fase B (Henry approved 2026-12-25): analytics is
+    // its own domain owner with its own store door; ceiling below.
     expect(hits.sort()).toEqual([
+      "plugins/analytics/src/store.ts",
       "plugins/community/src/store.ts",
       "plugins/payment/src/orders.ts",
     ]);
@@ -75,6 +78,8 @@ describe("A0 query budget: hot-path prepare() ceilings", () => {
     "plugins/community/src/store.ts": 43,
     "plugins/community/src/members.ts": 26,
     "plugins/community/src/tiers.ts": 23,
+    // Analytics store door ceiling (Fase B): consent/outbox/rollup.
+    "plugins/analytics/src/store.ts": 20,
   };
   for (const [file, ceiling] of Object.entries(ceilings)) {
     test(`${file} <= ${ceiling} prepare sites`, () => {

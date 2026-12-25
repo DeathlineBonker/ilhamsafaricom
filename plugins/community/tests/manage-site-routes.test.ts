@@ -1,7 +1,7 @@
 // Manage registry + dispatch: ONE registry in manage-routes.ts
 // behind the one site door /api/community/manage/<route> (Better
 // Auth viewer + membership role). The EmDash plugin host registers
-// no Manage routes and no MCP tools. 14 routes; identity route and
+// no Manage routes and no MCP tools. 15 routes; identity route and
 // approvals dead; payment-desk website-only with written reason.
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
@@ -34,13 +34,13 @@ const owner = actor({ role: 10, isOwner: true });
 const MODERATOR_ROUTES = ["summary", "moderation", "moderate", "members", "quests"];
 const STAFF_ROUTES = [
   "overview", "update", "categories", "tiers", "invites",
-  "resources", "payment-desk",
+  "resources", "analytics", "payment-desk",
 ];
 // Classroom manager = Editor (40)+ (Henry 2026-12-17), not generic staff.
 const CLASSROOM_ROUTES = ["classroom", "events"];
 
 describe("manage site routes: access table", () => {
-  test("all 14 registry routes have a base gate; approvals + identity dead", () => {
+  test("all 15 registry routes have a base gate; approvals + identity dead", () => {
     expect([...MANAGE_ROUTES].sort()).toEqual(
       [...MODERATOR_ROUTES, ...STAFF_ROUTES, ...CLASSROOM_ROUTES].sort());
     for (const r of MODERATOR_ROUTES)
@@ -48,7 +48,7 @@ describe("manage site routes: access table", () => {
     for (const r of STAFF_ROUTES)
       expect(MANAGE_ROUTE_ACCESS[r as keyof typeof MANAGE_ROUTE_ACCESS]).toBe("team");
     expect(MANAGE_ROUTE_ACCESS.classroom).toBe("classroom");
-    expect(MANAGE_ROUTES).toHaveLength(14);
+    expect(MANAGE_ROUTES).toHaveLength(15);
     expect(MANAGE_ROUTES).not.toContain("approvals" as never);
     // One door only: no plugin-door permission anywhere.
     for (const def of Object.values(MANAGE_ROUTE_REGISTRY) as ManageRouteDef[])

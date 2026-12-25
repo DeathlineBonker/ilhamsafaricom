@@ -24,6 +24,8 @@ import "../styles/tokens.css";
 import "../styles/theme.css";
 import { brandStyleVars } from "../../plugins/community/src/brand";
 import { absoluteSeoUrl, canonicalOrigin, canonicalUrl, isIndexableHost, serializeJsonLd } from "../../plugins/community/src/seo";
+import Analytics from "../../plugins/analytics/src/Analytics.astro";
+import { getPublicConfig } from "../../plugins/analytics/src/public";
 
 interface Props {
 	title?: string;
@@ -46,9 +48,16 @@ interface Props {
 	// (CommunityLayout yang memutuskan); marketing/auth/pay/admin
 	// tidak pernah memasangnya, jadi keluar ke sana = full reload.
 	clientRouter?: boolean;
+	// Analytics zone/surface declared server-side per viewer; the
+	// tracker never guesses from pathname.
+	analyticsZone?: string;
+	analyticsSurface?: string;
+	analyticsViewerGroup?: string;
 }
 
-const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false, analyticsZone = "public", analyticsSurface = "site", analyticsViewerGroup = "" } = Astro.props;
+const analyticsConfig = await getPublicConfig(Astro.url.hostname)
+	.catch((e) => { console.error("[analytics] config failed", e); return null; });
 const currentLocale = Astro.currentLocale ?? "en";
 const [
 	settingsResult,
@@ -177,6 +186,8 @@ const wordmarkLength = [...siteTitle].length;
 			))
 		}
 		<EmDashHead page={pageCtx} />
+		{analyticsConfig?.searchConsoleVerification && <meta name="google-site-verification" content={analyticsConfig.searchConsoleVerification} />}
+		{analyticsConfig?.bingVerification && <meta name="msvalidate.01" content={analyticsConfig.bingVerification} />}
 		{clientRouter && (
 			<script is:inline>
 				// Post-layer popstate guard (scroll restoration contract):
@@ -480,7 +491,7 @@ const wordmarkLength = [...siteTitle].length;
 				</div>
 				<div class="footer__legal">
 					<p>&copy; {year} {siteConfig.legalName}</p>
-					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>{ui.terms}</a> · <a href={localizePath("/privacy", currentLocale)}>{ui.privacy}</a> · <a href="/_emdash/admin" data-astro-reload>Admin</a></p>
+					<p class="footer__terms"><a href={localizePath("/terms", currentLocale)}>{ui.terms}</a> · <a href={localizePath("/privacy", currentLocale)}>{ui.privacy}</a> · <button type="button" data-cookie-settings class="footer__link" style="background:none;border:0;cursor:pointer;font:inherit;padding:0">{isId ? "Pengaturan cookie" : "Cookie settings"}</button> · <a href="/_emdash/admin" data-astro-reload>Admin</a></p>
 					<SocialLinks />
 				</div>
 			</div>
@@ -494,6 +505,7 @@ const wordmarkLength = [...siteTitle].length;
 		</footer>
 		)}
 
+		{analyticsConfig && <Analytics zone={analyticsZone} surface={analyticsSurface} viewerGroup={analyticsViewerGroup} config={analyticsConfig} locale={currentLocale} />}
 		<EmDashBodyEnd page={pageCtx} />
 
 		<script>

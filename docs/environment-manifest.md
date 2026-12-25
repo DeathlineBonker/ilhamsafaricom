@@ -272,3 +272,15 @@ Recovery: deploy/promote the latest version first, then rerun the
 workflow so secret sync passes and the new code uploads. The
 environment may serve the rolled-back-away version briefly during
 recovery.
+
+
+## Analytics (optional, owner-configured)
+
+Analytics ships off. In Manage → Settings → Analytics (owner only),
+fill provider IDs/tokens (GA4, Meta, TikTok, Google Ads, or GTM —
+Direct XOR GTM). Secrets are encrypted at rest and never shown again.
+Staging stays isolated: third parties stay off there unless Meta/
+TikTok test event codes or staging-specific IDs are filled. Verify
+domain ownership in Meta/TikTok/Google before relying on attribution,
+send test events, and have the privacy policy legally reviewed for
+your jurisdiction before production activation.

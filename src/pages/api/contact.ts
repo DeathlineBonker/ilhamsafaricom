@@ -9,6 +9,7 @@ import { validateContactInput } from "../../utils/contact-form";
 import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 import { renderEmailTemplate } from "../../lib/email-outbox";
 import { escapeHtml, fullDateTime } from "../../lib/format";
+import { attributionFromCookies, recordLead } from "../../../plugins/analytics/src/public";
 
 // Public contact form: visitor message -> site inbox through the
 // Mailketing plugin's one site door (sendSiteEmail: EmDash pipeline
@@ -103,7 +104,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
       },
       "site-contact",
     );
-    return apiOk(null);
+    const leadEventId = `lead:${crypto.randomUUID()}`;
+    const attribution = attributionFromCookies(request.headers.get("cookie"));
+    await recordLead({ eventId: leadEventId, email,
+      consent: (attribution as any)?.consent ?? undefined,
+      hostname: new URL(request.url).hostname }).catch(() => {});
+    return apiOk({ event_id: leadEventId });
   } catch (err) {
     if (err instanceof SiteEmailNotConfiguredError) {
       console.error("[contact] email not configured:", err.message);

@@ -19,6 +19,7 @@ export const RATE_LIMITS = {
   // neither shares (or starves) the search/write limits any more.
   createOrder: { binding: "RL_CREATE_ORDER", limit: 10, period: 60 },
   webhook: { binding: "RL_WEBHOOK", limit: 60, period: 60 },
+  analyticsCollect: { binding: "RL_ANALYTICS", limit: 120, period: 60 },
 } as const;
 export type RateLimitKind = keyof typeof RATE_LIMITS;
 

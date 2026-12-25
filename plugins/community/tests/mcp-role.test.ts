@@ -47,7 +47,7 @@ describe("mcp role: capability table is the permission", () => {
     expect(names).not.toContain("get_approval_request");
     for (const name of names)
       expect(name).not.toMatch(/approve|reject|approval/);
-    expect(MANAGE_ROUTES).toHaveLength(14);
+    expect(MANAGE_ROUTES).toHaveLength(15);
     expect(MANAGE_ROUTES).not.toContain("approvals" as never);
     await expect(handleManageRoute("approvals", { action: "list" },
       { id: "owner1", role: 50 })).rejects.toMatchObject({ status: 404 });

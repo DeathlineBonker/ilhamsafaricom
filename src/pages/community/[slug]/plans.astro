@@ -200,7 +200,7 @@ const plansLd = !offersError && plansLdOffers.length ? plansJsonLd({
   <div class="plans" data-visible-count={visible.filter((t) => cardVisibleIn(t.slot, defaultPeriod)).length}>
     {visible.map((tier) => (
       <div class:list={["plan", tier.slot === "premium" && soldSlots.length > 1 && "plan--popular"]}
-        data-plan-slot={tier.slot}
+        data-plan-slot={tier.slot} data-analytics-view={tier.slot} data-analytics-value={offerFor(tier.slot, defaultPeriod)?.price_idr ?? 0}
         data-offer-periods={periodsFor(tier.slot).join(" ")}
         data-keep={keepInEveryPeriod(tier.slot) ? "1" : undefined}
         hidden={!cardVisibleIn(tier.slot, defaultPeriod)}>
@@ -226,7 +226,7 @@ const plansLd = !offersError && plansLdOffers.length ? plansJsonLd({
             {PERIODS.map((period) => (
               <span hidden data-offer-for={period.key} data-offer-id={offerFor(tier.slot, period.key)?.id ?? ""} data-offer-direct={offerFor(tier.slot, period.key) && directOffers.has(offerFor(tier.slot, period.key)!.id) ? "1" : ""}></span>
             ))}
-            <button type="submit" class="plan__join plan__cta" data-plan-cta disabled={!offerFor(tier.slot, defaultPeriod)}>
+            <button type="submit" class="plan__join plan__cta" data-plan-cta data-analytics-cta={`plan:${tier.slot}`} disabled={!offerFor(tier.slot, defaultPeriod)}>
               {ctaLabel(tier.slot)}
             </button>
           </form>
@@ -235,7 +235,7 @@ const plansLd = !offersError && plansLdOffers.length ? plansJsonLd({
           <button type="button" class="plan__join" id="downgrade-standard">Downgrade</button>
         ) : !user || !isActiveMember ? (
           tier.slot === "standard" ? (
-            <a class="plan__join" data-join-cta={tier.slot} data-astro-reload
+            <a class="plan__join" data-join-cta={tier.slot} data-analytics-cta={`join:${tier.slot}`} data-astro-reload
                href={`${COMMUNITY_PATH}/${planDoor}?plan=standard`}>Join</a>
           ) : soldSlots.includes(tier.slot) ? (
             <a class="plan__join" data-join-cta={tier.slot} data-astro-reload
