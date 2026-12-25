@@ -16,7 +16,7 @@ import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed } from "../media/registry";
-import type { BloomLevel, Category, CourseRow, GateFields, LessonRow, ModuleRow } from "../rules";
+import type { BloomLevel, Category, CourseRow, GateFields, LessonRow, ModuleRow, TeaserMode } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
 import { DropdownMenuItem } from "../../../../src/components/ui/dropdown-menu";
@@ -39,11 +39,11 @@ interface CourseForm {
   id: string; title: string; description: string; description_pt?: string;
   gate_tier: string; cover_url: string; status: string;
   outcome: string; prerequisite_course_id: string;
-  bloom: BloomLevel | null; category_ids: string[];
+  bloom: BloomLevel | null; teaser_mode: TeaserMode; category_ids: string[];
 }
 const emptyCourse: CourseForm = {
   id: "", title: "", description: "", description_pt: "", gate_tier: "premium", cover_url: "", status: "draft",
-  outcome: "", prerequisite_course_id: "", bloom: null, category_ids: [],
+  outcome: "", prerequisite_course_id: "", bloom: null, teaser_mode: "first_paragraph", category_ids: [],
 };
 // Lesson rich text is stored as Portable Text only (D6); the editor
 // speaks TipTap JSON, so convert at this boundary both ways.
@@ -248,6 +248,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const [lessonVideo, setLessonVideo] = useState("");
   const [lessonModule, setLessonModule] = useState("");
   const [lessonBloom, setLessonBloom] = useState<BloomLevel | null>(null);
+  const [lessonTeaser, setLessonTeaser] = useState<TeaserMode | null>(null);
   const [lessonJson, setLessonJson] = useState("");
   const [lessonSaved, setLessonSaved] = useState("");
   const [error, setError] = useState("");
@@ -272,7 +273,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
 
   const formDirty = !!form && JSON.stringify(form) !== formSaved;
   const lessonDirty = !!editingLesson &&
-    JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson, lessonBloom]) !== lessonSaved;
+    JSON.stringify([lessonTitle, lessonVideo, lessonModule, lessonJson, lessonBloom, lessonTeaser]) !== lessonSaved;
   const dirty = formDirty || lessonDirty;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -433,7 +434,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     const next: CourseForm = c
       ? { id: c.id, title: c.title, description: c.description, description_pt: c.description_pt ?? "", gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url, status: c.status,
           outcome: c.outcome ?? "", prerequisite_course_id: c.prerequisite_course_id ?? "",
-          bloom: c.bloom ?? null, category_ids: (c.topics ?? []).map((t) => t.id) }
+          bloom: c.bloom ?? null, teaser_mode: c.teaser_mode ?? "first_paragraph",
+          category_ids: (c.topics ?? []).map((t) => t.id) }
       : { ...emptyCourse, gate_tier: isOwner ? emptyCourse.gate_tier : "member" };
     setForm(next);
     setFormSaved(JSON.stringify(next));
@@ -479,7 +481,9 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     [setLessonTitle, setLessonVideo, setLessonModule, setLessonJson].forEach((fn, i) => fn(vals[i]));
     const bloom = lesson === "new" ? null : lesson.bloom ?? null;
     setLessonBloom(bloom);
-    setLessonSaved(JSON.stringify([...vals, bloom]));
+    const teaser = lesson === "new" ? null : lesson.teaser_mode ?? null;
+    setLessonTeaser(teaser);
+    setLessonSaved(JSON.stringify([...vals, bloom, teaser]));
   };
 
   const guardLesson = async (): Promise<boolean> => {
@@ -510,7 +514,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     openLessonState(lesson);
     if (lesson === "new" && moduleId) {
       setLessonModule(moduleId);
-      setLessonSaved(JSON.stringify(["", "", moduleId, "", null]));
+      setLessonSaved(JSON.stringify(["", "", moduleId, "", null, null]));
     }
     onSelect(`${selected}/${lesson === "new" ? "new" : lesson.id}`);
   };
@@ -557,8 +561,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       return;
     }
     const body = existingId
-      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl, bloom: lessonBloom }
-      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl, bloom: lessonBloom };
+      ? { action: "update-lesson", lesson_id: existingId, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl, bloom: lessonBloom, teaser_mode: lessonTeaser }
+      : { action: "create-lesson", course_id: selected, module_id: lessonModule || undefined, title: lessonTitle, body_pt: bodyPt, video_url: videoUrl, bloom: lessonBloom, teaser_mode: lessonTeaser };
     const ok = await act(body, keepOpen ? undefined : "Lesson saved.");
     if (!ok) return;
     // Clear the draft LessonEditor actually wrote (account-bound
@@ -574,7 +578,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       }));
       localStorage.removeItem(`sdq-lesson-draft:${editingLesson === "new" ? `new:${selected}` : editingLesson.id}`);
     } catch { /* ignore */ }
-    setLessonSaved(JSON.stringify([lessonTitle, videoUrl, lessonModule, lessonJson, lessonBloom]));
+    setLessonSaved(JSON.stringify([lessonTitle, videoUrl, lessonModule, lessonJson, lessonBloom, lessonTeaser]));
     if (keepOpen) {
       // Remember the created id without remounting the editor mid-typing.
       if (editingLesson === "new" && ok.id) lessonCreatedId.current = ok.id;
@@ -588,7 +592,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     const timer = setTimeout(() => void saveLesson(true), 1500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lessonTitle, lessonVideo, lessonModule, lessonJson, lessonBloom, lessonDirty]);
+  }, [lessonTitle, lessonVideo, lessonModule, lessonJson, lessonBloom, lessonTeaser, lessonDirty]);
 
   const move = (target: string, targetId: string, direction: string) =>
     void act({ action: "reorder", target, target_id: targetId, direction, course_id: selected || undefined });
@@ -824,6 +828,15 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           </NativeSelect>
         </Field>
       </div>
+      <Field label="Locked lesson teaser" htmlFor="classroom-course-teaser">
+        <NativeSelect id="classroom-course-teaser" value={form.teaser_mode}
+          onChange={(e) => setForm({ ...form, teaser_mode: e.target.value as TeaserMode })}>
+          <option value="first_paragraph">First paragraph</option>
+          <option value="percent_30">First 30%</option>
+          <option value="none">No teaser</option>
+        </NativeSelect>
+      </Field>
+      <p className={mutedClass}>What readers who cannot open a lesson see. Media and video never show in the teaser. Lessons can override this.</p>
       <TopicPicker label="Topics (optional)" topics={courseTopics ?? []}
         selected={form.category_ids}
         onChange={(category_ids) => setForm({ ...form, category_ids })}
@@ -1112,6 +1125,16 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
         <BloomSelect id="classroom-lesson-bloom" label="Bloom level (optional)"
           value={lessonBloom} onChange={setLessonBloom}
           emptyLabel="Inherit from course" />
+        <Field label="Locked teaser" htmlFor="classroom-lesson-teaser">
+          <NativeSelect id="classroom-lesson-teaser" value={lessonTeaser ?? ""}
+            onChange={(e) => setLessonTeaser(
+              (e.target.value || null) as TeaserMode | null)}>
+            <option value="">Inherit from course</option>
+            <option value="first_paragraph">First paragraph</option>
+            <option value="percent_30">First 30%</option>
+            <option value="none">No teaser</option>
+          </NativeSelect>
+        </Field>
       </div>
       {/* Video header decision (phase C, §12.3): kept as the lesson's
           main video (Skool page-video pattern); body media blocks stay

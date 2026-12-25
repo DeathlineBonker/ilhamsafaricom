@@ -10,14 +10,13 @@ import {
   type LevelConfig,
 } from "../rules";
 import {
-  legacyTextToPortable, parsePortableText, portableCharCount, portableToPlain,
-  truncatePortable,
+  legacyTextToPortable, parsePortableText, portableToPlain,
 } from "../portable";
 import { listCategories, listComments, listPosts, getPost } from "../feed";
 import {
   getCourse, getCourseAdmin, getLessonBody, getLessonWithCourse,
   listCourses, listCoursesAdminPage, listLessons, listLessonsAdmin,
-  listModules, orderedLessons, searchCourses, searchResources,
+  listModules, lockedLessonPreview, orderedLessons, searchCourses, searchResources,
 } from "../classroom";
 import { eventForViewer, listEvents } from "../events";
 import {
@@ -268,6 +267,7 @@ export const memberReadHandlers = {
       module_id: lesson.module_id,
       title: lesson.title,
       bloom: lesson.bloom ?? null,
+      teaser_mode: lesson.teaser_mode ?? null,
       gate: gate.gate,
       gate_label: gateLabel(gate.gate),
       allowed: gate.allowed,
@@ -286,13 +286,11 @@ export const memberReadHandlers = {
         },
       };
     }
-    // Denied: server-truncated PT preview only (30% of visible chars,
-    // embeds stripped); full body and video_url never leave the
-    // server (same rule as the course page).
-    const previewPt = pt
-      ? truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
-          .filter((b) => b._type !== "image" && b._type !== "youtube" && b._type !== "media")
-      : [];
+    // Denied: locked teaser only (one owner lockedLessonPreview,
+    // same rule as the course page); full body and video_url never
+    // leave the server.
+    const previewPt = lockedLessonPreview(
+      pt, lesson.teaser_mode, course.teaser_mode);
     const deny = gate.denyReason;
     const cta = deny === "login"
       ? { label: "Sign in", path: `${COMMUNITY_PATH}/sign-in` }
@@ -571,6 +569,7 @@ export function adminCourse(course: Awaited<ReturnType<typeof getCourseAdmin>>) 
     outcome: c.outcome ?? "",
     prerequisite_course_id: c.prerequisite_course_id ?? null,
     bloom: c.bloom ?? null,
+    teaser_mode: c.teaser_mode ?? "first_paragraph",
     topics: c.topics ?? [],
     has_preview: Boolean(c.has_preview),
     gate_tier: c.gate_tier ?? "member",
@@ -656,6 +655,7 @@ export const staffReadHandlers = {
           module_id: l.module_id,
           title: l.title,
           bloom: l.bloom ?? null,
+          teaser_mode: l.teaser_mode ?? null,
           body: pt ? portableToPlain(pt) : "",
           body_pt: pt,
           video_url: l.video_url ?? "",

@@ -322,6 +322,7 @@ export const staffWriteHandlers = {
       outcome: input.outcome,
       prerequisite_course_id: input.prerequisite_course_id,
       bloom: input.bloom,
+      teaser_mode: input.teaser_mode,
       category_ids: input.category_ids,
     });
     await auditMcp(c, "create_course", `course:${out.id}`, reasonOf(input));
@@ -330,6 +331,7 @@ export const staffWriteHandlers = {
       ...(input.prerequisite_course_id !== undefined
         ? { prerequisite_course_id: input.prerequisite_course_id } : {}),
       ...(input.bloom !== undefined ? { bloom: input.bloom } : {}),
+      ...(input.teaser_mode !== undefined ? { teaser_mode: input.teaser_mode } : {}),
       ...(input.category_ids !== undefined
         ? { category_ids: input.category_ids } : {}) };
   },
@@ -704,6 +706,7 @@ export const classroomWriteHandlers = {
       outcome: input.outcome,
       prerequisite_course_id: input.prerequisite_course_id,
       bloom: input.bloom,
+      teaser_mode: input.teaser_mode,
       category_ids: input.category_ids,
     });
     await auditMcp(c, "update_course", `course:${existing.id}`, reasonOf(input));
@@ -848,6 +851,7 @@ export const classroomWriteHandlers = {
       body_pt: input.body_pt,
       video_url: input.video_url,
       bloom: input.bloom,
+      teaser_mode: input.teaser_mode,
     });
     if (gate)
       await setGate("lesson", out.id, {
@@ -858,6 +862,7 @@ export const classroomWriteHandlers = {
     return { ok: true, executed: true, lesson_id: out.id,
       course_id: course.id, module_id: input.module_id ?? null,
       ...(input.bloom !== undefined ? { bloom: input.bloom } : {}),
+      ...(input.teaser_mode !== undefined ? { teaser_mode: input.teaser_mode } : {}),
       ...(gate ? { gate } : {}) };
   },
 
@@ -894,6 +899,7 @@ export const classroomWriteHandlers = {
       // Bloom: undefined keeps the stored level, explicit null
       // clears it (domain semantics, forwarded as-is).
       bloom: input.bloom,
+      teaser_mode: input.teaser_mode,
     });
     if (gate)
       await setGate("lesson", found.lesson.id, {
@@ -907,6 +913,7 @@ export const classroomWriteHandlers = {
       module_id: input.module_id !== undefined
         ? input.module_id : found.lesson.module_id,
       ...(input.bloom !== undefined ? { bloom: input.bloom } : {}),
+      ...(input.teaser_mode !== undefined ? { teaser_mode: input.teaser_mode } : {}),
       ...(gate ? { gate } : {}) };
   },
 

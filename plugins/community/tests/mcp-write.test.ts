@@ -313,6 +313,20 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
         { course_id: "c1", ...patch }), JSON.stringify(patch)).toBe(true);
     expect(ok(writeSchemas.update_lesson,
       { lesson_id: "l1", bloom: null })).toBe(true);
+    // Teaser (Fase 3): three modes + null on course/lesson alike,
+    // junk rejected, teaser-only update satisfies at-least-one.
+    for (const teaser_mode of ["first_paragraph", "percent_30", "none", null]) {
+      expect(ok(writeSchemas.create_course,
+        { title: "C", teaser_mode }), String(teaser_mode)).toBe(true);
+      expect(ok(writeSchemas.create_lesson,
+        { course_id: "c1", title: "L", teaser_mode }), String(teaser_mode)).toBe(true);
+    }
+    expect(ok(writeSchemas.create_course,
+      { title: "C", teaser_mode: "half" })).toBe(false);
+    expect(ok(writeSchemas.update_course,
+      { course_id: "c1", teaser_mode: "none" })).toBe(true);
+    expect(ok(writeSchemas.update_lesson,
+      { lesson_id: "l1", teaser_mode: null })).toBe(true);
     // Outcome max 300, topic ids max 20.
     expect(ok(writeSchemas.create_course,
       { title: "C", outcome: "x".repeat(300) })).toBe(true);
