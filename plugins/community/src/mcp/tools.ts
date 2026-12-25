@@ -300,6 +300,10 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     status: publishStatus,
+    sort_order: z.number().int().min(0).max(100000).optional(),
+    related_course_id: id.nullable().optional(),
+    bloom: bloomSchema,
+    category_ids: categoryIds,
     reason,
   }).strict(),
   create_category: z.object({
@@ -520,6 +524,82 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     confirm_token: confirmToken,
     reason,
   }).strict(),
+  // Fase 4 events/quests parity. Admin reads take no reason,
+  // same as the other staff reads. Update gate is complete or
+  // absent (gate_tier + gate_level together), never a silent
+  // level reset; at least one field must actually change.
+  list_events_admin: z.object({ page }).strict(),
+  get_event_admin: z.object({ event_id: id }).strict(),
+  update_event: z.object({
+    event_id: id,
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(4000).optional(),
+    description_pt: bodyPt,
+    starts_at: z.string().trim().min(1).max(40).optional(),
+    ends_at: z.string().trim().min(1).max(40).optional(),
+    timezone: z.string().trim().min(1).max(60).optional(),
+    location: z.string().trim().max(300).optional(),
+    join_url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Join link must start with https://").optional(),
+    cover_url: coverUrl,
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    capacity: z.number().int().min(0).max(100000).nullable().optional(),
+    status: publishStatus,
+    reason,
+  }).strict().refine(completeGate, gateRefine.message).refine(
+    (v) => ["title", "description", "description_pt", "starts_at",
+      "ends_at", "timezone", "location", "join_url", "cover_url",
+      "gate_tier", "gate_level", "capacity", "status"]
+      .some((k) => (v as any)[k] !== undefined),
+    "at least one event field is required"),
+  delete_event: z.object({
+    event_id: id,
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  list_quests_admin: z.object({ page }).strict(),
+  get_quest_admin: z.object({ quest_id: id }).strict(),
+  list_quest_submissions: z.object({ page }).strict(),
+  update_quest: z.object({
+    quest_id: id,
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(4000).optional(),
+    description_pt: bodyPt,
+    points: z.number().int().min(1).max(1000).optional(),
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    status: publishStatus,
+    sort_order: z.number().int().min(0).max(100000).optional(),
+    related_course_id: id.nullable().optional(),
+    bloom: bloomSchema,
+    category_ids: categoryIds,
+    reason,
+  }).strict().refine(completeGate, gateRefine.message).refine(
+    (v) => ["title", "description", "description_pt", "points",
+      "gate_tier", "gate_level", "status", "sort_order",
+      "related_course_id", "bloom", "category_ids"]
+      .some((k) => (v as any)[k] !== undefined),
+    "at least one quest field is required"),
+  delete_quest: z.object({
+    quest_id: id,
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  reorder_quest: z.object({
+    quest_id: id,
+    direction: z.enum(["up", "down"]),
+    reason,
+  }).strict(),
+  review_quest_submission: z.object({
+    submission_id: id,
+    decision: z.enum(["approved", "rejected"]),
+    review_note: z.string().trim().max(500).optional(),
+    reason,
+  }).strict(),
+  withdraw_quest_submission: z.object({
+    submission_id: id,
+    reason,
+  }).strict(),
   // Fase 2 comprehensive staff tools.
   get_community_settings: empty,
   get_analytics_settings: empty,
@@ -623,6 +703,18 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   rename_category: false,
   reorder_category: false,
   delete_category: true,
+  list_events_admin: false,
+  get_event_admin: false,
+  update_event: true,
+  delete_event: true,
+  list_quests_admin: false,
+  get_quest_admin: false,
+  list_quest_submissions: false,
+  update_quest: true,
+  delete_quest: true,
+  reorder_quest: false,
+  review_quest_submission: true,
+  withdraw_quest_submission: false,
   get_community_settings: false,
   get_analytics_settings: false,
   list_payment_orders: false,
@@ -654,11 +746,11 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   pin_post:
     "Staff: pin (default) or unpin (pinned=false) a published post. At most 3 pinned posts.",
   create_event:
-    "Staff: create a calendar event, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
+    "Editors and the owner only (moderators cannot): create a calendar event, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: editors are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default. Returns the full admin event including join_url.",
   create_course:
     "Staff: create a course, draft by default (status published to publish immediately), with optional outcome (max 300), prerequisite_course_id (nullable), bloom (remember/understand/apply/analyze/evaluate/create, nullable), teaser_mode (locked-lesson teaser default for the course: first_paragraph default, percent_30, or none; null resets to first_paragraph), and category_ids (up to 20 course-topic category ids). An explicit free or premium/vip gate_tier is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_quest:
-    "Staff: create a quest, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
+    "Editors and the owner only (moderators review, they do not create): create a quest, draft by default (status published to publish immediately), with optional sort_order (curated position; omitted appends at the end), related_course_id (nullable), bloom (nullable), and category_ids (up to 20 quest-topic category ids). Setting an explicit free, paid-tier, or level access gate is an owner decision: editors are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default. Returns the full admin quest.",
   create_category:
     "Staff: create a category (label max 60), kind feed (default), course, or quest; course/quest kinds are topic labels only and take no gate fields. For feed, an explicit free, paid-tier, level, or read-only gate is an owner decision: staff are rejected; omitting gate_tier keeps the default and returns the category list.",
   publish_announcement:
@@ -714,6 +806,30 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Staff: move a category one step up or down within its own kind (swaps with the neighbour). At the top/bottom edge it is a no-op. Returns the category list of that kind.",
   delete_category:
     "Staff: delete a category of any kind. Posts in it are kept but become uncategorized, course/quest topic assignments and moderator assignments for it are removed, and the category itself is gone. A first call may return summary + confirm_token and delete nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
+  list_events_admin:
+    "Editors and the owner only: list all events including drafts, 25 per page (page + total/pages/has_next), upcoming first, with status, gate, capacity, going_count, and join_url. Member list_events shows published events only.",
+  get_event_admin:
+    "Editors and the owner only: read one event (draft or published) in full, including description_pt and join_url.",
+  update_event:
+    "Editors and the owner only: update an event title, description (plain or description_pt Portable Text), starts_at/ends_at, timezone, location, join_url, cover_url, capacity (null = unlimited), status draft/published, and/or access gate; omitted fields keep current values. A gate change needs gate_tier + gate_level together and is owner-only: editors are rejected for changing who may access, the owner proceeds directly; editing other fields of a paid-gated event is editor work. Changing or cancelling a published event notifies RSVP-going members.",
+  delete_event:
+    "Editors and the owner only: delete an event with its RSVPs; going members are notified it was cancelled. Editors delete directly in their role, paid gate or not. The owner confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
+  list_quests_admin:
+    "Moderators, editors and the owner: list all quests including drafts, 25 per page (page + total/pages/has_next) in curated order, with status, gate, sort_order, related_course_id, bloom, topics, and submission/approved counts. Member list_quests shows published quests only.",
+  get_quest_admin:
+    "Moderators, editors and the owner: read one quest (draft or published) in full, including description_pt, sort_order, related course, bloom, topics, and counts.",
+  list_quest_submissions:
+    "Moderators, editors and the owner: the pending quest review queue, oldest first, 25 per page (page + total/pages/has_next), with quest, member, body/body_pt, and link per submission. Only pending submissions are listed, exactly like the Manage queue; decided submissions are not shown.",
+  update_quest:
+    "Editors and the owner only: update a quest title, description (plain or description_pt Portable Text), points, status draft/published, sort_order, related_course_id (null clears), bloom (null clears), category_ids (up to 20 quest-topic ids, replaces the topic set; [] clears), and/or access gate; omitted fields keep current values. A gate change needs gate_tier + gate_level together and is owner-only: editors are rejected for changing who may access, the owner proceeds directly.",
+  delete_quest:
+    "Editors and the owner only: delete a quest with its submissions and topic assignments; points already earned stay. Editors delete directly in their role, paid gate or not. The owner confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
+  reorder_quest:
+    "Editors and the owner only: move a quest one step up or down in the curated quest order (swaps with its neighbour and renumbers). At the top/bottom edge it is a no-op and returns moved=false. Returns the new quest order ids.",
+  review_quest_submission:
+    "Moderators, editors and the owner: approve or reject (decision approved/rejected) one pending quest submission, with an optional review_note the member sees. Approval awards the quest points exactly once. Nobody can review their own submission; an already-decided submission is refused.",
+  withdraw_quest_submission:
+    "Withdraw your own pending quest submission (submission_id from list_quests my_submission_id). Only your own still-pending submission can be withdrawn; afterwards you may submit again fresh. Another member's or an already-decided submission is refused.",
   get_community_settings:
     "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
   get_analytics_settings:
@@ -774,6 +890,21 @@ export interface CommunityTool {
  *  (member.ban row covers exactly those actors), confirm is the
  *  owner person only. */
 function toolRequires(name: string): Capability | "owner" | null {
+  // Fase 4 explicit rows (human parity): events are
+  // classroom.manage, quest CRUD quest.manage, quest admin
+  // reads/review quest.review — the staffRead classroom default
+  // below must never swallow the quest reads, and moderators
+  // must not see event/quest creation. Withdraw is member work.
+  if (["create_event", "list_events_admin", "get_event_admin",
+    "update_event", "delete_event"].includes(name))
+    return "classroom.manage";
+  if (["create_quest", "update_quest", "delete_quest",
+    "reorder_quest"].includes(name))
+    return "quest.manage";
+  if (["list_quests_admin", "get_quest_admin",
+    "list_quest_submissions", "review_quest_submission"].includes(name))
+    return "quest.review";
+  if (name === "withdraw_quest_submission") return null;
   if (name in memberReadHandlers || name in memberWriteHandlers)
     return null;
   if (name === "moderate") return "moderation.queue";
@@ -871,6 +1002,18 @@ export const TOOL_PARITY: Record<string, string[]> = {
   rename_category: ["manage:categories:rename"],
   reorder_category: ["manage:categories:reorder"],
   delete_category: ["manage:categories:delete"],
+  list_events_admin: ["manage:events:list"],
+  get_event_admin: ["manage:events:get"],
+  update_event: ["manage:events:update"],
+  delete_event: ["manage:events:delete"],
+  list_quests_admin: ["manage:quests:list"],
+  get_quest_admin: ["manage:quests:get"],
+  list_quest_submissions: ["manage:quests:list"],
+  update_quest: ["manage:quests:update"],
+  delete_quest: ["manage:quests:delete"],
+  reorder_quest: ["manage:quests:update"],
+  review_quest_submission: ["manage:quests:review"],
+  withdraw_quest_submission: ["member:quests"],
   get_community_settings: ["manage:summary:"],
   get_analytics_settings: ["manage:analytics:view"],
   list_payment_orders: ["mcp-only:payment desk list read"],

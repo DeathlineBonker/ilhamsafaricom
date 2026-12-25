@@ -151,3 +151,34 @@ describe("batch D leaderboard rows", () => {
       .toBeGreaterThan(page.indexOf(".top {"));
   });
 });
+
+describe("questInputSchema Fase 4 admin actions", () => {
+  test("list/get/update/delete/review ride the same schema door", () => {
+    for (const action of ["list", "get", "create", "update", "delete"])
+      expect(questInputSchema.parse(
+        { action, id: "q1", title: "Q" }).action).toBe(action);
+    const review = questInputSchema.parse({
+      action: "review", submission_id: "s1", decision: "approved",
+      review_note: "Bagus",
+    });
+    expect(review.decision).toBe("approved");
+    expect(() => questInputSchema.parse(
+      { action: "review", submission_id: "s1", decision: "maybe" }))
+      .toThrow();
+    expect(() => questInputSchema.parse(
+      { action: "reorder", id: "q1" })).toThrow();
+    // Clears are real values: related/bloom null, topics [].
+    const cleared = questInputSchema.parse({
+      action: "update", id: "q1", title: "Q",
+      related_course_id: null, bloom: null, category_ids: [],
+      sort_order: 0,
+    });
+    expect(cleared.related_course_id).toBeNull();
+    expect(cleared.bloom).toBeNull();
+    expect(cleared.category_ids).toEqual([]);
+    // Queue paging rides queue_page, separate from quest page.
+    const list = questInputSchema.parse(
+      { action: "list", page: 1, queue_page: 3 });
+    expect(list.queue_page).toBe(3);
+  });
+});

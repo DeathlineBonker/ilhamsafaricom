@@ -95,13 +95,12 @@ async function freshDb() {
 describe("fase2 oauth registry", () => {
   test("one registry, readOnly flags; no EmDash host registration", () => {
     const tools = communityTools();
-    // 61 + 9 Fase 2 classroom/category parity tools
-    // (set_module_gate, move_course, move_module, bulk_courses,
-    // search_resources, list_categories_admin, rename_category,
-    // reorder_category, delete_category).
-    expect(tools).toHaveLength(70);
+    // 70 + 12 Fase 4 events/quests parity tools (admin list/get
+    // event+quest, update/delete event+quest, submissions queue,
+    // reorder, review, withdraw).
+    expect(tools).toHaveLength(82);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
-    expect(readOnly).toHaveLength(26); // staff settings/analytics/payment reads need write scope
+    expect(readOnly).toHaveLength(31); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
     expect(readOnly).toContain("list_courses_admin");
     // The two new staff reads are readOnly (but privileged:
@@ -110,8 +109,15 @@ describe("fase2 oauth registry", () => {
     expect(readOnly).toContain("list_categories_admin");
     for (const write of ["set_module_gate", "move_course",
       "move_module", "bulk_courses", "rename_category",
-      "reorder_category", "delete_category"])
+      "reorder_category", "delete_category", "update_event",
+      "delete_event", "update_quest", "delete_quest",
+      "reorder_quest", "review_quest_submission",
+      "withdraw_quest_submission"])
       expect(readOnly, write).not.toContain(write);
+    for (const read of ["list_events_admin", "get_event_admin",
+      "list_quests_admin", "get_quest_admin",
+      "list_quest_submissions"])
+      expect(readOnly, read).toContain(read);
     expect(readOnly).not.toContain("create_post");
     expect(readOnly).not.toContain("moderate");
     expect(readOnly).not.toContain("confirm_sensitive_action");
@@ -273,12 +279,30 @@ describe("fase2 cloudflare oauth foundation", () => {
       expect(memberNames, name).not.toContain(name);
       expect(readNames, name).not.toContain(name);
     }
+    // Fase 4: member withdraws own submission, sees no admin tool.
+    expect(memberNames).toContain("withdraw_quest_submission");
+    for (const name of ["create_event", "list_events_admin",
+      "update_event", "delete_event", "create_quest",
+      "list_quests_admin", "list_quest_submissions",
+      "update_quest", "delete_quest", "reorder_quest",
+      "review_quest_submission"])
+      expect(memberNames, name).not.toContain(name);
     const moderator = await resolveMcpCaller("person-moderator", db, deps);
     const moderatorNames = visibleTools(moderator, "write")
       .map((t) => t.name);
     for (const name of categoryTools)
       expect(moderatorNames, name).toContain(name);
     for (const name of classroomTools)
+      expect(moderatorNames, name).not.toContain(name);
+    // Fase 4 moderator: quest review/admin reads yes, event and
+    // quest CRUD no (human parity).
+    for (const name of ["list_quests_admin", "get_quest_admin",
+      "list_quest_submissions", "review_quest_submission"])
+      expect(moderatorNames, name).toContain(name);
+    for (const name of ["create_event", "list_events_admin",
+      "get_event_admin", "update_event", "delete_event",
+      "create_quest", "update_quest", "delete_quest",
+      "reorder_quest"])
       expect(moderatorNames, name).not.toContain(name);
     const editor = await resolveMcpCaller("person-editor", db, deps);
     const editorNames = visibleTools(editor, "write").map((t) => t.name);
@@ -288,12 +312,18 @@ describe("fase2 cloudflare oauth foundation", () => {
     expect(editorNames).toContain("payment_order_action");
     for (const name of [...classroomTools, ...categoryTools])
       expect(editorNames, name).toContain(name);
+    for (const name of ["create_event", "list_events_admin",
+      "get_event_admin", "update_event", "delete_event",
+      "create_quest", "list_quests_admin", "get_quest_admin",
+      "list_quest_submissions", "update_quest", "delete_quest",
+      "reorder_quest", "review_quest_submission"])
+      expect(editorNames, name).toContain(name);
     expect(editorNames).not.toContain("get_analytics_settings");
     expect(editorNames).not.toContain("update_analytics_settings");
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(70);
+    expect(ownerNames).toHaveLength(82);
     expect(ownerNames).toContain("update_analytics_settings");
   });
 

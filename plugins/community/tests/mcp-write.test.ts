@@ -1,5 +1,7 @@
 // @ts-ignore bun:test types are supplied by Bun.
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
+// @ts-ignore - bun:sqlite is supplied by Bun.
+import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import {
   assertClassroomManagerCaller, assertWriteScope,
@@ -7,7 +9,12 @@ import {
   type Caller,
 } from "../src/mcp/guard";
 import { normalizeLessonBody } from "../src/classroom";
-import { staffReadHandlers } from "../src/mcp/member-read";
+import {
+  memberReadHandlers, staffReadHandlers,
+} from "../src/mcp/member-read";
+import {
+  __resetSchemaReadyForTests, ensureSchema,
+} from "../src/schema";
 import {
   canonicalJson, payloadHash, sensitivePayloadSchemas,
   CONFIRM_TTL_MS, SENSITIVE_ACTIONS,
@@ -35,11 +42,15 @@ const caps = (s: string) => new Set(
 
 const STAGE1 = [
   "create_post", "create_comment", "toggle_like", "rsvp_event",
-  "submit_quest", "mark_lesson_done", "update_email_preferences",
+  "submit_quest", "withdraw_quest_submission",
+  "mark_lesson_done", "update_email_preferences",
 ];
 const STAGE2 = [
-  "moderate", "pin_post", "create_event", "create_course",
-  "create_quest", "create_category", "rename_category",
+  "moderate", "pin_post", "create_event", "update_event",
+  "delete_event", "create_course",
+  "create_quest", "update_quest", "delete_quest",
+  "reorder_quest", "review_quest_submission",
+  "create_category", "rename_category",
   "reorder_category", "delete_category", "publish_announcement",
   "upload_asset", "update_community_settings",
   "update_analytics_settings", "payment_order_action",
@@ -54,6 +65,8 @@ const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
 const STAFF_READ = [
   "list_courses_admin", "get_course_admin",
   "search_resources", "list_categories_admin",
+  "list_events_admin", "get_event_admin",
+  "list_quests_admin", "get_quest_admin", "list_quest_submissions",
 ];
 const CLASSROOM_WRITE = [
   "update_course", "set_course_gate", "set_lesson_gate",
@@ -65,23 +78,23 @@ const CLASSROOM_WRITE = [
 ];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 7 member + 17 staff + 4 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
+  test("exactly 8 member + 23 staff + 9 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...STAFF_READ].sort());
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
-    // Fase 2: 9 new tools (3 category writes, 2 staff reads,
-    // set_module_gate/move_course/move_module/bulk_courses).
+    // Fase 4: 12 new tools (5 staff reads, update/delete
+    // event+quest, reorder, review, withdraw) on top of Fase 2.
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(48);
-    expect(Object.keys(writeSchemas)).toHaveLength(48);
+    expect(tools).toHaveLength(60);
+    expect(Object.keys(writeSchemas)).toHaveLength(60);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(70); // 22 member reads + 48 above
+    expect(all).toHaveLength(82); // 22 member reads + 60 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -92,6 +105,19 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of ["search_resources", "set_module_gate",
       "move_course", "move_module", "bulk_courses"])
       expect(byName.get(t)?.requires, t).toBe("classroom.manage");
+    // Fase 4 capability rows: events classroom.manage, quest
+    // CRUD quest.manage, quest reads/review quest.review.
+    for (const t of ["create_event", "list_events_admin",
+      "get_event_admin", "update_event", "delete_event"])
+      expect(byName.get(t)?.requires, t).toBe("classroom.manage");
+    for (const t of ["create_quest", "update_quest",
+      "delete_quest", "reorder_quest"])
+      expect(byName.get(t)?.requires, t).toBe("quest.manage");
+    for (const t of ["list_quests_admin", "get_quest_admin",
+      "list_quest_submissions", "review_quest_submission"])
+      expect(byName.get(t)?.requires, t).toBe("quest.review");
+    expect(byName.get("withdraw_quest_submission")?.requires)
+      .toBeNull();
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.input).toBe(
@@ -140,6 +166,10 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     // writes false; gate/status/delete/bulk class true.
     for (const t of ["list_courses_admin", "get_course_admin",
       "search_resources", "list_categories_admin",
+      "list_events_admin", "get_event_admin",
+      "list_quests_admin", "get_quest_admin",
+      "list_quest_submissions", "reorder_quest",
+      "withdraw_quest_submission",
       "create_module", "rename_module", "create_lesson",
       "update_lesson", "reorder_lessons", "move_lesson",
       "move_course", "move_module",
@@ -151,7 +181,9 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of ["update_course", "set_course_gate",
       "set_lesson_gate", "set_module_gate", "delete_module",
       "delete_lesson", "delete_course", "bulk_courses",
-      "delete_category", "update_community_settings",
+      "delete_category", "update_event", "delete_event",
+      "update_quest", "delete_quest", "review_quest_submission",
+      "update_community_settings",
       "update_analytics_settings", "payment_order_action"])
       expect(writeDestructive[t as keyof typeof writeDestructive], t).toBe(true);
     expect(writeDestructive.create_category).toBe(false);
@@ -160,6 +192,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(Object.entries(writeDestructive)
       .filter(([, v]) => v).map(([k]) => k).sort()).toEqual([
       "moderate", "create_event", "create_course", "create_quest",
+      "update_event", "delete_event", "update_quest",
+      "delete_quest", "review_quest_submission",
       "publish_announcement", "update_course", "set_course_gate",
       "set_lesson_gate", "delete_module", "delete_lesson",
       "delete_course", "set_module_gate", "bulk_courses",
@@ -190,7 +224,24 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
         prerequisite_course_id: "c0", bloom: "apply",
         category_ids: ["cat1"],
       },
-      create_quest: { title: "Quest" },
+      create_quest: { title: "Quest", sort_order: 3,
+        related_course_id: "c1", bloom: "apply",
+        category_ids: ["cat1"] },
+      list_events_admin: { page: 1 },
+      get_event_admin: { event_id: "e1" },
+      update_event: { event_id: "e1", title: "Live 2",
+        gate_tier: "member", gate_level: 0, capacity: null },
+      delete_event: { event_id: "e1" },
+      list_quests_admin: { page: 1 },
+      get_quest_admin: { quest_id: "q1" },
+      list_quest_submissions: { page: 1 },
+      update_quest: { quest_id: "q1", points: 25,
+        related_course_id: null, bloom: null, category_ids: [] },
+      delete_quest: { quest_id: "q1" },
+      reorder_quest: { quest_id: "q1", direction: "up" },
+      review_quest_submission: { submission_id: "s1",
+        decision: "rejected", review_note: "Coba lagi" },
+      withdraw_quest_submission: { submission_id: "s1" },
       create_category: { label: "Wins", kind: "course" },
       rename_category: { category_id: "cat1", label: "Wins 2" },
       reorder_category: { category_id: "cat1", direction: "up" },
@@ -415,8 +466,12 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
 
   test("draft defaults and announcement no-email are wired", () => {
     const w = writeSrc();
-    expect(w).toContain('createEvent({ status: "draft"');
-    expect(w).toContain('status: input.status ?? "draft"');
+    // Fase 4: event/quest create ride the Manage door with the
+    // draft default in the body, never a direct domain writer.
+    expect(w).not.toContain("createEvent(");
+    expect(w).not.toContain("createQuest(");
+    expect(w.match(/action: "create", status: "draft"/g))
+      .toHaveLength(2);
     expect(/suppressEmail:\s*true/.test(w)).toBe(true);
     expect(w).toContain('category_slug: "announcements"');
     expect(src("plugins/community/src/feed.ts"))
@@ -465,11 +520,11 @@ describe("mcp write gates and audit", () => {
     const w = writeSrc();
     // via=mcp detail guarded in mcp-role.test.ts.
     expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
-    // 7 member + 14 staff writes (17 staff handlers minus the 3
+    // 8 member + 20 staff writes (23 staff handlers minus the 3
     // settings/payment reads) + 18 classroom handlers each audit
     // executed writes; owner delete/bulk previews audit via
     // confirmStep. Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(39);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(46);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
@@ -493,12 +548,13 @@ describe("mcp write gates and audit", () => {
     const mr = src("plugins/community/src/mcp/member-read.ts");
     for (const fn of [
       "createPost(", "createComment(", "toggleLike(", "setRsvp(",
-      "submitQuest(", "toggleProgress(", "updatePrefs(", "moderate(",
-      "setPinned(", "createEvent(", "createCourse(", "createQuest(",
-      // Fase 2 category writes go through the one Manage
-      // categories door (manageCategory -> handleManageRoute),
-      // never a direct/parallel category writer.
-      "manageCategory(", "handleManageRoute(", "findCategory(",
+      "submitQuest(", "withdrawQuest(", "toggleProgress(",
+      "updatePrefs(", "moderate(",
+      "setPinned(", "createCourse(",
+      // Fase 2/4 writes go through the one Manage door
+      // (manageCategory/manageDoor -> handleManageRoute in
+      // guard.ts), never a direct/parallel writer.
+      "manageCategory(", "manageDoor(", "findCategory(",
       "assertCourseTaxonomy(",
       // P0-C + Fase 2 classroom domain doors (no parallel
       // implementation): setGate covers course/lesson/module
@@ -512,8 +568,12 @@ describe("mcp write gates and audit", () => {
       // Share links resolve through the one path builders.
       "coursePath(", "modulePath(", "lessonPath(",
     ]) expect(calls(w + mr).has(fn.slice(0, -1)), fn).toBe(true);
-    // The old direct category writer is dead in MCP write.
+    // The old direct writers are dead in MCP write: category,
+    // event, and quest creation all ride the Manage door.
     expect(calls(w).has("createCategory")).toBe(false);
+    expect(calls(w).has("createEvent")).toBe(false);
+    expect(calls(w).has("createQuest")).toBe(false);
+    expect(calls(guardSrc()).has("handleManageRoute")).toBe(true);
     // Taxonomy fields forward to the domain doors as-is
     // (undefined keeps, explicit null/[] clears).
     for (const field of ["outcome: input.outcome",
@@ -523,8 +583,10 @@ describe("mcp write gates and audit", () => {
     // Topic filter + resource search + category admin list ride
     // the same server doors as Manage.
     expect(mr.includes("topic_id: input.topic_id")).toBe(true);
-    expect(mr.includes('handleManageRoute("categories"')).toBe(true);
-    expect(w.includes('handleManageRoute("categories"')).toBe(true);
+    expect(mr.includes('manageDoor(c, "categories"')).toBe(true);
+    expect(w.includes('manageDoor(c, "categories"')).toBe(true);
+    expect(w.includes('manageDoor(c, "events"')).toBe(true);
+    expect(w.includes('manageDoor(c, "quests"')).toBe(true);
     const s = sensitiveSrc();
     for (const fn of [
       "assignTier(", "revokeTier(", "setStatus(", "issueSanction(",
@@ -693,9 +755,11 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     // same staff+scope+rate triple; admin reads re-check their
     // handler gate (classroom.manage, category admin staff).
     expect(w.match(/await classroomGate\(c, ctx\)/g)).toHaveLength(1 + 18);
-    // pin/event/quest + create/rename/reorder/delete category +
-    // announcement.
-    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(8);
+    // pin + create/rename/reorder/delete category +
+    // announcement. Fase 4 event/quest tools ride capabilityGate
+    // (classroom.manage/quest.manage/quest.review), not staffGate.
+    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(6);
+    expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(8);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
       .toHaveLength(7);
@@ -727,7 +791,8 @@ describe("mcp classroom Editor tools (P0-C)", () => {
       .map((m) => m[1]);
     expect([...confirmTools].sort()).toEqual([
       "bulk_courses", "delete_category", "delete_course",
-      "delete_lesson", "delete_module",
+      "delete_event", "delete_lesson", "delete_module",
+      "delete_quest",
     ].sort());
     expect(w.includes("they become ungrouped in the same course")).toBe(true);
     expect(w.includes("lessons_ungrouped")).toBe(true);
@@ -867,5 +932,375 @@ describe("batch2 email preferences: two toggles only", () => {
       expect(d, name).toContain("announcements");
       expect(d, name).toContain("cannot be turned off");
     }
+  });
+});
+
+// ---------- Fase 4 behavior: real SQLite as D1 ----------
+// Handler maps are typed by their narrowest signature; the
+// runtime door always passes (caller, input, ctx).
+const W = staffWriteHandlers as any;
+const SR = staffReadHandlers as any;
+const MR = memberReadHandlers as any;
+const MW = memberWriteHandlers as any;
+
+// Handlers run against the real schema + Manage doors; only the
+// Workers env binding is mocked (DB + rate-limit stub), the same
+// fixture shape as mcp-stage5-member.test.ts.
+const envHolder: { db: any } = { db: null };
+mock.module("virtual:emdash/env", () => ({
+  env: new Proxy({}, {
+    get: (_t, key) => key === "DB" ? envHolder.db
+      : String(key).startsWith("RL_")
+        ? { limit: async () => ({ success: true }) } : undefined,
+  }),
+}));
+afterAll(() => {
+  envHolder.db = null;
+  __resetSchemaReadyForTests();
+});
+
+function d1(db: any): any {
+  return {
+    prepare(query: string) {
+      let binds: unknown[] = [];
+      const stmt: any = {
+        bind: (...v: unknown[]) => { binds = v; return stmt; },
+        first: async () => db.query(query).get(...binds) ?? null,
+        all: async () => ({ results: db.query(query).all(...binds) }),
+        run: async () => {
+          const r = db.query(query).run(...binds);
+          return { meta: { changes: r.changes } };
+        },
+      };
+      return stmt;
+    },
+  };
+}
+
+async function freshDb() {
+  const raw = new Database(":memory:");
+  envHolder.db = d1(raw);
+  __resetSchemaReadyForTests();
+  await ensureSchema(envHolder.db);
+  const now = new Date().toISOString();
+  const member = (personId: string, role = "member") =>
+    raw.query(`INSERT INTO community_memberships
+      (id, community_id, user_id, email, status, joined_at, role, ba_user_id)
+      VALUES (?, 'sdq', ?, ?, 'active', ?, ?, ?)`)
+      .run(`sdq:${personId}`, personId, `${personId}@example.com`,
+        now, role, `ba:${personId}`);
+  member("owner1"); member("ed", "editor"); member("mod", "moderator");
+  member("mem"); member("mem2");
+  raw.query("UPDATE community SET owner_user_id = 'owner1' WHERE id = 'sdq'")
+    .run();
+  const caller = (personId: string, role: number): Caller => ({
+    userId: personId, personId, role, staff: role >= 20,
+    community: {
+      id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
+      visibility: "public", cover_url: "", join_mode: "open",
+      moderation_default: "first_time", post_min_level: 0,
+      comment_min_level: 0, leaderboard_min_level: 0,
+      owner_user_id: "owner1",
+    },
+    status: "active", activeMember: true,
+    gate: {
+      activeMember: true, tier: "standard", tier_expires_at: null,
+      points: 0, level: 1, overrides: new Set(), read_only: false,
+      pending_tier: null, pending_starts_at: null,
+    },
+  } as Caller);
+  return {
+    raw,
+    owner: caller("owner1", 50), ed: caller("ed", 40),
+    mod: caller("mod", 20), mem: caller("mem", 10),
+    mem2: caller("mem2", 10),
+    ctx: { tokenScopes: ["mcp:write"] },
+  };
+}
+const isoDays = (days: number) =>
+  new Date(Date.now() + days * 86400000).toISOString();
+const forbidden = { code: "FORBIDDEN" };
+
+describe("operator Fase 4 events behavior (real DB)", () => {
+  test("draft admin-only, merge update keeps fields, publish, gate owner-only", async () => {
+    const { ed, mod, mem, owner, ctx } = await freshDb();
+    const created: any = await W.create_event(ed, {
+      title: "Live Q&A", description: "Bawa pertanyaan",
+      starts_at: isoDays(7), ends_at: isoDays(7.04),
+      location: "Online", join_url: "https://meet.example/secret",
+      capacity: 30,
+    }, ctx);
+    expect(created.status).toBe("draft");
+    expect(created.event.join_url).toBe("https://meet.example/secret");
+    const id = created.id;
+    // Draft visible to editor admin list, invisible to members.
+    const adminList: any = await SR
+      .list_events_admin(ed, {}, ctx);
+    expect(adminList.events.map((e: any) => e.id)).toContain(id);
+    const memberList: any = await MR
+      .list_events(mem, {}, ctx);
+    expect(memberList.events.map((e: any) => e.id)).not.toContain(id);
+    await expect(MR.get_event(mem, { event_id: id }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Moderator: no event create/admin read/update/delete.
+    await expect(W.create_event(mod, {
+      title: "X", starts_at: isoDays(1), ends_at: isoDays(1.04),
+    }, ctx)).rejects.toMatchObject(forbidden);
+    await expect(SR.list_events_admin(mod, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    await expect(W.update_event(mod,
+      { event_id: id, title: "Y" }, ctx)).rejects.toMatchObject(forbidden);
+    await expect(W.delete_event(mod,
+      { event_id: id }, ctx)).rejects.toMatchObject(forbidden);
+    // Merge-before-update: title only keeps the rest.
+    const updated: any = await W.update_event(ed,
+      { event_id: id, title: "Live Q&A 2" }, ctx);
+    expect(updated.event).toMatchObject({
+      title: "Live Q&A 2", location: "Online",
+      join_url: "https://meet.example/secret", capacity: 30,
+      status: "draft", description: "Bawa pertanyaan",
+    });
+    // Gate change is owner-only; editor rejected, owner proceeds.
+    await expect(W.update_event(ed, {
+      event_id: id, gate_tier: "premium", gate_level: 0,
+    }, ctx)).rejects.toMatchObject(forbidden);
+    const gated: any = await W.update_event(owner, {
+      event_id: id, gate_tier: "premium", gate_level: 0,
+      status: "published",
+    }, ctx);
+    expect(gated.event.gate_tier).toBe("premium");
+    expect(gated.event.status).toBe("published");
+    // Editor edits other fields of the paid event directly.
+    const retitled: any = await W.update_event(ed,
+      { event_id: id, title: "Live Q&A 3" }, ctx);
+    expect(retitled.event.gate_tier).toBe("premium");
+    // Capacity null clears to unlimited.
+    const uncapped: any = await W.update_event(ed,
+      { event_id: id, capacity: null }, ctx);
+    expect(uncapped.event.capacity).toBeNull();
+    await expect(W.update_event(ed,
+      { event_id: "missing", title: "Z" }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  test("delete: editor direct even paid, owner confirms first", async () => {
+    const { ed, owner, ctx, raw } = await freshDb();
+    const paid: any = await W.create_event(owner, {
+      title: "Paid Live", starts_at: isoDays(3), ends_at: isoDays(3.04),
+      gate_tier: "premium", gate_level: 0, status: "published",
+    }, ctx);
+    const deleted: any = await W.delete_event(ed,
+      { event_id: paid.id }, ctx);
+    expect(deleted).toMatchObject({ executed: true, deleted: true });
+    await expect(SR.get_event_admin(ed,
+      { event_id: paid.id }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Owner: preview deletes nothing, confirm executes.
+    const own: any = await W.create_event(owner, {
+      title: "Owner Live", starts_at: isoDays(4), ends_at: isoDays(4.04),
+    }, ctx);
+    const preview: any = await W.delete_event(owner,
+      { event_id: own.id }, ctx);
+    expect(preview.executed).toBe(false);
+    expect(preview.requires_confirmation).toBe(true);
+    const still: any = await SR.get_event_admin(owner,
+      { event_id: own.id }, ctx);
+    expect(still.event.id).toBe(own.id);
+    const done: any = await W.delete_event(owner, {
+      event_id: own.id, confirm_token: preview.confirm_token,
+    }, ctx);
+    expect(done).toMatchObject({ executed: true, deleted: true });
+    const audits = raw.query(
+      "SELECT action FROM community_admin_log WHERE action LIKE 'mcp.%'")
+      .all() as { action: string }[];
+    expect(audits.map((a) => a.action)).toContain("mcp.delete_event");
+    expect(audits.map((a) => a.action)).toContain("mcp.create_event");
+  });
+});
+
+describe("operator Fase 4 quests behavior (real DB)", () => {
+  test("complete create, draft admin-only, merge + clears, moderator CRUD refused", async () => {
+    const { ed, mod, mem, ctx } = await freshDb();
+    const course: any = await W.create_course(ed,
+      { title: "Fokus" }, ctx);
+    const catOut: any = await W.create_category(ed,
+      { label: "Disiplin", kind: "quest" }, ctx);
+    const topic = catOut.categories.find(
+      (c: any) => c.label === "Disiplin");
+    const created: any = await W.create_quest(ed, {
+      title: "Quest Fokus", description: "Kerjakan 25 menit",
+      points: 25, sort_order: 5, related_course_id: course.id,
+      bloom: "apply", category_ids: [topic.id],
+    }, ctx);
+    expect(created.status).toBe("draft");
+    expect(created.quest).toMatchObject({
+      title: "Quest Fokus", points: 25, sort_order: 5,
+      related_course_id: course.id, bloom: "apply",
+    });
+    expect(created.quest.topics.map((t: any) => t.id)).toEqual([topic.id]);
+    const id = created.id;
+    // Draft: admin list (moderator included) yes, member list no.
+    const adminList: any = await SR
+      .list_quests_admin(mod, {}, ctx);
+    expect(adminList.quests.map((q: any) => q.id)).toContain(id);
+    const memberList: any = await MR
+      .list_quests(mem, {}, ctx);
+    expect(memberList.quests.map((q: any) => q.id)).not.toContain(id);
+    await expect(SR.list_quests_admin(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Moderator CRUD refused at the handler, review door open.
+    await expect(W.create_quest(mod,
+      { title: "X" }, ctx)).rejects.toMatchObject(forbidden);
+    await expect(W.update_quest(mod,
+      { quest_id: id, title: "Y" }, ctx)).rejects.toMatchObject(forbidden);
+    await expect(W.delete_quest(mod,
+      { quest_id: id }, ctx)).rejects.toMatchObject(forbidden);
+    await expect(W.reorder_quest(mod,
+      { quest_id: id, direction: "up" }, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Merge: points only keeps title/bloom/topics/related/sort.
+    const updated: any = await W.update_quest(ed,
+      { quest_id: id, points: 30 }, ctx);
+    expect(updated.quest).toMatchObject({
+      title: "Quest Fokus", points: 30, sort_order: 5,
+      related_course_id: course.id, bloom: "apply",
+    });
+    expect(updated.quest.topics).toHaveLength(1);
+    // Explicit clears clear; publish in the same call.
+    const cleared: any = await W.update_quest(ed, {
+      quest_id: id, related_course_id: null, bloom: null,
+      category_ids: [], status: "published",
+    }, ctx);
+    expect(cleared.quest).toMatchObject({
+      related_course_id: null, bloom: null, topics: [],
+      status: "published", points: 30,
+    });
+    const memberAfter: any = await MR
+      .list_quests(mem, {}, ctx);
+    expect(memberAfter.quests.map((q: any) => q.id)).toContain(id);
+  });
+
+  test("reorder swaps neighbour, edge is honest no-op", async () => {
+    const { ed, ctx } = await freshDb();
+    const ids: string[] = [];
+    for (const [i, title] of ["A", "B", "C"].entries()) {
+      const out: any = await W.create_quest(ed,
+        { title, sort_order: (i + 1) * 10 }, ctx);
+      ids.push(out.id);
+    }
+    const edge: any = await W.reorder_quest(ed,
+      { quest_id: ids[0], direction: "up" }, ctx);
+    expect(edge.moved).toBe(false);
+    expect(edge.quest_ids).toEqual(ids);
+    const moved: any = await W.reorder_quest(ed,
+      { quest_id: ids[1], direction: "up" }, ctx);
+    expect(moved.moved).toBe(true);
+    expect(moved.quest_ids).toEqual([ids[1], ids[0], ids[2]]);
+    const list: any = await SR
+      .list_quests_admin(ed, {}, ctx);
+    expect(list.quests.map((q: any) => q.id))
+      .toEqual([ids[1], ids[0], ids[2]]);
+    const down: any = await W.reorder_quest(ed,
+      { quest_id: ids[1], direction: "down" }, ctx);
+    expect(down.moved).toBe(true);
+    expect(down.quest_ids).toEqual(ids);
+    await expect(W.reorder_quest(ed,
+      { quest_id: "missing", direction: "up" }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  test("delete quest: editor direct, owner confirms", async () => {
+    const { ed, owner, ctx } = await freshDb();
+    const a: any = await W.create_quest(ed,
+      { title: "Hapus A" }, ctx);
+    const deleted: any = await W.delete_quest(ed,
+      { quest_id: a.id }, ctx);
+    expect(deleted).toMatchObject({ executed: true, deleted: true });
+    const b: any = await W.create_quest(owner,
+      { title: "Hapus B" }, ctx);
+    const preview: any = await W.delete_quest(owner,
+      { quest_id: b.id }, ctx);
+    expect(preview.executed).toBe(false);
+    const done: any = await W.delete_quest(owner, {
+      quest_id: b.id, confirm_token: preview.confirm_token,
+    }, ctx);
+    expect(done).toMatchObject({ executed: true, deleted: true });
+    await expect(SR.get_quest_admin(ed,
+      { quest_id: b.id }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  test("review queue, withdraw own pending only, approve/reject, no self-review", async () => {
+    const { ed, mod, mem, mem2, ctx, raw } = await freshDb();
+    const quest: any = await W.create_quest(ed,
+      { title: "Quest Review", points: 15, status: "published" }, ctx);
+    const sub: any = await MW.submit_quest(mem,
+      { quest_id: quest.id, body: "Selesai 25 menit" }, ctx);
+    expect(sub.status).toBe("pending");
+    // Queue: moderator sees it with parsed body; member cannot.
+    const queue: any = await SR
+      .list_quest_submissions(mod, {}, ctx);
+    expect(queue.status).toBe("pending");
+    expect(queue.total).toBe(1);
+    expect(queue.submissions[0]).toMatchObject({
+      id: sub.id, quest_id: quest.id, user_id: "mem",
+      status: "pending",
+    });
+    expect(queue.submissions[0].body_pt).not.toBeNull();
+    await expect(SR.list_quest_submissions(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Withdraw: another member cannot, the owner can.
+    await expect(MW.withdraw_quest_submission(mem2,
+      { submission_id: sub.id }, ctx))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    const withdrawn: any = await memberWriteHandlers
+      .withdraw_quest_submission(mem, { submission_id: sub.id }, ctx);
+    expect(withdrawn).toMatchObject({ executed: true, withdrawn: true });
+    const empty: any = await SR
+      .list_quest_submissions(mod, {}, ctx);
+    expect(empty.total).toBe(0);
+    // Resubmit, moderator rejects with a note.
+    const sub2: any = await MW.submit_quest(mem,
+      { quest_id: quest.id, body: "Coba lagi" }, ctx);
+    const rejected: any = await staffWriteHandlers
+      .review_quest_submission(mod, {
+        submission_id: sub2.id, decision: "rejected",
+        review_note: "Kurang detail",
+      }, ctx);
+    expect(rejected).toMatchObject({ executed: true, status: "rejected" });
+    // Decided submission cannot be withdrawn or reviewed again.
+    await expect(MW.withdraw_quest_submission(mem,
+      { submission_id: sub2.id }, ctx))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(W.review_quest_submission(mod, {
+      submission_id: sub2.id, decision: "approved",
+    }, ctx)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    // Resubmit after rejection, editor approves: points land.
+    const sub3: any = await MW.submit_quest(mem,
+      { quest_id: quest.id, body: "Detail lengkap" }, ctx);
+    const approved: any = await staffWriteHandlers
+      .review_quest_submission(ed, {
+        submission_id: sub3.id, decision: "approved",
+      }, ctx);
+    expect(approved).toMatchObject({ executed: true, status: "approved" });
+    const points = raw.query(
+      "SELECT points_total FROM community_memberships WHERE user_id = 'mem'")
+      .get() as { points_total: number };
+    expect(points.points_total).toBe(15);
+    // Self-review refused: moderator submits, cannot review own.
+    const quest2: any = await W.create_quest(ed,
+      { title: "Quest Mod", status: "published" }, ctx);
+    const ownSub: any = await MW.submit_quest(mod,
+      { quest_id: quest2.id, body: "Punya mod" }, ctx);
+    await expect(W.review_quest_submission(mod, {
+      submission_id: ownSub.id, decision: "approved",
+    }, ctx)).rejects.toMatchObject(forbidden);
+    const audits = raw.query(
+      "SELECT action FROM community_admin_log WHERE action LIKE 'mcp.%'")
+      .all() as { action: string }[];
+    for (const action of ["mcp.review_quest_submission",
+      "mcp.withdraw_quest_submission", "mcp.create_quest",
+      "mcp.submit_quest"])
+      expect(audits.map((a) => a.action), action).toContain(action);
   });
 });

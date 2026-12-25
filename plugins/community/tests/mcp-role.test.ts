@@ -101,7 +101,8 @@ describe("mcp role: capability table is the permission", () => {
       .map((m) => m[1]);
     expect(confirmCalls.sort()).toEqual(
       ["bulk_courses", "delete_category", "delete_course",
-        "delete_lesson", "delete_module"]);
+        "delete_event", "delete_lesson", "delete_module",
+        "delete_quest"]);
     // Bulk: owner-only iff ANY target is paid/level-gated; every
     // id resolves before the preview, so a missing course fails
     // the whole call with zero execution (no partial bulk).
@@ -197,7 +198,7 @@ describe("operator Fase 2 tool visibility matrix", () => {
   ];
 
   test("requires + annotation pin per Fase 2 tool", () => {
-    expect(communityTools()).toHaveLength(70);
+    expect(communityTools()).toHaveLength(82);
     for (const name of classroomTools)
       expect(byName.get(name)?.requires, name).toBe("classroom.manage");
     for (const name of categoryTools)
@@ -355,5 +356,140 @@ describe("operator Fase 2 write schemas (taxonomy/category/bulk)", () => {
       { topic_id: "t1" }).success).toBe(true);
     expect(writeSchemas.get_course_admin.safeParse(
       { course_id: "c1", search: "intro" }).success).toBe(true);
+  });
+});
+
+describe("operator Fase 4 events/quests visibility matrix", () => {
+  const caller = (over: Partial<Caller> = {}): Caller => ({
+    userId: "u1", personId: "u1", door: "community-token",
+    role: 10, staff: false,
+    community: {
+      id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
+      visibility: "public", cover_url: "", join_mode: "open",
+      moderation_default: "first_time", post_min_level: 0,
+      comment_min_level: 0, leaderboard_min_level: 0,
+      owner_user_id: "owner1",
+    },
+    status: "active", activeMember: true,
+    gate: {
+      activeMember: true, tier: "standard", tier_expires_at: null,
+      points: 0, level: 1, overrides: new Set(), read_only: false,
+      pending_tier: null, pending_starts_at: null,
+    },
+    ...over,
+  });
+  const byName = new Map(communityTools().map((t) => [t.name, t]));
+  const visible = (name: string, c: Caller) =>
+    toolVisibleToCaller(byName.get(name)!, c);
+  // Human parity rows: events classroom.manage, quest CRUD
+  // quest.manage, quest admin reads/review quest.review.
+  const eventTools = ["create_event", "list_events_admin",
+    "get_event_admin", "update_event", "delete_event"];
+  const questManageTools = ["create_quest", "update_quest",
+    "delete_quest", "reorder_quest"];
+  const questReviewTools = ["list_quests_admin", "get_quest_admin",
+    "list_quest_submissions", "review_quest_submission"];
+
+  test("requires + annotation pin per Fase 4 tool", () => {
+    for (const name of eventTools)
+      expect(byName.get(name)?.requires, name).toBe("classroom.manage");
+    for (const name of questManageTools)
+      expect(byName.get(name)?.requires, name).toBe("quest.manage");
+    for (const name of questReviewTools)
+      expect(byName.get(name)?.requires, name).toBe("quest.review");
+    expect(byName.get("withdraw_quest_submission")?.requires).toBeNull();
+    for (const name of ["list_events_admin", "get_event_admin",
+      "list_quests_admin", "get_quest_admin",
+      "list_quest_submissions"]) {
+      expect(byName.get(name)?.readOnly, name).toBe(true);
+      expect(byName.get(name)?.privilegedRead, name).toBe(true);
+      expect(byName.get(name)?.destructive, name).toBe(false);
+    }
+    for (const name of ["update_event", "delete_event",
+      "update_quest", "delete_quest", "review_quest_submission"])
+      expect(byName.get(name)?.destructive, name).toBe(true);
+    for (const name of ["reorder_quest", "withdraw_quest_submission"]) {
+      expect(byName.get(name)?.destructive, name).toBe(false);
+      expect(byName.get(name)?.readOnly, name).toBe(false);
+    }
+  });
+
+  test("moderator: review + quest admin reads yes, event/quest CRUD no", () => {
+    const moderator = caller({ role: 20, staff: true });
+    for (const name of questReviewTools)
+      expect(visible(name, moderator), name).toBe(true);
+    for (const name of [...eventTools, ...questManageTools])
+      expect(visible(name, moderator), name).toBe(false);
+    expect(visible("withdraw_quest_submission", moderator)).toBe(true);
+    // Assigned (scoped) moderator reviews too, same as Manage.
+    const scoped = caller({ moderatorCategories: ["cat1"] });
+    for (const name of questReviewTools)
+      expect(visible(name, scoped), name).toBe(true);
+    for (const name of [...eventTools, ...questManageTools])
+      expect(visible(name, scoped), name).toBe(false);
+  });
+
+  test("editor and owner see every Fase 4 tool; member only withdraw", () => {
+    const all = [...eventTools, ...questManageTools,
+      ...questReviewTools, "withdraw_quest_submission"];
+    for (const c of [caller({ role: 40, staff: true }),
+      caller({ userId: "owner1", personId: "owner1", role: 50,
+        staff: true })])
+      for (const name of all)
+        expect(visible(name, c), name).toBe(true);
+    const member = caller();
+    expect(visible("withdraw_quest_submission", member)).toBe(true);
+    expect(visible("list_events", member)).toBe(true);
+    expect(visible("list_quests", member)).toBe(true);
+    for (const name of all.filter(
+      (n) => n !== "withdraw_quest_submission"))
+      expect(visible(name, member), name).toBe(false);
+  });
+
+  test("Fase 4 schemas: complete gate, at-least-one, clears count", () => {
+    const ok = (name: string, v: unknown) =>
+      writeSchemas[name as keyof typeof writeSchemas]
+        .safeParse(v).success;
+    // Gate tier+level together or neither, both updates alike.
+    expect(ok("update_event",
+      { event_id: "e1", gate_tier: "premium" })).toBe(false);
+    expect(ok("update_event",
+      { event_id: "e1", gate_level: 2 })).toBe(false);
+    expect(ok("update_event", { event_id: "e1",
+      gate_tier: "premium", gate_level: 0 })).toBe(true);
+    expect(ok("update_quest",
+      { quest_id: "q1", gate_tier: "vip" })).toBe(false);
+    expect(ok("update_quest", { quest_id: "q1",
+      gate_tier: "member", gate_level: 0 })).toBe(true);
+    // Empty update fails; explicit clears are real updates.
+    expect(ok("update_event", { event_id: "e1" })).toBe(false);
+    expect(ok("update_event", { event_id: "e1", capacity: null }))
+      .toBe(true);
+    expect(ok("update_quest", { quest_id: "q1" })).toBe(false);
+    for (const patch of [{ related_course_id: null }, { bloom: null },
+      { category_ids: [] }, { sort_order: 0 }])
+      expect(ok("update_quest", { quest_id: "q1", ...patch }),
+        JSON.stringify(patch)).toBe(true);
+    // Complete create_quest fields validate; junk does not.
+    expect(ok("create_quest", { title: "Q", sort_order: 3,
+      related_course_id: "c1", bloom: "analyze",
+      category_ids: ["t1"] })).toBe(true);
+    expect(ok("create_quest", { title: "Q", bloom: "mastery" }))
+      .toBe(false);
+    expect(ok("create_quest", { title: "Q", sort_order: -1 }))
+      .toBe(false);
+    expect(ok("reorder_quest",
+      { quest_id: "q1", direction: "up" })).toBe(true);
+    expect(ok("reorder_quest",
+      { quest_id: "q1", direction: "first" })).toBe(false);
+    expect(ok("review_quest_submission", { submission_id: "s1",
+      decision: "approved", review_note: "Bagus" })).toBe(true);
+    expect(ok("review_quest_submission",
+      { submission_id: "s1", decision: "maybe" })).toBe(false);
+    expect(ok("list_quest_submissions", { page: 2 })).toBe(true);
+    expect(ok("list_quest_submissions", { status: "approved" }))
+      .toBe(false); // pending queue only, honestly
+    expect(ok("withdraw_quest_submission",
+      { submission_id: "s1" })).toBe(true);
   });
 });

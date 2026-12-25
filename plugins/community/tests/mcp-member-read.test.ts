@@ -8,7 +8,8 @@ import {
 } from "../src/mcp/guard";
 import { communityTools, memberReadSchemas } from "../src/mcp/tools";
 import {
-  adminCourse, memberReadHandlers, staffReadHandlers,
+  adminCourse, adminEvent, adminQuest, adminSubmission,
+  memberReadHandlers, staffReadHandlers,
 } from "../src/mcp/member-read";
 import { redactLockedEvent } from "../src/rules";
 
@@ -77,15 +78,17 @@ describe("mcp member read declarations", () => {
       "export function memberReadRoutes", "export function writeTools",
       "export function writeRoutes", "export const writePermissions"])
       expect(toolsSrc, hostFn).not.toContain(hostFn);
-    // Fase 2 registry pin: 70 tools total; readOnly = 22 member
-    // reads + 4 staff admin reads (privileged: write-scoped token
-    // + staff gate, never the read-scoped token's list).
+    // Fase 4 registry pin: 82 tools total; readOnly = 22 member
+    // reads + 9 staff admin reads (privileged: write-scoped token
+    // + capability gate, never the read-scoped token's list).
     const all = communityTools();
-    expect(all).toHaveLength(70);
-    expect(all.filter((t) => t.readOnly)).toHaveLength(26);
+    expect(all).toHaveLength(82);
+    expect(all.filter((t) => t.readOnly)).toHaveLength(31);
     expect(Object.keys(staffReadHandlers).sort()).toEqual([
-      "get_course_admin", "list_categories_admin",
-      "list_courses_admin", "search_resources",
+      "get_course_admin", "get_event_admin", "get_quest_admin",
+      "list_categories_admin", "list_courses_admin",
+      "list_events_admin", "list_quest_submissions",
+      "list_quests_admin", "search_resources",
     ]);
     expect(all.filter((t) => t.privilegedRead).map((t) => t.name).sort())
       .toEqual(Object.keys(staffReadHandlers).sort());
@@ -335,11 +338,12 @@ describe("operator Fase 2 share + staff-read anti-leak", () => {
     expect(search).toContain("checkRateLimit");
     expect(search).toContain("has_more: hits.some((h) => h.hasMore)");
     expect(search).not.toContain("body");
-    const categories = src.slice(src.indexOf("async list_categories_admin"));
+    const categories = src.slice(src.indexOf("async list_categories_admin"),
+      src.indexOf("async list_events_admin"));
     // Category admin list is the wider staff (gate.view) door,
     // through the Manage categories route, kind-filtered.
     expect(categories).toContain("assertStaffCaller(c)");
-    expect(categories).toContain("handleManageRoute(\"categories\"");
+    expect(categories).toContain("manageDoor(c, \"categories\"");
     expect(categories).not.toContain("assertClassroomManagerCaller");
   });
 });
@@ -408,5 +412,96 @@ describe("operator Fase 1 admin body honesty", () => {
     // query returned none; includeBody is the domain door.
     expect(src).toContain("includeBody: true");
     expect(src).not.toContain("banner_url");
+  });
+});
+
+describe("operator Fase 4 admin shapes (event/quest/submission)", () => {
+  const pt = JSON.stringify([{
+    _type: "block", _key: "k1", style: "normal", markDefs: [],
+    children: [{ _type: "span", _key: "s1", text: "Halo", marks: [] }],
+  }]);
+
+  test("adminEvent: draft + join_url + gate explicit, PT parsed, no viewer state", () => {
+    const out = adminEvent({
+      ...event, status: "draft", description_pt: pt,
+      gate_tier: "premium", gate_level: 2, capacity: 30,
+      internal_notes: "leak@example.com",
+    });
+    expect(out.status).toBe("draft");
+    expect(out.join_url).toBe("https://meet.example/secret");
+    expect(out.gate_tier).toBe("premium");
+    expect(out.gate_level).toBe(2);
+    expect(out.capacity).toBe(30);
+    expect(out.description_pt?.[0]).toMatchObject({ _type: "block" });
+    expect("my_rsvp" in out).toBe(false);
+    expect(JSON.stringify(out)).not.toContain("leak@example.com");
+    const bare = adminEvent({ ...event, description_pt: undefined });
+    expect(bare.gate_tier).toBe("member");
+    expect(bare.gate_level).toBe(0);
+    expect(bare.capacity).toBeNull();
+    expect(bare.description_pt).toBeNull();
+  });
+
+  test("adminQuest: sort/related/bloom/topics/counts, no my_* state", () => {
+    const out = adminQuest({
+      id: "q1", title: "Quest", description: "Kerjakan",
+      description_pt: pt, points: 25, gate_tier: "vip",
+      gate_level: 0, status: "draft", sort_order: 7,
+      related_course_id: "c1", related_course_title: "Fokus",
+      bloom: "apply", topics: [{ id: "t1", label: "Fokus", slug: "fokus" }],
+      submission_count: 4, approved_count: 2,
+      created_at: "2026-12-20T00:00:00Z",
+      my_status: "pending", my_note: "secret-note",
+      internal_notes: "leak@example.com",
+    });
+    expect(out).toMatchObject({
+      status: "draft", sort_order: 7, related_course_id: "c1",
+      related_course_title: "Fokus", bloom: "apply",
+      submission_count: 4, approved_count: 2,
+    });
+    expect(out.topics).toHaveLength(1);
+    expect(out.description_pt?.[0]).toMatchObject({ _type: "block" });
+    expect("my_status" in out).toBe(false);
+    expect(JSON.stringify(out)).not.toContain("secret-note");
+    expect(JSON.stringify(out)).not.toContain("leak@example.com");
+    const bare = adminQuest({
+      id: "q2", title: "Q", description: "", points: 10,
+      status: "published", created_at: "2026-12-20T00:00:00Z",
+    });
+    expect(bare).toMatchObject({
+      gate_tier: "member", gate_level: 0, sort_order: 0,
+      related_course_id: null, bloom: null, topics: [],
+      submission_count: 0, approved_count: 0,
+    });
+  });
+
+  test("adminSubmission: body_pt parsed, explicit pick", () => {
+    const out = adminSubmission({
+      id: "s1", quest_id: "q1", quest_title: "Quest",
+      quest_points: 25, user_id: "u2", display_name: "Rani",
+      body: "Halo", body_pt: pt, link_url: "https://example.com/x",
+      status: "pending", review_note: "",
+      created_at: "2026-12-20T00:00:00Z", reviewed_at: null,
+      mention_names: {}, email: "leak@example.com",
+    });
+    expect(out.body_pt?.[0]).toMatchObject({ _type: "block" });
+    expect(out.status).toBe("pending");
+    expect(JSON.stringify(out)).not.toContain("leak@example.com");
+  });
+
+  test("admin read handler gates ride the capability door", () => {
+    const src = readFileSync(
+      new URL("../src/mcp/member-read.ts", import.meta.url), "utf8");
+    const events = src.slice(src.indexOf("async list_events_admin"),
+      src.indexOf("async list_quests_admin"));
+    expect(events).toContain('"classroom.manage"');
+    expect(events).toContain('manageDoor(c, "events"');
+    const quests = src.slice(src.indexOf("async list_quests_admin"));
+    expect(quests).toContain('"quest.review"');
+    expect(quests).toContain('manageDoor(c, "quests"');
+    // Pending queue only: the submissions read maps page onto
+    // the Manage queue_page, never a status the door cannot do.
+    expect(quests).toContain("queue_page: input?.page ?? 1");
+    expect(quests).toContain('status: "pending"');
   });
 });

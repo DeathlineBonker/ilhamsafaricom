@@ -18,20 +18,22 @@ import {
 import { normalizeRichBody } from "../portable";
 import { effectiveGate, normalizeGateInput } from "../rules";
 import { updatePrefs } from "../email";
-import { createEvent, setRsvp } from "../events";
+import { setRsvp } from "../events";
 import {
   createComment, createPost, listCategories, moderate, setPinned, toggleLike,
 } from "../feed";
-import { createQuest, submitQuest } from "../gamification";
+import { submitQuest, withdrawQuest } from "../gamification";
 import { currentOwnerId, logAdmin } from "../store";
 import {
-  assertActiveMemberCaller, assertClassroomManagerCaller,
+  assertActiveMemberCaller, assertCapabilityCaller,
+  assertClassroomManagerCaller,
   assertStaffCaller, assertWriteScope,
   claimClassroomConfirmation, fail, gateNeedsOwnerConfirm,
-  gateSetNeedsOwnerConfirm,
+  gateSetNeedsOwnerConfirm, manageDoor,
   isOwnerCaller, issueConfirmation, type Caller,
 } from "./guard";
-import { adminCourse } from "./member-read";
+import { adminCourse, adminEvent, adminQuest } from "./member-read";
+import type { Capability } from "../capability";
 import { checkRateLimit, getEnv, type RateLimitKind } from "../ratelimit";
 
 /** One audit entry per MCP write, member tools included. */
@@ -106,28 +108,58 @@ async function classroomGate(c: Caller, ctx: any): Promise<void> {
   await rateGate(c);
 }
 
+/** Capability writes (Fase 4): one gate shape for event/quest
+ *  tools — capability row decides (human parity), write scope,
+ *  same rate brake as every MCP write. */
+async function capabilityGate(
+  c: Caller, ctx: any, capability: Capability, message: string,
+): Promise<void> {
+  await assertCapabilityCaller(c, capability, message);
+  assertWriteScope(ctx, "staff");
+  await rateGate(c);
+}
+
 /** Category writes go through the SAME Manage categories door the
  *  human panel uses (one owner, one door): gate authority, slug
  *  clash rules, and the shared-cache purge all live there, so MCP
  *  can never drift from Manage or leave a stale feed nav behind.
- *  Domain refusals map to honest MCP codes: authority refusals
- *  ("Only ...", "Team only.") are FORBIDDEN, everything else the
- *  domain rejects (name clash, label without letters, ...) is
- *  INVALID_INPUT with the domain's own message. */
+ *  Refusal mapping is the shared manageDoor adapter (guard.ts). */
 async function manageCategory(
   c: Caller, body: Record<string, unknown>,
 ): Promise<any> {
-  const { handleManageRoute } = await import("../manage-routes");
-  try {
-    return await handleManageRoute("categories", body,
-      { id: c.userId, role: c.role });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "";
-    if (/^(Only|Team)\b/.test(message)) fail("FORBIDDEN", message);
-    fail("INVALID_INPUT",
-      message && !message.startsWith("[")
-        ? message : "Category input is invalid.");
-  }
+  return manageDoor(c, "categories", body);
+}
+
+/** One event/quest admin row through its Manage door, or an
+ *  honest NOT_FOUND — resolve before any confirm preview or
+ *  merge, so a missing target never issues a token. */
+async function requireEventAdmin(c: Caller, eventId: string): Promise<any> {
+  const event = await manageDoor(c, "events",
+    { action: "get", id: eventId });
+  if (!event) fail("NOT_FOUND", "Event not found.");
+  return event;
+}
+
+async function requireQuestAdmin(c: Caller, questId: string): Promise<any> {
+  const quest = await manageDoor(c, "quests",
+    { action: "get", id: questId });
+  if (!quest) fail("NOT_FOUND", "Quest not found.");
+  return quest;
+}
+
+/** Merge-before-update description (update_course logic): new PT
+ *  wins with its plain projection, new plain converts server-side,
+ *  omitted keeps the stored pair untouched. */
+function mergedDescription(input: any, existing: any) {
+  return {
+    description: input.description_pt !== undefined
+      ? (input.description ?? "")
+      : (input.description ?? existing.description),
+    description_pt: input.description_pt !== undefined
+      ? input.description_pt
+      : (input.description !== undefined
+        ? undefined : (existing.description_pt ?? undefined)),
+  };
 }
 
 const CATEGORY_KINDS = ["feed", "course", "quest"] as const;
@@ -219,6 +251,24 @@ export const memberWriteHandlers = {
     return { ok: true, quest_id: input.quest_id, ...out };
   },
 
+  async withdraw_quest_submission(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    // Domain door: one atomic delete guarded by owner + pending,
+    // so another member's or an already-decided submission is
+    // indistinguishable and never vanishes.
+    try {
+      await withdrawQuest({ id: c.userId, role: c.role },
+        input.submission_id);
+    } catch (e) {
+      fail("CONFLICT", e instanceof Error
+        ? e.message : "Only a pending submission can be withdrawn");
+    }
+    await auditMcp(c, "withdraw_quest_submission",
+      `submission:${input.submission_id}`, reasonOf(input));
+    return { ok: true, executed: true,
+      submission_id: input.submission_id, withdrawn: true };
+  },
+
   async mark_lesson_done(c: Caller, input: any, ctx: any) {
     await memberGate(c, ctx);
     const desired = input.done !== false;
@@ -299,13 +349,75 @@ export const staffWriteHandlers = {
     return { ok: true, post_id: input.post_id, pinned };
   },
 
+  // Fase 4 events: classroom.manage (Editor+Owner), human parity
+  // with the Manage events route — moderators are refused. Every
+  // write rides the Manage events door; gate changes stay
+  // owner-only inside that door.
   async create_event(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await capabilityGate(c, ctx, "classroom.manage",
+      "Editors and the owner only.");
     await assertGateAuthority(c, input);
     const { reason: _reason, ...fields } = input;
-    const out = await createEvent({ status: "draft", ...fields } as never);
+    const out = await manageDoor(c, "events", {
+      action: "create", status: "draft", ...fields,
+      reason: reasonOf(input),
+    });
     await auditMcp(c, "create_event", `event:${out.id}`, reasonOf(input));
-    return { ok: true, ...out, status: input.status ?? "draft" };
+    const event = await requireEventAdmin(c, out.id);
+    return { ok: true, executed: true, id: out.id,
+      status: event.status, event: adminEvent(event) };
+  },
+
+  async update_event(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "classroom.manage",
+      "Editors and the owner only.");
+    const existing = await requireEventAdmin(c, input.event_id);
+    // Merge-before-update: the domain update overwrites every
+    // field, so omitted fields keep their current values. The
+    // gate rides merged too, so a title-only edit of a paid
+    // event is not a gate change; actually changing the gate is
+    // owner-only inside the Manage door.
+    await manageDoor(c, "events", {
+      action: "update", id: existing.id,
+      title: input.title ?? existing.title,
+      ...mergedDescription(input, existing),
+      starts_at: input.starts_at ?? existing.starts_at,
+      ends_at: input.ends_at ?? existing.ends_at,
+      timezone: input.timezone ?? existing.timezone,
+      location: input.location ?? existing.location,
+      join_url: input.join_url ?? existing.join_url,
+      cover_url: input.cover_url ?? existing.cover_url,
+      gate_tier: input.gate_tier ?? existing.gate_tier ?? "member",
+      gate_level: input.gate_level ?? existing.gate_level ?? 0,
+      capacity: input.capacity !== undefined
+        ? input.capacity : (existing.capacity ?? null),
+      status: input.status ?? existing.status,
+      reason: reasonOf(input),
+    });
+    await auditMcp(c, "update_event", `event:${existing.id}`,
+      reasonOf(input));
+    const event = await requireEventAdmin(c, existing.id);
+    return { ok: true, executed: true, event: adminEvent(event) };
+  },
+
+  async delete_event(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "classroom.manage",
+      "Editors and the owner only.");
+    const existing = await requireEventAdmin(c, input.event_id);
+    // Human parity: staff delete directly in role, paid gate or
+    // not; only the owner confirms first (destructive brake).
+    const preview = await confirmStep(c, "delete_event", input,
+      `event:${existing.id}`,
+      `Delete event "${existing.title}" (${existing.status}, gate ${existing.gate_tier ?? "member"} level ${existing.gate_level ?? 0}) with its RSVPs. Going members are notified it was cancelled. This cannot be undone.`,
+      false);
+    if (preview) return preview;
+    await manageDoor(c, "events", {
+      action: "delete", id: existing.id, reason: reasonOf(input),
+    });
+    await auditMcp(c, "delete_event", `event:${existing.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, event_id: existing.id,
+      deleted: true };
   },
 
   async create_course(c: Caller, input: any, ctx: any) {
@@ -336,13 +448,129 @@ export const staffWriteHandlers = {
         ? { category_ids: input.category_ids } : {}) };
   },
 
+  // Fase 4 quests: CRUD is quest.manage (Editor+Owner), review
+  // is quest.review (Moderator+) — the Manage quests route rows.
   async create_quest(c: Caller, input: any, ctx: any) {
-    await staffGate(c, ctx);
+    await capabilityGate(c, ctx, "quest.manage",
+      "Only editors and the owner can create or edit quests.");
     await assertGateAuthority(c, input);
     const { reason: _reason, ...fields } = input;
-    const out = await createQuest({ status: "draft", ...fields } as never);
+    const out = await manageDoor(c, "quests", {
+      action: "create", status: "draft", ...fields,
+      reason: reasonOf(input),
+    });
     await auditMcp(c, "create_quest", `quest:${out.id}`, reasonOf(input));
-    return { ok: true, ...out, status: input.status ?? "draft" };
+    const quest = await requireQuestAdmin(c, out.id);
+    return { ok: true, executed: true, id: out.id,
+      status: quest.status, quest: adminQuest(quest) };
+  },
+
+  async update_quest(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "quest.manage",
+      "Only editors and the owner can create or edit quests.");
+    const existing = await requireQuestAdmin(c, input.quest_id);
+    // Merge-before-update for the fields the domain overwrites;
+    // sort_order/related/bloom/category_ids keep the domain's
+    // undefined-keeps, null/[]-clears semantics, forwarded as-is.
+    await manageDoor(c, "quests", {
+      action: "update", id: existing.id,
+      title: input.title ?? existing.title,
+      ...mergedDescription(input, existing),
+      points: input.points ?? existing.points,
+      gate_tier: input.gate_tier ?? existing.gate_tier ?? "member",
+      gate_level: input.gate_level ?? existing.gate_level ?? 0,
+      status: input.status ?? existing.status,
+      sort_order: input.sort_order,
+      related_course_id: input.related_course_id,
+      bloom: input.bloom,
+      category_ids: input.category_ids,
+      reason: reasonOf(input),
+    });
+    await auditMcp(c, "update_quest", `quest:${existing.id}`,
+      reasonOf(input));
+    const quest = await requireQuestAdmin(c, existing.id);
+    return { ok: true, executed: true, quest: adminQuest(quest) };
+  },
+
+  async delete_quest(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "quest.manage",
+      "Only editors and the owner can create or edit quests.");
+    const existing = await requireQuestAdmin(c, input.quest_id);
+    // Human parity: staff delete directly in role, paid gate or
+    // not; only the owner confirms first (destructive brake).
+    const preview = await confirmStep(c, "delete_quest", input,
+      `quest:${existing.id}`,
+      `Delete quest "${existing.title}" (${existing.status}, gate ${existing.gate_tier ?? "member"} level ${existing.gate_level ?? 0}) with its submissions and topic assignments. Points already earned stay. This cannot be undone.`,
+      false);
+    if (preview) return preview;
+    await manageDoor(c, "quests", {
+      action: "delete", id: existing.id, reason: reasonOf(input),
+    });
+    await auditMcp(c, "delete_quest", `quest:${existing.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, quest_id: existing.id,
+      deleted: true };
+  },
+
+  async reorder_quest(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "quest.manage",
+      "Only editors and the owner can create or edit quests.");
+    // Whole curated order through the Manage list door (25/page),
+    // swap with the neighbour, renumber only rows whose
+    // sort_order is not already their new position — the final
+    // order is exact even when sort_order values tie.
+    const quests: any[] = [];
+    for (let page = 1; ; page++) {
+      const out = await manageDoor(c, "quests",
+        { action: "list", page, queue_page: 1 });
+      quests.push(...out.quests);
+      if (page >= out.pages) break;
+    }
+    const index = quests.findIndex((q) => q.id === input.quest_id);
+    if (index < 0) fail("NOT_FOUND", "Quest not found.");
+    const neighbour = input.direction === "up" ? index - 1 : index + 1;
+    const moved = neighbour >= 0 && neighbour < quests.length;
+    const ordered = [...quests];
+    if (moved)
+      [ordered[index], ordered[neighbour]] =
+        [ordered[neighbour], ordered[index]];
+    for (const [position, quest] of ordered.entries()) {
+      if (!moved || (quest.sort_order ?? 0) === position) continue;
+      await manageDoor(c, "quests", {
+        action: "update", id: quest.id, title: quest.title,
+        description: quest.description,
+        description_pt: quest.description_pt ?? undefined,
+        points: quest.points,
+        gate_tier: quest.gate_tier ?? "member",
+        gate_level: quest.gate_level ?? 0,
+        status: quest.status, sort_order: position,
+        reason: reasonOf(input),
+      });
+    }
+    await auditMcp(c, "reorder_quest", `quest:${input.quest_id}`,
+      reasonOf(input), `via=mcp direction=${input.direction} moved=${moved}`);
+    return { ok: true, executed: true, quest_id: input.quest_id,
+      direction: input.direction, moved,
+      sort_order: moved ? neighbour : (quests[index].sort_order ?? 0),
+      quest_ids: ordered.map((q) => q.id) };
+  },
+
+  async review_quest_submission(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "quest.review",
+      "Moderators, editors and the owner only.");
+    // Manage review door: self-review and already-decided are
+    // refused by the domain, points award exactly once there.
+    const out = await manageDoor(c, "quests", {
+      action: "review", submission_id: input.submission_id,
+      decision: input.decision,
+      review_note: input.review_note ?? "",
+      reason: reasonOf(input) || (input.review_note ?? ""),
+    });
+    await auditMcp(c, "review_quest_submission",
+      `submission:${input.submission_id}`, reasonOf(input),
+      `via=mcp decision=${input.decision}`);
+    return { ok: true, executed: true,
+      submission_id: input.submission_id, status: out.status };
   },
 
   async create_category(c: Caller, input: any, ctx: any) {
