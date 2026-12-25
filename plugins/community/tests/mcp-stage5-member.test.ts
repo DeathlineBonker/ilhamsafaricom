@@ -95,12 +95,12 @@ async function freshDb() {
 describe("fase2 oauth registry", () => {
   test("one registry, readOnly flags; no EmDash host registration", () => {
     const tools = communityTools();
-    // 70 + 12 Fase 4 events/quests parity tools (admin list/get
-    // event+quest, update/delete event+quest, submissions queue,
-    // reorder, review, withdraw).
-    expect(tools).toHaveLength(82);
+    // 82 + 12 Fase 5 kategori/moderation/overview tools (queue,
+    // hidden, stats, log, reviews, outbox reads; slowmode, bulk,
+    // signal, review status, requeue, cleanup writes).
+    expect(tools).toHaveLength(94);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
-    expect(readOnly).toHaveLength(31); // staff settings/analytics/payment reads need write scope
+    expect(readOnly).toHaveLength(37); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
     expect(readOnly).toContain("list_courses_admin");
     // The two new staff reads are readOnly (but privileged:
@@ -116,8 +116,15 @@ describe("fase2 oauth registry", () => {
       expect(readOnly, write).not.toContain(write);
     for (const read of ["list_events_admin", "get_event_admin",
       "list_quests_admin", "get_quest_admin",
-      "list_quest_submissions"])
+      "list_quest_submissions", "list_moderation_queue",
+      "list_hidden_content", "get_overview_stats",
+      "list_admin_log", "list_reviews_admin",
+      "get_email_outbox_status"])
       expect(readOnly, read).toContain(read);
+    for (const write of ["set_category_slowmode", "bulk_moderate",
+      "dismiss_review_signal", "set_review_status",
+      "requeue_email_outbox", "cleanup_orphan_uploads"])
+      expect(readOnly, write).not.toContain(write);
     expect(readOnly).not.toContain("create_post");
     expect(readOnly).not.toContain("moderate");
     expect(readOnly).not.toContain("confirm_sensitive_action");
@@ -318,12 +325,35 @@ describe("fase2 cloudflare oauth foundation", () => {
       "list_quest_submissions", "update_quest", "delete_quest",
       "reorder_quest", "review_quest_submission"])
       expect(editorNames, name).toContain(name);
+    // Fase 5: editor overview/moderation yes, email outbox no;
+    // moderator queue yes, outbox no; member none of them.
+    for (const name of ["list_moderation_queue",
+      "list_hidden_content", "bulk_moderate",
+      "dismiss_review_signal", "get_overview_stats",
+      "list_admin_log", "list_reviews_admin",
+      "set_category_slowmode", "set_review_status",
+      "cleanup_orphan_uploads"])
+      expect(editorNames, name).toContain(name);
+    for (const name of ["get_email_outbox_status",
+      "requeue_email_outbox"]) {
+      expect(editorNames, name).not.toContain(name);
+      expect(moderatorNames, name).not.toContain(name);
+      expect(memberNames, name).not.toContain(name);
+    }
+    for (const name of ["list_moderation_queue",
+      "list_hidden_content", "bulk_moderate",
+      "dismiss_review_signal"])
+      expect(moderatorNames, name).toContain(name);
+    for (const name of ["list_moderation_queue",
+      "get_overview_stats", "list_admin_log",
+      "bulk_moderate", "cleanup_orphan_uploads"])
+      expect(memberNames, name).not.toContain(name);
     expect(editorNames).not.toContain("get_analytics_settings");
     expect(editorNames).not.toContain("update_analytics_settings");
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(82);
+    expect(ownerNames).toHaveLength(94);
     expect(ownerNames).toContain("update_analytics_settings");
   });
 

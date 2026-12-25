@@ -113,8 +113,18 @@ export const memberReadHandlers = {
 
   async list_categories(c: Caller, input: any) {
     assertCanReadPublic(c);
-    const { slice, ...meta } = pageSlice(await listCategories(), input);
-    return { ok: true, categories: slice, ...meta };
+    // Fase 5: kind + search parity with the admin list; member
+    // kinds are the same public taxonomy labels the catalog and
+    // quest list already show. Search filters label/slug.
+    const kind = input?.kind ?? "feed";
+    const rows = await listCategories(kind);
+    const q = String(input?.search ?? "").trim().toLowerCase();
+    const filtered = q
+      ? rows.filter((r) => r.label.toLowerCase().includes(q)
+          || r.slug.toLowerCase().includes(q))
+      : rows;
+    const { slice, ...meta } = pageSlice(filtered, input);
+    return { ok: true, kind, categories: slice, ...meta };
   },
 
   async list_posts(c: Caller, input: any) {
@@ -770,6 +780,76 @@ export const staffReadHandlers = {
       pages: out.queuePages, per_page: 25,
       has_next: out.queuePage < out.queuePages };
   },
+
+  // Fase 5 moderation reads: moderation.queue (scoped moderators
+  // included), the Manage moderation route authority; the door
+  // scopes queue/hidden to the moderator's categories in SQL and
+  // identity signals never reach a scoped moderator.
+  async list_moderation_queue(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "moderation.queue",
+      "Moderators and staff only.");
+    const out = await manageDoor(c, "moderation",
+      { page: input?.page ?? 1 });
+    return { ok: true, items: out.items.map(adminQueueItem),
+      signals: out.signals ?? [],
+      total: out.total, page: out.page, pages: out.pages,
+      per_page: 20, has_next: out.page < out.pages };
+  },
+
+  async list_hidden_content(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "moderation.queue",
+      "Moderators and staff only.");
+    const out = await manageDoor(c, "moderation",
+      { action: "hidden", page: input?.page ?? 1 });
+    return { ok: true, items: out.items.map(adminHiddenItem),
+      total: out.total, page: out.page, pages: out.pages,
+      per_page: 20, has_next: out.page < out.pages };
+  },
+
+  // Fase 5 overview reads: the Manage overview route is team
+  // work (Owner/Editor/global Moderator); email outbox status
+  // is owner-only inside that same door. Member email never
+  // rides MCP: recent_members drops it and log names that fell
+  // back to an email are redacted to the actor/target id.
+  async get_overview_stats(c: Caller) {
+    assertStaffCaller(c);
+    const out = await manageDoor(c, "overview", {});
+    return { ok: true, ...out,
+      recent_members: (out.recent_members ?? []).map(
+        ({ email: _email, ...m }: any) => m),
+      admin_log: (out.admin_log ?? []).map(adminLogEntry) };
+  },
+
+  async list_admin_log(c: Caller, input: any) {
+    assertStaffCaller(c);
+    const out = await manageDoor(c, "overview", {
+      action: "log", page: input?.page ?? 1,
+      filter: input?.filter ?? "",
+    });
+    return { ok: true, entries: out.entries.map(adminLogEntry),
+      total: out.total, page: out.page, pages: out.pages,
+      per_page: 20, has_next: out.page < out.pages };
+  },
+
+  async list_reviews_admin(c: Caller, input: any) {
+    assertStaffCaller(c);
+    const out = await manageDoor(c, "overview",
+      { action: "reviews", page: input?.page ?? 1 });
+    return { ok: true, reviews: out.reviews.map(adminReview),
+      average: out.average, count: out.count, total: out.total,
+      page: out.page, pages: out.pages,
+      has_next: out.page < out.pages };
+  },
+
+  async get_email_outbox_status(c: Caller, input: any) {
+    assertStaffCaller(c);
+    const out = await manageDoor(c, "overview", {
+      action: "email-status",
+      community_held_page: input?.community_held_page ?? 1,
+      payment_held_page: input?.payment_held_page ?? 1,
+    });
+    return { ok: true, ...out };
+  },
 };
 
 /** Admin event shape (Fase 4): full row incl. join_url and gate,
@@ -818,6 +898,66 @@ export function adminSubmission(s: any) {
     status: s.status, review_note: s.review_note ?? "",
     created_at: s.created_at, reviewed_at: s.reviewed_at ?? null,
     mention_names: s.mention_names ?? {},
+  };
+}
+
+/** Moderation queue item shape (Fase 5): excerpt PT parsed,
+ *  reports + author history explicit, no raw post/comment rows. */
+export function adminQueueItem(i: any) {
+  return {
+    kind: i.kind, id: i.id, author_id: i.author_id,
+    author_name: i.author_name, title: i.title,
+    excerpt: i.excerpt, excerpt_pt: portableOrNull(i.excerpt_pt),
+    category_id: i.category_id ?? null,
+    category_label: i.category_label ?? null,
+    post_id: i.post_id, post_title: i.post_title,
+    status: i.status, hold_reason: i.hold_reason ?? "",
+    report_count: i.report_count ?? 0,
+    report_weight: i.report_weight ?? 0,
+    reports: i.reports ?? [],
+    author_history: i.author_history ?? null,
+    mention_names: i.mention_names ?? {},
+    created_at: i.created_at,
+  };
+}
+
+/** Hidden content row shape (Fase 5): excerpt PT parsed. */
+export function adminHiddenItem(i: any) {
+  return {
+    kind: i.kind, id: i.id, author_id: i.author_id,
+    author_name: i.author_name, title: i.title,
+    excerpt: i.excerpt, excerpt_pt: portableOrNull(i.excerpt_pt),
+    category_id: i.category_id ?? null,
+    category_label: i.category_label ?? null,
+    hold_reason: i.hold_reason ?? "",
+    mention_names: i.mention_names ?? {},
+    created_at: i.created_at,
+  };
+}
+
+/** Admin log entry shape (Fase 5): a display name that fell
+ *  back to an email address is redacted to the id — member
+ *  email leaves MCP only through the owner export. */
+export function adminLogEntry(e: any) {
+  const name = (v: unknown, id: unknown) =>
+    typeof v === "string" && v.includes("@") ? String(id ?? "") : v;
+  return {
+    actor: e.actor, actor_name: name(e.actor_name, e.actor),
+    action: e.action, target: e.target,
+    target_name: name(e.target_name, e.target),
+    detail: e.detail, reason: e.reason, created_at: e.created_at,
+  };
+}
+
+/** Admin review shape (Fase 5): hidden included, PT parsed. */
+export function adminReview(r: any) {
+  return {
+    id: r.id, user_id: r.user_id, author_name: r.author_name,
+    author_avatar_url: r.author_avatar_url ?? "",
+    rating: r.rating, body: r.body,
+    body_pt: portableOrNull(r.body_pt), status: r.status,
+    mention_names: r.mention_names ?? {},
+    created_at: r.created_at,
   };
 }
 

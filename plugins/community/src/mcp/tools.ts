@@ -35,7 +35,11 @@ const paged = z.object({ page, page_size: pageSize }).strict();
 export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   get_my_profile: empty,
   get_my_level: empty,
-  list_categories: paged,
+  list_categories: z.object({
+    kind: z.enum(["feed", "course", "quest"]).optional(),
+    search: z.string().trim().max(120).optional(),
+    page, page_size: pageSize,
+  }).strict(),
   list_posts: z.object({
     category: z.string().trim().min(1).max(60).optional(),
     q: z.string().trim().max(100).optional(),
@@ -98,7 +102,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_my_level:
     "Read the signed-in user's points and level progress (level 1-9, title, floor, ceiling, points to next level).",
   list_categories:
-    "List feed categories with slug, label, sort order, and post count. Paged: page + page_size (default 50, max 100), with exact total/pages/has_next.",
+    "List categories with slug, label, kind, sort order, gate, slowmode, and post/assignment count. kind feed (default), course topics, or quest topics; optional label/slug search. Paged: page + page_size (default 50, max 100), with exact total/pages/has_next. Staff admin view of every kind at once is list_categories_admin.",
   list_posts:
     "List published community feed posts, 30 per page. Optional category slug, search query q (max 100 chars), sort default/new/top, and page starting at 1. Use page + has_next for the next page; there is no cursor.",
   get_post:
@@ -600,6 +604,53 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     submission_id: id,
     reason,
   }).strict(),
+  // Fase 5 kategori/moderation/overview. Staff reads take no
+  // reason, same as the other staff reads.
+  set_category_slowmode: z.object({
+    category_id: id,
+    slowmode_seconds: z.union([z.literal(0), z.literal(60),
+      z.literal(300), z.literal(900), z.literal(3600)]),
+    reason,
+  }).strict(),
+  list_moderation_queue: z.object({ page }).strict(),
+  list_hidden_content: z.object({ page }).strict(),
+  bulk_moderate: z.object({
+    action: z.enum(["approve", "hide"]),
+    items: z.array(z.object({
+      target_type: z.enum(["post", "comment"]),
+      target_id: id,
+    }).strict()).min(1).max(500),
+    reason,
+  }).strict(),
+  dismiss_review_signal: z.object({
+    signal_id: id,
+    reason,
+  }).strict(),
+  get_overview_stats: empty,
+  list_admin_log: z.object({
+    page,
+    filter: z.string().trim().max(120).optional(),
+  }).strict(),
+  list_reviews_admin: z.object({ page }).strict(),
+  set_review_status: z.object({
+    review_id: id,
+    status: z.enum(["visible", "hidden"]),
+    reason,
+  }).strict(),
+  get_email_outbox_status: z.object({
+    community_held_page: page,
+    payment_held_page: page,
+  }).strict(),
+  requeue_email_outbox: z.object({
+    scope: z.enum(["community", "payment"]),
+    id: z.string().trim().min(1).max(100).optional(),
+    reason,
+  }).strict(),
+  cleanup_orphan_uploads: z.object({
+    dry_run: z.boolean().optional(),
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
   // Fase 2 comprehensive staff tools.
   get_community_settings: empty,
   get_analytics_settings: empty,
@@ -715,6 +766,18 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   reorder_quest: false,
   review_quest_submission: true,
   withdraw_quest_submission: false,
+  set_category_slowmode: false,
+  list_moderation_queue: false,
+  list_hidden_content: false,
+  bulk_moderate: true,
+  dismiss_review_signal: false,
+  get_overview_stats: false,
+  list_admin_log: false,
+  list_reviews_admin: false,
+  set_review_status: true,
+  get_email_outbox_status: false,
+  requeue_email_outbox: false,
+  cleanup_orphan_uploads: true,
   get_community_settings: false,
   get_analytics_settings: false,
   list_payment_orders: false,
@@ -830,6 +893,30 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Moderators, editors and the owner: approve or reject (decision approved/rejected) one pending quest submission, with an optional review_note the member sees. Approval awards the quest points exactly once. Nobody can review their own submission; an already-decided submission is refused.",
   withdraw_quest_submission:
     "Withdraw your own pending quest submission (submission_id from list_quests my_submission_id). Only your own still-pending submission can be withdrawn; afterwards you may submit again fresh. Another member's or an already-decided submission is refused.",
+  set_category_slowmode:
+    "Staff: set a feed category slowmode in seconds: 0 (off), 60, 300, 900, or 3600 — one post/comment per member per window in that category. Feed categories only; course/quest topics are refused. Returns the feed category list.",
+  list_moderation_queue:
+    "Moderators and staff: the moderation queue, 20 items per page (page + total/pages/has_next), pending and reported posts/comments with excerpt, category, report count/weight, reports, author history, and hold reason. Category-scoped moderators see only their categories and never identity review signals; staff/global moderators also get open signals (dismiss via dismiss_review_signal).",
+  list_hidden_content:
+    "Moderators and staff: hidden posts/comments (moderator-hidden, auto-hidden, author-banned), 20 per page (page + total/pages/has_next), scoped to a category moderator's categories. Restore one with moderate action restore.",
+  bulk_moderate:
+    "Moderators and staff: approve or hide 1-500 queued/reported posts/comments by explicit items [{target_type post|comment, target_id}] in one call, inside your moderation scope. Returns how many were processed.",
+  dismiss_review_signal:
+    "Staff and global moderators only (category-scoped moderators are refused): dismiss one open identity review signal from list_moderation_queue signals after human review. Clears the member's review hold when no open signal remains; banning stays a separate explicit act.",
+  get_overview_stats:
+    "Staff: community overview stats — member count, waiting moderation count, courses/published, visibility, active invites, tier counts, recent members (no email), joined last 30 days, and the latest admin log entries. Same numbers as Manage Overview.",
+  list_admin_log:
+    "Staff: the admin audit log, 20 entries per page (page + total/pages/has_next), newest first, with actor, action, target, detail, and reason. Optional filter matches the start of the action name (e.g. mcp. or moderation.). Member email is never returned.",
+  list_reviews_admin:
+    "Staff: all community reviews including hidden ones, 20 per page (page + total/pages/has_next), with status per review. Member list_reviews shows visible reviews only. Hide or restore one with set_review_status.",
+  set_review_status:
+    "Staff: hide a community review (status hidden, removed from the public About list) or restore it (status visible).",
+  get_email_outbox_status:
+    "Owner only: email outbox health for the community and payment outboxes — pending/sent/failed/held counts, oldest pending age, last drain, held rows (community_held_page/payment_held_page), and cron registration. Staff are refused.",
+  requeue_email_outbox:
+    "Owner only: requeue failed/held email outbox rows for scope community or payment, optionally one row by id. Returns how many rows were requeued for the next drain.",
+  cleanup_orphan_uploads:
+    "Staff: find orphan upload files (unreferenced media past the grace window). dry_run defaults to true and deletes nothing, returning scanned/orphans counts. dry_run=false deletes, but every caller confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute. Referenced media is never touched.",
   get_community_settings:
     "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
   get_analytics_settings:
@@ -905,6 +992,19 @@ function toolRequires(name: string): Capability | "owner" | null {
     "list_quest_submissions", "review_quest_submission"].includes(name))
     return "quest.review";
   if (name === "withdraw_quest_submission") return null;
+  // Fase 5 explicit rows (human parity): moderation reads/bulk/
+  // signal are moderation.queue (scoped moderators included);
+  // overview/log/reviews/slowmode/cleanup are team work
+  // (gate.view); email outbox status + requeue are owner-only
+  // inside the Manage overview door.
+  if (["list_moderation_queue", "list_hidden_content",
+    "bulk_moderate", "dismiss_review_signal"].includes(name))
+    return "moderation.queue";
+  if (["get_overview_stats", "list_admin_log",
+    "list_reviews_admin"].includes(name))
+    return "gate.view";
+  if (name === "get_email_outbox_status"
+    || name === "requeue_email_outbox") return "owner";
   if (name in memberReadHandlers || name in memberWriteHandlers)
     return null;
   if (name === "moderate") return "moderation.queue";
@@ -1014,6 +1114,20 @@ export const TOOL_PARITY: Record<string, string[]> = {
   reorder_quest: ["manage:quests:update"],
   review_quest_submission: ["manage:quests:review"],
   withdraw_quest_submission: ["member:quests"],
+  set_category_slowmode: ["manage:categories:slowmode"],
+  list_moderation_queue: ["manage:moderation:"],
+  list_hidden_content: ["manage:moderation:hidden",
+    "manage:moderate:hidden"],
+  bulk_moderate: ["manage:moderate:bulk-approve",
+    "manage:moderate:bulk-hide"],
+  dismiss_review_signal: ["manage:moderate:signal-dismiss"],
+  get_overview_stats: ["manage:overview:"],
+  list_admin_log: ["manage:overview:log"],
+  list_reviews_admin: ["manage:overview:reviews"],
+  set_review_status: ["manage:overview:review-status"],
+  get_email_outbox_status: ["manage:overview:email-status"],
+  requeue_email_outbox: ["manage:overview:email-requeue"],
+  cleanup_orphan_uploads: ["manage:overview:cleanup-orphans"],
   get_community_settings: ["manage:summary:"],
   get_analytics_settings: ["manage:analytics:view"],
   list_payment_orders: ["mcp-only:payment desk list read"],

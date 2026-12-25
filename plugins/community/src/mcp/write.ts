@@ -308,32 +308,36 @@ export const memberWriteHandlers = {
 
 export type MemberWriteTool = keyof typeof memberWriteHandlers;
 
+/** Moderation writes gate (Fase 5, shared by moderate, bulk,
+ *  signal dismiss): moderation.queue, not staff-only — assigned
+ *  moderators act inside their category and the domain enforces
+ *  the scope. Write-scope level "member": a moderator is a
+ *  member-role person and can never hold a staff-class host
+ *  scope; the capability check is the authority either way.
+ *  Actor from the resolved caller, no second lookup. */
+async function moderationGate(c: Caller, ctx: any) {
+  assertWriteScope(ctx, "member");
+  const actor = {
+    userId: c.userId, role: c.role,
+    isOwner: isOwnerPerson(c.personId, c.community?.owner_user_id),
+    moderatorCategories: c.moderatorCategories ?? [],
+  };
+  if (!can(capabilityActorFromLegacy(actor), "moderation.queue"))
+    fail("FORBIDDEN", "Moderators and staff only.");
+  await rateGate(c);
+  return actor;
+}
+
 // ---------- Stage 2: staff writes (capability gate.view) ----------
 
 export const staffWriteHandlers = {
   async moderate(c: Caller, input: any, ctx: any) {
-    // moderation.queue, not staff-only (Stage 5): assigned
-    // moderators moderate inside their category; the domain
-    // (feed.moderate + actorContext) enforces the category scope.
-    // Write-scope level "member": a moderator is a member-role
-    // person and can never hold a staff-class host scope; the
-    // capability check below is the authority either way.
-    assertWriteScope(ctx, "member");
-    // Actor from the resolved caller (moderator categories loaded
-    // at caller resolution on both doors), no second lookup.
-    const actor = {
-      userId: c.userId, role: c.role,
-      isOwner: isOwnerPerson(c.personId, c.community?.owner_user_id),
-      moderatorCategories: c.moderatorCategories ?? [],
-    };
-    if (!can(capabilityActorFromLegacy(actor), "moderation.queue"))
-      fail("FORBIDDEN", "Moderators and staff only.");
+    const actor = await moderationGate(c, ctx);
     const { action, target_type: targetType, target_id: targetId } = input;
     if (action === "trust" && targetType !== "member")
       fail("INVALID_INPUT", "trust applies to a member target.");
     if (action !== "trust" && targetType === "member")
       fail("INVALID_INPUT", `${action} applies to a post or comment target.`);
-    await rateGate(c);
     await moderate(action, targetType, targetId, c.userId,
       { skipQueue: true, reason: reasonOf(input), actorContext: actor });
     await auditMcp(c, "moderate", `${targetType}:${targetId}`, reasonOf(input));
@@ -646,6 +650,133 @@ export const staffWriteHandlers = {
       reasonOf(input));
     return { ok: true, executed: true, category_id: existing.id,
       kind: existing.kind, deleted: true, categories };
+  },
+
+  // Fase 5 category slowmode + moderation/overview writes: every
+  // one rides the same Manage door the human panel uses, so
+  // authority, scope, cache purge, and audit live in one owner.
+  async set_category_slowmode(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const existing = await findCategory(c, input.category_id);
+    if (!existing) fail("NOT_FOUND", "Category not found.");
+    const categories = await manageCategory(c, {
+      action: "slowmode", id: existing.id,
+      slowmode_seconds: input.slowmode_seconds,
+      reason: reasonOf(input),
+    });
+    await auditMcp(c, "set_category_slowmode",
+      `category:${existing.id}`, reasonOf(input),
+      `via=mcp slowmode_seconds=${input.slowmode_seconds}`);
+    return { ok: true, executed: true, category_id: existing.id,
+      kind: existing.kind,
+      slowmode_seconds: input.slowmode_seconds, categories };
+  },
+
+  async bulk_moderate(c: Caller, input: any, ctx: any) {
+    await moderationGate(c, ctx);
+    const out = await manageDoor(c, "moderate", {
+      action: input.action === "approve"
+        ? "bulk-approve" : "bulk-hide",
+      items: input.items, reason: reasonOf(input),
+    });
+    await auditMcp(c, "bulk_moderate", `${out.count} items`,
+      reasonOf(input), `via=mcp action=${input.action}`);
+    return { ok: true, executed: true, action: input.action,
+      count: out.count };
+  },
+
+  async dismiss_review_signal(c: Caller, input: any, ctx: any) {
+    await moderationGate(c, ctx);
+    // Staff/global only inside the Manage door: a category-scoped
+    // moderator is refused there, human parity.
+    const out = await manageDoor(c, "moderate", {
+      action: "signal-dismiss", target_id: input.signal_id,
+      reason: reasonOf(input),
+    });
+    if (!out.ok)
+      fail("NOT_FOUND", "Open review signal not found.");
+    await auditMcp(c, "dismiss_review_signal",
+      `signal:${input.signal_id}`, reasonOf(input));
+    return { ok: true, executed: true, signal_id: input.signal_id,
+      dismissed: true,
+      queue_total: out.queue?.total ?? null };
+  },
+
+  async set_review_status(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const out = await manageDoor(c, "overview", {
+      action: "review-status", id: input.review_id,
+      status: input.status, reason: reasonOf(input),
+    });
+    await auditMcp(c, "set_review_status",
+      `review:${input.review_id}`, reasonOf(input),
+      `via=mcp status=${input.status}`);
+    return { ok: true, executed: true, review_id: out.id,
+      status: out.status };
+  },
+
+  async requeue_email_outbox(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    // Owner-only inside the Manage overview door, human parity.
+    const out = await manageDoor(c, "overview", {
+      action: "email-requeue", scope: input.scope,
+      id: input.id, reason: reasonOf(input),
+    });
+    await auditMcp(c, "requeue_email_outbox",
+      `outbox:${input.scope}`, reasonOf(input),
+      `via=mcp requeued=${out.requeued}`);
+    return { ok: true, executed: true, scope: out.scope,
+      requeued: out.requeued };
+  },
+
+  async cleanup_orphan_uploads(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    // Dry-run is the default and deletes nothing. The real
+    // delete is mass-destructive, so every caller confirms
+    // first (preview summary + single-use token, identical
+    // fields on the second call) — the same brake shape as
+    // the owner deletes, applied to staff too.
+    if (input.dry_run !== false) {
+      const out = await manageDoor(c, "overview", {
+        action: "cleanup-orphans", dry_run: true,
+        reason: reasonOf(input),
+      });
+      await auditMcp(c, "cleanup_orphan_uploads", "storage",
+        reasonOf(input),
+        `via=mcp dry_run scanned=${out.scanned} orphans=${out.orphans}`);
+      return { ok: true, executed: false, dry_run: true, ...out };
+    }
+    const { confirm_token: token, ...payload } = input;
+    if (!token) {
+      const scan = await manageDoor(c, "overview", {
+        action: "cleanup-orphans", dry_run: true,
+        reason: reasonOf(input),
+      });
+      const summary = `Delete ${scan.orphans} orphan upload file(s) `
+        + `of ${scan.scanned} scanned (unreferenced and past the `
+        + `grace window). Referenced media is never touched. `
+        + `This cannot be undone.`;
+      const issued = await issueConfirmation(
+        c.userId, "cleanup_orphan_uploads", payload, summary);
+      await auditMcp(c, "cleanup_orphan_uploads", "storage",
+        reasonOf(input), "via=mcp preview");
+      return { ok: true, executed: false,
+        requires_confirmation: true, summary,
+        scanned: scan.scanned, orphans: scan.orphans, ...issued,
+        next: "Nothing has run yet. Call cleanup_orphan_uploads "
+          + "again with the identical fields plus confirm_token "
+          + "within 10 minutes to execute." };
+    }
+    await claimClassroomConfirmation(
+      c, String(token), "cleanup_orphan_uploads", payload);
+    const out = await manageDoor(c, "overview", {
+      action: "cleanup-orphans", dry_run: false,
+      reason: reasonOf(input),
+    });
+    await auditMcp(c, "cleanup_orphan_uploads", "storage",
+      reasonOf(input),
+      `via=mcp deleted=${out.deleted} scanned=${out.scanned}`);
+    return { ok: true, executed: true, dry_run: false, ...out };
   },
 
   async publish_announcement(c: Caller, input: any, ctx: any) {
