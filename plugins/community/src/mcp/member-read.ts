@@ -32,8 +32,8 @@ import { checkRateLimit, getEnv } from "../ratelimit";
 import { getLevelConfig, viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
-  assertClassroomManagerCaller, assertStaffCaller,
-  fail, gateActor, portableOrNull, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
+  assertCapabilityCaller, assertClassroomManagerCaller, assertStaffCaller,
+  fail, gateActor, manageDoor, portableOrNull, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
 
@@ -703,11 +703,9 @@ export const staffReadHandlers = {
   async list_categories_admin(c: Caller, input: any) {
     assertStaffCaller(c);
     const kind = input?.kind ?? null;
-    const { handleManageRoute } = await import("../manage-routes");
     const kinds = kind ? [kind] : ["feed", "course", "quest"];
-    const rows = (await Promise.all(kinds.map((k) =>
-      handleManageRoute("categories", { action: "list", kind: k },
-        { id: c.userId, role: c.role }) as Promise<any[]>))).flat();
+    const rows: any[] = (await Promise.all(kinds.map((k) =>
+      manageDoor(c, "categories", { action: "list", kind: k })))).flat();
     const q = String(input?.search ?? "").trim().toLowerCase();
     const filtered = q
       ? rows.filter((r) => String(r.label ?? "").toLowerCase().includes(q)
@@ -716,6 +714,111 @@ export const staffReadHandlers = {
     const { slice, ...meta } = pageSlice(filtered, input);
     return { ok: true, kind, categories: slice, ...meta };
   },
+
+  // Fase 4 events admin reads: drafts included, join_url shown —
+  // classroom.manage (Editor+Owner), the same authority as the
+  // Manage events route; moderators are refused, human parity.
+  async list_events_admin(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "classroom.manage",
+      "Editors and the owner only.");
+    const out = await manageDoor(c, "events",
+      { action: "list", page: input?.page ?? 1 });
+    return { ok: true, events: out.events.map(adminEvent),
+      total: out.total, page: out.page, pages: out.pages,
+      per_page: 25, has_next: out.page < out.pages };
+  },
+
+  async get_event_admin(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "classroom.manage",
+      "Editors and the owner only.");
+    const event = await manageDoor(c, "events",
+      { action: "get", id: input.event_id });
+    if (!event) fail("NOT_FOUND", "Event not found.");
+    return { ok: true, event: adminEvent(event) };
+  },
+
+  // Fase 4 quest admin reads: quest.review (Moderator+), the
+  // Manage quests route authority; drafts included. The review
+  // queue is the pending submissions page of the same door.
+  async list_quests_admin(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "quest.review",
+      "Moderators, editors and the owner only.");
+    const out = await manageDoor(c, "quests",
+      { action: "list", page: input?.page ?? 1, queue_page: 1 });
+    return { ok: true, quests: out.quests.map(adminQuest),
+      total: out.total, page: out.page, pages: out.pages,
+      per_page: 25, has_next: out.page < out.pages };
+  },
+
+  async get_quest_admin(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "quest.review",
+      "Moderators, editors and the owner only.");
+    const quest = await manageDoor(c, "quests",
+      { action: "get", id: input.quest_id });
+    if (!quest) fail("NOT_FOUND", "Quest not found.");
+    return { ok: true, quest: adminQuest(quest) };
+  },
+
+  async list_quest_submissions(c: Caller, input: any) {
+    await assertCapabilityCaller(c, "quest.review",
+      "Moderators, editors and the owner only.");
+    const out = await manageDoor(c, "quests",
+      { action: "list", page: 1, queue_page: input?.page ?? 1 });
+    return { ok: true, status: "pending",
+      submissions: out.submissions.map(adminSubmission),
+      total: out.queueTotal, page: out.queuePage,
+      pages: out.queuePages, per_page: 25,
+      has_next: out.queuePage < out.queuePages };
+  },
 };
+
+/** Admin event shape (Fase 4): full row incl. join_url and gate,
+ *  PT parsed, explicit pick — my_rsvp (viewer state) never rides
+ *  the admin shape. */
+export function adminEvent(e: any) {
+  return {
+    id: e.id, title: e.title, description: e.description,
+    description_pt: portableOrNull(e.description_pt),
+    starts_at: e.starts_at, ends_at: e.ends_at,
+    timezone: e.timezone, location: e.location,
+    join_url: e.join_url ?? "", cover_url: e.cover_url ?? "",
+    gate_tier: e.gate_tier ?? "member", gate_level: e.gate_level ?? 0,
+    status: e.status, capacity: e.capacity ?? null,
+    going_count: e.going_count ?? 0,
+  };
+}
+
+/** Admin quest shape (Fase 4): sort/related/Bloom/topics/counts
+ *  explicit, PT parsed; the viewer's my_* submission state is a
+ *  member shape and never rides the admin shape. */
+export function adminQuest(q: any) {
+  return {
+    id: q.id, title: q.title, description: q.description,
+    description_pt: portableOrNull(q.description_pt),
+    points: q.points,
+    gate_tier: q.gate_tier ?? "member", gate_level: q.gate_level ?? 0,
+    status: q.status, sort_order: q.sort_order ?? 0,
+    related_course_id: q.related_course_id ?? null,
+    related_course_title: q.related_course_title ?? null,
+    bloom: q.bloom ?? null, topics: q.topics ?? [],
+    submission_count: q.submission_count ?? 0,
+    approved_count: q.approved_count ?? 0,
+    created_at: q.created_at,
+  };
+}
+
+/** Review-queue submission shape: body_pt parsed, mention names
+ *  kept for rendering, explicit pick. */
+export function adminSubmission(s: any) {
+  return {
+    id: s.id, quest_id: s.quest_id, quest_title: s.quest_title,
+    quest_points: s.quest_points, user_id: s.user_id,
+    display_name: s.display_name, body: s.body,
+    body_pt: portableOrNull(s.body_pt), link_url: s.link_url ?? "",
+    status: s.status, review_note: s.review_note ?? "",
+    created_at: s.created_at, reviewed_at: s.reviewed_at ?? null,
+    mention_names: s.mention_names ?? {},
+  };
+}
 
 export type StaffReadTool = keyof typeof staffReadHandlers;

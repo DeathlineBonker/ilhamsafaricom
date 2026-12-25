@@ -134,19 +134,64 @@ export function assertStaffCaller(c: Caller): void {
     fail("FORBIDDEN", "Staff only.");
 }
 
+/** Generic capability gate (Fase 4): the ONE door every MCP
+ *  handler asks "may this caller do X" through — the capability
+ *  table decides, owner identity included (community row first,
+ *  DB re-check so a stale caller community never locks the owner
+ *  out; a DB failure answers with the table alone, never an
+ *  internal error in place of an honest refusal). */
+export async function assertCapabilityCaller(
+  c: Caller, capability: Capability, message: string,
+  db?: D1DatabaseLike,
+): Promise<void> {
+  if (callerCan(c, capability)) return;
+  const ownerId = await currentOwnerId(db).catch(() => null);
+  if (!canRoleNumber(c.role, capability, {
+    isOwner: isOwnerPerson(c.personId, ownerId),
+    moderatorCategories: c.moderatorCategories,
+  }))
+    fail("FORBIDDEN", message);
+}
+
 /** Classroom manager gate: the classroom.manage capability row
  *  (owner/admin/editor), same row Manage reads; generic staff are
  *  refused here even though they keep other staff tools. */
 export async function assertClassroomManagerCaller(
   c: Caller, db?: D1DatabaseLike,
 ): Promise<void> {
-  if (canRoleNumber(c.role, "classroom.manage")) return;
-  const ownerId = await currentOwnerId(db);
-  if (!canRoleNumber(c.role, "classroom.manage", {
-    isOwner: isOwnerPerson(c.personId, ownerId),
-  }))
-    fail("FORBIDDEN",
-      "Classroom managers only.");
+  return assertCapabilityCaller(
+    c, "classroom.manage", "Classroom managers only.", db);
+}
+
+/** Manage-door adapter (Fase 4): MCP admin reads/writes ride the
+ *  SAME handleManageRoute door the human panel uses, so gate
+ *  authority, validation, and audit live in one owner. Refusals
+ *  map to honest MCP codes preserving the domain message:
+ *  ManageRouteError 403/401 -> FORBIDDEN, 404 -> NOT_FOUND,
+ *  400 -> INVALID_INPUT; plain domain errors classify by their
+ *  message (authority -> FORBIDDEN, missing row -> NOT_FOUND,
+ *  the rest INVALID_INPUT). Zod issue arrays never leak. */
+export async function manageDoor(
+  c: Caller, route: string, body: Record<string, unknown>,
+): Promise<any> {
+  const { handleManageRoute } = await import("../manage-routes");
+  try {
+    return await handleManageRoute(route, body,
+      { id: c.userId, role: c.role });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "";
+    const status = (e as { status?: unknown })?.status;
+    const clean = message && !message.startsWith("[")
+      ? message : "Please check your input and try again.";
+    if (status === 403 || status === 401) fail("FORBIDDEN", clean);
+    if (status === 404) fail("NOT_FOUND", clean);
+    if (typeof status === "number") fail("INVALID_INPUT", clean);
+    if (/^(Only|Team|Moderators|Editors)\b/.test(message)
+      || /cannot review your own/i.test(message))
+      fail("FORBIDDEN", clean);
+    if (/not found/i.test(message)) fail("NOT_FOUND", clean);
+    fail("INVALID_INPUT", clean);
+  }
 }
 
 /** Owner truth: the explicit community owner identity only

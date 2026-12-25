@@ -36,13 +36,6 @@ const EXCEPTIONS: Record<string, string> = {
   "manage:members:sanction-lift": "Fase 6",
   "manage:members:moderator": "Fase 6",
   "manage:members:moderators": "Fase 6",
-  // Fase 4 events/quests (get also needs admin-draft read)
-  "manage:events:update": "Fase 4",
-  "manage:events:delete": "Fase 4",
-  "manage:quests:get": "Fase 4 admin draft read",
-  "manage:quests:update": "Fase 4",
-  "manage:quests:delete": "Fase 4",
-  "manage:quests:review": "Fase 4",
   // Fase 7 tiers/invites/resources
   "manage:tiers:update": "Fase 7",
   "manage:tiers:override": "Fase 7",
@@ -92,10 +85,10 @@ describe("mcp operator parity guard", () => {
       expect(required).toContain(key);
       expect(covered.has(key)).toBe(false);
     }
-    // Ratchet ceiling: Fase 2 covered bulk-courses,
-    // resource-search and categories delete/rename/reorder, so
-    // the actual exception count is 41; only shrinks to 0.
-    expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(41);
+    // Ratchet ceiling: Fase 4 covered events update/delete and
+    // quests get/update/delete/review, so the actual exception
+    // count is 35; only shrinks to 0.
+    expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(35);
   });
 
   test("honest names: no draft that publishes, no banner alias", () => {

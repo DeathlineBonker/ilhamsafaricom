@@ -67,3 +67,21 @@ describe("redactLockedEvent (Batch A)", () => {
     expect(redactLockedEvent(ev, true)).toBe(ev);
   });
 });
+
+describe("eventInputSchema Fase 4 admin actions", () => {
+  test("list/get/update/delete ride the same schema door", () => {
+    for (const action of ["list", "get", "create", "update", "delete"])
+      expect(eventInputSchema.parse(
+        { action, id: "e1", title: "Live" }).action).toBe(action);
+    expect(() => eventInputSchema.parse(
+      { action: "publish", id: "e1" })).toThrow();
+    // Capacity null = unlimited seats, a real update value.
+    expect(eventInputSchema.parse(
+      { action: "update", id: "e1", title: "Live", capacity: null })
+      .capacity).toBeNull();
+    expect(eventInputSchema.parse(
+      { action: "list", page: 2 }).page).toBe(2);
+    expect(() => eventInputSchema.parse(
+      { action: "update", id: "e1", gate_level: 10 })).toThrow();
+  });
+});
