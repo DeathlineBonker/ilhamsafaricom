@@ -10,7 +10,9 @@ import { z } from "astro/zod";
 import {
   canRoleNumber, isOwnerPerson, type Capability,
 } from "../capability";
-import { bloomSchema, isSafeUrl, teaserSchema } from "../rules";
+import {
+  bloomSchema, isSafeUrl, teaserSchema, updateInputSchema,
+} from "../rules";
 import {
   errorResult, isLessonVideoUrl, isOwnMediaImageUrl, type Caller,
 } from "./guard";
@@ -201,6 +203,9 @@ const completeGate = (v: any) => {
 const gateRefine = {
   message: "Gate change needs gate_mode inherit alone, or gate_tier + gate_level together",
 };
+
+const analyticsSettingValue =
+  z.string().trim().max(500).nullable().optional();
 
 export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   // Stage 1: member writes, acting as self only.
@@ -737,32 +742,49 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     data_base64: z.string().min(1).max(70_000_000),
     reason,
   }).strict(),
-  update_community_settings: z.object({
-    name: z.string().trim().min(1).max(120).optional(),
-    description: z.string().trim().max(2000).optional(),
-    tagline: z.string().trim().max(150).optional(),
-    logo_url: z.string().trim().max(500).optional(),
-    cover_url: z.string().trim().max(500).optional(),
-    accent_color: z.string().trim().max(30).optional(),
-    welcome_message: z.string().trim().max(2000).optional(),
-    rules_pt: z.string().max(120000).optional(),
-    raid_mode: z.boolean().optional(),
-    watched_words: z.string().max(2000).optional(),
-    automod_enabled: z.boolean().optional(),
-    links: z.array(z.object({
-      label: z.string().trim().min(1).max(40),
-      url: z.string().trim().min(1).max(500),
-    }).strict()).max(10).optional(),
-    visibility: z.enum(["public", "private"]).optional(),
-    join_mode: z.enum(["open", "invite"]).optional(),
-    reason,
-  }).strict().refine(
+  // Fase 8: settings schema derives from the one Manage owner
+  // (rules.updateInputSchema) so MCP can never drift from the
+  // human form again (name/links limits, brand-media rules, and
+  // every advanced field: description_pt, level gates, posting
+  // gate, quotas, referral, AutoMod, broadcast cadence, level
+  // config). Partial: omitted fields keep current values in the
+  // handler merge; unknown keys are rejected, never stripped.
+  update_community_settings: updateInputSchema.partial().strict().refine(
     (v) => Object.keys(v).some((k) => k !== "reason"),
     "at least one setting is required"),
+  // Fase 8: analytics settings are named, never a free record.
+  // Exactly the 16 SETTINGS_SCHEMA keys of the analytics owner
+  // (pinned by test); unknown keys are rejected here and again
+  // at the analytics door. Secrets are write-only: blank keeps
+  // the saved secret, null revokes it, a value replaces it.
+  // Non-secret empty/null clears the ID (provider off).
   update_analytics_settings: z.object({
-    settings: z.record(z.string(), z.string().max(500)),
+    settings: z.object({
+      mode: z.enum(["direct", "gtm"]).optional(),
+      ga4Id: analyticsSettingValue,
+      ga4ApiSecret: analyticsSettingValue,
+      stagingGa4Id: analyticsSettingValue,
+      metaDatasetId: analyticsSettingValue,
+      metaToken: analyticsSettingValue,
+      metaTestCode: analyticsSettingValue,
+      tiktokPixelId: analyticsSettingValue,
+      tiktokToken: analyticsSettingValue,
+      tiktokTestCode: analyticsSettingValue,
+      googleAdsId: analyticsSettingValue,
+      googleAdsConversionLabel: analyticsSettingValue,
+      stagingGoogleAdsId: analyticsSettingValue,
+      gtmId: analyticsSettingValue,
+      searchConsoleVerification: analyticsSettingValue,
+      bingVerification: analyticsSettingValue,
+    }).strict().refine(
+      (v) => Object.keys(v).length > 0,
+      "at least one analytics setting is required"),
     reason,
   }).strict(),
+  get_analytics_report: z.object({
+    days: z.number().int().min(1).max(365).optional(),
+  }).strict(),
+  send_analytics_test_event: z.object({ reason }).strict(),
   payment_order_action: z.object({
     action: z.enum(["mark-paid", "reject-proof", "cancel", "retry-fulfillment"]),
     order_id: id,
@@ -868,6 +890,8 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   upload_asset: false,
   update_community_settings: true,
   update_analytics_settings: true,
+  get_analytics_report: false,
+  send_analytics_test_event: true,
   payment_order_action: true,
   preview_sensitive_action: true,
   confirm_sensitive_action: true,
@@ -1026,7 +1050,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   set_resource_gate:
     "Owner only: set the access gate of one quest, event, feed category, or post (kind + id) — gate_tier free/member/premium/vip + gate_level 0-9 together; gate_read_only applies to feed categories only; a post may instead take gate_tier null to inherit its category gate. Staff are rejected for every gate here, free included (nothing queued); the owner proceeds directly without a confirm step. Course/module/lesson kinds are refused: use the classroom gate tools. Returns the updated row plus the refreshed matrix and benefits. Bulk is preview_sensitive_action bulk_set_resource_gate.",
   get_community_settings:
-    "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
+    "Staff: read the full community settings row (identity, description + description_pt, tagline, logo, cover, accent, links, rules, welcome, visibility, join_mode, comment/leaderboard level gates, posting_gate, raid_mode, per-tier quotas, referral, watched words, AutoMod, broadcast cadence, level_config) and your decision rights. Write scope required (staff read).",
   get_analytics_settings:
     "Owner only: read analytics provider configuration. Secret values are write-only and never returned; only set/not-set booleans come back.",
   list_payment_orders:
@@ -1034,9 +1058,13 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   upload_asset:
     "Staff: upload a new asset (image/video/audio/PDF/office/ZIP) as base64 into the same media registry as the web upload door. Returns the media URL to use in courses, lessons and posts. SVG is rejected; type is verified from file content.",
   update_community_settings:
-    "Staff: update community settings/personalization through the same Manage door as the web. Business settings and visibility/join-mode changes are owner decisions (visibility/join-mode also need the emailed confirmation); staff are rejected for those, operational settings are staff work.",
+    "Staff: update any community setting through the same Manage door and schema as the human form — identity/brand (name max 80, description, description_pt, tagline, uploaded logo/cover only, accent_color, up to 8 https links, rules_pt, welcome_message), comment_min_level, leaderboard_min_level, posting_gate, quota_standard/premium/vip (0 = unlimited), referral_enabled/referral_reward_days, broadcast_min_interval_hours (24/72/168), level_config (9 titles + 9 thresholds), and operational raid_mode, watched_words, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit. Omitted fields keep current values. Business settings are owner-only: staff changing them are rejected (nothing queued); operational settings are staff work. visibility/join_mode are owner-only AND need the owner to click the emailed confirmation link — the agent cannot complete that step; non-critical fields in the same call save at once and the reply carries pending_confirmation.",
   update_analytics_settings:
-    "Owner only: plug in or revoke analytics credentials (GA4/Meta/TikTok/Google Ads/GTM IDs and tokens) write-only through the same Manage door. Empty value turns a provider off; saved secrets are never returned. Editor/staff are rejected.",
+    "Owner only: plug in, replace, or revoke analytics credentials write-only through the same Manage door. settings takes only the 16 named keys: mode (direct|gtm), ga4Id, ga4ApiSecret, stagingGa4Id, metaDatasetId, metaToken, metaTestCode, tiktokPixelId, tiktokToken, tiktokTestCode, googleAdsId, googleAdsConversionLabel, stagingGoogleAdsId, gtmId, searchConsoleVerification, bingVerification. Unknown keys are rejected. Secrets (ga4ApiSecret, metaToken, tiktokToken): blank keeps the saved secret, null revokes it, a value replaces it; saved secrets are never returned, only secretsSet booleans. Empty/null ID turns that provider off. Direct providers XOR GTM is enforced by the analytics owner. Editor/staff are rejected.",
+  get_analytics_report:
+    "Owner only: first-party funnel report for the last days (1-365, default 30) — aggregate rollup only, small groups suppressed, no member content or IDs. Same report as Manage Overview. Editor/staff are rejected.",
+  send_analytics_test_event:
+    "Owner only: run the analytics test dispatch through the same Manage door — drains the queued provider outbox now and reports which providers are active plus checked/delivered/failed/skipped. On staging only test-code/staging-ID providers receive anything; with no provider configured it honestly reports none active and sends nothing. Editor/staff are rejected.",
   payment_order_action:
     "Staff: payment desk action on one order: mark-paid, reject-proof, cancel, or retry-fulfillment, inside your desk role (moderators may mark paid). Refund is not here: owner-only via preview_sensitive_action refund_order with confirm.",
   preview_sensitive_action:
@@ -1132,7 +1160,9 @@ function toolRequires(name: string): Capability | "owner" | null {
   if (name === "preview_sensitive_action") return "member.ban";
   if (name === "confirm_sensitive_action") return "owner";
   if (name === "get_analytics_settings"
-    || name === "update_analytics_settings") return "owner";
+    || name === "update_analytics_settings"
+    || name === "get_analytics_report"
+    || name === "send_analytics_test_event") return "owner";
   if (name === "list_categories_admin") return "gate.view";
   if (name === "get_community_settings" || name === "list_payment_orders"
     || name === "upload_asset" || name === "update_community_settings"
@@ -1268,6 +1298,8 @@ export const TOOL_PARITY: Record<string, string[]> = {
   upload_asset: ["member:upload"],
   update_community_settings: ["manage:update:"],
   update_analytics_settings: ["manage:analytics:save"],
+  get_analytics_report: ["manage:analytics:report"],
+  send_analytics_test_event: ["manage:analytics:test"],
   payment_order_action: ["payment:mark-paid", "payment:reject-proof",
     "payment:cancel", "payment:retry-fulfillment"],
   preview_sensitive_action: ["manage:tiers:assign",

@@ -56,7 +56,8 @@ const STAGE2 = [
   "requeue_email_outbox", "cleanup_orphan_uploads",
   "publish_announcement",
   "upload_asset", "update_community_settings",
-  "update_analytics_settings", "payment_order_action",
+  "update_analytics_settings", "get_analytics_report",
+  "send_analytics_test_event", "payment_order_action",
   "get_community_settings", "get_analytics_settings", "list_payment_orders",
   // Fase 6 members admin.
   "list_members_admin", "get_member_admin", "list_team_admin",
@@ -91,23 +92,24 @@ const CLASSROOM_WRITE = [
 ];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 8 member + 34 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
+  test("exactly 8 member + 36 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...STAFF_READ].sort());
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
     // Fase 5: 12 new tools on top of Fase 4; Fase 6: 5 members
-    // admin tools; Fase 7: 7 plans/invites/access tools.
+    // admin tools; Fase 7: 7 plans/invites/access tools; Fase 8:
+    // analytics report + test event.
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(84);
-    expect(Object.keys(writeSchemas)).toHaveLength(84);
+    expect(tools).toHaveLength(86);
+    expect(Object.keys(writeSchemas)).toHaveLength(86);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(106); // 22 member reads + 84 above
+    expect(all).toHaveLength(108); // 22 member reads + 86 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -149,6 +151,11 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "create_invite", "revoke_invite", "resend_invite",
       "list_access_resources", "set_resource_gate"])
       expect(byName.get(t)?.requires, t).toBe("gate.view");
+    // Fase 8 capability row: analytics report/test owner-only.
+    for (const t of ["get_analytics_settings",
+      "update_analytics_settings", "get_analytics_report",
+      "send_analytics_test_event"])
+      expect(byName.get(t)?.requires, t).toBe("owner");
     // Fase 6 capability row: members admin is member.manage.
     for (const t of ["list_members_admin", "get_member_admin",
       "list_team_admin", "set_member_trusted", "reinstate_member"])
@@ -211,7 +218,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "duplicate_course", "duplicate_lesson",
       "rename_category", "reorder_category",
       "upload_asset", "get_community_settings",
-      "get_analytics_settings", "list_payment_orders"])
+      "get_analytics_settings", "get_analytics_report",
+      "list_payment_orders"])
       expect(writeDestructive[t as keyof typeof writeDestructive], t).toBe(false);
     for (const t of ["update_course", "set_course_gate",
       "set_lesson_gate", "set_module_gate", "delete_module",
@@ -219,7 +227,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "delete_category", "update_event", "delete_event",
       "update_quest", "delete_quest", "review_quest_submission",
       "update_community_settings",
-      "update_analytics_settings", "payment_order_action"])
+      "update_analytics_settings", "send_analytics_test_event",
+      "payment_order_action"])
       expect(writeDestructive[t as keyof typeof writeDestructive], t).toBe(true);
     expect(writeDestructive.create_category).toBe(false);
     // Exact destructive set: a new tool cannot silently land in
@@ -235,7 +244,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "delete_category", "bulk_moderate", "set_review_status",
       "cleanup_orphan_uploads", "revoke_invite", "resend_invite",
       "set_resource_gate", "update_community_settings",
-      "update_analytics_settings", "payment_order_action",
+      "update_analytics_settings", "send_analytics_test_event",
+      "payment_order_action",
       "preview_sensitive_action", "confirm_sensitive_action",
     ].sort());
     // Preview executes ban/mute/broadcast in-role; confirm runs
@@ -301,7 +311,9 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
         filename: "a.png", mime: "image/png", data_base64: "aGVsbG8=",
       },
       update_community_settings: { name: "Self Dev Quest" },
-      update_analytics_settings: { settings: { ga4_id: "G-1" } },
+      update_analytics_settings: { settings: { ga4Id: "G-TEST1", metaToken: null } },
+      get_analytics_report: { days: 30 },
+      send_analytics_test_event: {},
       payment_order_action: { action: "mark-paid", order_id: "o1" },
       get_community_settings: {},
       get_analytics_settings: {},
@@ -586,20 +598,22 @@ describe("mcp write gates and audit", () => {
     const w = writeSrc();
     // via=mcp detail guarded in mcp-role.test.ts.
     expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
-    // 8 member + 32 staff writes (41 staff handlers minus the 3
-    // settings/payment reads, 3 Fase 6 members reads and 3 Fase 7
-    // plans/invites/matrix reads) + 18
+    // 8 member + 33 staff writes (43 staff handlers minus the 3
+    // settings/payment reads, 3 Fase 6 members reads, 3 Fase 7
+    // plans/invites/matrix reads and the Fase 8 analytics report
+    // read) + 18
     // classroom handlers each audit
     // executed writes; owner delete/bulk previews audit via
     // confirmStep; Fase 5 cleanup audits dry-run, preview, and
     // delete (3 calls for 1 tool). Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(60);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(61);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
       ...STAGE1,
       ...STAGE2.filter((t) => !["get_community_settings",
-        "get_analytics_settings", "list_payment_orders",
+        "get_analytics_settings", "get_analytics_report",
+        "list_payment_orders",
         "list_members_admin", "get_member_admin",
         "list_team_admin", "list_plans_admin", "list_invites",
         "list_access_resources"].includes(t)),
@@ -868,8 +882,8 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     // Every classroom write goes through the classroom gate (Editor
     // 40+ / owner) + write rate limit; remaining staff writes keep
     // staffGate except moderate (Stage 5: moderation.queue so
-    // assigned moderators can moderate their category) and the 7
-    // Fase 2 settings/payment/upload handlers, which inline the
+    // assigned moderators can moderate their category) and the 9
+    // Fase 2/8 settings/analytics/payment/upload handlers, which inline the
     // same staff+scope+rate triple; admin reads re-check their
     // handler gate (classroom.manage, category admin staff).
     expect(w.match(/await classroomGate\(c, ctx\)/g)).toHaveLength(1 + 18);
@@ -883,7 +897,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(20);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
-      .toHaveLength(7);
+      .toHaveLength(9);
     expect(w).toContain("assertClassroomManagerCaller(c)");
     const mr = src("plugins/community/src/mcp/member-read.ts");
     // list_courses_admin + get_course_admin + search_resources.
@@ -2017,5 +2031,163 @@ describe("operator Fase 7 plans/invites/access behavior (real DB)", () => {
       "mcp.preview_sensitive_action",
       "mcp.confirm_sensitive_action"])
       expect(audits.map((a) => a.action), action).toContain(action);
+  });
+});
+
+describe("operator Fase 8 settings + analytics behavior (real DB)", () => {
+  test("settings schema derives from Manage owner: advanced fields in, drift out", async () => {
+    const schema = writeSchemas.update_community_settings;
+    // Every advanced human field is agent-reachable now.
+    expect(schema.safeParse({
+      description_pt: "[]", comment_min_level: 2,
+      leaderboard_min_level: 1, posting_gate: "level2",
+      quota_standard: 5, quota_premium: 20, quota_vip: 0,
+      referral_enabled: true, referral_reward_days: 45,
+      automod_blocked_domains: "spam.example",
+      automod_hold_shorteners: true, automod_mention_limit: 5,
+      broadcast_min_interval_hours: 24,
+      level_config: {
+        titles: ["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+        thresholds: [0, 10, 30, 70, 160, 520, 2020, 8020, 33020],
+      },
+    }).success).toBe(true);
+    // Drift that used to pass MCP then die (or silently differ)
+    // at the Manage door is rejected at the schema door: name
+    // max 80 (not 120), links max 8 https (not 10 any-url),
+    // logo/cover upload-only (not external URLs).
+    for (const bad of [
+      { name: "x".repeat(81) },
+      { links: Array(9).fill({ label: "L", url: "https://x.example" }) },
+      { links: [{ label: "L", url: "http://x.example" }] },
+      { logo_url: "https://cdn.example/logo.png" },
+      { cover_url: "https://cdn.example/cover.jpg" },
+      { quota_standard: 1001 }, { posting_gate: "level9" },
+      { broadcast_min_interval_hours: 12 },
+      { invented_setting: true }, { reason: "only a reason" }, {},
+    ]) expect(schema.safeParse(bad).success, JSON.stringify(bad))
+      .toBe(false);
+  });
+
+  test("settings behavior: operational staff, business owner, visibility pending", async () => {
+    const { owner, ed, mem, ctx } = await freshDb();
+    await expect(W.update_community_settings(mem,
+      { automod_mention_limit: 3, reason: "zz" }, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Operational settings are staff work.
+    const op: any = await W.update_community_settings(ed, {
+      automod_mention_limit: 5, watched_words: "zzword",
+      automod_hold_shorteners: true, reason: "zz operational",
+    }, ctx);
+    expect(op.ok).toBe(true);
+    // Business settings: staff rejected, nothing queued.
+    await expect(W.update_community_settings(ed,
+      { quota_standard: 5, reason: "zz" }, ctx))
+      .rejects.toThrow(/owner can change business settings/);
+    await expect(W.update_community_settings(ed,
+      { referral_reward_days: 45, reason: "zz" }, ctx))
+      .rejects.toThrow(/owner can change business settings/);
+    // Owner advanced business fields land through the same door.
+    const titles = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+    const thresholds = [0, 10, 30, 70, 160, 520, 2020, 8020, 33020];
+    await W.update_community_settings(owner, {
+      quota_standard: 5, quota_premium: 20, referral_enabled: true,
+      referral_reward_days: 45, posting_gate: "level2",
+      comment_min_level: 2, broadcast_min_interval_hours: 24,
+      level_config: { titles, thresholds },
+      reason: "zz business",
+    }, ctx);
+    const read: any = await W.get_community_settings(ed, {}, ctx);
+    expect(read.community.automod_mention_limit).toBe(5);
+    expect(read.community.watched_words).toContain("zzword");
+    expect(read.community.quota_standard).toBe(5);
+    expect(read.community.quota_premium).toBe(20);
+    expect(read.community.referral_reward_days).toBe(45);
+    expect(read.community.posting_gate).toBe("level2");
+    expect(read.community.comment_min_level).toBe(2);
+    expect(read.community.broadcast_min_interval_hours).toBe(24);
+    expect(JSON.parse(read.community.level_config).titles)
+      .toEqual(titles);
+    // Visibility: agent starts it, human email click finishes
+    // it — pending_confirmation, visibility unchanged.
+    const crit: any = await W.update_community_settings(owner,
+      { visibility: "private", reason: "zz visibility" }, ctx);
+    expect(crit.pending_confirmation).toMatchObject(
+      { visibility: "private" });
+    const after: any = await W.get_community_settings(owner, {}, ctx);
+    expect(after.community.visibility).toBe("public");
+  });
+
+  test("analytics schema: 16 named keys pinned, unknown/wrong rejected, null revoke", async () => {
+    const { SETTINGS_SCHEMA } = await import(
+      "../../analytics/src/constants");
+    const schema = writeSchemas.update_analytics_settings as any;
+    expect(Object.keys(schema.shape.settings.shape).sort())
+      .toEqual(Object.keys(SETTINGS_SCHEMA).sort());
+    expect(Object.keys(SETTINGS_SCHEMA)).toHaveLength(16);
+    expect(schema.safeParse({ settings: {
+      mode: "direct", ga4Id: "G-TEST1", ga4ApiSecret: null,
+      metaToken: null, stagingGa4Id: "G-STAGE1",
+    } }).success).toBe(true);
+    for (const bad of [
+      { settings: { ga4_id: "G-1" } },
+      { settings: { inventedToken: "x" } },
+      { settings: { mode: "banana" } },
+      { settings: { metaToken: 123 } },
+      { settings: {} }, {},
+    ]) expect(schema.safeParse(bad).success, JSON.stringify(bad))
+      .toBe(false);
+    expect(writeSchemas.get_analytics_report.safeParse(
+      { days: 7 }).success).toBe(true);
+    expect(writeSchemas.get_analytics_report.safeParse(
+      { days: 366 }).success).toBe(false);
+  });
+
+  test("analytics behavior: owner report/test, staff rejected, unknown key door", async () => {
+    const { owner, ed, mem, ctx, raw } = await freshDb();
+    for (const [tool, input] of [
+      ["get_analytics_report", { days: 7 }],
+      ["send_analytics_test_event", { reason: "zz" }],
+      ["update_analytics_settings",
+        { settings: { metaToken: null }, reason: "zz" }],
+      ["get_analytics_settings", {}],
+    ] as const) {
+      await expect(W[tool](ed, input, ctx), tool)
+        .rejects.toMatchObject(forbidden);
+      await expect(W[tool](mem, input, ctx), tool)
+        .rejects.toMatchObject(forbidden);
+    }
+    const report: any = await W.get_analytics_report(owner,
+      { days: 7 }, ctx);
+    expect(report.ok).toBe(true);
+    expect(report.funnel).toBeDefined();
+    const testOut: any = await W.send_analytics_test_event(owner,
+      { reason: "zz test" }, ctx);
+    expect(testOut.ok).toBe(true);
+    expect(Array.isArray(testOut.active)).toBe(true);
+    expect(testOut.dispatched).toBeDefined();
+    // Unknown key reaching the door (schema bypassed) is
+    // rejected by the analytics owner, never silently dropped.
+    await expect(W.update_analytics_settings(owner,
+      { settings: { ga4_id: "G-1" }, reason: "zz" }, ctx))
+      .rejects.toThrow(/Unknown analytics setting: ga4_id/);
+    // Null revoke of an unset secret is an honest no-op save;
+    // secretsSet stays false and no value ever comes back.
+    raw.query(`CREATE TABLE IF NOT EXISTS options
+      (name TEXT PRIMARY KEY, value TEXT, revision TEXT)`).run();
+    // Isolate the analytics core from other test files' fixtures.
+    const { configureAnalyticsCore } = await import(
+      "../../analytics/src/store");
+    configureAnalyticsCore({ db: d1(raw), settings: { mode: "direct" } });
+    const saved: any = await W.update_analytics_settings(owner,
+      { settings: { metaToken: null }, reason: "zz revoke" }, ctx);
+    expect(saved.settings.secretsSet.metaToken).toBe(false);
+    expect(saved.settings).not.toHaveProperty("metaToken");
+    const audits = raw.query(
+      "SELECT action FROM community_admin_log WHERE action LIKE 'mcp.%'")
+      .all() as { action: string }[];
+    expect(audits.map((a) => a.action))
+      .toContain("mcp.send_analytics_test_event");
+    expect(audits.map((a) => a.action))
+      .toContain("mcp.update_analytics_settings");
   });
 });

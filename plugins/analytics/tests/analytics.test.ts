@@ -102,3 +102,38 @@ describe("analytics taxonomy + outbox", () => {
     expect(row.zone).toBe("conversion");
   });
 });
+
+describe("analytics settings owner door (operator Fase 8)", () => {
+  test("16 named keys pinned; unknown/non-string/bad-mode rejected, blank keeps, null revokes", async () => {
+    const { SETTINGS_SCHEMA } = await import("../src/constants");
+    expect(Object.keys(SETTINGS_SCHEMA).sort()).toEqual([
+      "bingVerification", "ga4ApiSecret", "ga4Id",
+      "googleAdsConversionLabel", "googleAdsId", "gtmId",
+      "metaDatasetId", "metaTestCode", "metaToken", "mode",
+      "searchConsoleVerification", "stagingGa4Id",
+      "stagingGoogleAdsId", "tiktokPixelId", "tiktokTestCode",
+      "tiktokToken",
+    ]);
+    db.raw.query(`CREATE TABLE IF NOT EXISTS options
+      (name TEXT PRIMARY KEY, value TEXT, revision TEXT)`).run();
+    const { analyticsSaveSettings } = await import("../src/public");
+    // Unknown key: rejected whole, nothing partially saved.
+    await expect(analyticsSaveSettings(
+      { ga4Id: "G-TEST1", ga4_id: "G-1" }))
+      .rejects.toThrow(/Unknown analytics setting: ga4_id/);
+    await expect(analyticsSaveSettings({ metaToken: 123 }))
+      .rejects.toThrow(/must be a string or null/);
+    await expect(analyticsSaveSettings({ mode: "banana" }))
+      .rejects.toThrow(/mode must be direct or gtm/);
+    // Injected fixture secret is set; blank keeps it.
+    const kept: any = await analyticsSaveSettings({ metaToken: "" });
+    expect(kept.settings.secretsSet.metaToken).toBe(true);
+    expect(kept.settings).not.toHaveProperty("metaToken");
+    expect(kept.settings.ga4Id).toBe("");
+    // Null revokes; the value never comes back either way.
+    const revoked: any = await analyticsSaveSettings(
+      { metaToken: null });
+    expect(revoked.settings.secretsSet.metaToken).toBe(false);
+    expect(revoked.settings).not.toHaveProperty("metaToken");
+  });
+});

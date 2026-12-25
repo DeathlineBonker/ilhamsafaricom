@@ -928,6 +928,31 @@ export const staffWriteHandlers = {
     return { ok: true, ...(out as object) };
   },
 
+  // Fase 8 analytics report/test: owner-only, same Manage
+  // analytics door as the human panel (report is the Overview
+  // funnel; test drains the provider outbox). Staff rejected
+  // here and again inside the door.
+  async get_analytics_report(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    await assertOwnerClass(c, "read the analytics report");
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("analytics",
+      { action: "report", days: input.days ?? 30 },
+      { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
+
+  async send_analytics_test_event(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    await assertOwnerClass(c, "send an analytics test event");
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("analytics",
+      { action: "test" }, { id: c.userId, role: c.role });
+    await auditMcp(c, "send_analytics_test_event",
+      "analytics:test", reasonOf(input));
+    return { ok: true, ...(out as object) };
+  },
+
   async payment_order_action(c: Caller, input: any, ctx: any) {
     assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
     if (input.action === "refund")
@@ -1117,6 +1142,7 @@ export const staffWriteHandlers = {
 
   async get_analytics_settings(c: Caller, input: any, ctx: any) {
     assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    await assertOwnerClass(c, "read analytics settings");
     const { handleManageRoute } = await import("../manage-routes");
     const out = await handleManageRoute("analytics", { action: "view" },
       { id: c.userId, role: c.role });

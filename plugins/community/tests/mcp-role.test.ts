@@ -198,7 +198,7 @@ describe("operator Fase 2 tool visibility matrix", () => {
   ];
 
   test("requires + annotation pin per Fase 2 tool", () => {
-    expect(communityTools()).toHaveLength(106);
+    expect(communityTools()).toHaveLength(108);
     for (const name of classroomTools)
       expect(byName.get(name)?.requires, name).toBe("classroom.manage");
     for (const name of categoryTools)
@@ -261,6 +261,18 @@ describe("operator Fase 2 tool visibility matrix", () => {
     expect(visible("confirm_sensitive_action", roleOnly)).toBe(false);
     expect(visible("confirm_sensitive_action", owner)).toBe(true);
     expect(visible("get_analytics_settings", editor)).toBe(false);
+    // Fase 8: analytics report/test/settings owner person only;
+    // community settings stays staff-visible (operational work,
+    // business fields rejected inside the Manage door).
+    for (const name of ["get_analytics_settings",
+      "update_analytics_settings", "get_analytics_report",
+      "send_analytics_test_event"]) {
+      expect(visible(name, editor), name).toBe(false);
+      expect(visible(name, owner), name).toBe(true);
+      expect(visible(name, roleOnly), name).toBe(false);
+    }
+    expect(visible("update_community_settings", editor)).toBe(true);
+    expect(visible("get_community_settings", editor)).toBe(true);
   });
 });
 
