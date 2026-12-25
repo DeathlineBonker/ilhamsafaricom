@@ -24,13 +24,7 @@ const EXCEPTIONS: Record<string, string> = {
   "manage:moderate:bulk-hide": "Fase 5",
   "manage:moderate:hidden": "Fase 5",
   "manage:moderate:signal-dismiss": "Fase 5",
-  "manage:categories:delete": "Fase 2/5",
-  "manage:categories:rename": "Fase 2/5",
-  "manage:categories:reorder": "Fase 2/5",
   "manage:categories:slowmode": "Fase 5",
-  // Fase 2 classroom remainder
-  "manage:classroom:bulk-courses": "Fase 2",
-  "manage:classroom:resource-search": "Fase 2",
   // Fase 6 members
   "manage:members:list": "Fase 6",
   "manage:members:admin-list": "Fase 6",
@@ -98,8 +92,10 @@ describe("mcp operator parity guard", () => {
       expect(required).toContain(key);
       expect(covered.has(key)).toBe(false);
     }
-    // Ratchet ceiling: Fase 1 starts here, only shrinks to 0.
-    expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(47);
+    // Ratchet ceiling: Fase 2 covered bulk-courses,
+    // resource-search and categories delete/rename/reorder, so
+    // the actual exception count is 41; only shrinks to 0.
+    expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(41);
   });
 
   test("honest names: no draft that publishes, no banner alias", () => {

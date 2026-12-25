@@ -3,11 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
-  errorResult, filterEvent, publicLesson, publicMember, publicPost,
-  type Caller,
+  errorResult, filterEvent, publicCourse, publicLesson, publicMember,
+  publicPost, type Caller,
 } from "../src/mcp/guard";
 import { communityTools, memberReadSchemas } from "../src/mcp/tools";
-import { memberReadHandlers } from "../src/mcp/member-read";
+import {
+  adminCourse, memberReadHandlers, staffReadHandlers,
+} from "../src/mcp/member-read";
 import { redactLockedEvent } from "../src/rules";
 
 const community = (visibility = "public", join_mode = "open") => ({
@@ -35,8 +37,8 @@ const course = {
 };
 const lesson = {
   id: "l1", course_id: "c1", module_id: null, title: "Lesson",
-  video_url: "https://video.example/secret", gate_tier: null,
-  gate_level: null, gate_mode: "inherit", done: 0,
+  video_url: "https://video.example/secret", bloom: "apply" as const,
+  gate_tier: null, gate_level: null, gate_mode: "inherit", done: 0,
 };
 const event = {
   id: "e1", title: "Live", description: "SECRET DESCRIPTION", starts_at: "2026-12-20T00:00:00Z",
@@ -75,9 +77,26 @@ describe("mcp member read declarations", () => {
       "export function memberReadRoutes", "export function writeTools",
       "export function writeRoutes", "export const writePermissions"])
       expect(toolsSrc, hostFn).not.toContain(hostFn);
-    // 22 member reads + 2 classroom-manager admin reads are the
-    // read-scoped token's whole list.
-    expect(communityTools().filter((t) => t.readOnly)).toHaveLength(24);
+    // Fase 2 registry pin: 70 tools total; readOnly = 22 member
+    // reads + 4 staff admin reads (privileged: write-scoped token
+    // + staff gate, never the read-scoped token's list).
+    const all = communityTools();
+    expect(all).toHaveLength(70);
+    expect(all.filter((t) => t.readOnly)).toHaveLength(26);
+    expect(Object.keys(staffReadHandlers).sort()).toEqual([
+      "get_course_admin", "list_categories_admin",
+      "list_courses_admin", "search_resources",
+    ]);
+    expect(all.filter((t) => t.privilegedRead).map((t) => t.name).sort())
+      .toEqual(Object.keys(staffReadHandlers).sort());
+    expect(all.filter((t) => t.readOnly && !t.privilegedRead)
+      .map((t) => t.name).sort())
+      .toEqual(Object.keys(memberReadHandlers).sort());
+    for (const tool of all.filter((t) => t.privilegedRead)) {
+      expect(tool.readOnly, tool.name).toBe(true);
+      expect(tool.destructive, tool.name).toBe(false);
+      expect(tool.description.length, tool.name).toBeGreaterThan(20);
+    }
   });
 
   test("input schemas reject unknown keys and bad pagination", () => {
@@ -96,6 +115,35 @@ describe("mcp member read declarations", () => {
     expect(memberReadSchemas.list_events.safeParse({ page: 2 }).success).toBe(true);
     expect(memberReadSchemas.list_events.safeParse({ page: 0 }).success).toBe(false);
   });
+
+  test("share link schema: module needs id + course_id, lesson id alone", () => {
+    const share = memberReadSchemas.get_share_link;
+    expect(share.safeParse({ target_type: "community" }).success).toBe(true);
+    expect(share.safeParse({ target_type: "post", id: "p1" }).success).toBe(true);
+    expect(share.safeParse({ target_type: "course", id: "c1" }).success).toBe(true);
+    // course_id alone never substitutes for the course id.
+    expect(share.safeParse(
+      { target_type: "course", course_id: "c1" }).success).toBe(false);
+    expect(share.safeParse(
+      { target_type: "module", id: "m1", course_id: "c1" }).success).toBe(true);
+    expect(share.safeParse(
+      { target_type: "module", id: "m1" }).success).toBe(false);
+    expect(share.safeParse(
+      { target_type: "module", course_id: "c1" }).success).toBe(false);
+    // Lesson resolves its course from the lesson id; course_id is
+    // accepted as a narrowing hint, never required.
+    expect(share.safeParse({ target_type: "lesson", id: "l1" }).success).toBe(true);
+    expect(share.safeParse(
+      { target_type: "lesson", id: "l1", course_id: "c1" }).success).toBe(true);
+    expect(share.safeParse({ target_type: "lesson" }).success).toBe(false);
+    // Strict keys: handler fallbacks (lesson_id/module_id) are not
+    // part of the public schema.
+    expect(share.safeParse(
+      { target_type: "lesson", lesson_id: "l1" }).success).toBe(false);
+    expect(share.safeParse(
+      { target_type: "module", module_id: "m1", course_id: "c1" }).success)
+      .toBe(false);
+  });
 });
 
 describe("mcp anti-leak filters", () => {
@@ -105,6 +153,11 @@ describe("mcp anti-leak filters", () => {
     expect(out.deny_reason).toBe("tier:premium");
     expect("video_url" in out).toBe(false);
     expect(JSON.stringify(out)).not.toContain("secret");
+    // Bloom is catalog metadata: visible even when locked, like
+    // the title; the content fields stay gated.
+    expect(out.bloom).toBe("apply");
+    expect(publicLesson(course, undefined,
+      { ...lesson, bloom: undefined }, caller()).bloom).toBeNull();
   });
 
   test("premium member and staff do receive video_url", () => {
@@ -150,6 +203,135 @@ describe("mcp anti-leak filters", () => {
       email: "leak@example.com",
     });
     expect(JSON.stringify(out)).not.toContain("leak@example.com");
+  });
+});
+
+describe("operator Fase 2 taxonomy shape (public + admin)", () => {
+  const topics = [{ id: "t1", label: "Fokus", slug: "fokus" }];
+  const taxed = {
+    ...course,
+    outcome: "Bisa fokus 90 menit",
+    prerequisite_course_id: "c0",
+    bloom: "analyze" as const,
+    topics,
+    has_preview: 1,
+  };
+
+  test("publicCourse carries taxonomy even when the gate denies", () => {
+    const out = publicCourse(taxed, caller());
+    // Catalog honesty: a locked course still shows what it teaches
+    // (outcome/prerequisite/bloom/topics/preview); only lesson
+    // content is gated.
+    expect(out.allowed).toBe(false);
+    expect(out.outcome).toBe("Bisa fokus 90 menit");
+    expect(out.prerequisite_course_id).toBe("c0");
+    expect(out.bloom).toBe("analyze");
+    expect(out.topics).toEqual(topics);
+    expect(out.has_preview).toBe(true);
+  });
+
+  test("publicCourse taxonomy defaults are explicit, never undefined", () => {
+    const out = publicCourse({ ...course, has_preview: 0 }, caller());
+    expect(out.outcome).toBe("");
+    expect(out.prerequisite_course_id).toBeNull();
+    expect(out.bloom).toBeNull();
+    expect(out.topics).toEqual([]);
+    expect(out.has_preview).toBe(false);
+  });
+
+  test("publicCourse is an explicit field pick, no stray fields", () => {
+    const out = publicCourse({
+      ...taxed,
+      // @ts-expect-error deliberate stray field must not pass through
+      internal_notes: "leak@example.com",
+    }, caller());
+    expect(JSON.stringify(out)).not.toContain("leak@example.com");
+    expect("status" in out && out.status).toBe("published");
+  });
+
+  test("adminCourse mirrors the taxonomy shape incl. drafts", () => {
+    const out = adminCourse({
+      ...taxed, status: "draft", sort_order: 3,
+      gate_level: 0, gate_mode: "custom",
+      // deliberate stray field must not pass through
+      internal_notes: "leak@example.com",
+    } as never);
+    expect(out.outcome).toBe("Bisa fokus 90 menit");
+    expect(out.prerequisite_course_id).toBe("c0");
+    expect(out.bloom).toBe("analyze");
+    expect(out.topics).toEqual(topics);
+    expect(out.has_preview).toBe(true);
+    expect(out.status).toBe("draft");
+    expect(JSON.stringify(out)).not.toContain("leak@example.com");
+    const bare = adminCourse({
+      ...course, has_preview: 0, sort_order: 0,
+      gate_level: 0, gate_mode: "custom",
+    } as never);
+    expect(bare.outcome).toBe("");
+    expect(bare.prerequisite_course_id).toBeNull();
+    expect(bare.bloom).toBeNull();
+    expect(bare.topics).toEqual([]);
+    expect(bare.has_preview).toBe(false);
+  });
+
+  test("module rows carry gate + position; admin lessons carry bloom", () => {
+    const src = readFileSync(
+      new URL("../src/mcp/member-read.ts", import.meta.url), "utf8");
+    // get_course (member) and get_course_admin (staff) both number
+    // modules in reading order with their explicit gate (the third
+    // position: i + 1 is the member lesson row).
+    expect(src.match(/position: i \+ 1/g)).toHaveLength(3);
+    expect(src.includes("gate_mode: m.gate_mode ?? \"inherit\"")).toBe(true);
+    // get_lesson + get_course_admin lesson rows expose bloom.
+    expect(src.includes("bloom: lesson.bloom ?? null")).toBe(true);
+    expect(src.includes("bloom: l.bloom ?? null")).toBe(true);
+    // Admin lesson search narrows the slice server-side; the full
+    // list still backs reading_order_ids.
+    expect(src.includes(
+      "listLessonsAdmin(course!.id, { includeBody: true, search })")).toBe(true);
+    expect(src.includes("reading_order_ids: ordered.map((l) => l.id)")).toBe(true);
+    // list_courses_admin forwards the server-side topic filter.
+    expect(src.includes("topic_id: input.topic_id")).toBe(true);
+  });
+});
+
+describe("operator Fase 2 share + staff-read anti-leak", () => {
+  const memberReadSrc = () => readFileSync(
+    new URL("../src/mcp/member-read.ts", import.meta.url), "utf8");
+
+  test("share module/lesson: draft titles never leak to members", () => {
+    const src = memberReadSrc();
+    // Lesson-by-id resolves its course, then the same
+    // published-or-staff rule as get_lesson decides before any
+    // title leaves; refusal is NOT_FOUND, not a redacted title.
+    expect(src.includes(
+      "found!.course.status !== \"published\" && !c.staff")).toBe(true);
+    // Course/module/lesson-with-course: members read the published
+    // catalog door only; the admin (draft) door is staff-only.
+    expect(src.includes(
+      "c.staff ? await getCourseAdmin(String(courseId)) : null")).toBe(true);
+    expect(src.includes("modulePath(course!.id, mod!.id)")).toBe(true);
+    expect(src.includes("lessonPath(found!.course.id, found!.lesson.id)")).toBe(true);
+    expect(src.includes("lessonPath(course!.id, lesson!.id)")).toBe(true);
+  });
+
+  test("staff reads keep their handler gates (classroom vs staff)", () => {
+    const src = memberReadSrc();
+    const search = src.slice(src.indexOf("async search_resources"),
+      src.indexOf("async list_categories_admin"));
+    // Resource search includes drafts: classroom managers only,
+    // rate-limited like community search, envelope has_more, and
+    // the domain hit shape carries no body to leak.
+    expect(search.includes("await assertClassroomManagerCaller(c)")).toBe(true);
+    expect(search).toContain("checkRateLimit");
+    expect(search).toContain("has_more: hits.some((h) => h.hasMore)");
+    expect(search).not.toContain("body");
+    const categories = src.slice(src.indexOf("async list_categories_admin"));
+    // Category admin list is the wider staff (gate.view) door,
+    // through the Manage categories route, kind-filtered.
+    expect(categories).toContain("assertStaffCaller(c)");
+    expect(categories).toContain("handleManageRoute(\"categories\"");
+    expect(categories).not.toContain("assertClassroomManagerCaller");
   });
 });
 
@@ -199,6 +381,13 @@ describe("mcp pagination honesty (phase 1)", () => {
     expect(desc("search_community")).toContain("20 results per page");
     expect(desc("list_members")).toContain("has_next");
     expect(desc("list_comments")).toContain("next_cursor");
+    // Fase 2 descriptions name the taxonomy + share targets the
+    // handlers actually return.
+    for (const field of ["outcome", "prerequisite_course_id", "bloom",
+      "topics", "has_preview"])
+      expect(desc("list_courses"), field).toContain(field);
+    expect(desc("get_share_link")).toContain("module (id + course_id)");
+    expect(desc("get_share_link")).toContain("lesson");
   });
 });
 

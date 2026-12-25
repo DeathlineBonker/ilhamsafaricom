@@ -10,7 +10,7 @@ import { z } from "astro/zod";
 import {
   canRoleNumber, isOwnerPerson, type Capability,
 } from "../capability";
-import { isSafeUrl } from "../rules";
+import { bloomSchema, isSafeUrl } from "../rules";
 import {
   errorResult, isLessonVideoUrl, isOwnMediaImageUrl, type Caller,
 } from "./guard";
@@ -81,11 +81,14 @@ export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   list_notifications: z.object({ page }).strict(),
   get_email_preferences: empty,
   get_share_link: z.object({
-    target_type: z.enum(["post", "course", "community"]),
+    target_type: z.enum(["post", "course", "community", "module", "lesson"]),
     id: z.string().trim().min(1).max(120).optional(),
+    course_id: id.optional(),
   }).strict().refine(
-    (v) => v.target_type === "community" || !!v.id,
-    "id is required for post and course share links",
+    (v) => v.target_type === "community"
+      || (v.target_type === "module" ? !!v.id && !!v.course_id : !!v.id),
+    "id is required for post, course, and lesson share links; " +
+    "module share links also need course_id",
   ),
 };
 
@@ -107,7 +110,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   list_reviews:
     "List visible community reviews, 20 per page, sorted top (default) or recent, with average rating, total count, pages and has_next.",
   list_courses:
-    "List published courses with tier/level gate, whether the signed-in user may open each course, lesson count, and the user's progress. Paged: page + page_size (default 50, max 100), with exact total/pages/has_next.",
+    "List published courses with tier/level gate, outcome, prerequisite_course_id, bloom, topics, has_preview, whether the signed-in user may open each course, lesson count, and the user's progress. Paged: page + page_size (default 50, max 100), with exact total/pages/has_next.",
   get_course:
     "Read one course with its modules and lessons in reading order, progress, position, and prev/next lesson ids. Lessons are paged (page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next say what remains). Locked lessons never include video_url.",
   get_lesson:
@@ -133,7 +136,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_email_preferences:
     "Read the signed-in user's email notification preferences: two toggles only, daily_summary and announcements. Mandatory email (payments, security, ban, plan expiry) always sends and cannot be turned off.",
   get_share_link:
-    "Get a share URL and title for a post, course, or the community itself. Read-only; nothing is recorded.",
+    "Get a share URL and title for a post, course, module (id + course_id), lesson, or the community itself (no id needed). Read-only; nothing is recorded.",
 };
 
 type Handler = (caller: Caller, input: any, ctx: any) => Promise<unknown>;
@@ -157,6 +160,11 @@ const prefBool = z.boolean().optional();
 // second (identical-fields) call; see write.ts confirmStep.
 const confirmToken = z.string().trim().min(32).max(128).optional();
 const gateMode = z.enum(["inherit", "custom"]).optional();
+// Fase 2 taxonomy (rules.ts owns the values): course outcome /
+// prerequisite / Bloom / topic category ids; lesson Bloom.
+const outcome = z.string().trim().max(300).optional();
+const prerequisiteCourseId = id.nullable().optional();
+const categoryIds = z.array(id).max(20).optional();
 // Media R4: cover/image/video enter only through the media
 // registry (own uploads; lesson video may also be a recognized
 // YouTube/Vimeo/Loom embed). External hotlinks are refused for
@@ -277,6 +285,10 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     gate_tier: gateTier.optional(),
     cover_url: coverUrl,
     status: publishStatus,
+    outcome,
+    prerequisite_course_id: prerequisiteCourseId,
+    bloom: bloomSchema,
+    category_ids: categoryIds,
     reason,
   }).strict(),
   create_quest: z.object({
@@ -290,12 +302,19 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict(),
   create_category: z.object({
-    label: z.string().trim().min(1).max(40),
+    label: z.string().trim().min(1).max(60),
+    kind: z.enum(["feed", "course", "quest"]).optional(),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     gate_read_only: z.boolean().optional(),
     reason,
-  }).strict(),
+  }).strict().refine(
+    // Course/quest topics are labels only; gates live on the
+    // course/quest itself, never on its topic category.
+    (v) => !v.kind || v.kind === "feed"
+      || (v.gate_tier === undefined && v.gate_level === undefined
+        && v.gate_read_only === undefined),
+    "gate_tier/gate_level/gate_read_only apply to feed categories only"),
   publish_announcement: z.object({
     title: z.string().trim().min(1).max(200),
     body: bodyText,
@@ -312,10 +331,15 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     status: z.enum(["draft", "published"]).optional(),
     tier: z.enum(["free", "member", "standard", "premium", "vip"]).optional(),
     gate_tier: z.enum(["free", "member", "standard", "premium", "vip"]).optional(),
+    topic_id: id.optional(),
     page,
     page_size: z.number().int().min(1).max(100).optional(),
   }).strict(),
-  get_course_admin: z.object({ course_id: id, page, page_size: pageSize }).strict(),
+  get_course_admin: z.object({
+    course_id: id,
+    search: z.string().trim().max(120).optional(),
+    page, page_size: pageSize,
+  }).strict(),
   // P0-C: classroom writes (Editor 40+). Paid/level gate, paid-course
   // status change, and paid-content deletes are owner-confirm;
   // plain deletes are staff confirm (two-step, same tool).
@@ -326,11 +350,16 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     description_pt: bodyPt,
     cover_url: coverUrl,
     status: publishStatus,
+    outcome,
+    prerequisite_course_id: prerequisiteCourseId,
+    bloom: bloomSchema,
+    category_ids: categoryIds,
     confirm_token: confirmToken,
     reason,
   }).strict().refine(
     (v) => ["title", "description", "description_pt", "cover_url",
-      "status"].some((k) => (v as any)[k] !== undefined),
+      "status", "outcome", "prerequisite_course_id", "bloom",
+      "category_ids"].some((k) => (v as any)[k] !== undefined),
     "at least one course field is required"),
   set_course_gate: z.object({
     course_id: id,
@@ -375,6 +404,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     body: bodyText,
     body_pt: bodyPt,
     video_url: videoUrl,
+    bloom: bloomSchema,
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     gate_mode: gateMode,
@@ -387,6 +417,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     body: bodyText,
     body_pt: bodyPt,
     video_url: videoUrl,
+    bloom: bloomSchema,
     module_id: id.nullable().optional(),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
@@ -394,8 +425,8 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     confirm_token: confirmToken,
     reason,
   }).strict().refine(completeGate, gateRefine.message).refine(
-    (v) => ["title", "body", "body_pt", "video_url", "module_id",
-      "gate_tier", "gate_level", "gate_mode"]
+    (v) => ["title", "body", "body_pt", "video_url", "bloom",
+      "module_id", "gate_tier", "gate_level", "gate_mode"]
       .some((k) => (v as any)[k] !== undefined),
     "at least one lesson field is required"),
   delete_lesson: z.object({
@@ -425,6 +456,66 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     "module_id and/or before_lesson_id is required"),
   duplicate_course: z.object({ course_id: id, reason }).strict(),
   duplicate_lesson: z.object({ lesson_id: id, reason }).strict(),
+  // Fase 2: classroom parity (module gate, moves, bulk, resource
+  // search) + category admin. Staff reads take no reason, same as
+  // list_courses_admin/get_course_admin/list_payment_orders.
+  set_module_gate: z.object({
+    course_id: id,
+    module_id: id,
+    gate_tier: gateTier.optional(),
+    gate_level: gateLevel,
+    gate_mode: gateMode,
+    apply_to_children: z.boolean().optional(),
+    reason,
+  }).strict().refine(
+    (v) => v.gate_mode === "inherit"
+      ? v.gate_tier === undefined && v.gate_level === undefined
+      : v.gate_tier !== undefined && v.gate_level !== undefined,
+    gateRefine.message),
+  move_course: z.object({
+    course_id: id,
+    before_course_id: id.nullable(),
+    reason,
+  }).strict(),
+  move_module: z.object({
+    course_id: id,
+    module_id: id,
+    before_module_id: id.nullable(),
+    reason,
+  }).strict(),
+  bulk_courses: z.object({
+    course_ids: z.array(id).min(1).max(100)
+      .refine((ids) => new Set(ids).size === ids.length,
+        "course_ids must not contain duplicates"),
+    action: z.enum(["publish", "unpublish", "delete"]),
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
+  search_resources: z.object({
+    search: z.string().trim().max(120).optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  }).strict(),
+  list_categories_admin: z.object({
+    kind: z.enum(["feed", "course", "quest"]).optional(),
+    search: z.string().trim().max(120).optional(),
+    page,
+    page_size: pageSize,
+  }).strict(),
+  rename_category: z.object({
+    category_id: id,
+    label: z.string().trim().min(1).max(60),
+    reason,
+  }).strict(),
+  reorder_category: z.object({
+    category_id: id,
+    direction: z.enum(["up", "down"]),
+    reason,
+  }).strict(),
+  delete_category: z.object({
+    category_id: id,
+    confirm_token: confirmToken,
+    reason,
+  }).strict(),
   // Fase 2 comprehensive staff tools.
   get_community_settings: empty,
   get_analytics_settings: empty,
@@ -519,6 +610,15 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   move_lesson: false,
   duplicate_course: false,
   duplicate_lesson: false,
+  set_module_gate: true,
+  move_course: false,
+  move_module: false,
+  bulk_courses: true,
+  search_resources: false,
+  list_categories_admin: false,
+  rename_category: false,
+  reorder_category: false,
+  delete_category: true,
   get_community_settings: false,
   get_analytics_settings: false,
   list_payment_orders: false,
@@ -552,20 +652,20 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   create_event:
     "Staff: create a calendar event, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_course:
-    "Staff: create a course, draft by default (status published to publish immediately). An explicit free or premium/vip gate_tier is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
+    "Staff: create a course, draft by default (status published to publish immediately), with optional outcome (max 300), prerequisite_course_id (nullable), bloom (remember/understand/apply/analyze/evaluate/create, nullable), and category_ids (up to 20 course-topic category ids). An explicit free or premium/vip gate_tier is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_quest:
     "Staff: create a quest, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_category:
-    "Staff: create a feed category. An explicit free, paid-tier, level, or read-only gate is an owner decision: staff are rejected; omitting gate_tier keeps the default and returns the category list.",
+    "Staff: create a category (label max 60), kind feed (default), course, or quest; course/quest kinds are topic labels only and take no gate fields. For feed, an explicit free, paid-tier, level, or read-only gate is an owner decision: staff are rejected; omitting gate_tier keeps the default and returns the category list.",
   publish_announcement:
     "Staff: publish a post in the Announcements category WITHOUT emailing anyone. To email members, staff run broadcast_announcement via preview_sensitive_action with this post_id (broadcast is staff+, moderators cannot; the fixed frequency brake applies to everyone).",
 
   list_courses_admin:
-    "Staff: list all courses including drafts, with gate, status, and lesson count. Optional search (or q), status draft/published, tier/gate_tier filter, page and page_size (max 100).",
+    "Staff: list all courses including drafts, with gate, status, outcome, prerequisite, bloom, topics, has_preview, and lesson count. Optional search (or q), status draft/published, tier/gate_tier filter, topic_id (course-topic category id, filtered server-side), page and page_size (max 100).",
   get_course_admin:
-    "Staff: read one course (draft or published) with module structure, complete reading_order_ids, and lessons in reading order (paged: page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next), each gate explicit, lesson body_pt and video_url included.",
+    "Staff: read one course (draft or published) with module structure, complete reading_order_ids, and lessons in reading order (paged: page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next), each gate and bloom explicit, lesson body_pt and video_url included. Optional search (max 120) filters lessons by title server-side.",
   update_course:
-    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url (existing media URL), and/or status draft/published; omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
+    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url (existing media URL), status draft/published, outcome, prerequisite_course_id (null clears), bloom (null clears), and/or category_ids (up to 20 course-topic ids, replaces the topic set; [] clears); omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
   set_course_gate:
     "Staff: set a course gate (gate_tier free/member/premium/vip + gate_level 0-9, both required). If the current gate is premium/vip or level > 0, or the new gate is free, premium/vip, or level > 0, this is owner-only: staff are rejected (nothing queued), the owner proceeds directly. Lessons inheriting the course gate follow it.",
   set_lesson_gate:
@@ -577,9 +677,9 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   delete_module:
     "Delete a module; its lessons are NOT deleted, they become ungrouped in the same course. Staff delete a free/member module directly in their role. Deleting a module of a paid/level-gated course is owner-only (staff rejected), and the owner confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
   create_lesson:
-    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-only: staff are rejected, the owner proceeds directly.",
+    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional bloom (nullable), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-only: staff are rejected, the owner proceeds directly.",
   update_lesson:
-    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-only: staff are rejected, the owner proceeds directly.",
+    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), bloom (null clears), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-only: staff are rejected, the owner proceeds directly.",
   delete_lesson:
     "Delete a lesson and its member progress. Staff delete a free/member lesson directly in their role. Deleting a lesson whose effective gate is premium/vip or level > 0 is owner-only (staff rejected), and the owner confirms first: first call returns summary + confirm_token, repeat identical fields plus confirm_token within 10 minutes.",
   delete_course:
@@ -592,6 +692,24 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Staff: duplicate a course with its modules and lessons (no member progress). The copy is always a draft with the same gate; publishing a paid-gated copy is owner-class via update_course.",
   duplicate_lesson:
     "Staff: duplicate a lesson at the end of the same course/module with the same gate and body. Lessons have no draft status, so the copy is visible exactly when the course is published and the reader passes the gate.",
+  set_module_gate:
+    "Staff: set a module gate: gate_mode inherit alone, or gate_tier + gate_level together. apply_to_children=true also overwrites every lesson gate in the module with this same gate. If the module's current effective gate is premium/vip or level > 0, the new gate is free, premium/vip, or level > 0, or apply_to_children would overwrite a free, paid, or level lesson gate, this is owner-only: staff are rejected (nothing queued), the owner proceeds directly without a confirm step.",
+  move_course:
+    "Staff: move one course before another course in catalog order (before_course_id null = end). Idempotent; repeating the same call changes nothing.",
+  move_module:
+    "Staff: move one module before another module in the same course (before_module_id null = end). Idempotent; repeating the same call changes nothing.",
+  bulk_courses:
+    "Staff: publish, unpublish, or delete 1-100 courses by explicit course_ids in one call. Delete also removes each course's modules, lessons, and member progress. If any target is premium/vip or level-gated, this is owner-only: staff are rejected (nothing queued, nothing changes). The owner confirms first for every action: first call returns summary + confirm_token and changes nothing; repeat identical fields plus confirm_token within 10 minutes to execute. Staff bulk free/member courses directly.",
+  search_resources:
+    "Staff (classroom managers): search courses, modules, lessons, published posts, events, and quests by title or exact id, including draft courses/modules/lessons/events/quests. Returns kind, id, title, path, absolute url, and gate label per hit (limit default 20, max 50; has_more on the envelope when more matches exist). No lesson/post body is returned.",
+  list_categories_admin:
+    "Staff: list categories of every kind (feed, course topics, quest topics) in admin view, with kind filter, label/slug search, page and page_size (default 50, max 100). Member list_categories shows feed categories only.",
+  rename_category:
+    "Staff: rename a category of any kind (label max 60). The slug is regenerated from the new label, so old slug links and filters stop matching; a label whose slug another category already uses is rejected. Returns the category list of that kind.",
+  reorder_category:
+    "Staff: move a category one step up or down within its own kind (swaps with the neighbour). At the top/bottom edge it is a no-op. Returns the category list of that kind.",
+  delete_category:
+    "Staff: delete a category of any kind. Posts in it are kept but become uncategorized, course/quest topic assignments and moderator assignments for it are removed, and the category itself is gone. A first call may return summary + confirm_token and delete nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
   get_community_settings:
     "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
   get_analytics_settings:
@@ -659,6 +777,7 @@ function toolRequires(name: string): Capability | "owner" | null {
   if (name === "confirm_sensitive_action") return "owner";
   if (name === "get_analytics_settings"
     || name === "update_analytics_settings") return "owner";
+  if (name === "list_categories_admin") return "gate.view";
   if (name === "get_community_settings" || name === "list_payment_orders"
     || name === "upload_asset" || name === "update_community_settings"
     || name === "payment_order_action") return "gate.view";
@@ -739,6 +858,15 @@ export const TOOL_PARITY: Record<string, string[]> = {
   move_lesson: ["manage:classroom:move-lesson-module"],
   duplicate_course: ["manage:classroom:duplicate-course"],
   duplicate_lesson: ["manage:classroom:duplicate-lesson"],
+  set_module_gate: ["manage:classroom:gate.set"],
+  move_course: ["manage:classroom:reorder"],
+  move_module: ["manage:classroom:reorder"],
+  bulk_courses: ["manage:classroom:bulk-courses"],
+  search_resources: ["manage:classroom:resource-search"],
+  list_categories_admin: ["manage:categories:list"],
+  rename_category: ["manage:categories:rename"],
+  reorder_category: ["manage:categories:reorder"],
+  delete_category: ["manage:categories:delete"],
   get_community_settings: ["manage:summary:"],
   get_analytics_settings: ["manage:analytics:view"],
   list_payment_orders: ["mcp-only:payment desk list read"],

@@ -391,7 +391,10 @@ export function publicMember<T extends Record<string, unknown>>(m: T) {
 /** Catalog shape: title/description/gate/allowed for every published
  *  course (Henry: gated catalog search allowed); lesson content is
  *  gated separately in publicLesson/get_lesson. */
-export function publicCourse(course: CourseRow, c: Caller) {
+export function publicCourse(
+  course: CourseRow & { has_preview?: number; topics?: unknown },
+  c: Caller,
+) {
   const gate = resolveGate([course], gateActor(c, c.gate.overrides.has(`course:${course.id}`)));
   return {
     id: course.id,
@@ -399,6 +402,11 @@ export function publicCourse(course: CourseRow, c: Caller) {
     description: course.description,
     description_pt: portableOrNull(course.description_pt),
     cover_url: course.cover_url,
+    outcome: course.outcome ?? "",
+    prerequisite_course_id: course.prerequisite_course_id ?? null,
+    bloom: course.bloom ?? null,
+    topics: course.topics ?? [],
+    has_preview: course.has_preview === 1,
     gate_tier: course.gate_tier ?? "member",
     gate: gate.gate,
     allowed: gate.allowed,
@@ -432,6 +440,7 @@ export function publicLesson(
     course_id: lesson.course_id,
     module_id: lesson.module_id,
     title: lesson.title,
+    bloom: lesson.bloom ?? null,
     done: lesson.done === 1,
     gate: gate.gate,
     allowed: gate.allowed,

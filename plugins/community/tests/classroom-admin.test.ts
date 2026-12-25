@@ -23,6 +23,23 @@ describe("courseAdminWhere", () => {
     expect(where).toBe("c.community_id = ?");
     expect(binds).toHaveLength(1);
   });
+  test("topic_id filters server-side via course-topic assignments", () => {
+    // Fase 2: the topic filter lives in the WHERE clause (one
+    // taxonomy, kind='course'), so total/pagination count the
+    // filtered set — never a per-page client filter.
+    const { where, binds } = courseAdminWhere({ topic_id: "topic-1" });
+    expect(where).toContain("EXISTS (SELECT 1 FROM community_category_assignments a");
+    expect(where).toContain("cat.kind = 'course'");
+    expect(where).toContain("a.target_kind = 'course'");
+    expect(where).toContain("a.target_id = c.id AND a.category_id = ?");
+    expect(binds).toEqual([binds[0], "topic-1"]);
+    // Composes with status/tier; topic bind stays last.
+    const combo = courseAdminWhere(
+      { status: "draft", tier: "vip", topic_id: "topic-1" });
+    expect(combo.where).toContain("c.status = ?");
+    expect(combo.where).toContain("c.gate_tier = ?");
+    expect(combo.binds).toEqual([combo.binds[0], "draft", "vip", "topic-1"]);
+  });
 });
 
 // Pagination phase 3: clampPage deleted; the one helper (pageMeta)
@@ -168,8 +185,8 @@ describe("curriculum outline behaviour", () => {
       "items.map(lessonRow)",
       "onClick={() => void openLesson(l)}",
     ])).toBe(true);
-    expect(win).toContain("CollapsibleTrigger");
-    expect(win).toContain("border-l"); // guide line owns the indent
+    expect(win.includes("CollapsibleTrigger")).toBe(true);
+    expect(win.includes("border-l")).toBe(true); // guide line owns the indent
     // No card-in-card sections and no duplicate className bug.
     expect(tab).not.toContain('<section className="mt-4 rounded-lg');
     expect(tab).not.toContain("className={checkInputClass} className=");
@@ -253,6 +270,22 @@ describe("curriculum outline behaviour", () => {
     ])).toBe(true);
     expect(tab.indexOf("Loading modules and lessons"))
       .toBeLessThan(tab.indexOf("No modules or lessons yet."));
+  });
+
+  test("topic filter is server-side; no per-page client filter", () => {
+    // Fase 2: ClassroomTab sends topic_id to list-admin and
+    // refetches when it changes; the returned page renders as-is.
+    expect(hasAll(tab, [
+      "topic_id: q.topic || undefined",
+      "topic: topicFilter",
+      "[search, statusFilter, tierFilter, topicFilter, page, loadCourses]",
+      "{courses.map((c) => (",
+    ])).toBe(true);
+    // The old client-side topic filter (and its per-page empty
+    // claim) is dead: filtering one page hid matches on others.
+    expect(tab).not.toContain(
+      ".filter((c) => !topicFilter || (c.topics ?? []).some((t) => t.id === topicFilter))");
+    expect(tab).not.toContain("No courses with this topic on this page.");
   });
 
   test("text glyphs are lucide icons now", () => {
