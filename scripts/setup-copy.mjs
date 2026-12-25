@@ -9,7 +9,7 @@
  *
  * What it does, per environment (staging + production):
  *   - creates (or reuses, by name) the D1 database, R2 bucket and the
- *     SESSION / MCP_SSO_KV / SEARCH_CACHE_KV KV namespaces via the
+ *     SESSION / MCP_SSO_KV / SEARCH_CACHE_KV / OAUTH_KV KV namespaces via the
  *     Wrangler CLI;
  *   - writes worker/database/bucket names, resource IDs, custom
  *     domain routes and BETTER_AUTH_URL into wrangler.jsonc, so the
@@ -82,6 +82,7 @@ function ensureResources(envName, slug, found, dryRun) {
 		SESSION: `${worker}-session`,
 		MCP_SSO_KV: `${worker}-mcp-sso`,
 		SEARCH_CACHE_KV: `${worker}-search-cache`,
+		OAUTH_KV: `${worker}-oauth`,
 	};
 	if (dryRun) {
 		console.log(
@@ -128,10 +129,10 @@ function rewriteConfig(text, staging, production, args) {
 		[/("database_id":\s*")[^"]+(")/g, [staging.dbId, production.dbId]],
 		[/("bucket_name":\s*")[^"]+(")/g, [staging.bucket, production.bucket]],
 		[
-			/("binding":\s*"(?:SESSION|MCP_SSO_KV|SEARCH_CACHE_KV)",\s*"id":\s*")[^"]+(")/g,
+			/("binding":\s*"(?:SESSION|MCP_SSO_KV|SEARCH_CACHE_KV|OAUTH_KV)",\s*"id":\s*")[^"]+(")/g,
 			[
-				staging.kvIds.SESSION, staging.kvIds.MCP_SSO_KV, staging.kvIds.SEARCH_CACHE_KV,
-				production.kvIds.SESSION, production.kvIds.MCP_SSO_KV, production.kvIds.SEARCH_CACHE_KV,
+				staging.kvIds.SESSION, staging.kvIds.MCP_SSO_KV, staging.kvIds.SEARCH_CACHE_KV, staging.kvIds.OAUTH_KV,
+				production.kvIds.SESSION, production.kvIds.MCP_SSO_KV, production.kvIds.SEARCH_CACHE_KV, production.kvIds.OAUTH_KV,
 			],
 		],
 	];
@@ -149,7 +150,7 @@ function rewriteConfig(text, staging, production, args) {
 	// if staging and production namespace IDs collide, shift
 	// production's block until it is disjoint.
 	const ids = [...out.matchAll(/"namespace_id":\s*"(\d+)"/g)].map((m) => m[1]);
-	if (ids.length !== 16) throw new Error(`expected 16 ratelimit namespaces, found ${ids.length}. Aborting.`);
+	if (ids.length !== 18) throw new Error(`expected 18 ratelimit namespaces, found ${ids.length}. Aborting.`);
 	const stagingIds = new Set(ids.slice(0, 8));
 	if (ids.slice(8).some((id) => stagingIds.has(id))) {
 		let shift = 100;

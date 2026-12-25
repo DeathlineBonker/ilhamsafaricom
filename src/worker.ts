@@ -4,28 +4,35 @@ import {
 	EmDashRoomSite,
 	PluginBridge,
 } from "@emdash-cms/cloudflare/worker";
+import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ingestEmail, type IncomingEmailMessage } from "./lib/email-inbox-store";
+import {
+	oauthProviderOptions, type McpEnv,
+} from "../plugins/community/src/mcp/authorize";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
 
 /**
  * Site Worker entrypoint. Extends the EmDash Worker so the site keeps the
- * default scheduled behaviour, and adds two custom handlers: email()
- * (Cloudflare Email Routing: incoming mail is ingested into the Email
- * Inbox plugin's D1/R2 storage) and fetch() (www -> apex 301, below).
+ * default scheduled behaviour, and adds: email() (Cloudflare Email
+ * Routing into the Email Inbox plugin) and fetch() (www -> apex 301,
+ * then the Cloudflare Workers OAuth Provider for the community MCP
+ * route + OAuth endpoints; every other route is the untouched
+ * EmDash/Astro fetch as the provider's defaultHandler).
  */
 export default class extends EmDashWorker {
-	// One canonical hostname: www.* 301-redirects to the apex, path and
-	// query intact, before EmDash/Astro can serve anything on the wrong
-	// host. Generic (no domain name) so a copy works for any client
-	// domain. Every other hostname keeps the default behaviour exactly.
 	override fetch(request: Request): Response | Promise<Response> {
 		const url = new URL(request.url);
 		if (url.hostname.startsWith("www.")) {
 			url.hostname = url.hostname.slice(4);
 			return Response.redirect(url.toString(), 301);
 		}
-		return super.fetch(request);
+		const env = this.env as unknown as McpEnv;
+		const provider = new OAuthProvider<McpEnv>(
+			oauthProviderOptions(env, (req) =>
+				Promise.resolve(super.fetch(req))),
+		);
+		return provider.fetch(request, env, this.ctx);
 	}
 
 	async email(message: IncomingEmailMessage) {

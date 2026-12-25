@@ -70,7 +70,7 @@ export interface Caller {
   staff: boolean;
   /** Assigned moderator categories ('' = global), [] when none. */
   moderatorCategories?: string[];
-  door?: "community-token";
+  door?: "community-oauth" | "community-token";
   community: Community;
   /** Membership status row: active | banned | left | removed | null. */
   status: string | null;
@@ -298,10 +298,10 @@ export async function claimClassroomConfirmation(
 }
 
 // ---------- Token-scope defense ----------
-// Community MCP is personal-token only (no EmDash host door). The
-// endpoint always supplies community:read|write; a read-scoped
-// token can never write, even for the owner. Handler capability
-// checks decide member vs staff vs owner.
+// Community MCP OAuth scopes are mcp:read|mcp:write (Cloudflare
+// Workers OAuth Provider is the only token issuer). A read-scoped
+// grant can never write, even for the owner. Handler capability
+// checks decide member vs staff vs owner from live D1 role.
 export function tokenScopesFromCtx(ctx: any): string[] | null {
   const raw = ctx?.tokenScopes ?? ctx?.scopes ?? ctx?.auth?.scopes
     ?? ctx?.token?.scopes ?? ctx?.user?.scopes;
@@ -314,13 +314,13 @@ export function tokenScopesFromCtx(ctx: any): string[] | null {
   return null;
 }
 
-/** Require community:write when scopes are exposed. */
+/** Require mcp:write when scopes are exposed. */
 export function assertWriteScope(ctx: any, _level: "member" | "staff" | "owner"): void {
   const scopes = tokenScopesFromCtx(ctx);
   if (!scopes) return;
-  if (scopes.includes("community:write")) return;
+  if (scopes.includes("mcp:write")) return;
   fail("FORBIDDEN",
-    "This connection is read-only for community writes; reconnect with community:write scope.");
+    "This connection is read-only; reconnect and approve mcp:write scope to make changes.");
 }
 
 export function gateActor(c: Caller, override = false): GateActor {

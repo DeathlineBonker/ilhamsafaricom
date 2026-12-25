@@ -302,6 +302,139 @@ export const staffWriteHandlers = {
     await auditMcp(c, "create_announcement_draft", `post:${out.id}`, reasonOf(input));
     return { ok: true, ...out, category_slug: "announcements", emailed: false };
   },
+  // Fase 2 comprehensive writes: same domain doors as the web.
+  async upload_asset(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    
+    const registry = await import("../media/registry");
+    const mime = String(input.mime ?? "");
+    if (mime === "image/svg+xml" || /\.svg$/i.test(String(input.filename ?? "")))
+      fail("INVALID_INPUT", "SVG uploads are not supported — use PNG, JPG, WebP or GIF instead.");
+    const spec = registry.uploadSpecForMime(mime);
+    if (!spec)
+      fail("INVALID_INPUT", "That file type is not supported — images, MP4/WebM video, MP3/M4A/OGG audio, PDF, PPT/Word/Excel or ZIP.");
+    const cap = registry.uploadCapBytes(spec!, true);
+    let bytes: Uint8Array = new Uint8Array();
+    try {
+      bytes = Uint8Array.from(atob(String(input.data_base64 ?? "")),
+        (ch) => ch.charCodeAt(0));
+    } catch { fail("INVALID_INPUT", "data_base64 is not valid base64."); }
+    if (!bytes.length) fail("INVALID_INPUT", "That file is empty.");
+    if (cap !== null && bytes.length > cap)
+      fail("INVALID_INPUT", `Max ${Math.round(cap / 1024 / 1024)} MB for this type.`);
+    const head = bytes.slice(0, 65536);
+    if (!registry.matchesMagicBytes(head, mime))
+      fail("INVALID_INPUT", "File content does not match its type.");
+    const canonical = registry.canonicalUploadMime(spec!, head);
+    const { getEnv: envOf } = await import("../ratelimit");
+    const env = await envOf() as any;
+    const media = env?.MEDIA;
+    if (!media) fail("UNAVAILABLE", "Media storage unavailable.");
+    const name = registry.sanitizeDownloadName(
+      String(input.filename ?? `upload.${spec!.ext}`));
+    const key = `community/${crypto.randomUUID()}.${spec!.ext}`;
+    await media.put(key, bytes, {
+      httpMetadata: {
+        contentType: canonical,
+        ...(spec!.kind === "file"
+          ? { contentDisposition: spec!.ext === "pdf"
+              ? `inline; filename="${name}"`
+              : `attachment; filename="${name}"` } : {}),
+      },
+    });
+    const dims = spec!.kind === "image"
+      ? registry.imageDimensions(head, canonical) : null;
+    const meta = { kind: spec!.kind, mime: canonical, name,
+      width: dims?.width, height: dims?.height };
+    try {
+      const { recordUpload } = await import("../uploads");
+      await recordUpload(key, c.userId, bytes.length, meta);
+    } catch {
+      await media.delete(key).catch(() => {});
+      fail("UNAVAILABLE", "Upload could not be recorded — please try again.");
+    }
+    await auditMcp(c, "upload_asset", `media:${key}`, reasonOf(input));
+    return { ok: true, url: `/api/community/media/${key}`,
+      size: bytes.length, ...meta };
+  },
+
+  async update_community_settings(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const { memberDetail } = await import("../members");
+    const me = await memberDetail(c.userId).catch(() => null) as any;
+    const { reason: _r, ...fields } = input;
+    // Manage update schema requires name/description/cover/logo;
+    // merge current values so a partial MCP update stays partial.
+    const summary = await handleManageRoute("summary", {},
+      { id: c.userId, role: c.role }) as any;
+    const cur = summary.community ?? {};
+    const merged = {
+      name: cur.name, description: cur.description ?? "",
+      cover_url: cur.cover_url ?? "", logo_url: cur.logo_url ?? "",
+      ...fields,
+    };
+    const out = await handleManageRoute("update",
+      { ...merged, reason: reasonOf(input) },
+      { id: c.userId, role: c.role, email: me?.email ?? null },
+      { url: ctx?.url });
+    await auditMcp(c, "update_community_settings", "community:settings",
+      reasonOf(input));
+    return { ok: true, ...(out as object) };
+  },
+
+  async update_analytics_settings(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    await assertOwnerClass(c, "change analytics credentials");
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("analytics",
+      { action: "save", settings: input.settings ?? {} },
+      { id: c.userId, role: c.role });
+    await auditMcp(c, "update_analytics_settings", "analytics:settings",
+      reasonOf(input));
+    return { ok: true, ...(out as object) };
+  },
+
+  async payment_order_action(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    if (input.action === "refund")
+      fail("FORBIDDEN",
+        "Refund is owner-only with confirm: use preview_sensitive_action action refund_order.");
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: input.action, id: input.order_id },
+      { id: c.userId, role: c.role });
+    await auditMcp(c, "payment_order_action",
+      `order:${input.order_id}`, reasonOf(input));
+    return { ok: true, ...(out as object) };
+  },
+  // Fase 2 comprehensive staff reads (write scope, like draft reads):
+  // same Manage doors as the web.
+  async get_community_settings(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("summary", {},
+      { id: c.userId, role: c.role }) as any;
+    return { ok: true, community: out.community, decisions: out.decisions };
+  },
+
+  async get_analytics_settings(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("analytics", { action: "view" },
+      { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
+
+  async list_payment_orders(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: "list", status: input.status, search: input.search,
+        page: input.page },
+      { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
 };
 
 export type StaffWriteTool = keyof typeof staffWriteHandlers;

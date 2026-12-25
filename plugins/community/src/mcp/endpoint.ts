@@ -1,198 +1,117 @@
-// Stage 5: the community MCP endpoint (POST /api/community/mcp).
+// Community MCP endpoint (Fase 2, 2026-12-25): Cloudflare system.
 //
-// Streamable-HTTP MCP, stateless, JSON responses: initialize,
-// notifications/initialized, ping, tools/list, tools/call. Auth is
-// a personal token (access-token.ts) as `Authorization: Bearer …`
-// — the door Better-Auth-only members can actually connect
-// through, since the EmDash host MCP authenticates only EmDash
-// users. Tool names match the host door (community__<tool>; the
-// bare name is also accepted). Tools are listed only inside the
-// person's capability (member / moderator category / staff /
-// owner): a member never sees staff or owner tools. A
-// read-scoped token lists and calls member read tools only —
-// staff admin reads (drafts) need a write-scoped token, so
-// "read only" never reads a draft. Handlers still enforce
-// per-action/target limits.
-import { z } from "astro/zod";
-import type { D1DatabaseLike } from "../schema";
-import {
-  authenticateMcpToken, type AuthenticatedMcpToken,
-} from "./access-token";
-import { errorResult, McpToolError } from "./guard";
+// Transport is the Cloudflare Agents SDK stateless Streamable HTTP
+// handler (createMcpHandler) with McpServer from the official MCP
+// TypeScript SDK. OAuth 2.1 (discovery, registration, PKCE, consent
+// grant, access+refresh, revoke) is the Cloudflare Workers OAuth
+// Provider, the ONLY MCP token issuer. Login is Better Auth
+// (authorize.ts). The old hand-built JSON-RPC transport and personal
+// sdq_mcp_ tokens are dead; /api/community/mcp stays the one URL.
+//
+// OAuth props carry only person_id. Caller authority (role, tier,
+// ban, moderator categories) is resolved live from D1 per request
+// (access-token.ts), so a revoked role dies immediately. Scope
+// mcp:read lists/calls member reads only — staff drafts need
+// mcp:write. Tools outside the live role are not registered at all.
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { resolveMcpCaller, type McpScope } from "./access-token";
+import { errorResult, fail, McpToolError, type Caller } from "./guard";
 import {
   callCommunityTool, communityTools, toolVisibleToCaller,
 } from "./tools";
 
-export const MCP_PROTOCOL_VERSIONS = [
-  "2025-06-18", "2025-03-26", "2024-11-05",
-] as const;
+export const MCP_ROUTE = "/api/community/mcp";
+export const MCP_SCOPES = ["mcp:read", "mcp:write", "offline_access"] as const;
 
-interface JsonRpcRequest {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
+export interface McpAuthProps { person_id: string }
+
+/** Tools this caller+scope may see and call. One answer for
+ *  tools/list (registration) and tools/call (handler re-check). */
+export function visibleTools(caller: Caller, scope: McpScope) {
+  return communityTools().filter((t) =>
+    toolVisibleToCaller(t, caller)
+    && (scope === "write" || (t.readOnly && !t.privilegedRead)));
 }
 
-const rpcResult = (id: unknown, result: unknown) => ({
-  jsonrpc: "2.0", id: id ?? null, result,
-});
-const rpcError = (id: unknown, code: number, message: string) => ({
-  jsonrpc: "2.0", id: id ?? null, error: { code, message },
-});
-
-function toolList(auth: AuthenticatedMcpToken) {
-  return communityTools()
-    .filter((t) => toolVisibleToCaller(t, auth.caller)
-      && (auth.scope === "write" || (t.readOnly && !t.privilegedRead)))
-    .map((t) => {
-      let inputSchema: Record<string, unknown>;
-      try {
-        inputSchema = z.toJSONSchema(t.input) as Record<string, unknown>;
-        delete inputSchema.$schema;
-      } catch {
-        inputSchema = { type: "object", properties: {} };
-      }
-      return {
-        name: `community__${t.name}`,
-        description: t.description,
-        inputSchema,
+function createServer(caller: Caller, scope: McpScope, origin: string) {
+  const server = new McpServer(
+    { name: "community-mcp", version: "2.0.0" },
+    {
+      instructions:
+        "You act as the person who connected you, inside their live " +
+        "community role. Tools outside that role are rejected, never queued.",
+    },
+  );
+  for (const tool of visibleTools(caller, scope)) {
+    (server.registerTool as (...a: unknown[]) => unknown)(
+      `community__${tool.name}`,
+      {
+        description: tool.description,
+        inputSchema: tool.input as never,
         annotations: {
-          readOnlyHint: t.readOnly,
-          destructiveHint: t.destructive,
+          readOnlyHint: tool.readOnly,
+          destructiveHint: tool.destructive,
         },
-      };
-    });
-}
-
-async function handleOne(
-  req: JsonRpcRequest, auth: AuthenticatedMcpToken, origin: string,
-): Promise<Record<string, unknown> | null> {
-  const { id, method, params } = req;
-  switch (method) {
-    case "initialize": {
-      const requested = String(params?.protocolVersion ?? "");
-      const protocolVersion = (MCP_PROTOCOL_VERSIONS as readonly string[])
-        .includes(requested) ? requested : MCP_PROTOCOL_VERSIONS[0];
-      return rpcResult(id, {
-        protocolVersion,
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "self-dev-quest-community", version: "1.0.0" },
-        instructions:
-          "You act as the member who issued this token, inside their role. " +
-          "Tools outside that role are rejected, never queued.",
-      });
-    }
-    case "notifications/initialized":
-    case "notifications/cancelled":
-      return null; // notification: no response body
-    case "ping":
-      return rpcResult(id, {});
-    case "tools/list":
-      return rpcResult(id, { tools: toolList(auth) });
-    case "tools/call": {
-      const rawName = String(params?.name ?? "");
-      const name = rawName.startsWith("community__")
-        ? rawName.slice("community__".length) : rawName;
-      const tool = communityTools().find((t) => t.name === name);
-      if (!tool) return rpcError(id, -32602, `Unknown tool: ${rawName}`);
-      if ((auth.scope === "read" && !tool.readOnly)
-        || (auth.scope === "read" && tool.privilegedRead)) {
-        const out = {
-          ok: false, error: "FORBIDDEN",
-          message: "This MCP token is read-only: published member content only, no changes and no staff drafts. Create a write token in your profile for those.",
-        };
-        return rpcResult(id, {
-          content: [{ type: "text", text: JSON.stringify(out) }],
-          structuredContent: out, isError: true,
-        });
-      }
-      if (!toolVisibleToCaller(tool, auth.caller)) {
-        const out = {
-          ok: false, error: "FORBIDDEN",
-          message: "This tool is outside your role. Your agent acts as you; tools outside that role are rejected, never queued.",
-        };
-        return rpcResult(id, {
-          content: [{ type: "text", text: JSON.stringify(out) }],
-          structuredContent: out, isError: true,
-        });
-      }
-      const out = await callCommunityTool(
-        auth.caller, name, params?.arguments ?? {},
-        {
-          user: { id: auth.caller.personId, role: auth.caller.role },
-          tokenScopes: [`community:${auth.scope}`],
+      },
+      async (input: unknown) => {
+        const out = await callCommunityTool(caller, tool.name, input ?? {}, {
+          user: { id: caller.personId, role: caller.role },
+          tokenScopes: [`mcp:${scope}`],
           url: (path: string) => new URL(path, origin).toString(),
-        },
-      );
-      return rpcResult(id, {
-        content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
-        structuredContent: out,
-        isError: out.ok === false,
-      });
-    }
-    default:
-      return rpcError(id, -32601, `Method not found: ${method ?? ""}`);
+        });
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(out, null, 2) }],
+          structuredContent: out,
+          isError: out.ok === false,
+        };
+      },
+    );
   }
+  return server;
 }
 
-const json = (body: unknown, status = 200) => new Response(
-  JSON.stringify(body),
-  { status, headers: {
-    "Content-Type": "application/json",
-    "Cache-Control": "private, no-store",
-  } },
-);
-
-/** Route entry. deps is the test seam (fixture db + caller deps);
- *  production passes nothing. */
-export async function handleCommunityMcpRequest(
-  request: Request,
-  deps: {
-    db?: D1DatabaseLike;
-    callerDeps?: Parameters<typeof authenticateMcpToken>[2];
-  } = {},
+/** apiHandler for the OAuthProvider in src/worker.ts. The provider
+ *  has already validated the access token and set ctx.props/ctx.auth;
+ *  this resolves the live caller and hands off to createMcpHandler. */
+export async function handleMcpApiRequest(
+  request: Request, env: unknown, ctx: unknown,
 ): Promise<Response> {
-  if (request.method !== "POST")
-    return json(rpcError(null, -32000,
-      "Method not allowed. This is a stateless MCP endpoint — use POST."), 405);
-  // DNS-rebinding guard (MCP streamable HTTP): a browser Origin,
-  // when sent, must be this origin. MCP clients send none.
-  const originHeader = request.headers.get("Origin");
-  const url = new URL(request.url);
-  if (originHeader && originHeader !== url.origin)
-    return json(rpcError(null, -32000, "Cross-origin request refused."), 403);
-  const bearer = request.headers.get("Authorization") ?? "";
-  const token = bearer.startsWith("Bearer ") ? bearer.slice(7).trim() : "";
-  let auth: AuthenticatedMcpToken;
+  const c = ctx as {
+    props?: McpAuthProps;
+    auth?: { scope?: string[]; clientId?: string };
+  };
+  const personId = c.props?.person_id;
+  if (!personId)
+    return Response.json(
+      { ok: false, error: "UNAUTHENTICATED", message: "Reconnect your AI agent." },
+      { status: 401, headers: { "Cache-Control": "private, no-store" } });
+  const scopes = c.auth?.scope ?? [];
+  if (!scopes.includes("mcp:read") && !scopes.includes("mcp:write"))
+    return Response.json(
+      { ok: false, error: "FORBIDDEN", message: "Reconnect and approve mcp:read or mcp:write scope." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } });
+  const scope: McpScope = scopes.includes("mcp:write") ? "write" : "read";
+  let caller: Caller;
   try {
-    auth = await authenticateMcpToken(token, deps.db, deps.callerDeps);
+    caller = await resolveMcpCaller(personId);
+    if (caller.status === "banned" || caller.status === "left"
+      || caller.status === "removed")
+      fail("FORBIDDEN",
+        "Your membership is not active, so MCP access is off. Contact the admin if you think this is a mistake.");
+    if (!caller.activeMember)
+      fail("FORBIDDEN", "An active membership is required to use MCP.");
   } catch (e) {
     const out = errorResult(e);
-    const status = e instanceof McpToolError && e.code === "FORBIDDEN"
-      ? 403 : 401;
-    return new Response(JSON.stringify(out), {
-      status,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "private, no-store",
-        ...(status === 401
-          ? { "WWW-Authenticate": 'Bearer realm="community-mcp"' } : {}),
-      },
+    const status = e instanceof McpToolError && e.code === "FORBIDDEN" ? 403 : 401;
+    return Response.json(out, {
+      status, headers: { "Cache-Control": "private, no-store" },
     });
   }
-  let body: unknown;
-  try { body = await request.json(); } catch {
-    return json(rpcError(null, -32700, "Parse error: body must be JSON."), 400);
-  }
-  const requests = (Array.isArray(body) ? body : [body]) as JsonRpcRequest[];
-  if (!requests.length || requests.some((r) => !r || typeof r !== "object"))
-    return json(rpcError(null, -32600, "Invalid Request."), 400);
-  const responses: Record<string, unknown>[] = [];
-  for (const req of requests) {
-    const res = await handleOne(req, auth, url.origin);
-    if (res) responses.push(res);
-  }
-  if (!responses.length) return new Response(null, { status: 202 });
-  return json(Array.isArray(body) ? responses : responses[0]);
+  const origin = new URL(request.url).origin;
+  const handler = createMcpHandler(
+    () => createServer(caller, scope, origin),
+    { route: MCP_ROUTE },
+  );
+  return handler(request, env as never, ctx as never);
 }

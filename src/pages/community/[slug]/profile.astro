@@ -68,24 +68,14 @@ const joinedLabel = viewer?.joined_at
     {isActiveMember && (
       <section class="mcp-tokens" aria-label="Connect your AI">
         <h2>Connect your AI</h2>
-        <p>Your AI assistant acts as you — nothing more.</p>
-        <details class="mcp-advanced"><summary>Connection details</summary><p>Endpoint: <code id="mcp-endpoint">{mcpEndpoint}</code> · Header: <code>Authorization: Bearer &lt;token&gt;</code></p></details>
+        <p>Your AI assistant acts as you — nothing more. Add this URL in your agent, sign in, and approve. No token to copy.</p>
         <div class="mcp-tokens__row">
-          <input id="mcp-label" maxlength="80" placeholder="Label, e.g. Claude" aria-label="Token label" />
-          <select id="mcp-scope" aria-label="Token scope">
-            <option value="read">Read only (no drafts)</option>
-            <option value="write">Read + write</option>
-          </select>
-          <button type="button" id="mcp-create">Create token</button>
+          <input id="mcp-endpoint" readonly value={mcpEndpoint} aria-label="MCP endpoint URL" />
+          <button type="button" id="mcp-copy-url">Copy URL</button>
         </div>
-        <div id="mcp-new" hidden>
-          <p><strong>Copy this token now — it is shown once:</strong></p>
-          <div class="mcp-tokens__row">
-            <input id="mcp-new-token" readonly aria-label="New MCP token" />
-            <button type="button" id="mcp-copy">Copy</button>
-          </div>
-        </div>
+        <details class="mcp-advanced" open><summary>Connected AI agents</summary>
         <ul id="mcp-list" class="mcp-tokens__list"></ul>
+        </details>
         <p id="mcp-status" role="status"></p>
       </section>
     )}
@@ -105,7 +95,7 @@ const joinedLabel = viewer?.joined_at
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
   // (script module tidak jalan ulang sesudah router swap).
   onPageLoad(() => {
-  // MCP tokens (Stage 5): list/create/revoke own tokens via the
+  // Connected AI agents (Fase 2): list/revoke OAuth grants via the
   // one API owner (src/lib/api.ts).
   (function () {
     var list = document.getElementById("mcp-list");
@@ -120,49 +110,31 @@ const joinedLabel = viewer?.joined_at
         return { ok: r.ok, data: r.data, error: r.error };
       });
     }
-    function render(tokens) {
+    function render(agents) {
       list.innerHTML = "";
-      tokens.forEach(function (t) {
+      agents.forEach(function (a) {
         var li = document.createElement("li");
-        var state = t.revoked_at ? "revoked" : (new Date(t.expires_at) <= new Date() ? "expired" : "active");
-        li.textContent = t.label + " · " + t.scope + " · " + state + " · expires " + new Date(t.expires_at).toLocaleDateString();
-        if (state === "active") {
-          var btn = document.createElement("button");
-          btn.type = "button"; btn.textContent = "Revoke";
-          btn.addEventListener("click", function () {
-            call("DELETE", { id: t.id }).then(load).catch(function () { status.textContent = "Could not revoke. Try again."; });
-          });
-          li.appendChild(document.createTextNode(" "));
-          li.appendChild(btn);
-        }
+        li.textContent = a.client_name + " · " + (a.scope || []).join(", ");
+        var btn = document.createElement("button");
+        btn.type = "button"; btn.textContent = "Revoke";
+        btn.addEventListener("click", function () {
+          call("DELETE", { id: a.id }).then(load).catch(function () { status.textContent = "Could not revoke. Try again."; });
+        });
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(btn);
         list.appendChild(li);
       });
-      if (!tokens.length) list.innerHTML = "<li>No tokens yet.</li>";
+      if (!agents.length) list.innerHTML = "<li>No agents connected yet.</li>";
     }
     function load() {
       return call("GET").then(function (r) {
-        if (!r.ok) { status.textContent = "Could not load tokens."; return; }
-        if (endpointEl) endpointEl.textContent = r.data.endpoint;
-        render(r.data.tokens);
-      }).catch(function () { status.textContent = "Could not load tokens."; });
+        if (!r.ok) { status.textContent = "Could not load connected agents."; return; }
+        if (endpointEl) endpointEl.value = r.data.endpoint;
+        render(r.data.agents);
+      }).catch(function () { status.textContent = "Could not load connected agents."; });
     }
-    document.getElementById("mcp-create")?.addEventListener("click", function (e) {
-      var btn = e.currentTarget;
-      if (btn.disabled) return; // anti double-click: one token per click
-      btn.disabled = true;
-      var label = document.getElementById("mcp-label").value;
-      var scope = document.getElementById("mcp-scope").value;
-      call("POST", { label: label, scope: scope }).then(function (r) {
-        if (!r.ok) { status.textContent = r.error || "Could not create token."; return; }
-        document.getElementById("mcp-new").hidden = false;
-        document.getElementById("mcp-new-token").value = r.data.token;
-        status.textContent = "";
-        load();
-      }).catch(function () { status.textContent = "Could not create token."; })
-        .finally(function () { btn.disabled = false; });
-    });
-    document.getElementById("mcp-copy")?.addEventListener("click", async function (e) {
-      var input = document.getElementById("mcp-new-token");
+    document.getElementById("mcp-copy-url")?.addEventListener("click", async function (e) {
+      var input = document.getElementById("mcp-endpoint");
       try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
       catch { input.select(); document.execCommand("copy"); e.target.textContent = "Copied"; }
     });
