@@ -51,7 +51,10 @@ const STAGE2 = [
   "create_quest", "update_quest", "delete_quest",
   "reorder_quest", "review_quest_submission",
   "create_category", "rename_category",
-  "reorder_category", "delete_category", "publish_announcement",
+  "reorder_category", "delete_category", "set_category_slowmode",
+  "bulk_moderate", "dismiss_review_signal", "set_review_status",
+  "requeue_email_outbox", "cleanup_orphan_uploads",
+  "publish_announcement",
   "upload_asset", "update_community_settings",
   "update_analytics_settings", "payment_order_action",
   "get_community_settings", "get_analytics_settings", "list_payment_orders",
@@ -67,6 +70,9 @@ const STAFF_READ = [
   "search_resources", "list_categories_admin",
   "list_events_admin", "get_event_admin",
   "list_quests_admin", "get_quest_admin", "list_quest_submissions",
+  "list_moderation_queue", "list_hidden_content",
+  "get_overview_stats", "list_admin_log", "list_reviews_admin",
+  "get_email_outbox_status",
 ];
 const CLASSROOM_WRITE = [
   "update_course", "set_course_gate", "set_lesson_gate",
@@ -78,23 +84,24 @@ const CLASSROOM_WRITE = [
 ];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 8 member + 23 staff + 9 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
+  test("exactly 8 member + 29 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...STAFF_READ].sort());
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
-    // Fase 4: 12 new tools (5 staff reads, update/delete
-    // event+quest, reorder, review, withdraw) on top of Fase 2.
+    // Fase 5: 12 new tools (6 staff reads, slowmode, bulk
+    // moderate, signal dismiss, review status, outbox requeue,
+    // orphan cleanup) on top of Fase 4.
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(60);
-    expect(Object.keys(writeSchemas)).toHaveLength(60);
+    expect(tools).toHaveLength(72);
+    expect(Object.keys(writeSchemas)).toHaveLength(72);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(82); // 22 member reads + 60 above
+    expect(all).toHaveLength(94); // 22 member reads + 72 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -118,6 +125,19 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       expect(byName.get(t)?.requires, t).toBe("quest.review");
     expect(byName.get("withdraw_quest_submission")?.requires)
       .toBeNull();
+    // Fase 5 capability rows: moderation reads/bulk/signal are
+    // moderation.queue, overview/log/reviews/slowmode/cleanup
+    // team gate.view, email outbox owner-only.
+    for (const t of ["list_moderation_queue", "list_hidden_content",
+      "bulk_moderate", "dismiss_review_signal"])
+      expect(byName.get(t)?.requires, t).toBe("moderation.queue");
+    for (const t of ["get_overview_stats", "list_admin_log",
+      "list_reviews_admin", "set_category_slowmode",
+      "set_review_status", "cleanup_orphan_uploads"])
+      expect(byName.get(t)?.requires, t).toBe("gate.view");
+    for (const t of ["get_email_outbox_status",
+      "requeue_email_outbox"])
+      expect(byName.get(t)?.requires, t).toBe("owner");
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.input).toBe(
@@ -197,7 +217,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "publish_announcement", "update_course", "set_course_gate",
       "set_lesson_gate", "delete_module", "delete_lesson",
       "delete_course", "set_module_gate", "bulk_courses",
-      "delete_category", "update_community_settings",
+      "delete_category", "bulk_moderate", "set_review_status",
+      "cleanup_orphan_uploads", "update_community_settings",
       "update_analytics_settings", "payment_order_action",
       "preview_sensitive_action", "confirm_sensitive_action",
     ].sort());
@@ -242,6 +263,19 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       review_quest_submission: { submission_id: "s1",
         decision: "rejected", review_note: "Coba lagi" },
       withdraw_quest_submission: { submission_id: "s1" },
+      set_category_slowmode: { category_id: "cat1", slowmode_seconds: 300 },
+      list_moderation_queue: { page: 1 },
+      list_hidden_content: { page: 1 },
+      bulk_moderate: { action: "hide",
+        items: [{ target_type: "post", target_id: "p1" }] },
+      dismiss_review_signal: { signal_id: "sig1" },
+      get_overview_stats: {},
+      list_admin_log: { page: 1, filter: "mcp." },
+      list_reviews_admin: { page: 1 },
+      set_review_status: { review_id: "r1", status: "hidden" },
+      get_email_outbox_status: { community_held_page: 1 },
+      requeue_email_outbox: { scope: "community" },
+      cleanup_orphan_uploads: { dry_run: true },
       create_category: { label: "Wins", kind: "course" },
       rename_category: { category_id: "cat1", label: "Wins 2" },
       reorder_category: { category_id: "cat1", direction: "up" },
@@ -520,11 +554,12 @@ describe("mcp write gates and audit", () => {
     const w = writeSrc();
     // via=mcp detail guarded in mcp-role.test.ts.
     expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
-    // 8 member + 20 staff writes (23 staff handlers minus the 3
+    // 8 member + 26 staff writes (29 staff handlers minus the 3
     // settings/payment reads) + 18 classroom handlers each audit
     // executed writes; owner delete/bulk previews audit via
-    // confirmStep. Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(46);
+    // confirmStep; Fase 5 cleanup audits dry-run, preview, and
+    // delete (3 calls for 1 tool). Staff reads audit nothing.
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(54);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
@@ -532,8 +567,10 @@ describe("mcp write gates and audit", () => {
       ...STAGE2.filter((t) => !["get_community_settings",
         "get_analytics_settings", "list_payment_orders"].includes(t)),
       ...CLASSROOM_WRITE,
+      // Fase 5 cleanup audits dry-run + preview + delete.
+      "cleanup_orphan_uploads", "cleanup_orphan_uploads",
     ].sort());
-    expect(new Set(audited).size).toBe(audited.length);
+    expect(new Set(audited).size).toBe(audited.length - 2);
     expect(/via=mcp preview/.test(w)).toBe(true);
     expect(w).not.toContain("approval_requested");
     // Sensitive: in-role execute, owner preview, confirm audit.
@@ -756,9 +793,12 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     // handler gate (classroom.manage, category admin staff).
     expect(w.match(/await classroomGate\(c, ctx\)/g)).toHaveLength(1 + 18);
     // pin + create/rename/reorder/delete category +
-    // announcement. Fase 4 event/quest tools ride capabilityGate
-    // (classroom.manage/quest.manage/quest.review), not staffGate.
-    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(6);
+    // announcement + Fase 5 slowmode/review-status/requeue/
+    // cleanup. Fase 4 event/quest tools ride capabilityGate
+    // (classroom.manage/quest.manage/quest.review), not staffGate;
+    // moderate/bulk/signal ride moderationGate.
+    expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(10);
+    expect(w.match(/await moderationGate\(c, ctx\)/g)).toHaveLength(3);
     expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(8);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
@@ -767,8 +807,9 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     const mr = src("plugins/community/src/mcp/member-read.ts");
     // list_courses_admin + get_course_admin + search_resources.
     expect(mr.match(/await assertClassroomManagerCaller\(c\)/g)).toHaveLength(3);
-    // list_categories_admin is staff (gate.view), not classroom.
-    expect(mr.match(/assertStaffCaller\(c\)/g)).toHaveLength(1);
+    // list_categories_admin + Fase 5 overview/log/reviews/outbox
+    // reads are staff (gate.view), not classroom.
+    expect(mr.match(/assertStaffCaller\(c\)/g)).toHaveLength(5);
     expect(mr).toContain("listCoursesAdminPage(");
     expect(mr).toContain("listLessonsAdmin(");
     // Fase 2 owner-class: module gate (effective/new/apply-overwrite),
@@ -946,10 +987,11 @@ const MW = memberWriteHandlers as any;
 // Handlers run against the real schema + Manage doors; only the
 // Workers env binding is mocked (DB + rate-limit stub), the same
 // fixture shape as mcp-stage5-member.test.ts.
-const envHolder: { db: any } = { db: null };
+const envHolder: { db: any; media: any } = { db: null, media: null };
 mock.module("virtual:emdash/env", () => ({
   env: new Proxy({}, {
     get: (_t, key) => key === "DB" ? envHolder.db
+      : key === "MEDIA" ? envHolder.media
       : String(key).startsWith("RL_")
         ? { limit: async () => ({ success: true }) } : undefined,
   }),
@@ -980,6 +1022,11 @@ function d1(db: any): any {
 async function freshDb() {
   const raw = new Database(":memory:");
   envHolder.db = d1(raw);
+  // Empty media bucket stub (Fase 5 orphan cleanup scans it).
+  envHolder.media = {
+    list: async () => ({ objects: [], truncated: false }),
+    delete: async () => {},
+  };
   __resetSchemaReadyForTests();
   await ensureSchema(envHolder.db);
   const now = new Date().toISOString();
@@ -1302,5 +1349,173 @@ describe("operator Fase 4 quests behavior (real DB)", () => {
       "mcp.withdraw_quest_submission", "mcp.create_quest",
       "mcp.submit_quest"])
       expect(audits.map((a) => a.action), action).toContain(action);
+  });
+});
+
+describe("operator Fase 5 moderation/overview behavior (real DB)", () => {
+  test("slowmode feed only, list_categories kind+search", async () => {
+    const { ed, mem, ctx } = await freshDb();
+    const feedOut: any = await W.create_category(ed,
+      { label: "Diskusi" }, ctx);
+    const feedCat = feedOut.categories.find(
+      (c: any) => c.label === "Diskusi");
+    const questOut: any = await W.create_category(ed,
+      { label: "Disiplin", kind: "quest" }, ctx);
+    const questCat = questOut.categories.find(
+      (c: any) => c.label === "Disiplin");
+    const set: any = await W.set_category_slowmode(ed, {
+      category_id: feedCat.id, slowmode_seconds: 300,
+    }, ctx);
+    expect(set).toMatchObject({ executed: true, slowmode_seconds: 300 });
+    expect(set.categories.find((c: any) => c.id === feedCat.id)
+      .slowmode_seconds).toBe(300);
+    // Course/quest topics have no slowmode: domain refuses.
+    await expect(W.set_category_slowmode(ed, {
+      category_id: questCat.id, slowmode_seconds: 60,
+    }, ctx)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(W.set_category_slowmode(mem, {
+      category_id: feedCat.id, slowmode_seconds: 0,
+    }, ctx)).rejects.toMatchObject(forbidden);
+    const listed: any = await MR.list_categories(mem,
+      { kind: "quest", search: "disi" }, ctx);
+    expect(listed.kind).toBe("quest");
+    expect(listed.categories.map((c: any) => c.id))
+      .toEqual([questCat.id]);
+  });
+
+  test("queue scoped, bulk approve/hide, hidden list, signal dismiss", async () => {
+    const { ed, mod, mem, mem2, ctx, raw } = await freshDb();
+    const catOut: any = await W.create_category(ed,
+      { label: "Antre" }, ctx);
+    const cat = catOut.categories.find((c: any) => c.label === "Antre");
+    const otherOut: any = await W.create_category(ed,
+      { label: "Lain" }, ctx);
+    const other = otherOut.categories.find(
+      (c: any) => c.label === "Lain");
+    // Untrusted members land pending in the queue.
+    const p1: any = await MW.create_post(mem, {
+      title: "Halo antre", body: "isi", category_slug: cat.slug,
+    }, ctx);
+    const p2: any = await MW.create_post(mem2, {
+      title: "Halo lain", body: "isi", category_slug: other.slug,
+    }, ctx);
+    expect(p1.status).toBe("pending");
+    const queue: any = await SR.list_moderation_queue(mod, {}, ctx);
+    expect(queue.items.map((i: any) => i.id).sort())
+      .toEqual([p1.id, p2.id].sort());
+    expect(queue.items[0].excerpt_pt).not.toBeNull();
+    // Scoped moderator sees only their category, no signals.
+    // Assignment lives in the DB: the Manage door reads it there.
+    raw.query(`INSERT INTO community_moderators
+      (community_id, user_id, category_id, assigned_by, created_at)
+      VALUES ('sdq', 'mem', ?, 'owner1', ?)`)
+      .run(cat.id, new Date().toISOString());
+    const scoped = { ...mem, moderatorCategories: [cat.id] };
+    const scopedQueue: any = await SR
+      .list_moderation_queue(scoped, {}, ctx);
+    expect(scopedQueue.items.map((i: any) => i.id)).toEqual([p1.id]);
+    expect(scopedQueue.signals).toEqual([]);
+    await expect(SR.list_moderation_queue(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Bulk approve one, hide the other; hidden list shows it.
+    const approved: any = await W.bulk_moderate(mod, {
+      action: "approve",
+      items: [{ target_type: "post", target_id: p1.id }],
+    }, ctx);
+    expect(approved).toMatchObject({ executed: true, count: 1 });
+    const hiddenBulk: any = await W.bulk_moderate(scoped, {
+      action: "hide",
+      items: [{ target_type: "post", target_id: p2.id }],
+    }, ctx).catch((e: any) => e);
+    // Scoped moderator cannot hide outside their category.
+    expect(["INVALID_INPUT", "FORBIDDEN"]).toContain(hiddenBulk.code);
+    const hid: any = await W.bulk_moderate(mod, {
+      action: "hide",
+      items: [{ target_type: "post", target_id: p2.id }],
+    }, ctx);
+    expect(hid.count).toBe(1);
+    const hidden: any = await SR.list_hidden_content(mod, {}, ctx);
+    expect(hidden.items.map((i: any) => i.id)).toContain(p2.id);
+    // Identity signal: scoped refused, staff dismisses, gone.
+    const now = new Date().toISOString();
+    raw.query(`INSERT INTO community_review_signals
+      (id, community_id, user_id, signal_type, detail, status, created_at)
+      VALUES ('sig1', 'sdq', 'mem', 'shared_ip', 'detail', 'open', ?)`)
+      .run(now);
+    const withSignal: any = await SR
+      .list_moderation_queue(mod, {}, ctx);
+    expect(withSignal.signals.map((s: any) => s.id)).toContain("sig1");
+    await expect(W.dismiss_review_signal(scoped,
+      { signal_id: "sig1" }, ctx)).rejects.toMatchObject(forbidden);
+    const dismissed: any = await W.dismiss_review_signal(mod,
+      { signal_id: "sig1" }, ctx);
+    expect(dismissed).toMatchObject({ executed: true, dismissed: true });
+    await expect(W.dismiss_review_signal(mod,
+      { signal_id: "sig1" }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    const audits = raw.query(
+      "SELECT action FROM community_admin_log WHERE action LIKE 'mcp.%'")
+      .all() as { action: string }[];
+    for (const action of ["mcp.bulk_moderate",
+      "mcp.dismiss_review_signal"])
+      expect(audits.map((a) => a.action), action).toContain(action);
+  });
+
+  test("overview/log/reviews no email, outbox owner-only, cleanup confirm", async () => {
+    const { ed, mod, mem, owner, ctx, raw } = await freshDb();
+    const stats: any = await SR.get_overview_stats(ed, {}, ctx);
+    expect(stats.member_count).toBeGreaterThan(0);
+    expect(JSON.stringify(stats)).not.toContain("@example.com");
+    await expect(SR.get_overview_stats(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    const log: any = await SR.list_admin_log(ed,
+      { filter: "mcp." }, ctx);
+    expect(log.total).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(log)).not.toContain("@example.com");
+    // Review admin list includes hidden; status flips both ways.
+    const now = new Date().toISOString();
+    raw.query(`INSERT INTO community_reviews
+      (id, community_id, user_id, rating, body, status, created_at, updated_at)
+      VALUES ('rev1', 'sdq', 'mem', 5, 'Bagus', 'visible', ?, ?)`)
+      .run(now, now);
+    const reviews: any = await SR.list_reviews_admin(ed, {}, ctx);
+    expect(reviews.reviews.map((r: any) => r.id)).toContain("rev1");
+    const hid: any = await W.set_review_status(ed,
+      { review_id: "rev1", status: "hidden" }, ctx);
+    expect(hid).toMatchObject({ executed: true, status: "hidden" });
+    const memberReviews: any = await MR.list_reviews(mem, {}, ctx);
+    expect(memberReviews.reviews.map((r: any) => r.id))
+      .not.toContain("rev1");
+    const adminAfter: any = await SR.list_reviews_admin(ed, {}, ctx);
+    expect(adminAfter.reviews.find((r: any) => r.id === "rev1")
+      .status).toBe("hidden");
+    // Email outbox: editor + moderator refused, owner reads.
+    await expect(SR.get_email_outbox_status(ed, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    await expect(SR.get_email_outbox_status(mod, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    const outbox: any = await SR.get_email_outbox_status(owner, {}, ctx);
+    expect(outbox.ok).toBe(true);
+    expect(outbox.community).toBeDefined();
+    await expect(W.requeue_email_outbox(ed,
+      { scope: "community" }, ctx)).rejects.toMatchObject(forbidden);
+    const requeued: any = await W.requeue_email_outbox(owner,
+      { scope: "community" }, ctx);
+    expect(requeued).toMatchObject({ executed: true, scope: "community" });
+    // Orphan cleanup: dry-run default, delete confirms first.
+    const dry: any = await W.cleanup_orphan_uploads(ed, {}, ctx);
+    expect(dry).toMatchObject({ executed: false, dry_run: true,
+      scanned: 0, orphans: 0, deleted: 0 });
+    const preview: any = await W.cleanup_orphan_uploads(ed,
+      { dry_run: false }, ctx);
+    expect(preview.executed).toBe(false);
+    expect(preview.requires_confirmation).toBe(true);
+    const done: any = await W.cleanup_orphan_uploads(ed, {
+      dry_run: false, confirm_token: preview.confirm_token,
+    }, ctx);
+    expect(done).toMatchObject({ executed: true, dry_run: false,
+      deleted: 0 });
+    await expect(W.cleanup_orphan_uploads(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
   });
 });

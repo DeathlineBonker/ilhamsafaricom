@@ -198,7 +198,7 @@ describe("operator Fase 2 tool visibility matrix", () => {
   ];
 
   test("requires + annotation pin per Fase 2 tool", () => {
-    expect(communityTools()).toHaveLength(82);
+    expect(communityTools()).toHaveLength(94);
     for (const name of classroomTools)
       expect(byName.get(name)?.requires, name).toBe("classroom.manage");
     for (const name of categoryTools)
@@ -412,6 +412,45 @@ describe("operator Fase 4 events/quests visibility matrix", () => {
       expect(byName.get(name)?.destructive, name).toBe(false);
       expect(byName.get(name)?.readOnly, name).toBe(false);
     }
+  });
+
+  test("Fase 5 rows: queue scoped, overview team, outbox owner", () => {
+    const queueTools = ["list_moderation_queue",
+      "list_hidden_content", "bulk_moderate",
+      "dismiss_review_signal"];
+    const teamTools = ["get_overview_stats", "list_admin_log",
+      "list_reviews_admin", "set_category_slowmode",
+      "set_review_status", "cleanup_orphan_uploads"];
+    const outboxTools = ["get_email_outbox_status",
+      "requeue_email_outbox"];
+    for (const name of queueTools)
+      expect(byName.get(name)?.requires, name).toBe("moderation.queue");
+    for (const name of teamTools)
+      expect(byName.get(name)?.requires, name).toBe("gate.view");
+    for (const name of outboxTools)
+      expect(byName.get(name)?.requires, name).toBe("owner");
+    const member = caller();
+    const scoped = caller({ moderatorCategories: ["cat1"] });
+    const moderator = caller({ role: 20, staff: true });
+    const editor = caller({ role: 40, staff: true });
+    const owner = caller({ userId: "owner1", personId: "owner1",
+      role: 50, staff: true });
+    for (const name of [...queueTools, ...teamTools, ...outboxTools])
+      expect(visible(name, member), name).toBe(false);
+    // Scoped moderator: queue yes, team overview/outbox no.
+    for (const name of queueTools)
+      expect(visible(name, scoped), name).toBe(true);
+    for (const name of [...teamTools, ...outboxTools])
+      expect(visible(name, scoped), name).toBe(false);
+    // Global moderator + editor: queue + team yes, outbox no.
+    for (const c of [moderator, editor]) {
+      for (const name of [...queueTools, ...teamTools])
+        expect(visible(name, c), name).toBe(true);
+      for (const name of outboxTools)
+        expect(visible(name, c), name).toBe(false);
+    }
+    for (const name of [...queueTools, ...teamTools, ...outboxTools])
+      expect(visible(name, owner), name).toBe(true);
   });
 
   test("moderator: review + quest admin reads yes, event/quest CRUD no", () => {

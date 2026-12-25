@@ -48,13 +48,15 @@ describe("C1 MCP write rate limit (§3.4)", () => {
     expect(write).toContain('await memberGate(c, ctx, "like")');
     // 7 member writes: 6 lama + Fase 4 withdraw_quest_submission.
     expect(write.match(/await memberGate\(c, ctx\)/g)).toHaveLength(7);
-    // 6 generic staff writes (pin/category-create/announcement +
-    // 3 Fase 2 category writes); Fase 4 event/quest writes moved
-    // to capabilityGate (classroom.manage/quest.manage/quest.review,
-    // 8 calls) which passes the same burst brake; moderate
-    // (Stage 5 moderation.queue gate, explicit rateGate) + 19
+    // 10 generic staff writes (pin/category-create/announcement +
+    // 3 Fase 2 category writes + Fase 5 slowmode/review-status/
+    // outbox-requeue/orphan-cleanup); Fase 4 event/quest writes
+    // moved to capabilityGate (classroom.manage/quest.manage/
+    // quest.review, 8 calls) which passes the same burst brake;
+    // moderate/bulk/signal (moderation.queue gate) + 19
     // classroom writes; every gate passes the same burst brake.
-    expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(6);
+    expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(10);
+    expect(write.match(/await moderationGate\(c, ctx\)/g)).toHaveLength(3);
     expect(write.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(8);
     const capGate = write.slice(write.indexOf("async function capabilityGate"),
       write.indexOf("async function manageCategory"));

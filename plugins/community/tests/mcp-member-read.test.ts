@@ -78,17 +78,20 @@ describe("mcp member read declarations", () => {
       "export function memberReadRoutes", "export function writeTools",
       "export function writeRoutes", "export const writePermissions"])
       expect(toolsSrc, hostFn).not.toContain(hostFn);
-    // Fase 4 registry pin: 82 tools total; readOnly = 22 member
-    // reads + 9 staff admin reads (privileged: write-scoped token
-    // + capability gate, never the read-scoped token's list).
+    // Fase 5 registry pin: 94 tools total; readOnly = 22 member
+    // reads + 15 staff admin reads (privileged: write-scoped
+    // token + capability gate, never the read-scoped list).
     const all = communityTools();
-    expect(all).toHaveLength(82);
-    expect(all.filter((t) => t.readOnly)).toHaveLength(31);
+    expect(all).toHaveLength(94);
+    expect(all.filter((t) => t.readOnly)).toHaveLength(37);
     expect(Object.keys(staffReadHandlers).sort()).toEqual([
-      "get_course_admin", "get_event_admin", "get_quest_admin",
-      "list_categories_admin", "list_courses_admin",
-      "list_events_admin", "list_quest_submissions",
-      "list_quests_admin", "search_resources",
+      "get_course_admin", "get_email_outbox_status",
+      "get_event_admin", "get_overview_stats", "get_quest_admin",
+      "list_admin_log", "list_categories_admin",
+      "list_courses_admin", "list_events_admin",
+      "list_hidden_content", "list_moderation_queue",
+      "list_quest_submissions", "list_quests_admin",
+      "list_reviews_admin", "search_resources",
     ]);
     expect(all.filter((t) => t.privilegedRead).map((t) => t.name).sort())
       .toEqual(Object.keys(staffReadHandlers).sort());
@@ -117,6 +120,11 @@ describe("mcp member read declarations", () => {
       { q: "x", page: 2 }).success).toBe(true);
     expect(memberReadSchemas.list_events.safeParse({ page: 2 }).success).toBe(true);
     expect(memberReadSchemas.list_events.safeParse({ page: 0 }).success).toBe(false);
+    // Fase 5 list_categories kind + search.
+    expect(memberReadSchemas.list_categories.safeParse(
+      { kind: "quest", search: "dis", page: 1 }).success).toBe(true);
+    expect(memberReadSchemas.list_categories.safeParse(
+      { kind: "bogus" }).success).toBe(false);
   });
 
   test("share link schema: module needs id + course_id, lesson id alone", () => {
