@@ -201,3 +201,14 @@ describe("mcp pagination honesty (phase 1)", () => {
     expect(desc("list_comments")).toContain("next_cursor");
   });
 });
+
+describe("operator Fase 1 admin body honesty", () => {
+  test("get_course_admin asks the domain for lesson bodies", () => {
+    const src = readFileSync(
+      new URL("../src/mcp/member-read.ts", import.meta.url), "utf8");
+    // Regression: description promised body_pt while the summary
+    // query returned none; includeBody is the domain door.
+    expect(src).toContain("includeBody: true");
+    expect(src).not.toContain("banner_url");
+  });
+});
