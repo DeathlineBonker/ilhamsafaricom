@@ -54,8 +54,11 @@ import {
   criticalChanges,
   eventInputSchema,
   inviteInputSchema,
+  analyticsInputSchema,
   membersInputSchema,
   moderationInputSchema,
+  moderationQueueInputSchema,
+  overviewInputSchema,
   questInputSchema,
   resourceInputSchema,
   safeErrorMessage,
@@ -221,8 +224,9 @@ export interface ManageRouteDef {
    *  global Moderator); "classroom" = Editor+Owner (classroom,
    *  calendar). Quest mutations re-check quest.manage inside. */
   access: ManageAccess;
-  /** Input schema parsed ONCE in dispatch; absent = raw body
-   *  (identity/payment-desk validate their own action payloads). */
+  /** Input schema parsed ONCE in dispatch, derived from
+   *  MANAGE_ACTIONS (rules.ts). Absent only for payment-desk,
+   *  whose actions payment owns and validates at its desk door. */
   input?: { parse: (input: unknown) => any };
   /** Why this route is website-only (all Manage routes are; the
    *  field records the specific reason where it is not obvious). */
@@ -235,12 +239,12 @@ export const MANAGE_ROUTE_REGISTRY = {
   // Assigned (category) moderators are ordinary members in EmDash;
   // the base gate enforces moderator/staff so they can reach Manage.
   [SUMMARY_ROUTE]: { access: "moderator", input: summaryInputSchema },
-  [OVERVIEW_ROUTE]: { access: "team", input: summaryInputSchema },
+  [OVERVIEW_ROUTE]: { access: "team", input: overviewInputSchema },
   // Operational settings are team work (staff 20); business settings
   // are owner-only inside the handler. Host permission is the member
   // floor; the base gate enforces staff.
   [UPDATE_ROUTE]: { access: "team", input: updateInputSchema },
-  [MODERATION_ROUTE]: { access: "moderator", input: summaryInputSchema },
+  [MODERATION_ROUTE]: { access: "moderator", input: moderationQueueInputSchema },
   [MODERATE_ROUTE]: { access: "moderator", input: moderationInputSchema },
   [CATEGORIES_ROUTE]: { access: "team", input: categoryInputSchema },
   [TIERS_ROUTE]: { access: "team", input: tierInputSchema },
@@ -258,7 +262,7 @@ export const MANAGE_ROUTE_REGISTRY = {
   // Analytics settings carry provider secrets: owner-only inside
   // the handler; team base gate keeps members out entirely.
   [ANALYTICS_ROUTE]: {
-    access: "team",
+    access: "team", input: analyticsInputSchema,
     websiteOnly: "Analytics config/report is owner work in Manage Settings; secrets never render in EmDash admin.",
   },
   "payment-desk": {

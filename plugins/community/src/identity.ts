@@ -9,6 +9,8 @@ import { ADMIN_ROLE, COMMUNITY_ID, EDITOR_ROLE, MODERATOR_ROLE, SUBSCRIBER_ROLE 
 import { canRoleNumber } from "./capability";
 import type { D1DatabaseLike } from "./schema";
 import { getDb } from "./store";
+import { MEMBERSHIP_ROLES } from "./rules";
+export { MEMBERSHIP_ROLES };
 
 /** EmDash session user shape (locals.user). Type only: the
  *  community never resolves identity from this door. */
@@ -31,7 +33,9 @@ export interface BetterAuthIdentity {
   emailVerified?: boolean | number | null;
 }
 
-export type MembershipRole = "member" | "moderator" | "editor";
+/** Derived from MEMBERSHIP_ROLES (rules.ts, the one owner;
+ *  re-exported above). */
+export type MembershipRole = typeof MEMBERSHIP_ROLES[number];
 
 export const ROLE_NUMBER: Record<MembershipRole, number> = {
   member: SUBSCRIBER_ROLE,
@@ -40,7 +44,8 @@ export const ROLE_NUMBER: Record<MembershipRole, number> = {
 };
 
 export const membershipRoleOf = (value: unknown): MembershipRole =>
-  value === "editor" || value === "moderator" ? value : "member";
+  (MEMBERSHIP_ROLES as readonly unknown[]).includes(value)
+    ? value as MembershipRole : "member";
 
 /** The one viewer shape (mirrors src/env.d.ts). */
 export interface ResolvedPerson {

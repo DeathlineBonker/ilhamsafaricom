@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { longDate, dateTime } from "../../../../src/lib/format";
 import { call } from "./api";
-import { TIER_LABELS, TIER_SLOTS, tierSlotForGate } from "../rules";
+import {
+  MEMBERSHIP_ROLES, TIER_LABELS, TIER_SLOTS, tierSlotForGate,
+} from "../rules";
+import type { MembershipRole } from "../identity";
 import type { CourseRow, MemberDetail, MemberListResult } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -24,20 +27,21 @@ import {
 } from "./window";
 
 /** Honest display label from the membership role; never drives a
- *  decision. Staff/editor are not "(Admin)".
+ *  decision. Label, rank and options derive from MEMBERSHIP_ROLES
+ *  (rules.ts, the one owner) — no local copy. Legacy rows may
+ *  still carry role "admin"; they read as Editor, never Admin.
  *  Show/hide decisions come from summary.capabilities via props. */
-const TEAM_ROLE_LABEL: Record<string, string> = {
-  moderator: "Moderator", editor: "Editor",
+const teamRoleValue = (role: string | undefined): MembershipRole =>
+  role === "admin" ? "editor"
+    : (MEMBERSHIP_ROLES as readonly string[]).includes(role ?? "")
+      ? role as MembershipRole : "member";
+const teamRoleLabel = (role: string | undefined): string | null => {
+  const value = teamRoleValue(role);
+  return value === "member" ? null
+    : value.charAt(0).toUpperCase() + value.slice(1);
 };
-const teamRoleLabel = (role: string | undefined): string | null =>
-  // Legacy rows may still carry role "admin" (schema migrates it to
-  // editor); the label is Editor, never Admin.
-  role ? TEAM_ROLE_LABEL[role === "admin" ? "editor" : role] ?? null : null;
-const teamRoleValue = (role: string | undefined): string =>
-  role === "admin" ? "editor" : role ?? "member";
-const TEAM_RANK: Record<string, number> = {
-  member: 0, moderator: 1, editor: 2,
-};
+const teamRank = (role: string): number =>
+  MEMBERSHIP_ROLES.indexOf(teamRoleValue(role));
 
 export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner = false, isAdmin = false, canExport = false, canBanPermanent = false, active = true }: {
   notify: (msg: string) => void;
@@ -230,9 +234,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     const current = teamRoleValue(detail.role);
     if (role === current) return;
     if (role === "editor"
-      && (TEAM_RANK[role] ?? 0) > (TEAM_RANK[current] ?? 0)) {
+      && teamRank(role) > teamRank(current)) {
       el.value = current;
-      const label = TEAM_ROLE_LABEL[role];
+      const label = teamRoleLabel(role);
       const ok = await ask({
         title: `Make ${detail.display_name || detail.email || "this member"} ${label}?`,
         body: "Editors manage classroom, quests, calendar and content. Lower any time.",
@@ -582,9 +586,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                   void setTeamRole(e.target.value, el);
                 }}>
                 {detail.is_owner && <option value="owner">Owner</option>}
-                <option value="member">Member</option>
-                <option value="moderator">Moderator</option>
-                <option value="editor">Editor</option>
+                {MEMBERSHIP_ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    {role.charAt(0).toUpperCase() + role.slice(1)}
+                  </option>
+                ))}
               </NativeSelect>
             </div>
 
