@@ -667,6 +667,62 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     member_id: id, trusted: z.boolean(), reason,
   }).strict(),
   reinstate_member: z.object({ member_id: id, reason }).strict(),
+  // Fase 7 plans/invites/access matrix (Manage tiers/invites/
+  // resources doors; team gate.view, owner-only decisions inside
+  // the doors + preview_sensitive_action for money/access).
+  list_plans_admin: empty,
+  list_invites: z.object({
+    status: z.enum(["active", "revoked"]).optional(),
+    tier: z.enum(["standard", "premium", "vip"]).optional(),
+    search: z.string().trim().max(120).optional(),
+    page,
+  }).strict(),
+  create_invite: z.object({
+    // Paid tiers are accepted here only so the refusal is honest:
+    // staff are rejected, the owner is sent to the confirm step
+    // (create_paid_invite). Standard executes directly.
+    tier: z.enum(["standard", "premium", "vip"]).optional(),
+    email: z.string().trim().email().max(254).optional(),
+    max_uses: z.number().int().min(1).max(1000).optional(),
+    expires_days: z.number().int().min(0).max(365).optional(),
+    reason,
+  }).strict().refine(
+    (v) => !v.email || v.max_uses === undefined || v.max_uses === 1,
+    "an email-bound invite is always single-use; omit max_uses"),
+  revoke_invite: z.object({ invite_id: id, reason }).strict(),
+  resend_invite: z.object({ invite_id: id, reason }).strict(),
+  list_access_resources: z.object({
+    // Reading mirrors the human matrix (every kind); setting a
+    // course/module/lesson gate here would duplicate the Fase 2
+    // classroom gate tools, so set_resource_gate excludes them.
+    group: z.enum(["course", "module", "lesson", "quest",
+      "event", "category", "post"]).optional(),
+    page,
+    pages: z.record(z.string(),
+      z.number().int().min(1).max(100000)).optional(),
+    page_size: pageSize,
+    q: z.string().trim().max(200).optional(),
+  }).strict(),
+  set_resource_gate: z.object({
+    kind: z.enum(["quest", "event", "category", "post"]),
+    id,
+    // Complete gate or explicit post inherit (gate_tier null):
+    // a partial gate would silently reset the level.
+    gate_tier: z.enum(["free", "member", "premium", "vip"])
+      .nullable().optional(),
+    gate_level: z.number().int().min(0).max(9).optional(),
+    gate_read_only: z.boolean().optional(),
+    reason,
+  }).strict().refine((v) => v.kind === "post"
+      ? (v.gate_tier === null
+        ? v.gate_level === undefined && !v.gate_read_only
+        : v.gate_tier !== undefined && v.gate_level !== undefined
+          && !v.gate_read_only)
+      : v.gate_tier != null && v.gate_level !== undefined
+        && (v.kind === "category" || !v.gate_read_only),
+    "quest/event/category need gate_tier + gate_level together "
+    + "(gate_read_only is category-only); post needs gate_tier "
+    + "+ gate_level, or gate_tier null to inherit its category"),
   // Fase 2 comprehensive staff tools.
   get_community_settings: empty,
   get_analytics_settings: empty,
@@ -799,6 +855,13 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   list_team_admin: false,
   set_member_trusted: false,
   reinstate_member: false,
+  list_plans_admin: false,
+  list_invites: false,
+  create_invite: false,
+  revoke_invite: true,
+  resend_invite: true,
+  list_access_resources: false,
+  set_resource_gate: true,
   get_community_settings: false,
   get_analytics_settings: false,
   list_payment_orders: false,
@@ -948,6 +1011,20 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Staff or global moderator: mark a member trusted (trusted=true, posts skip first-post approval) or untrusted. Category-scoped moderators are refused, same as Manage. Returns the member detail.",
   reinstate_member:
     "Team and moderators: bring a banned member back to active (unban) through the same Manage status door. The member is emailed; paid access follows their stored plan state. A removed member has no membership row left and rejoins as a new Standard member instead.",
+  list_plans_admin:
+    "Team: the Manage Plans admin read — every tier slot (standard/premium/vip) with benefits, benefit_hidden categories, active flag and member_count, plus every offer including inactive ones (id, tier, duration_days, price_idr, active). Member list_plans shows active offers only. Changing benefits/active is owner-only via preview_sensitive_action update_plan_tier; deactivating an offer is delete_plan_offer.",
+  list_invites:
+    "Team: the Manage invites list, 25 per page (page + total/pages/page_size), newest first, with id, code, tier, bound email, max_uses, uses, status, expiry and granted duration_days. Optional status active/revoked, tier, and search (email or code). Invite codes are access credentials: never share them outside the intended invitee.",
+  create_invite:
+    "Team: create a Standard invite directly — a link invite (max_uses 1-1000, default 1; expires_days omitted = 30 days, 0 = never expires), or email-bound single-use when email is given (the invite email is sent at once). Returns the created invite with its join_path. A paid-tier invite (premium/vip) is an owner money/access decision: staff are rejected (nothing queued), the owner must use preview_sensitive_action create_paid_invite with an explicit duration_days and confirm.",
+  revoke_invite:
+    "Team: revoke one invite by invite_id (from list_invites) so its code stops working at once. Already-revoked invites return their revoked status honestly; a missing id is NOT_FOUND. Bulk revoke is preview_sensitive_action bulk_revoke_invites (explicit ids).",
+  resend_invite:
+    "Team: resend the invite email for one active email-bound invite by invite_id. Link invites and revoked invites are refused. Each resend queues a fresh email.",
+  list_access_resources:
+    "Team: the Manage access matrix — every gated resource grouped by kind (course/module/lesson/quest/event/category/post) with its gate, per-kind totals in groups, and derived plan benefits over all resources. Optional group (one kind), page/pages per kind, page_size (max 100) and title search q. Reading includes classroom kinds; changing course/module/lesson gates uses set_course_gate/set_module_gate/set_lesson_gate, never this matrix.",
+  set_resource_gate:
+    "Owner only: set the access gate of one quest, event, feed category, or post (kind + id) — gate_tier free/member/premium/vip + gate_level 0-9 together; gate_read_only applies to feed categories only; a post may instead take gate_tier null to inherit its category gate. Staff are rejected for every gate here, free included (nothing queued); the owner proceeds directly without a confirm step. Course/module/lesson kinds are refused: use the classroom gate tools. Returns the updated row plus the refreshed matrix and benefits. Bulk is preview_sensitive_action bulk_set_resource_gate.",
   get_community_settings:
     "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
   get_analytics_settings:
@@ -963,7 +1040,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   payment_order_action:
     "Staff: payment desk action on one order: mark-paid, reject-proof, cancel, or retry-fulfillment, inside your desk role (moderators may mark paid). Refund is not here: owner-only via preview_sensitive_action refund_order with confirm.",
   preview_sensitive_action:
-    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/export_members/set_member_role/refund_order/transfer_owner and bulk_members tier are owner-only: staff are rejected. ban_member/mute_member/remove_member/sanction_member/lift_sanction/bulk_members (trust/untrust/ban/remove)/set_category_moderator (editor+owner)/broadcast_announcement inside your capability execute immediately (staff ban/remove permanent + broadcast, moderators ban up to 7 days / mute / warn / timeout, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, search?, trusted?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}; remove_member {user_id, hide_content?, reason}; bulk_members {ids[1-500 explicit], bulk_action tier|trust|untrust|ban|remove, slot?, duration_days?, hide_content?, ban_days?, reason} (no all-filtered); transfer_owner {user_id, reason}; set_category_moderator {user_id, category_id? (omit = global), assign, reason}; sanction_member {user_id, kind warn|mute|timeout, duration_hours 1|24|168 (warn: none), reason}; lift_sanction {sanction_id, reason?}. user_id is the target member, never the actor.",
+    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/update_plan_tier/delete_plan_offer/set_member_override/create_paid_invite/bulk_set_resource_gate/export_members/set_member_role/refund_order/transfer_owner and bulk_members tier are owner-only: staff are rejected. ban_member/mute_member/remove_member/sanction_member/lift_sanction/bulk_members (trust/untrust/ban/remove)/bulk_revoke_invites/set_category_moderator (editor+owner)/broadcast_announcement inside your capability execute immediately (staff ban/remove permanent + broadcast, moderators ban up to 7 days / mute / warn / timeout, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, search?, trusted?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}; remove_member {user_id, hide_content?, reason}; bulk_members {ids[1-500 explicit], bulk_action tier|trust|untrust|ban|remove, slot?, duration_days?, hide_content?, ban_days?, reason} (no all-filtered); transfer_owner {user_id, reason}; set_category_moderator {user_id, category_id? (omit = global), assign, reason}; sanction_member {user_id, kind warn|mute|timeout, duration_hours 1|24|168 (warn: none), reason}; lift_sanction {sanction_id, reason?}; update_plan_tier {slot standard|premium|vip, benefits? (max 8 lines), active?, benefit_hidden? [courses|categories|quests|events|feed|quota_priority], reason} (Standard cannot be turned off); delete_plan_offer {offer_id, reason} deactivates the offer, it is not a hard delete; set_member_override {user_id, resource_type course|lesson|post|event|quest, resource_id, grant, reason} grants/revokes one member's access to one gated resource and notifies them; create_paid_invite {tier premium|vip, email?, max_uses?, expires_days?, duration_days (days or null=lifetime, required), reason} (email = email-bound single-use + invite email sent on confirm); bulk_revoke_invites {ids[1-500 explicit], reason}; bulk_set_resource_gate {items[{kind quest|event|category|post, id} 1-500 explicit], gate_tier, gate_level, gate_read_only? (category items only), reason} (course/module/lesson refused, use the classroom gate tools). user_id is the target member, never the actor.",
   confirm_sensitive_action:
     "Owner only, step 2 of 2: execute the sensitive action bound to confirm_token from preview_sensitive_action. Single-use, expires in 10 minutes, bound to the same owner and payload; a failed execution consumes the token, preview again. Staff cannot confirm.",
 };
@@ -1042,6 +1119,13 @@ function toolRequires(name: string): Capability | "owner" | null {
   if (["list_members_admin", "get_member_admin", "list_team_admin",
     "set_member_trusted", "reinstate_member"].includes(name))
     return "member.manage";
+  // Fase 7 plans/invites/access: team work (gate.view, assigned
+  // moderators excluded, same as the Manage route base gate);
+  // owner-only decisions are enforced inside the doors/handlers.
+  if (["list_plans_admin", "list_invites", "create_invite",
+    "revoke_invite", "resend_invite", "list_access_resources",
+    "set_resource_gate"].includes(name))
+    return "gate.view";
   if (name in memberReadHandlers || name in memberWriteHandlers)
     return null;
   if (name === "moderate") return "moderation.queue";
@@ -1171,6 +1255,13 @@ export const TOOL_PARITY: Record<string, string[]> = {
     "manage:members:moderators"],
   set_member_trusted: ["manage:members:trusted"],
   reinstate_member: ["manage:members:status"],
+  list_plans_admin: ["manage:tiers:list"],
+  list_invites: ["manage:invites:list"],
+  create_invite: ["manage:invites:create", "manage:invites:email"],
+  revoke_invite: ["manage:invites:revoke"],
+  resend_invite: ["manage:invites:resend"],
+  list_access_resources: ["manage:resources:list"],
+  set_resource_gate: ["manage:resources:set"],
   get_community_settings: ["manage:summary:"],
   get_analytics_settings: ["manage:analytics:view"],
   list_payment_orders: ["mcp-only:payment desk list read"],
@@ -1186,6 +1277,10 @@ export const TOOL_PARITY: Record<string, string[]> = {
     "manage:members:bulk", "manage:members:transfer-owner",
     "manage:members:moderator", "manage:members:sanction",
     "manage:members:sanction-lift",
+    "manage:tiers:update", "manage:tiers:override",
+    "manage:tiers:offer-delete",
+    "manage:invites:create", "manage:invites:email",
+    "manage:invites:bulk-revoke", "manage:resources:bulk-set",
     "payment:refund", "member:broadcast"],
   confirm_sensitive_action: ["mcp-only:confirm step of preview"],
 };

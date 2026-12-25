@@ -57,7 +57,7 @@ describe("C1 MCP write rate limit (§3.4)", () => {
     // classroom writes; every gate passes the same burst brake.
     expect(write.match(/await staffGate\(c, ctx\)/g)).toHaveLength(10);
     expect(write.match(/await moderationGate\(c, ctx\)/g)).toHaveLength(3);
-    expect(write.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(13);
+    expect(write.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(20);
     const capGate = write.slice(write.indexOf("async function capabilityGate"),
       write.indexOf("async function manageCategory"));
     expect(capGate).toContain("await rateGate(c)");

@@ -61,6 +61,10 @@ const STAGE2 = [
   // Fase 6 members admin.
   "list_members_admin", "get_member_admin", "list_team_admin",
   "set_member_trusted", "reinstate_member",
+  // Fase 7 plans/invites/access matrix.
+  "list_plans_admin", "list_invites", "create_invite",
+  "revoke_invite", "resend_invite", "list_access_resources",
+  "set_resource_gate",
 ];
 const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
 // Kontrak H §3d: no approval polling tools; agent in person's role.
@@ -94,16 +98,16 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(Object.keys(classroomWriteHandlers).sort()).toEqual([...CLASSROOM_WRITE].sort());
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
     // Fase 5: 12 new tools on top of Fase 4; Fase 6: 5 members
-    // admin tools (list/detail/team/trust/reinstate).
+    // admin tools; Fase 7: 7 plans/invites/access tools.
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(77);
-    expect(Object.keys(writeSchemas)).toHaveLength(77);
+    expect(tools).toHaveLength(84);
+    expect(Object.keys(writeSchemas)).toHaveLength(84);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(99); // 22 member reads + 77 above
+    expect(all).toHaveLength(106); // 22 member reads + 84 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -140,6 +144,11 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of ["get_email_outbox_status",
       "requeue_email_outbox"])
       expect(byName.get(t)?.requires, t).toBe("owner");
+    // Fase 7 capability row: plans/invites/access is gate.view.
+    for (const t of ["list_plans_admin", "list_invites",
+      "create_invite", "revoke_invite", "resend_invite",
+      "list_access_resources", "set_resource_gate"])
+      expect(byName.get(t)?.requires, t).toBe("gate.view");
     // Fase 6 capability row: members admin is member.manage.
     for (const t of ["list_members_admin", "get_member_admin",
       "list_team_admin", "set_member_trusted", "reinstate_member"])
@@ -224,7 +233,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "set_lesson_gate", "delete_module", "delete_lesson",
       "delete_course", "set_module_gate", "bulk_courses",
       "delete_category", "bulk_moderate", "set_review_status",
-      "cleanup_orphan_uploads", "update_community_settings",
+      "cleanup_orphan_uploads", "revoke_invite", "resend_invite",
+      "set_resource_gate", "update_community_settings",
       "update_analytics_settings", "payment_order_action",
       "preview_sensitive_action", "confirm_sensitive_action",
     ].sort());
@@ -330,6 +340,17 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       list_team_admin: {},
       set_member_trusted: { member_id: "u2", trusted: true },
       reinstate_member: { member_id: "u2" },
+      list_plans_admin: {},
+      list_invites: { status: "active", tier: "standard", page: 1 },
+      create_invite: { tier: "standard", max_uses: 5,
+        expires_days: 7 },
+      revoke_invite: { invite_id: "inv1" },
+      resend_invite: { invite_id: "inv1" },
+      list_access_resources: { group: "quest", page: 1,
+        page_size: 50, q: "quest" },
+      set_resource_gate: { kind: "category", id: "cat1",
+        gate_tier: "premium", gate_level: 0,
+        gate_read_only: true },
       preview_sensitive_action: { action: "revoke_tier", payload: { user_id: "u2" } },
       confirm_sensitive_action: { confirm_token: "a".repeat(64) },
     };
@@ -565,13 +586,14 @@ describe("mcp write gates and audit", () => {
     const w = writeSrc();
     // via=mcp detail guarded in mcp-role.test.ts.
     expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
-    // 8 member + 28 staff writes (34 staff handlers minus the 3
-    // settings/payment reads and 3 Fase 6 members reads) + 18
+    // 8 member + 32 staff writes (41 staff handlers minus the 3
+    // settings/payment reads, 3 Fase 6 members reads and 3 Fase 7
+    // plans/invites/matrix reads) + 18
     // classroom handlers each audit
     // executed writes; owner delete/bulk previews audit via
     // confirmStep; Fase 5 cleanup audits dry-run, preview, and
     // delete (3 calls for 1 tool). Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(56);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(60);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
@@ -579,7 +601,8 @@ describe("mcp write gates and audit", () => {
       ...STAGE2.filter((t) => !["get_community_settings",
         "get_analytics_settings", "list_payment_orders",
         "list_members_admin", "get_member_admin",
-        "list_team_admin"].includes(t)),
+        "list_team_admin", "list_plans_admin", "list_invites",
+        "list_access_resources"].includes(t)),
       ...CLASSROOM_WRITE,
       // Fase 5 cleanup audits dry-run + preview + delete.
       "cleanup_orphan_uploads", "cleanup_orphan_uploads",
@@ -639,6 +662,12 @@ describe("mcp write gates and audit", () => {
     expect(w.includes('manageDoor(c, "events"')).toBe(true);
     expect(w.includes('manageDoor(c, "quests"')).toBe(true);
     expect(w.includes('manageDoor(c, "members"')).toBe(true);
+    expect(w.includes('manageDoor(c, "tiers"')).toBe(true);
+    expect(w.includes('manageDoor(c, "invites"')).toBe(true);
+    expect(w.includes('manageDoor(c, "resources"')).toBe(true);
+    expect(sensitiveSrc().includes('manageDoor(c, "tiers"')).toBe(true);
+    expect(sensitiveSrc().includes('manageDoor(c, "invites"')).toBe(true);
+    expect(sensitiveSrc().includes('manageDoor(c, "resources"')).toBe(true);
     const s = sensitiveSrc();
     for (const fn of [
       "assignTier(", "revokeTier(", "setStatus(", "issueSanction(",
@@ -674,6 +703,9 @@ describe("mcp sensitive two-step confirmation", () => {
       "export_members", "set_member_role", "refund_order",
       "remove_member", "bulk_members", "transfer_owner",
       "set_category_moderator", "sanction_member", "lift_sanction",
+      "update_plan_tier", "delete_plan_offer",
+      "set_member_override", "create_paid_invite",
+      "bulk_revoke_invites", "bulk_set_resource_gate",
     ]);
   });
 
@@ -716,6 +748,38 @@ describe("mcp sensitive two-step confirmation", () => {
     // Target user_id is allowed in payloads; actor spoof keys are not.
     expect(sensitivePayloadSchemas.revoke_tier
       .safeParse({ user_id: "u2", actor_id: "spoof" }).success).toBe(false);
+    // Fase 7 payloads: at-least-one tier change, benefit limits,
+    // explicit paid-invite duration, classroom kinds refused in
+    // bulk resource gate, complete gate required.
+    const ut = sensitivePayloadSchemas.update_plan_tier;
+    expect(ut.safeParse({ slot: "premium", reason: "x" }).success)
+      .toBe(false);
+    expect(ut.safeParse({ slot: "premium", active: false,
+      reason: "x" }).success).toBe(true);
+    expect(ut.safeParse({ slot: "premium",
+      benefits: Array(9).fill("line").join("\n"),
+      reason: "x" }).success).toBe(false);
+    expect(ut.safeParse({ slot: "premium",
+      benefit_hidden: ["courses", "bogus"],
+      reason: "x" }).success).toBe(false);
+    const pi = sensitivePayloadSchemas.create_paid_invite;
+    expect(pi.safeParse({ tier: "premium", reason: "x" }).success)
+      .toBe(false); // duration required, no silent lifetime
+    expect(pi.safeParse({ tier: "premium", duration_days: null,
+      reason: "x" }).success).toBe(true);
+    expect(pi.safeParse({ tier: "standard", duration_days: 30,
+      reason: "x" }).success).toBe(false);
+    const bg = sensitivePayloadSchemas.bulk_set_resource_gate;
+    for (const kind of ["course", "module", "lesson"])
+      expect(bg.safeParse({ items: [{ kind, id: "x1" }],
+        gate_tier: "member", gate_level: 0, reason: "x" }).success,
+        kind).toBe(false);
+    expect(bg.safeParse({ items: [{ kind: "quest", id: "x1" }],
+      gate_tier: "free", reason: "x" }).success).toBe(false);
+    expect(bg.safeParse({ items: [{ kind: "post", id: "x1" }],
+      gate_tier: null, reason: "x" }).success).toBe(true);
+    expect(bg.safeParse({ items: [{ kind: "quest", id: "x1" }],
+      gate_tier: null, reason: "x" }).success).toBe(false);
   });
 });
 
@@ -816,7 +880,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     // moderate/bulk/signal ride moderationGate.
     expect(w.match(/await staffGate\(c, ctx\)/g)).toHaveLength(10);
     expect(w.match(/await moderationGate\(c, ctx\)/g)).toHaveLength(3);
-    expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(13);
+    expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(20);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
       .toHaveLength(7);
@@ -1718,5 +1782,240 @@ describe("operator Fase 6 members behavior (real DB)", () => {
     expect(exported.result.count).toBe(1);
     expect(exported.result.csv).toContain("mem2@example.com");
     expect(exported.result.csv).not.toContain("mem@example.com");
+  });
+});
+
+describe("operator Fase 7 plans/invites/access behavior (real DB)", () => {
+  const S = sensitiveHandlers as any;
+
+  test("plans admin read; tier update/offer deactivate/override owner-confirm only", async () => {
+    const { owner, ed, mem, ctx, raw } = await freshDb();
+    raw.query(`INSERT INTO community_moderators
+      (community_id, user_id, category_id, assigned_by, created_at)
+      VALUES ('sdq', 'mem', 'cat1', 'owner1', ?)`)
+      .run(new Date().toISOString());
+    const scoped = { ...mem, moderatorCategories: ["cat1"] };
+    const plans: any = await W.list_plans_admin(ed, {}, ctx);
+    expect(plans.tiers.map((t: any) => t.slot).sort())
+      .toEqual(["premium", "standard", "vip"]);
+    expect(Array.isArray(plans.offers)).toBe(true);
+    await expect(W.list_plans_admin(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    await expect(W.list_plans_admin(scoped, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    raw.query(`INSERT INTO community_tier_offers
+      (id, community_id, tier, duration_days, price_idr, active)
+      VALUES ('offer-zz', 'sdq', 'premium', 30, 49000, 1)`).run();
+    // Staff: every money/access sensitive action rejected.
+    for (const [action, payload] of [
+      ["update_plan_tier", { slot: "premium", active: false,
+        reason: "zz" }],
+      ["delete_plan_offer", { offer_id: "offer-zz", reason: "zz" }],
+      ["set_member_override", { user_id: "mem",
+        resource_type: "course", resource_id: "c-zz",
+        grant: true, reason: "zz" }],
+      ["create_paid_invite", { tier: "premium",
+        duration_days: 30, reason: "zz" }],
+      ["bulk_set_resource_gate", {
+        items: [{ kind: "category", id: "cat1" }],
+        gate_tier: "free", gate_level: 0, reason: "zz" }],
+    ] as const)
+      await expect(S.preview_sensitive_action(ed,
+        { action, payload }, ctx), action)
+        .rejects.toMatchObject(forbidden);
+    // Standard cannot be turned off, refused before any token.
+    await expect(S.preview_sensitive_action(owner, {
+      action: "update_plan_tier",
+      payload: { slot: "standard", active: false, reason: "zz" },
+    }, ctx)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    // Owner tier update: preview changes nothing, confirm applies.
+    const preview: any = await S.preview_sensitive_action(owner, {
+      action: "update_plan_tier",
+      payload: { slot: "premium",
+        benefits: "ZZ benefit line",
+        benefit_hidden: ["quota_priority"], reason: "zz tier" },
+    }, ctx);
+    expect(preview.confirm_token).toBeTruthy();
+    const before: any = await W.list_plans_admin(owner, {}, ctx);
+    expect(before.tiers.find((t: any) => t.slot === "premium")
+      .benefits).not.toContain("ZZ benefit");
+    const done: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: preview.confirm_token }, ctx);
+    expect(done.result.slot).toBe("premium");
+    const after: any = await W.list_plans_admin(owner, {}, ctx);
+    const premium = after.tiers.find((t: any) => t.slot === "premium");
+    expect(premium.benefits).toContain("ZZ benefit line");
+    expect(JSON.parse(premium.benefit_hidden))
+      .toEqual(["quota_priority"]);
+    // Offer deactivate: missing is NOT_FOUND at preview; confirm
+    // deactivates (row stays, active=0, still in admin list).
+    await expect(S.preview_sensitive_action(owner, {
+      action: "delete_plan_offer",
+      payload: { offer_id: "nope", reason: "zz" },
+    }, ctx)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const offerPreview: any = await S.preview_sensitive_action(owner, {
+      action: "delete_plan_offer",
+      payload: { offer_id: "offer-zz", reason: "zz offer" },
+    }, ctx);
+    expect(offerPreview.summary).toContain("Deactivate");
+    const offerDone: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: offerPreview.confirm_token }, ctx);
+    expect(offerDone.result.deactivated).toBe(true);
+    const plansAfter: any = await W.list_plans_admin(owner, {}, ctx);
+    expect(plansAfter.offers.find((o: any) => o.id === "offer-zz")
+      .active).toBe(0);
+    // Override grant + revoke, visible in member detail.
+    const grantPreview: any = await S.preview_sensitive_action(owner, {
+      action: "set_member_override",
+      payload: { user_id: "mem", resource_type: "course",
+        resource_id: "c-zz", grant: true, reason: "zz override" },
+    }, ctx);
+    await S.confirm_sensitive_action(owner,
+      { confirm_token: grantPreview.confirm_token }, ctx);
+    const detail: any = await W.get_member_admin(owner,
+      { member_id: "mem" }, ctx);
+    expect(detail.member.overrides.map((o: any) =>
+      `${o.resource_type}:${o.resource_id}`)).toContain("course:c-zz");
+    const revokePreview: any = await S.preview_sensitive_action(owner, {
+      action: "set_member_override",
+      payload: { user_id: "mem", resource_type: "course",
+        resource_id: "c-zz", grant: false, reason: "zz override off" },
+    }, ctx);
+    await S.confirm_sensitive_action(owner,
+      { confirm_token: revokePreview.confirm_token }, ctx);
+    const detailAfter: any = await W.get_member_admin(owner,
+      { member_id: "mem" }, ctx);
+    expect(detailAfter.member.overrides.map((o: any) =>
+      `${o.resource_type}:${o.resource_id}`))
+      .not.toContain("course:c-zz");
+  });
+
+  test("invites: standard direct, paid owner-confirm, email/resend/revoke/bulk honesty", async () => {
+    const { owner, ed, mem, ctx } = await freshDb();
+    const created: any = await W.create_invite(ed,
+      { max_uses: 5, expires_days: 7, reason: "zz" }, ctx);
+    expect(created.executed).toBe(true);
+    expect(created.invite.tier).toBe("standard");
+    expect(created.invite.max_uses).toBe(5);
+    expect(created.join_path).toContain(created.invite.code);
+    const listed: any = await W.list_invites(ed,
+      { search: created.invite.code }, ctx);
+    expect(listed.invites.map((i: any) => i.id))
+      .toEqual([created.invite.id]);
+    await expect(W.list_invites(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Paid direct: staff forbidden, owner sent to confirm step.
+    await expect(W.create_invite(ed,
+      { tier: "premium", reason: "zz" }, ctx))
+      .rejects.toMatchObject(forbidden);
+    await expect(W.create_invite(owner,
+      { tier: "premium", reason: "zz" }, ctx))
+      .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    const paidPreview: any = await S.preview_sensitive_action(owner, {
+      action: "create_paid_invite",
+      payload: { tier: "premium", duration_days: 30,
+        reason: "zz paid invite" },
+    }, ctx);
+    const paidDone: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: paidPreview.confirm_token }, ctx);
+    expect(paidDone.result.invite.tier).toBe("premium");
+    expect(paidDone.result.invite.duration_days).toBe(30);
+    expect(paidDone.result.join_path)
+      .toContain(paidDone.result.invite.code);
+    // Email-bound standard invite + resend; link resend refused.
+    const emailed: any = await W.create_invite(ed,
+      { email: "zz-invite@example.com", reason: "zz email" }, ctx);
+    expect(emailed.invite.email).toBe("zz-invite@example.com");
+    expect(emailed.invite.max_uses).toBe(1);
+    const resent: any = await W.resend_invite(ed,
+      { invite_id: emailed.invite.id, reason: "zz resend" }, ctx);
+    expect(resent.resent).toBe(true);
+    await expect(W.resend_invite(ed,
+      { invite_id: created.invite.id, reason: "zz" }, ctx))
+      .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(W.revoke_invite(ed,
+      { invite_id: "nope", reason: "zz" }, ctx))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Bulk revoke in-role for staff, honest count.
+    const bulk: any = await S.preview_sensitive_action(ed, {
+      action: "bulk_revoke_invites",
+      payload: { ids: [paidDone.result.invite.id,
+        emailed.invite.id, emailed.invite.id], reason: "zz bulk" },
+    }, ctx);
+    expect(bulk.executed).toBe(true);
+    expect(bulk.result).toMatchObject({ requested: 2, count: 2 });
+    // Single revoke + already-revoked honesty.
+    const revoked: any = await W.revoke_invite(ed,
+      { invite_id: created.invite.id, reason: "zz revoke" }, ctx);
+    expect(revoked).toMatchObject({ executed: true,
+      status: "revoked" });
+    const again: any = await W.revoke_invite(ed,
+      { invite_id: created.invite.id, reason: "zz again" }, ctx);
+    expect(again).toMatchObject({ executed: false,
+      already_revoked: true });
+    const active: any = await W.list_invites(ed,
+      { status: "active" }, ctx);
+    expect(active.invites).toEqual([]);
+  });
+
+  test("access matrix: read team, set owner-only incl free, bulk owner-confirm", async () => {
+    const { owner, ed, mem, ctx, raw } = await freshDb();
+    const catOut: any = await W.create_category(ed,
+      { label: "Gate ZZ" }, ctx);
+    const cat = catOut.categories.find((c: any) => c.label === "Gate ZZ");
+    const cat2Out: any = await W.create_category(ed,
+      { label: "Gate ZZ2" }, ctx);
+    const cat2 = cat2Out.categories
+      .find((c: any) => c.label === "Gate ZZ2");
+    const matrix: any = await W.list_access_resources(ed,
+      { group: "category", page_size: 100 }, ctx);
+    expect(matrix.resources.map((r: any) => r.id)).toContain(cat.id);
+    expect(matrix.benefits).toBeDefined();
+    await expect(W.list_access_resources(mem, {}, ctx))
+      .rejects.toMatchObject(forbidden);
+    // Staff set refused for paid AND free gates (owner decision).
+    for (const gate_tier of ["premium", "free"] as const)
+      await expect(W.set_resource_gate(ed, {
+        kind: "category", id: cat.id, gate_tier, gate_level: 0,
+        reason: "zz",
+      }, ctx), gate_tier).rejects.toMatchObject(forbidden);
+    const set: any = await W.set_resource_gate(owner, {
+      kind: "category", id: cat.id, gate_tier: "premium",
+      gate_level: 0, gate_read_only: true, reason: "zz gate",
+    }, ctx);
+    expect(set.executed).toBe(true);
+    expect(set.resource.gate_tier).toBe("premium");
+    expect(set.resource.read_only).toBeTruthy();
+    // Bulk: owner preview changes nothing, confirm applies both.
+    const preview: any = await S.preview_sensitive_action(owner, {
+      action: "bulk_set_resource_gate",
+      payload: { items: [
+        { kind: "category", id: cat.id },
+        { kind: "category", id: cat2.id }],
+        gate_tier: "member", gate_level: 0,
+        gate_read_only: false, reason: "zz bulk gate" },
+    }, ctx);
+    expect(preview.confirm_token).toBeTruthy();
+    const mid: any = await W.list_access_resources(owner,
+      { group: "category", page_size: 100 }, ctx);
+    expect(mid.resources.find((r: any) => r.id === cat.id)
+      .gate_tier).toBe("premium");
+    const done: any = await S.confirm_sensitive_action(owner,
+      { confirm_token: preview.confirm_token }, ctx);
+    expect(done.result.count).toBe(2);
+    const after: any = await W.list_access_resources(owner,
+      { group: "category", page_size: 100 }, ctx);
+    for (const id of [cat.id, cat2.id]) {
+      const row = after.resources.find((r: any) => r.id === id);
+      expect(row.gate_tier, id).toBe("member");
+      expect(row.read_only, id).toBeFalsy();
+    }
+    const audits = raw.query(
+      "SELECT action FROM community_admin_log WHERE action LIKE 'mcp.%'")
+      .all() as { action: string }[];
+    for (const action of ["mcp.set_resource_gate",
+      "mcp.preview_sensitive_action",
+      "mcp.confirm_sensitive_action"])
+      expect(audits.map((a) => a.action), action).toContain(action);
   });
 });

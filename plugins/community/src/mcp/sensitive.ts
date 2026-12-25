@@ -37,7 +37,8 @@ import {
 // (guard.ts); re-exported so existing imports/tests keep working.
 export { canonicalJson, CONFIRM_TTL_MS } from "./guard";
 export { payloadHash };
-import { auditMcp, rateGate } from "./write";
+import { auditMcp, createInviteThroughManageDoor, rateGate } from "./write";
+import { manageDoor } from "./guard";
 
 export const SENSITIVE_ACTIONS = [
   "grant_tier", "revoke_tier", "ban_member", "mute_member",
@@ -47,6 +48,11 @@ export const SENSITIVE_ACTIONS = [
   // ride the same preview/confirm classification as ban/mute.
   "remove_member", "bulk_members", "transfer_owner",
   "set_category_moderator", "sanction_member", "lift_sanction",
+  // Fase 7 plans/invites/access: money/access decisions ride the
+  // owner confirm brake; bulk invite revoke is team work in-role.
+  "update_plan_tier", "delete_plan_offer", "set_member_override",
+  "create_paid_invite", "bulk_revoke_invites",
+  "bulk_set_resource_gate",
 ] as const;
 export type SensitiveAction = (typeof SENSITIVE_ACTIONS)[number];
 
@@ -164,6 +170,70 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     sanction_id: id,
     reason,
   }).strict(),
+  update_plan_tier: z.object({
+    slot: z.enum(["standard", "premium", "vip"]),
+    // Same limits as the Manage tiers door (rules.ts).
+    benefits: z.string().trim().max(2000).refine(
+      (v) => v.split("\n").filter(Boolean).length <= 8
+        && v.split("\n").every((l) => l.trim().length <= 120),
+      "max 8 benefit lines, 120 characters each").optional(),
+    active: z.boolean().optional(),
+    benefit_hidden: z.array(z.enum(["courses", "categories",
+      "quests", "events", "feed", "quota_priority"])).max(6).optional(),
+    reason: requiredReason,
+  }).strict().refine(
+    (v) => v.benefits !== undefined || v.active !== undefined
+      || v.benefit_hidden !== undefined,
+    "at least one of benefits, active, benefit_hidden is required"),
+  delete_plan_offer: z.object({
+    offer_id: id,
+    reason: requiredReason,
+  }).strict(),
+  set_member_override: z.object({
+    user_id: id,
+    resource_type: z.enum(["course", "lesson", "post",
+      "event", "quest"]),
+    resource_id: id,
+    grant: z.boolean(),
+    reason: requiredReason,
+  }).strict(),
+  create_paid_invite: z.object({
+    tier: z.enum(["premium", "vip"]),
+    email: z.string().trim().email().max(254).optional(),
+    max_uses: z.number().int().min(1).max(1000).optional(),
+    expires_days: z.number().int().min(0).max(365).optional(),
+    // Explicit access duration, never silent lifetime.
+    duration_days: z.number().int().min(1).max(3650).nullable(),
+    reason: requiredReason,
+  }).strict().refine(
+    (v) => !v.email || v.max_uses === undefined || v.max_uses === 1,
+    "an email-bound invite is always single-use; omit max_uses"),
+  bulk_revoke_invites: z.object({
+    ids: z.array(id).min(1).max(500),
+    reason: requiredReason,
+  }).strict(),
+  bulk_set_resource_gate: z.object({
+    // Course/module/lesson gates belong to the classroom gate
+    // tools; the matrix bulk door must not duplicate them.
+    items: z.array(z.object({
+      kind: z.enum(["quest", "event", "category", "post"]),
+      id,
+    }).strict()).min(1).max(500),
+    gate_tier: z.enum(["free", "member", "premium", "vip"])
+      .nullable().optional(),
+    gate_level: z.number().int().min(0).max(9).optional(),
+    gate_read_only: z.boolean().optional(),
+    reason: requiredReason,
+  }).strict().refine((v) => {
+    const allPost = v.items.every((i) => i.kind === "post");
+    const allCategory = v.items.every((i) => i.kind === "category");
+    if (v.gate_read_only && !allCategory) return false;
+    if (allPost && v.gate_tier === null)
+      return v.gate_level === undefined && !v.gate_read_only;
+    return v.gate_tier != null && v.gate_level !== undefined;
+  }, "gate_tier + gate_level together (gate_read_only only when "
+    + "every item is a category); gate_tier null = post inherit, "
+    + "only when every item is a post"),
 };
 
 const durationLabel = (days: number | null | undefined) =>
@@ -228,6 +298,53 @@ async function validateAndSummarize(
       summary: `Lift sanction ${p.sanction_id} so the member can participate normally again.${p.reason ? ` Reason: ${p.reason}` : ""}`,
     };
   }
+  if (action === "update_plan_tier") {
+    if (p.slot === "standard" && p.active === false)
+      fail("INVALID_INPUT",
+        "Standard is the free plan — it cannot be turned off.");
+    const changes: string[] = [];
+    if (p.benefits !== undefined)
+      changes.push(`benefits (${p.benefits.split("\n").filter(Boolean).length} line(s))`);
+    if (p.active !== undefined)
+      changes.push(p.active ? "plan active (sold again)"
+        : "plan inactive (no new sales; existing members keep access)");
+    if (p.benefit_hidden !== undefined)
+      changes.push(`hidden benefit categories: ${p.benefit_hidden.length ? p.benefit_hidden.join(", ") : "none"}`);
+    return {
+      target: `tier:${p.slot}`,
+      summary: `Update the ${p.slot} plan: ${changes.join("; ")}. Prices live on offers and do not change here. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "delete_plan_offer") {
+    const out = await manageDoor(c, "tiers", { action: "list" });
+    const offer = (out.offers ?? [])
+      .find((o: any) => o.id === p.offer_id);
+    if (!offer) fail("NOT_FOUND", "Plan offer not found.");
+    return {
+      target: `offer:${p.offer_id}`,
+      summary: `Deactivate the ${offer.tier} ${durationLabel(offer.duration_days)} offer (${formatIdr(offer.price_idr)}${offer.active ? "" : ", already inactive"}). This is a deactivation, not a hard delete: the offer stops being sold, existing members keep their access. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "create_paid_invite") {
+    return {
+      target: `invite:${p.tier}`,
+      summary: `Create a ${p.tier} invite granting ${durationLabel(p.duration_days)} access${p.email ? `, email-bound to ${p.email} (single-use, invite email sent on confirm)` : ` as a link (max ${p.max_uses ?? 1} use(s))`}, expiring ${p.expires_days === 0 ? "never" : `in ${p.expires_days ?? 30} day(s)`}. Whoever redeems it gets paid access without paying. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "bulk_revoke_invites") {
+    const ids = [...new Set(p.ids as string[])];
+    return {
+      target: `invites:bulk:${ids.length}`,
+      summary: `Revoke ${ids.length} invite(s) by explicit id; their codes stop working at once. Already-revoked invites are counted honestly in the result. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "bulk_set_resource_gate") {
+    const kinds = [...new Set(p.items.map((i: any) => i.kind))];
+    return {
+      target: `resources:bulk:${p.items.length}`,
+      summary: `Set the access gate of ${p.items.length} resource(s) (${kinds.join(", ")}) to ${p.gate_tier === null ? "inherit category (posts)" : `${p.gate_tier} level ${p.gate_level}`}${p.gate_read_only ? ", read-only" : ""}. This changes who may access them at once. Reason: ${p.reason}`,
+    };
+  }
   // Member-targeted actions.
   const member = await memberDetail(p.user_id);
   if (!member) fail("NOT_FOUND", "Member not found.");
@@ -264,6 +381,14 @@ async function validateAndSummarize(
     return {
       target: `member:${p.user_id}`,
       summary: `${p.assign ? "Assign" : "Remove"} ${name} as moderator ${p.category_id ? `for category ${p.category_id}` : "for all categories"}. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "set_member_override") {
+    // Override may target anyone incl. the owner/self: it only
+    // opens one gated resource for that member.
+    return {
+      target: `member:${p.user_id}`,
+      summary: `${p.grant ? "Grant" : "Revoke"} ${name}'s override access to ${p.resource_type} ${p.resource_id}${p.grant ? " (they can open it without the plan/level gate)" : " (the normal gate applies again)"}. The member is notified. Reason: ${p.reason}`,
     };
   }
   // ban / mute / remove / sanction: never the owner, never
@@ -446,6 +571,55 @@ async function executeSensitive(
         { id: c.userId, role: c.role }) as any;
       return { sanction_id: p.sanction_id, lifted: true, result: out };
     }
+    // Fase 7: plans/invites/access mutations ride the SAME
+    // Manage tiers/invites/resources doors as the human panel.
+    case "update_plan_tier": {
+      const tiers = await manageDoor(c, "tiers", {
+        action: "update", slot: p.slot, benefits: p.benefits,
+        active: p.active, benefit_hidden: p.benefit_hidden, reason,
+      });
+      return { slot: p.slot, tiers };
+    }
+    case "delete_plan_offer": {
+      const out = await manageDoor(c, "tiers", {
+        action: "offer-delete", offer_id: p.offer_id, reason,
+      });
+      return { offer_id: p.offer_id, deactivated: true,
+        tiers: out.tiers, offers: out.offers };
+    }
+    case "set_member_override": {
+      await manageDoor(c, "tiers", {
+        action: p.grant ? "override" : "revoke",
+        user_id: p.user_id, resource_type: p.resource_type,
+        resource_id: p.resource_id, reason,
+      });
+      return { user_id: p.user_id, resource_type: p.resource_type,
+        resource_id: p.resource_id, grant: p.grant };
+    }
+    case "create_paid_invite": {
+      const out = await createInviteThroughManageDoor(c, {
+        tier: p.tier, email: p.email, max_uses: p.max_uses,
+        expires_days: p.expires_days,
+        duration_days: p.duration_days, reason,
+      });
+      return { tier: p.tier, ...out };
+    }
+    case "bulk_revoke_invites": {
+      const ids = [...new Set(p.ids as string[])];
+      const out = await manageDoor(c, "invites", {
+        action: "bulk-revoke", ids, reason,
+      });
+      return { requested: ids.length, count: out.count };
+    }
+    case "bulk_set_resource_gate": {
+      const out = await manageDoor(c, "resources", {
+        action: "bulk-set", items: p.items,
+        gate_tier: p.gate_tier, gate_level: p.gate_level,
+        gate_read_only: p.gate_read_only, reason,
+      });
+      return { gate_tier: p.gate_tier ?? null,
+        gate_level: p.gate_level ?? null, ...out };
+    }
     case "upsert_plan_offer": {
       const offers = await upsertOffer(
         { id: p.offer_id, tier: p.tier, duration_days: p.duration_days,
@@ -480,6 +654,15 @@ async function assertSensitiveCapability(
     if (!callerCan(c, "classroom.manage"))
       fail("FORBIDDEN",
         "Only an editor or the owner can assign moderators.");
+    return;
+  }
+  // Fase 7: bulk invite revoke is team work (gate.view, same as
+  // the Manage invites door); staff execute in-role, the owner
+  // confirms. Plans/paid invites/access gates fall through to
+  // the owner-only branch below.
+  if (action === "bulk_revoke_invites") {
+    if (!callerCan(c, "gate.view"))
+      fail("FORBIDDEN", "Team only.");
     return;
   }
   if (action === "lift_sanction") {
@@ -539,7 +722,7 @@ async function assertSensitiveCapability(
   // business.decide rows). Staff agent = rejected, not queued.
   if (!owner)
     fail("FORBIDDEN",
-      "Only the community owner can do this (tiers, plan prices, member export, team roles, refunds, ownership transfer). Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
+      "Only the community owner can do this (tiers, plan prices and benefits, paid invites, member overrides, access gates, member export, team roles, refunds, ownership transfer). Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
 }
 
 export const sensitiveHandlers = {
@@ -604,7 +787,7 @@ export const sensitiveHandlers = {
       fail("CONFLICT", "This confirmation was already used or expired. Preview again.");
     const result = await executeSensitive(c, action, payload, ctx);
     await auditMcp(c, "confirm_sensitive_action",
-      `${action}:${payload.user_id ?? payload.post_id ?? payload.tier ?? ""}`,
+      `${action}:${payload.user_id ?? payload.post_id ?? payload.offer_id ?? payload.slot ?? payload.tier ?? ""}`,
       String(payload.reason ?? ""));
     return { ok: true, action, summary: row!.summary, result };
   },
