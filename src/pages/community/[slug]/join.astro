@@ -135,6 +135,17 @@ if (autoProcess) {
   // a brand-new referral.
   if (preStatus === null && !preBan && refCode)
     await recordReferral(refCode, user.id).catch(() => false);
+  if (preStatus === null && !preBan && status === "active") {
+    const { attributionFromCookies, recordRegistration } = await import(
+      "../../../../plugins/analytics/src/public");
+    const attribution = attributionFromCookies(Astro.request.headers.get("cookie"));
+    await recordRegistration({
+      membershipId: `${community.id}:${user.id}`,
+      email: user.email ?? undefined, userId: user.id,
+      attribution, consent: (attribution as any)?.consent ?? undefined,
+      hostname: Astro.url.hostname,
+    }).catch(() => {});
+  }
   Astro.cookies.delete(INTENT_COOKIE, { path: "/" });
   Astro.cookies.delete(LEGACY_INVITE_COOKIE, { path: "/" });
   Astro.cookies.delete(REFERRAL_COOKIE, { path: "/" });

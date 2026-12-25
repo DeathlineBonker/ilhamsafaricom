@@ -224,6 +224,45 @@ function EmailHealthPanel({ notify }: { notify: (msg: string) => void }) {
   );
 }
 
+
+// First-party funnel (aggregate only, small groups suppressed
+// server-side). Owner route: non-owners get 403 and no card.
+function FunnelCard() {
+  const [report, setReport] = useState<any>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void call<any>("analytics", { action: "report", days: 30 })
+      .then((r) => { if (live) setReport(r); })
+      .catch(() => { if (live) setUnavailable(true); });
+    return () => { live = false; };
+  }, []);
+  if (!report) return unavailable ? null : null;
+  const f = report.funnel ?? {};
+  const rows: [string, number][] = [
+    ["Surface views", f.surface_view ?? 0],
+    ["Plan views", f.view_content ?? 0],
+    ["CTA clicks", f.cta_click ?? 0],
+    ["Registrations", f.complete_registration ?? 0],
+    ["Orders created", f.initiate_checkout ?? 0],
+    ["Purchases", f.purchase ?? 0],
+    ["Refunds", f.refund ?? 0],
+  ];
+  return (
+    <Card>
+      <SectionHeader title="Funnel (30 days, first-party)" />
+      <p className={mutedClass}>
+        Aggregate counts only — no member content, no per-person rows.
+        Net revenue Rp{formatNumber(report.netRevenueIdr ?? 0)}.
+      </p>
+      {rows.map(([label, n]) => (
+        <Row key={label} title={label}
+          actions={<strong>{formatNumber(n)}</strong>} />
+      ))}
+    </Card>
+  );
+}
+
 export function OverviewTab({ notify, moderatorOnly, onNavigate, active = true }: {
   notify: (msg: string) => void;
   moderatorOnly?: boolean;
@@ -374,6 +413,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate, active = true }
   return (
     <>
       {error && !reviewing && <ErrorAlert>{error}</ErrorAlert>}
+      <FunnelCard />
       <Card>
         <SectionHeader title={<>Moderation queue{queue ? <span className={mutedClass}> ({formatNumber(queue.total)})</span> : ""}</>} />
         {!queue && !error && <Skeleton label="Loading moderation queue…" />}

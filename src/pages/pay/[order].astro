@@ -13,15 +13,25 @@ import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../plugins/community/src/c
 import { getCommunityBySlug } from "../../../plugins/community/src/store";
 import { canRoleNumber } from "../../../plugins/community/src/capability";
 import { brandInitials, brandLogoSrc, brandStyleVars } from "../../../plugins/community/src/brand";
+import { getSellerOrder } from "../../../plugins/payment/src/public";
 
 const user = viewerUser(Astro.locals);
 const brandCommunity = await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null);
 const guestToken = Astro.url.searchParams.get("t") ?? "";
 // Site sign-in door, shown by PayPage only when neither a session nor a
 // valid guest token authorizes the order.
+// Browser Purchase copy (deduped with the server fact by the same
+// event_id) only when this order is paid and the viewer is its
+// buyer or carries the guest token; server fact stays the truth.
+const paidOrder = await getSellerOrder("community", Astro.params.order ?? "").catch(() => null);
+const purchaseCopy = paidOrder?.status === "paid" &&
+  (paidOrder.buyer.userId === user?.id || !!guestToken)
+  ? { eventId: `payment_succeeded:${paidOrder.orderId}`,
+      value: paidOrder.amount, currency: paidOrder.currency }
+  : null;
 const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`;
 ---
-<Base title="Payment" chrome={false} cacheHints={false} robots="noindex, nofollow">
+<Base analyticsZone="pay" analyticsSurface="pay" title="Payment" chrome={false} cacheHints={false} robots="noindex, nofollow">
   {/* Accent paints the whole pay surface (header + PayPage):
       brandStyleVars sets the brand roles with
       contrast-computed on-* text. Logo only over its monogram —
@@ -39,6 +49,37 @@ const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astr
     signInHref={signInHref}
   />
   </div>
+  {purchaseCopy && <div data-purchase-copy={JSON.stringify(purchaseCopy)} hidden></div>}
+  <script>
+    // Fire the browser copy once consent + loaders exist; the
+    // consent cookie is the gate, event_id dedups with server.
+    const el = document.querySelector("[data-purchase-copy]");
+    if (el) {
+      const copy = JSON.parse(el.getAttribute("data-purchase-copy") ?? "{}");
+      const consent = (() => { try {
+        const m = document.cookie.match(/(?:^|;\s*)sdq_consent=([^;]*)/);
+        return m ? JSON.parse(decodeURIComponent(m[1])) : null;
+      } catch { return null; } })();
+      if (consent?.marketing) {
+        const w = window as any;
+        let tries = 0;
+        const fire = () => {
+          if (w.fbq) w.fbq("track", "Purchase",
+            { value: copy.value, currency: copy.currency },
+            { eventID: copy.eventId });
+          if (w.ttq?.track) w.ttq.track("Purchase",
+            { value: copy.value, currency: copy.currency },
+            { event_id: copy.eventId });
+          if (w.gtag) w.gtag("event", "purchase",
+            { transaction_id: copy.eventId, value: copy.value,
+              currency: copy.currency });
+          if (!w.fbq && !w.ttq?.track && !w.gtag && ++tries < 20)
+            setTimeout(fire, 500);
+        };
+        setTimeout(fire, 800);
+      }
+    }
+  </script>
   <style is:global>
     .pay-logo{position:relative;display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:10px;overflow:hidden;background:var(--color-brand);color:var(--color-on-brand);font-size:15px;font-weight:750}
     .pay-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}

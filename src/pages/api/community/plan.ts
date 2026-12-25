@@ -10,6 +10,7 @@ import { TIER_SLOTS, safeErrorMessage, type TierSlot } from "../../../../plugins
 import { createCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../lib/ratelimit";
 import { apiFail, apiOk, csrfGuard } from "../../../lib/api";
+import { attributionFromCookies, recordRegistration } from "../../../../plugins/analytics/src/public";
 
 export const prerender = false;
 const json = (data: unknown, status = 200) => apiOk(data, status);
@@ -53,6 +54,14 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const gate = await membershipGate(COMMUNITY_ID, user.id);
   await Promise.all([syncMemberProfile(COMMUNITY_ID, user, gate), claimOwnerIfUnset(COMMUNITY_ID, user, gate)]);
   const postStatus = await joinCommunity(COMMUNITY_ID, user, {}, gate);
+  const attribution = attributionFromCookies(request.headers.get("cookie"));
+  if (!gate.status && postStatus === "active")
+    await recordRegistration({
+      membershipId: `${COMMUNITY_ID}:${user.id}`, email: user.email ?? undefined,
+      userId: user.id, attribution,
+      consent: (attribution as any)?.consent ?? undefined,
+      hostname: new URL(request.url).hostname,
+    }).catch(() => {});
   // Stage 5: attribute BEFORE any order is created in this request,
   // so a friend who signs in (intent expired), lands on Plans and
   // pays is still the sharer's pending referral when fulfillment
@@ -75,7 +84,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
       // No method here: community sells the product, payment's page
       // (/pay/<id>) is where the buyer chooses how to pay.
       const order = await createCommunityOrder(user, body.tier as TierSlot, undefined, body.offer_id,
-        { downgrade_mode: body.downgrade_mode === "immediate" ? "immediate" : "scheduled" });
+        { downgrade_mode: body.downgrade_mode === "immediate" ? "immediate" : "scheduled",
+          attribution: attribution as never });
       // Buyer redirect is the RELATIVE pay path (Stage 2 §3.3);
       // pay_url carries the same relative path for existing clients
       // (location.href) — the absolute, siteOrigin-derived URL is

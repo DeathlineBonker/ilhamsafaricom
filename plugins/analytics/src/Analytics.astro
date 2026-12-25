@@ -1,0 +1,74 @@
+---
+// Consent banner + loader mount. Renders only when a provider is
+// active for this host; token colors only, no hex literals.
+import type { PublicConfig } from "./settings";
+interface Props {
+  zone: string; surface: string; viewerGroup?: string;
+  config: PublicConfig; locale?: string;
+}
+const { zone, surface, viewerGroup = "", config, locale = "en" } = Astro.props;
+const id = locale === "id";
+const t = id ? {
+  text: "Kami memakai cookie: yang perlu selalu aktif; analitik, pemasaran, dan personalisasi hanya dengan izinmu.",
+  accept: "Terima semua", reject: "Tolak semua", customize: "Atur pilihan",
+  save: "Simpan pilihan", analytics: "Analitik", marketing: "Pemasaran",
+  personalization: "Personalisasi", necessary: "Perlu (selalu aktif)",
+  privacy: "Kebijakan Privasi",
+} : {
+  text: "We use cookies: necessary always; analytics, marketing and personalization only with your permission.",
+  accept: "Accept all", reject: "Reject all", customize: "Customize",
+  save: "Save choices", analytics: "Analytics", marketing: "Marketing",
+  personalization: "Personalization", necessary: "Necessary (always on)",
+  privacy: "Privacy Policy",
+};
+---
+<div data-analytics-mount data-zone={zone} data-surface={surface}
+  data-viewer-group={viewerGroup} data-config={JSON.stringify(config)} hidden></div>
+{config.anyProvider && (
+  <section data-consent-banner hidden aria-label="Cookie consent" class="consent">
+    <p>{t.text} <a href={id ? "/id/privacy" : "/privacy"}>{t.privacy}</a></p>
+    <div data-consent-options hidden>
+      <label><input type="checkbox" checked disabled /> {t.necessary}</label>
+      <label><input type="checkbox" data-consent-cat="analytics" /> {t.analytics}</label>
+      <label><input type="checkbox" data-consent-cat="marketing" /> {t.marketing}</label>
+      <label><input type="checkbox" data-consent-cat="personalization" /> {t.personalization}</label>
+      <button type="button" data-consent="save">{t.save}</button>
+    </div>
+    <div class="consent__actions">
+      <button type="button" data-consent="accept">{t.accept}</button>
+      <button type="button" data-consent="reject">{t.reject}</button>
+      <button type="button" data-consent="customize">{t.customize}</button>
+    </div>
+  </section>
+)}
+<script>
+  import { initAnalytics } from "./client";
+  const mount = document.querySelector<HTMLElement>("[data-analytics-mount]");
+  if (mount) {
+    initAnalytics({
+      zone: mount.dataset.zone ?? "public",
+      surface: mount.dataset.surface ?? "site",
+      viewerGroup: mount.dataset.viewerGroup ?? "",
+      config: JSON.parse(mount.dataset.config ?? "{}"),
+    });
+  }
+</script>
+<style>
+  .consent {
+    position: fixed; inset-inline: 16px; bottom: 16px; z-index: 90;
+    max-width: 560px; margin-inline: auto; padding: 16px;
+    background: var(--color-surface); color: var(--color-text);
+    border: 1px solid var(--color-border); border-radius: var(--radius);
+    box-shadow: var(--shadow-lg, 0 8px 32px rgb(0 0 0 / 0.18));
+    font-size: 14px;
+  }
+  .consent p { margin: 0 0 12px; }
+  .consent label { display: flex; gap: 8px; align-items: center; padding-block: 4px; }
+  .consent__actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .consent button {
+    min-height: 44px; padding: 8px 16px; cursor: pointer;
+    border: 1px solid var(--color-border-strong, var(--color-border));
+    border-radius: var(--radius); background: var(--color-surface);
+    color: var(--color-text); font: inherit;
+  }
+</style>

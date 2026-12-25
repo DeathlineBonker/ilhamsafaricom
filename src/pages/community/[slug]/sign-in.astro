@@ -64,8 +64,20 @@ if (personId) {
     const gate = await membershipGate(community.id, personId);
     await Promise.all([syncMemberProfile(community.id, signedInUser, gate),
       claimOwnerIfUnset(community.id, signedInUser, gate)]);
+    const preJoinStatus = status;
     status = await joinCommunity(community.id, signedInUser, {}, gate)
       .catch(() => status);
+    if (!preJoinStatus && status === "active") {
+      const { attributionFromCookies, recordRegistration } = await import(
+        "../../../../plugins/analytics/src/public");
+      const attribution = attributionFromCookies(Astro.request.headers.get("cookie"));
+      await recordRegistration({
+        membershipId: `${community.id}:${personId}`,
+        email: signedInUser.email ?? undefined, userId: personId,
+        attribution, consent: (attribution as any)?.consent ?? undefined,
+        hostname: Astro.url.hostname,
+      }).catch(() => {});
+    }
   }
   let landing = decideLanding({
     role: viewer?.effectiveRole,

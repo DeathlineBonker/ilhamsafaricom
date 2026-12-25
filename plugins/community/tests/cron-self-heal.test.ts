@@ -76,13 +76,14 @@ describe("cron wiring guard", () => {
   const read = (rel: string) => readFileSync(root + rel, "utf8");
 
   it("no silent optional-chaining registration, self-heal on boot", () => {
-    for (const rel of ["plugins/community/src/plugin.ts", "plugins/payment/src/plugin.ts"]) {
+    for (const rel of ["plugins/community/src/plugin.ts", "plugins/payment/src/plugin.ts", "plugins/analytics/src/plugin.ts"]) {
       const src = read(rel);
       expect(src).not.toContain("ctx.cron?.schedule");
       expect(src).toContain("createCronSelfHeal");
     }
     expect(read("plugins/community/src/plugin.ts")).toContain("void ensureCommunityCronRegistered()");
     expect(read("plugins/payment/src/plugin.ts")).toContain("void ensurePaymentCronRegistered()");
+    expect(read("plugins/analytics/src/plugin.ts")).toContain("void ensureAnalyticsCronRegistered()");
     expect(read("src/lib/email-outbox.ts")).toContain("CRON REGISTRATION FAILED");
   });
 

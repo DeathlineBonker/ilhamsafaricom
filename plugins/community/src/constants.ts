@@ -18,6 +18,7 @@ export const OVERVIEW_ROUTE = "overview";
 export const EVENTS_ROUTE = "events";
 export const QUESTS_ROUTE = "quests";
 export const RESOURCES_ROUTE = "resources";
+export const ANALYTICS_ROUTE = "analytics";
 // Setup once (Skool pattern): the slug is fixed here and seeded once. No rename UI,
 // no old-slug redirects. Name and description stay editable in the dashboard.
 // Identity values live in site.config.ts (one owner); these are

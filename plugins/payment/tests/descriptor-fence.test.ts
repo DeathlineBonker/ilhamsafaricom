@@ -99,7 +99,7 @@ describe("Stage 0 descriptor fence", () => {
 
   test("zero runtime imports of any descriptor; astro.config is the only door", () => {
     expect(PLUGINS).toEqual(
-      ["community", "connected-apps", "email-inbox", "mailketing", "payment"]);
+      ["analytics", "community", "connected-apps", "email-inbox", "mailketing", "payment"]);
     const files = [
       ...PLUGINS.flatMap((p) => walk(join(ROOT, `plugins/${p}/src`), `plugins/${p}/src`)),
       ...walk(join(ROOT, "src"), "src"),
@@ -118,7 +118,7 @@ describe("Stage 0 descriptor fence", () => {
     }
     expect(violations).toEqual([]);
 
-    // Build-time exception, exactly the five descriptors, once each.
+    // Build-time exception, exactly the six descriptors, once each.
     const config = readFileSync(join(ROOT, "astro.config.mjs"), "utf8");
     for (const d of DESCRIPTORS)
       expect(config.split(`"./${d}"`).length - 1, d).toBe(1);

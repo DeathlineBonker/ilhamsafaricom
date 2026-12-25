@@ -171,12 +171,27 @@ const consequence = (() => {
     createBtn.disabled = true;
     if (status) status.textContent = "Creating order…";
     try {
-      const out = await memberJson<{ pay_url?: string }>("/api/community/plan", {
+      const out = await memberJson<{ pay_url?: string; order?: any }>("/api/community/plan", {
         method: "POST",
         body: JSON.stringify({ action: "create-order", tier: createBtn.dataset.tier, offer_id: createBtn.dataset.offer,
           downgrade_mode: (document.querySelector('input[name="co-downgrade"]:checked') as HTMLInputElement | null)?.value ?? "scheduled" }),
       }, "Could not create order. Try again shortly.");
-      if (out.ok && out.data?.pay_url) { location.href = out.data.pay_url; return; }
+      if (out.ok && out.data?.pay_url) {
+        // Browser InitiateCheckout copy from the SERVER response
+        // (order really created), deduped by the fact event_id.
+        const order = (out.data as any).order;
+        const w = window as any;
+        if (order?.orderId) {
+          const eventId = `order_created:${order.orderId}`;
+          if (w.fbq) w.fbq("track", "InitiateCheckout",
+            { value: order.amount, currency: "IDR" }, { eventID: eventId });
+          if (w.ttq?.track) w.ttq.track("InitiateCheckout",
+            { value: order.amount, currency: "IDR" }, { event_id: eventId });
+          if (w.gtag) w.gtag("event", "begin_checkout",
+            { transaction_id: eventId, value: order.amount, currency: "IDR" });
+        }
+        location.href = out.data.pay_url; return;
+      }
       if (status) status.textContent = out.error ?? "Could not create order. Try again shortly.";
     } catch { if (status) status.textContent = "Could not create order. Try again shortly."; }
     createBtn.disabled = false;

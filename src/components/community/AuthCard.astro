@@ -23,7 +23,7 @@ interface Props {
 const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null, error } = Astro.props;
 const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
-<Base title={`${heading} | ${siteConfig.domain}`} chrome={false} robots="noindex, nofollow">
+<Base analyticsZone="auth" analyticsSurface="auth" title={`${heading} | ${siteConfig.domain}`} chrome={false} robots="noindex, nofollow">
   <p class="auth__back"><BackButton href="/" label={`Back to ${siteConfig.domain}`} /></p>
   <section class="auth" style={brandStyleVars(community.accent_color)}>
     <div class="auth__card">

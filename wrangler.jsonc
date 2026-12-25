@@ -76,6 +76,7 @@
 				{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
 				{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
 				{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_ANALYTICS", "namespace_id": "731009", "simple": { "limit": 120, "period": 60 } },
 			],
 			"d1_databases": [
 				{
@@ -144,6 +145,7 @@
 				{ "name": "RL_CHECK_ORDER", "namespace_id": "731106", "simple": { "limit": 6, "period": 60 } },
 				{ "name": "RL_CREATE_ORDER", "namespace_id": "731107", "simple": { "limit": 10, "period": 60 } },
 				{ "name": "RL_WEBHOOK", "namespace_id": "731108", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_ANALYTICS", "namespace_id": "731109", "simple": { "limit": 120, "period": 60 } },
 			],
 			"d1_databases": [
 				{

@@ -208,7 +208,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url || community.logo_url, Astro.url.origin) || null} robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
+<Base analyticsZone={activeTab === "manage" ? "staff" : activeTab === "plans" ? "conversion" : isMember ? "member" : "public"} analyticsSurface={activeTab === "community" || activeTab === "none" ? "community" : activeTab} analyticsViewerGroup={isMember ? viewerTier : "visitor"} title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url || community.logo_url, Astro.url.origin) || null} robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
   <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
@@ -293,7 +293,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     </nav>
     )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
-      <div class="cm__main"><slot /><footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/_emdash/admin" data-astro-reload>Admin</a></footer></div>
+      <div class="cm__main"><slot /><footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <button type="button" data-cookie-settings style="background:none;border:0;cursor:pointer;font:inherit;padding:0;color:inherit">Cookie settings</button> · <a href="/_emdash/admin" data-astro-reload>Admin</a></footer></div>
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
