@@ -26,6 +26,9 @@ import { configureAnalyticsCore, latestConsent } from "../src/store";
 import { recordEvent } from "../src/public";
 import { handleCollect } from "../src/public";
 import { consentModeSignals, normalizeConsent, DENIED } from "../src/consent";
+import { readFileSync } from "node:fs";
+const src = (p: string) =>
+  readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
 
 const db = d1Shim();
 beforeAll(() => {
@@ -67,5 +70,18 @@ describe("consent", () => {
       "SELECT consent_version, text_hash FROM analytics_consent_log").get() as any;
     expect(log.consent_version).toBeTruthy();
     expect(log.text_hash).toHaveLength(64);
+  });
+  test("cookie settings door lives with providers off; choice still recorded", async () => {
+    // Source pins with reason: the dead-button bug was an early
+    // return before the handler and a banner rendered only when a
+    // provider was active. Behavior proof is the live click.
+    const client = src("plugins/analytics/src/client.ts");
+    expect(client).not.toContain("if (!cfg.anyProvider) return");
+    const astro = src("plugins/analytics/src/Analytics.astro");
+    expect(astro).not.toContain("{config.anyProvider && (");
+    await handleCollect({ type: "consent", subject: "anon:off",
+      choice: { analytics: true, marketing: false, personalization: false },
+      surface: "site" }, "dev.ilhamsafari.com");
+    expect((await latestConsent("anon:off"))?.analytics).toBe(true);
   });
 });

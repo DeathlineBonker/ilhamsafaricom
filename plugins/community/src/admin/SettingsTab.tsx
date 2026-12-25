@@ -52,7 +52,8 @@ function AnalyticsSettings({ notify }: { notify: (m: string) => void }) {
     let live = true;
     void call<any>("analytics", { action: "view" }).then((r) => {
       if (!live) return;
-      setValues(r.settings ?? {}); setMode(r.settings?.mode ?? "direct");
+      const { secretsSet: _secrets, ...fields } = r.settings ?? {};
+      setValues(fields); setMode(r.settings?.mode ?? "direct");
       setSecretsSet(r.settings?.secretsSet ?? {}); setHealth(r.health);
       setLoaded(true);
     }).catch(() => { if (live) setErr("Could not load analytics settings."); });
@@ -78,9 +79,16 @@ function AnalyticsSettings({ notify }: { notify: (m: string) => void }) {
         never in the member app. Direct providers XOR GTM — never both.
         Leave empty = off. Staging stays isolated without test codes.
       </p>
-      {health && <p className={mutedClass}>
-        Outbox pending {health.pending ?? 0} · parked {health.parked ?? 0}
-        {health.oldestPendingAt ? ` · oldest ${health.oldestPendingAt}` : ""}
+      {health?.outbox && <p className={mutedClass}>
+        Outbox: {Object.entries(health.outbox).length
+          ? Object.entries(health.outbox).map(([p, h]: [string, any]) =>
+              `${p} pending ${h.pending ?? 0} · parked ${h.parked ?? 0}`)
+              .join(" · ")
+          : "nothing queued"}
+        {health.report?.funnel
+          ? ` · first-party events (30d): ${Object.values(health.report.funnel)
+              .reduce((a: number, n: any) => a + (Number(n) || 0), 0)}`
+          : ""}
       </p>}
       <Field label="Delivery mode" htmlFor="analytics-mode">
         <NativeSelect id="analytics-mode" value={mode}
@@ -121,7 +129,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
   const [summary, setSummary] = useState<(CommunitySummary & { pending_confirmation?: Record<string,string> }) | null>(null);
   // Business settings are owner-only: read the server capability
   // answer (canCashierSettings = business.decide row), not is_owner.
-  const isOwner = summary?.decisions?.is_owner === true;
+  const isOwner = summary?.decisions?.is_owner === true
+    || summary?.is_owner === true;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [descriptionPt, setDescriptionPt] = useState("");
@@ -187,7 +196,14 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
   const ask = confirmDialog;
   // One group at a time; switching never drops unsaved edits (state
   // lives here, the sticky save bar stays visible across subtabs).
-  const [subtab, setSubtab] = useState("general");
+  // Deep link #settings/analytics (selection segment) opens that
+  // subtab; the Analytics tab itself still renders owner-only.
+  const [subtab, setSubtab] = useState(() => {
+    const sel = window.location.hash.replace("#", "").split("?")[0]
+      .split("/")[1];
+    return ["general", "moderation", "levels", "analytics"]
+      .includes(sel) ? sel : "general";
+  });
   // Changed-field count vs the saved snapshot, for the sticky save bar.
   const changes = !summary ? 0 : [
     name !== summary.community.name,

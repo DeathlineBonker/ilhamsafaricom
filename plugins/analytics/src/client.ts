@@ -159,10 +159,22 @@ export function initAnalytics(opts: MountOpts): void {
     else void fetch("/api/analytics", { method: "POST", body: payload,
       headers: { "Content-Type": "application/json" }, keepalive: true }).catch(() => {});
   };
-  beacon();
-  document.addEventListener("astro:page-load", beacon);
+  // Initial mount and astro:page-load both fire on first load;
+  // one surface_view per pathname per short window, not two.
+  let lastBeacon = { key: "", at: 0 };
+  const beaconOnce = () => {
+    const key = `${surface}:${zone}:${location.pathname}`;
+    const now = Date.now();
+    if (key === lastBeacon.key && now - lastBeacon.at < 2000) return;
+    lastBeacon = { key, at: now };
+    beacon();
+  };
+  beaconOnce();
+  document.addEventListener("astro:page-load", beaconOnce);
 
-  if (!cfg.anyProvider) return; // off = off: no banner, no script
+  // Cookie settings is a legal door, not a provider feature: the
+  // dialog and its handler live even when every provider is off.
+  // Only the automatic banner waits for an active provider.
   const banner = document.querySelector<HTMLElement>("[data-consent-banner]");
   const apply = (consent: ClientConsent) => {
     if (thirdPartyZone) {
@@ -190,7 +202,7 @@ export function initAnalytics(opts: MountOpts): void {
   };
   const existing = readConsent();
   if (existing) apply(existing);
-  else banner?.removeAttribute("hidden");
+  else if (cfg.anyProvider) banner?.removeAttribute("hidden");
   document.addEventListener("astro:page-load", () => {
     const c = readConsent();
     if (c && thirdPartyZone) pageView(cfg, c);
@@ -214,7 +226,19 @@ export function initAnalytics(opts: MountOpts): void {
   document.addEventListener("click", (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(
       "[data-cookie-settings]");
-    if (el) { e.preventDefault(); banner?.removeAttribute("hidden"); }
+    if (el) {
+      e.preventDefault();
+      const c = readConsent();
+      banner?.querySelectorAll<HTMLInputElement>("[data-consent-cat]")
+        .forEach((box) => {
+          box.checked = c?.[box.dataset.consentCat as
+            "analytics" | "marketing" | "personalization"] === true;
+        });
+      banner?.querySelector("[data-consent-options]")
+        ?.removeAttribute("hidden");
+      banner?.removeAttribute("hidden");
+      banner?.scrollIntoView({ block: "nearest" });
+    }
     const cta = (e.target as HTMLElement).closest<HTMLElement>(
       "[data-analytics-cta]");
     if (cta && thirdPartyZone) {

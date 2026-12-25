@@ -25,6 +25,7 @@ export function d1Shim() {
 import { configureAnalyticsCore, aggregateReport } from "../src/store";
 import { recordEvent, dispatchOutbox, handleCollect } from "../src/public";
 import { factToEvent, scrubUrl } from "../src/taxonomy";
+import { readFileSync } from "node:fs";
 
 const db = d1Shim();
 const sent: string[] = [];
@@ -81,5 +82,23 @@ describe("analytics taxonomy + outbox", () => {
     const report = await aggregateReport(30);
     expect(report.funnel.surface_view).toBeGreaterThanOrEqual(6);
     expect(report.surfaces.some((s: any) => s.surface === "community")).toBe(true);
+  });
+  test("collect endpoint accepts sendBeacon: same-origin gate, no CSRF header", async () => {
+    // Reason for source pin: csrfGuard demanded a header sendBeacon
+    // cannot set, so every beacon 403'd and rollup stayed zero.
+    const route = readFileSync(
+      new URL("../../../src/pages/api/analytics.ts", import.meta.url), "utf8");
+    expect(route).not.toContain("csrfGuard");
+    const before = (db.raw.query(
+      "SELECT COALESCE(SUM(count),0) AS n FROM analytics_rollup").get() as any).n;
+    await handleCollect({ type: "surface", surface: "plans",
+      zone: "conversion", viewerGroup: "visitor" }, "dev.ilhamsafari.com");
+    const after = (db.raw.query(
+      "SELECT COALESCE(SUM(count),0) AS n FROM analytics_rollup").get() as any).n;
+    expect(after).toBe(before + 1);
+    const row = db.raw.query(
+      "SELECT environment, surface, zone FROM analytics_rollup WHERE surface='plans'").get() as any;
+    expect(row.environment).toBe("production"); // test deps pin environment
+    expect(row.zone).toBe("conversion");
   });
 });
