@@ -30,7 +30,11 @@ const TEAM_ROLE_LABEL: Record<string, string> = {
   moderator: "Moderator", editor: "Editor",
 };
 const teamRoleLabel = (role: string | undefined): string | null =>
-  role ? TEAM_ROLE_LABEL[role] ?? null : null;
+  // Legacy rows may still carry role "admin" (schema migrates it to
+  // editor); the label is Editor, never Admin.
+  role ? TEAM_ROLE_LABEL[role === "admin" ? "editor" : role] ?? null : null;
+const teamRoleValue = (role: string | undefined): string =>
+  role === "admin" ? "editor" : role ?? "member";
 const TEAM_RANK: Record<string, number> = {
   member: 0, moderator: 1, editor: 2,
 };
@@ -218,12 +222,12 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     onSelect("");
   };
 
-  // Raising a team role to Editor/Admin is confirmed first; lowering
+  // Raising a team role to Editor is confirmed first; lowering
   // or returning to Member applies directly. Cancel = no API call
   // and the select returns to the current role.
   const setTeamRole = async (role: string, el: HTMLSelectElement) => {
     if (!detail) return;
-    const current = detail.role ?? "member";
+    const current = teamRoleValue(detail.role);
     if (role === current) return;
     if (role === "editor"
       && (TEAM_RANK[role] ?? 0) > (TEAM_RANK[current] ?? 0)) {
@@ -569,7 +573,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             <h4 className="mb-2 mt-6 text-sm font-semibold">Team role</h4>
             <div className={actionsClass}>
               <Label htmlFor="members-team-role">Team role</Label>
-              <NativeSelect id="members-team-role" value={detail.is_owner ? "owner" : (detail.role ?? "member")}
+              <NativeSelect id="members-team-role" value={detail.is_owner ? "owner" : teamRoleValue(detail.role)}
                 disabled={!!busy || !isOwner || !!detail.is_owner}
                 title={!isOwner ? "Owner only" : undefined}
                 aria-label="Team role"

@@ -111,6 +111,24 @@ describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
     }
   });
 
+  test("analytics route: non-owner staff 403, owner reaches handler gate", async () => {
+    for (const ctx of [member, staff, editor, admin]) {
+      const err = (await handleManageRoute("analytics", { action: "view" },
+        user, { resolveActor: resolve(ctx) }).catch((e) => e)) as ManageRouteError;
+      expect(err).toBeInstanceOf(ManageRouteError);
+      expect(err.status).toBe(403);
+    }
+    // Owner passes the owner gate; the analytics door itself may
+    // fail in test env without DB, but never with the owner 403.
+    const ownerErr = (await handleManageRoute("analytics",
+      { action: "nope" }, user, { resolveActor: resolve(owner) })
+      .catch((e) => e)) as ManageRouteError;
+    expect(ownerErr.message).not.toContain("Only the community owner");
+    const members = src("plugins/community/src/admin/MembersTab.tsx");
+    expect(members).not.toContain('value="admin"');
+    expect(members).not.toContain(">Admin<");
+  });
+
   test("assigned moderator is 403 on overview/classroom/tiers/update", async () => {
     for (const r of ["overview", "classroom", "tiers", "update", "invites", "events"]) {
       const err = (await handleManageRoute(r, {}, user, { resolveActor: resolve(assignedModerator) })

@@ -1,6 +1,8 @@
 ---
-// Consent banner + loader mount. Renders only when a provider is
-// active for this host; token colors only, no hex literals.
+// Consent dialog + loader mount. The dialog always renders so
+// Cookie settings never is a dead button; automatic banner and
+// third-party loaders still wait for an active provider + consent.
+// Token colors only, no hex literals.
 import type { PublicConfig } from "./settings";
 interface Props {
   zone: string; surface: string; viewerGroup?: string;
@@ -14,19 +16,21 @@ const t = id ? {
   save: "Simpan pilihan", analytics: "Analitik", marketing: "Pemasaran",
   personalization: "Personalisasi", necessary: "Perlu (selalu aktif)",
   privacy: "Kebijakan Privasi",
+  off: "Belum ada cookie pihak ketiga yang aktif. Pilihanmu tetap disimpan dan berlaku saat layanan diaktifkan.",
 } : {
   text: "We use cookies: necessary always; analytics, marketing and personalization only with your permission.",
   accept: "Accept all", reject: "Reject all", customize: "Customize",
   save: "Save choices", analytics: "Analytics", marketing: "Marketing",
   personalization: "Personalization", necessary: "Necessary (always on)",
   privacy: "Privacy Policy",
+  off: "No third-party cookies are active right now. Your choice is still saved and applies when a service is switched on.",
 };
 ---
 <div data-analytics-mount data-zone={zone} data-surface={surface}
   data-viewer-group={viewerGroup} data-config={JSON.stringify(config)} hidden></div>
-{config.anyProvider && (
-  <section data-consent-banner hidden aria-label="Cookie consent" class="consent">
+<section data-consent-banner hidden aria-label="Cookie consent" class="consent">
     <p>{t.text} <a href={id ? "/id/privacy" : "/privacy"}>{t.privacy}</a></p>
+    {!config.anyProvider && <p>{t.off}</p>}
     <div data-consent-options hidden>
       <label><input type="checkbox" checked disabled /> {t.necessary}</label>
       <label><input type="checkbox" data-consent-cat="analytics" /> {t.analytics}</label>
@@ -39,8 +43,7 @@ const t = id ? {
       <button type="button" data-consent="reject">{t.reject}</button>
       <button type="button" data-consent="customize">{t.customize}</button>
     </div>
-  </section>
-)}
+</section>
 <script>
   import { initAnalytics } from "./client";
   const mount = document.querySelector<HTMLElement>("[data-analytics-mount]");
