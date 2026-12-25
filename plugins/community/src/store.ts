@@ -751,11 +751,15 @@ export async function transferOwnership(
   const target = partyById.get(newOwnerId);
   if (!target || target.status !== "active")
     return { ok: false, error: "New owner must be an active member" };
-  // Live admin check (Kontrak D).
+  // Live team check: transfer candidates are editors + owner
+  // (listAdmins, admin-team.ts), so the target must already be
+  // an editor. The old member.exportPii (owner-only) check made
+  // transfer impossible for every non-owner target — dead for
+  // humans and agents alike (Fase 6, 2026-12-25).
   // Dynamic import: identity imports store (cycle).
   const { membershipRoleNumber } = await import("./identity");
-  if (!canRoleNumber(await membershipRoleNumber(newOwnerId, db), "member.exportPii"))
-    return { ok: false, error: "New owner must be an EmDash Admin (role 50)" };
+  if (!canRoleNumber(await membershipRoleNumber(newOwnerId, db), "classroom.manage"))
+    return { ok: false, error: "New owner must be an editor first" };
   // Guard on the owner we checked, so a concurrent transfer cannot be
   // silently overwritten by a stale actor.
   const res = await db.prepare(

@@ -43,6 +43,10 @@ export const SENSITIVE_ACTIONS = [
   "grant_tier", "revoke_tier", "ban_member", "mute_member",
   "broadcast_announcement", "upsert_plan_offer",
   "export_members", "set_member_role", "refund_order",
+  // Fase 6 members: remove/bulk/transfer/moderator/sanction/lift
+  // ride the same preview/confirm classification as ban/mute.
+  "remove_member", "bulk_members", "transfer_owner",
+  "set_category_moderator", "sanction_member", "lift_sanction",
 ] as const;
 export type SensitiveAction = (typeof SENSITIVE_ACTIONS)[number];
 
@@ -97,8 +101,10 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     reason,
   }).strict(),
   export_members: z.object({
-    status: z.string().trim().max(40).optional(),
+    status: z.enum(["active", "banned", "removed"]).optional(),
     tier: z.enum(["standard", "premium", "vip"]).optional(),
+    search: z.string().trim().max(120).optional(),
+    trusted: z.boolean().optional(),
     reason: requiredReason,
   }).strict(),
   set_member_role: z.object({
@@ -110,6 +116,53 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     order_id: id,
     amount_idr: z.number().int().min(1).max(100_000_000).optional(),
     reason: requiredReason,
+  }).strict(),
+  remove_member: z.object({
+    user_id: id,
+    hide_content: z.boolean().optional(),
+    reason: requiredReason,
+  }).strict(),
+  // Bulk targets are explicit ids only (contract decision 3):
+  // no all-filtered, the confirm summary names the exact count.
+  bulk_members: z.object({
+    ids: z.array(id).min(1).max(500),
+    bulk_action: z.enum(["tier", "trust", "untrust", "ban", "remove"]),
+    slot: z.enum(["standard", "premium", "vip"]).optional(),
+    duration_days: z.number().int().min(1).max(3650).nullable().optional(),
+    hide_content: z.boolean().optional(),
+    ban_days: z.number().int().min(1).max(3650).nullable().optional(),
+    reason: requiredReason,
+  }).strict().refine(
+    (v) => v.bulk_action !== "tier" || v.slot !== undefined,
+    "slot is required for bulk tier").refine(
+    (v) => v.bulk_action !== "tier" || v.slot === "standard"
+      || v.duration_days !== undefined,
+    "duration_days is required for a paid bulk tier (days, or null for lifetime)"),
+  transfer_owner: z.object({
+    user_id: id,
+    reason: requiredReason,
+  }).strict(),
+  set_category_moderator: z.object({
+    user_id: id,
+    // Omitted/null category = global moderator assignment.
+    category_id: id.nullable().optional(),
+    assign: z.boolean(),
+    reason: requiredReason,
+  }).strict(),
+  sanction_member: z.object({
+    user_id: id,
+    kind: z.enum(["warn", "mute", "timeout"]),
+    duration_hours: z.union([z.literal(1), z.literal(24),
+      z.literal(168)]).nullable().optional(),
+    reason: requiredReason,
+  }).strict().refine(
+    (v) => v.kind === "warn"
+      ? v.duration_hours == null
+      : v.duration_hours != null,
+    "warn takes no duration_hours; mute/timeout need 1, 24, or 168"),
+  lift_sanction: z.object({
+    sanction_id: id,
+    reason,
   }).strict(),
 };
 
@@ -150,13 +203,29 @@ async function validateAndSummarize(
   if (action === "export_members") {
     return {
       target: "members:export",
-      summary: `Export members${p.tier ? ` on ${p.tier}` : ""}${p.status ? ` with status ${p.status}` : ""} including email addresses. Reason: ${p.reason}`,
+      summary: `Export members${p.tier ? ` on ${p.tier}` : ""}${p.status ? ` with status ${p.status}` : ""}${p.search ? ` matching "${p.search}"` : ""}${p.trusted !== undefined ? ` trusted=${p.trusted}` : ""} including email addresses. Reason: ${p.reason}`,
     };
   }
   if (action === "refund_order") {
     return {
       target: `order:${p.order_id}`,
       summary: `Refund order ${p.order_id}${p.amount_idr ? ` partially (${formatIdr(p.amount_idr)}, access stays)` : " in full (access revoked)"}. Manual refund: send the money back to the buyer manually. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "bulk_members") {
+    const ids = [...new Set(p.ids as string[])];
+    const what = p.bulk_action === "tier"
+      ? `set tier ${p.slot} (${durationLabel(p.duration_days)}) for`
+      : `${p.bulk_action} (bulk)`;
+    return {
+      target: `members:bulk:${ids.length}`,
+      summary: `Bulk ${what} ${ids.length} member(s) by explicit id${p.bulk_action === "ban" ? `, ban ${p.ban_days ? `${p.ban_days} day(s)` : "permanent"}` : ""}${p.hide_content ? ", hiding their content" : ""}. The owner and protected team targets are excluded by the domain. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "lift_sanction") {
+    return {
+      target: `sanction:${p.sanction_id}`,
+      summary: `Lift sanction ${p.sanction_id} so the member can participate normally again.${p.reason ? ` Reason: ${p.reason}` : ""}`,
     };
   }
   // Member-targeted actions.
@@ -183,11 +252,38 @@ async function validateAndSummarize(
       summary: `Revoke ${name}'s paid access and reset them to Standard immediately. Current tier: ${member!.tier}.`,
     };
   }
-  // ban / mute: never the owner, never yourself (domain enforces too).
+  if (action === "transfer_owner") {
+    if (p.user_id === c.userId)
+      fail("FORBIDDEN", "You are already the owner.");
+    return {
+      target: `member:${p.user_id}`,
+      summary: `Transfer community ownership to ${name}. You become a regular team member and lose owner-only powers (tiers, prices, roles, refunds, export). This cannot be undone by you afterwards. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "set_category_moderator") {
+    return {
+      target: `member:${p.user_id}`,
+      summary: `${p.assign ? "Assign" : "Remove"} ${name} as moderator ${p.category_id ? `for category ${p.category_id}` : "for all categories"}. Reason: ${p.reason}`,
+    };
+  }
+  // ban / mute / remove / sanction: never the owner, never
+  // yourself (domain enforces too).
   if (p.user_id === c.userId)
     fail("FORBIDDEN", "You cannot do this to yourself.");
   if (p.user_id === (await currentOwnerId()))
-    fail("FORBIDDEN", "The community owner cannot be banned or muted.");
+    fail("FORBIDDEN", "The community owner cannot be banned, muted, removed, or sanctioned.");
+  if (action === "remove_member") {
+    return {
+      target: `member:${p.user_id}`,
+      summary: `Remove ${name} from the community${p.hide_content ? " and hide their content" : ""}. Their sessions end at once; they may join again later as a new Standard member. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "sanction_member") {
+    return {
+      target: `member:${p.user_id}`,
+      summary: `${p.kind === "warn" ? "Warn" : p.kind === "mute" ? "Mute" : "Timeout"} ${name}${p.duration_hours ? ` for ${p.duration_hours} hour(s)` : " (record only)"}. Reason: ${p.reason}`,
+    };
+  }
   if (action === "ban_member") {
     return {
       target: `member:${p.user_id}`,
@@ -274,7 +370,8 @@ async function executeSensitive(
     case "export_members": {
       const { handleManageRoute } = await import("../manage-routes");
       const out = await handleManageRoute("members",
-        { action: "export", status: p.status, tier: p.tier, reason },
+        { action: "export", status: p.status, tier: p.tier,
+          search: p.search, trusted: p.trusted, reason },
         { id: c.userId, role: c.role }) as any;
       return { count: out.count, csv: out.csv };
     }
@@ -292,6 +389,62 @@ async function executeSensitive(
           refund_amount: p.amount_idr, refund_reason: reason },
         { id: c.userId, role: c.role });
       return { order_id: p.order_id, ...(out as object) };
+    }
+    // Fase 6: every member-admin mutation rides the SAME Manage
+    // members door as the human panel (one owner, one door).
+    case "remove_member": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "status", user_id: p.user_id, status: "removed",
+          hide_content: p.hide_content === true, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { user_id: p.user_id, status: "removed",
+        member: out ? publicMember({ ...out }) : null };
+    }
+    case "bulk_members": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "bulk", ids: [...new Set(p.ids as string[])],
+          bulk_action: p.bulk_action, slot: p.slot,
+          duration_days: p.duration_days,
+          hide_content: p.hide_content, ban_days: p.ban_days, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { bulk_action: p.bulk_action, count: out.count };
+    }
+    case "transfer_owner": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "transfer-owner", user_id: p.user_id, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { user_id: p.user_id, transferred: true, result: out };
+    }
+    case "set_category_moderator": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "moderator", user_id: p.user_id,
+          category_id: p.category_id ?? undefined,
+          assign: p.assign, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { user_id: p.user_id, assign: p.assign,
+        category_id: p.category_id ?? null,
+        moderators: (out.moderators ?? []).map((m: any) =>
+          publicMember({ ...m })) };
+    }
+    case "sanction_member": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "sanction", user_id: p.user_id,
+          sanction_kind: p.kind,
+          duration_hours: p.duration_hours ?? null, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { user_id: p.user_id, kind: p.kind, ...out };
+    }
+    case "lift_sanction": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "sanction-lift", sanction_id: p.sanction_id, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { sanction_id: p.sanction_id, lifted: true, result: out };
     }
     case "upsert_plan_offer": {
       const offers = await upsertOffer(
@@ -320,38 +473,73 @@ async function assertSensitiveCapability(
         "Broadcast is staff-only; moderators cannot email all members.");
     return;
   }
-  if (action === "ban_member" || action === "mute_member") {
+  // Fase 6: handing out moderator power is editor/owner work
+  // (classroom.manage row, same as the domain); moderators are
+  // rejected, the owner still confirms at preview.
+  if (action === "set_category_moderator") {
+    if (!callerCan(c, "classroom.manage"))
+      fail("FORBIDDEN",
+        "Only an editor or the owner can assign moderators.");
+    return;
+  }
+  if (action === "lift_sanction") {
+    if (!callerCan(c, "member.mute"))
+      fail("FORBIDDEN", "Only moderators can lift sanctions.");
+    return;
+  }
+  if (action === "bulk_members") {
+    // Bulk tier is a tier grant: owner-only like grant_tier.
+    if (p.bulk_action === "tier") {
+      if (!owner)
+        fail("FORBIDDEN",
+          "Only the community owner can grant or revoke tiers. Your agent acts in your role and this is outside it, so it is rejected, not queued.");
+      return;
+    }
+    if (!callerCan(c, "member.manage"))
+      fail("FORBIDDEN", "Team and moderators only.");
+    // Moderator bulk limits (no remove, ban <=7d, <=50) and
+    // protected-target exclusion live in the domain door.
+    return;
+  }
+  if (action === "ban_member" || action === "mute_member"
+    || action === "remove_member" || action === "sanction_member") {
     const actor = await actorContext(c.userId, c.role);
-    const capability = action === "ban_member" ? "member.ban" : "member.mute";
+    const capability = action === "ban_member" || action === "remove_member"
+      ? "member.ban" : "member.mute";
     if (!can(capabilityActorFromLegacy(actor), capability))
       fail("FORBIDDEN", "Only staff or assigned moderators can do this.");
     if (owner) return;
+    // Scoped-moderator limits answer before target lookup, so a
+    // missing target never masks the honest refusal.
+    if (!callerCan(c, "gate.view") && action === "remove_member")
+      fail("FORBIDDEN",
+        "Moderators cannot remove members; ask an editor or the owner.");
     const target = await memberDetail(p.user_id);
     if (!target) fail("NOT_FOUND", "Member not found.");
     // Owner target is never bannable/mutable (Kontrak D §9.3),
     // including a Better-Auth-only owner with no staff mirror.
     if (p.user_id === (await currentOwnerId()))
-      fail("FORBIDDEN", "The community owner cannot be banned or muted.");
+      fail("FORBIDDEN", "The community owner cannot be banned, muted, removed, or sanctioned.");
     // Team target (LIVE staff role or moderator assignment) is
     // owner-only; no mirror decides (Kontrak D).
     const liveRole = await membershipRoleNumber(p.user_id).catch(() => null);
     if (canRoleNumber(liveRole, "gate.view")
       || (target!.moderator_categories?.length ?? 0) > 0)
       fail("FORBIDDEN",
-        "Team members can only be banned or muted by the owner.");
+        "Team members can only be banned, muted, removed, or sanctioned by the owner.");
     const moderatorOnly = !callerCan(c, "gate.view");
     if (moderatorOnly && action === "ban_member"
       && (p.ban_days == null || p.ban_days > MODERATOR_BAN_MAX_DAYS))
       fail("FORBIDDEN",
         `Moderators can ban for at most ${MODERATOR_BAN_MAX_DAYS} days; ask staff or the owner for longer.`);
-    // Mute duration is schema-capped at 168h (7 days) for everyone.
+    // Mute/sanction duration is schema-capped at 168h for everyone.
     return;
   }
   // grant/revoke tier + plan offer: owner-only (tier.grant /
   // business.decide rows). Staff agent = rejected, not queued.
   if (!owner)
     fail("FORBIDDEN",
-      "Only the community owner can do this (tiers, plan prices, member export, team roles, refunds). Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
+      "Only the community owner can do this (tiers, plan prices, member export, team roles, refunds, ownership transfer). Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
 }
 
 export const sensitiveHandlers = {
