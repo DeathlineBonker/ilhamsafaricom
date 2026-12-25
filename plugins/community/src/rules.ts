@@ -155,8 +155,62 @@ export interface MemberDetail extends MemberRow {
   };
 }
 
+
+/** THE membership roles, one owner (contract 2026-12-25): the
+ *  MembershipRole type + membershipRoleOf (identity.ts), the
+ *  members schema role field, and the Manage UI label/rank/
+ *  options all derive from this list. It lives in this pure
+ *  module because identity.ts imports store.ts which imports
+ *  rules.ts — defining it in identity creates an import cycle
+ *  (TDZ ReferenceError depending on entry point, proven by the
+ *  full test run). "admin" is a legacy row value only, read as
+ *  editor; "owner" is community.owner_user_id, never a role. */
+export const MEMBERSHIP_ROLES = ["member", "moderator", "editor"] as const;
+
+/** THE one Manage action registry (contract 2026-12-25): every
+ *  route's action list lives here and nowhere else. Each route
+ *  schema below derives its action enum from this table; the
+ *  guard test (manage-action-registry.test.ts) proves every
+ *  action literal the admin tabs send and every action literal
+ *  the dispatch handler branches on is registered here, so an
+ *  action born in a tab+handler without entering this table
+ *  fails tests instead of dying silently live (set-role,
+ *  events get, quests get did exactly that). Routes with no
+ *  action field (summary, update) register an empty list.
+ *  payment-desk is absent on purpose: its actions are owned by
+ *  payment (PaymentDeskAction + desk door), never copied here;
+ *  the guard proves parity instead. */
+export const MANAGE_ACTIONS = {
+  summary: [],
+  overview: ["email-status", "email-requeue", "cleanup-orphans",
+    "reviews", "review-status", "log"],
+  update: [],
+  moderation: ["hidden"],
+  moderate: ["approve", "hide", "pin", "unpin", "trust", "dismiss",
+    "bulk-approve", "bulk-hide", "restore", "hidden", "signal-dismiss"],
+  categories: ["list", "create", "delete", "rename", "reorder", "slowmode"],
+  tiers: ["list", "update", "assign", "override", "revoke",
+    "offer-upsert", "offer-delete", "revoke-tier"],
+  invites: ["list", "create", "revoke", "email", "bulk-revoke", "resend"],
+  classroom: ["list-admin", "get-course", "create-course", "update-course",
+    "delete-course", "bulk-courses", "create-lesson", "get-lesson",
+    "delete-lesson", "create-module", "rename-module", "delete-module",
+    "list-modules", "list-lessons", "update-lesson", "reorder",
+    "duplicate-course", "duplicate-lesson", "move-lesson-module",
+    "gate.set", "resource-search"],
+  members: ["list", "admin-list", "detail", "trusted", "status", "export",
+    "bulk", "transfer-owner", "set-role", "sanction", "sanction-lift",
+    "moderator", "moderators"],
+  events: ["list", "get", "create", "update", "delete"],
+  quests: ["list", "get", "create", "update", "delete", "review"],
+  resources: ["list", "set", "bulk-set"],
+  analytics: ["view", "save", "report", "test"],
+} as const;
+export type ManageActionRoute = keyof typeof MANAGE_ACTIONS;
+
 export const membersInputSchema = z.object({
-  action: z.enum(["list", "admin-list", "detail", "trusted", "status", "export", "bulk", "transfer-owner", "sanction", "sanction-lift", "moderator", "moderators"]),
+  action: z.enum(MANAGE_ACTIONS.members),
+  role: z.enum(MEMBERSHIP_ROLES).optional(),
   search: z.string().trim().max(120).optional(),
   tier: z.enum(["standard", "premium", "vip"]).optional(),
   status: z.enum(["active", "banned", "removed"]).optional(),
@@ -199,7 +253,35 @@ export interface CommunitySummary {
   capabilities?: { canSetGate: boolean; canViewGates: boolean; canExportPii: boolean; canManageClassroom?: boolean; canManageQuests?: boolean; canReviewQuests?: boolean; canPaymentDesk?: boolean; canPaymentRefund?: boolean; canCashierSettings?: boolean; canBroadcast?: boolean; canBanPermanent?: boolean };
 }
 
-export const summaryInputSchema = z.object({}).passthrough();
+/** Summary takes no input: explicit empty schema, no passthrough
+ *  (one standard for every route, contract 2026-12-25). */
+export const summaryInputSchema = z.object({}).strict();
+
+export const overviewInputSchema = z.object({
+  action: z.enum(MANAGE_ACTIONS.overview).optional(),
+  reason: z.string().trim().max(500).optional(),
+  id: z.string().max(100).optional(),
+  status: z.enum(["visible", "hidden"]).optional(),
+  scope: z.enum(["community", "payment"]).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
+  filter: z.string().trim().max(120).optional(),
+  dry_run: z.boolean().optional(),
+  community_held_page: z.number().int().min(1).max(100000).optional(),
+  payment_held_page: z.number().int().min(1).max(100000).optional(),
+});
+
+export const analyticsInputSchema = z.object({
+  action: z.enum(MANAGE_ACTIONS.analytics).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
+  days: z.number().int().min(1).max(365).optional(),
+});
+
+/** Moderation queue read (route "moderation"): no action = queue,
+ *  "hidden" = hidden content. Explicit schema, no passthrough. */
+export const moderationQueueInputSchema = z.object({
+  action: z.enum(MANAGE_ACTIONS.moderation).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
+});
 
 // Brand color validation lives with the brand owner (brand.ts,
 // Batch B); this alias keeps existing callers/tests on one rule.
@@ -487,7 +569,7 @@ export const toggleLikeSchema = z.object({
 });
 
 export const moderationInputSchema = z.object({
-  action: z.enum(["approve", "hide", "pin", "unpin", "trust", "dismiss", "bulk-approve", "bulk-hide", "restore", "hidden", "signal-dismiss"]),
+  action: z.enum(MANAGE_ACTIONS.moderate),
   target_type: z.enum(["post", "comment", "member"]).optional(),
   target_id: z.string().min(1).max(80).optional(),
   items: z.array(z.object({
@@ -500,7 +582,7 @@ export const moderationInputSchema = z.object({
 
 export const categoryInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "create", "delete", "rename", "reorder", "slowmode"]),
+  action: z.enum(MANAGE_ACTIONS.categories),
   kind: z.enum(CATEGORY_KINDS).optional(),
   direction: z.enum(["up", "down"]).optional(),
   label: z.string().trim().min(1).max(60).optional(),
@@ -1155,7 +1237,7 @@ export interface TierRow {
 
 export const tierInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "update", "assign", "override", "revoke", "offer-upsert", "offer-delete", "revoke-tier"]),
+  action: z.enum(MANAGE_ACTIONS.tiers),
   slot: z.enum(TIER_SLOTS).optional(),
   price_idr: z.number().int().min(0).max(100_000_000).optional(),
   benefits: z.string().trim().max(2000).refine(
@@ -1513,7 +1595,7 @@ export function planBenefitLines(
 }
 export const resourceInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "set", "bulk-set"]),
+  action: z.enum(MANAGE_ACTIONS.resources),
   kind: z.enum(["course", "module", "lesson", "quest", "event", "category", "post"]).optional(),
   id: z.string().max(80).optional(),
   items: z.array(z.object({
@@ -1551,7 +1633,7 @@ export interface InviteRow {
 
 export const inviteInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "create", "revoke", "email", "bulk-revoke", "resend"]),
+  action: z.enum(MANAGE_ACTIONS.invites),
   ids: z.array(z.string().max(80)).max(500).optional(),
   tier: z.enum(TIER_SLOTS).optional(),
   email: z.string().trim().email().max(254).optional(),
@@ -1632,7 +1714,7 @@ export interface LessonRow extends GateFields {
 
 export const classroomInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "list-admin", "get-course", "create-course", "update-course", "delete-course", "bulk-courses", "create-lesson", "get-lesson", "delete-lesson", "create-module", "rename-module", "delete-module", "list-modules", "list-lessons", "update-lesson", "reorder", "duplicate-course", "duplicate-lesson", "move-lesson-module", "gate.set", "resource-search"]),
+  action: z.enum(MANAGE_ACTIONS.classroom),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   description_pt: z.string().max(120000).optional(),
@@ -1786,7 +1868,7 @@ export interface EventRow {
 
 export const eventInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "create", "update", "delete"]),
+  action: z.enum(MANAGE_ACTIONS.events),
   id: z.string().max(80).optional(),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(4000).optional(),
@@ -1802,6 +1884,7 @@ export const eventInputSchema = z.object({
   // Participant quota (null/0 = unlimited seats).
   capacity: z.number().int().min(0).max(100000).nullable().optional(),
   status: z.enum(["draft", "published"]).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
 });
 export type EventInput = z.infer<typeof eventInputSchema>;
 
@@ -1958,7 +2041,7 @@ export interface SubmissionRow {
 }
 export const questInputSchema = z.object({
   reason: z.string().trim().max(500).optional(),
-  action: z.enum(["list", "create", "update", "delete", "review"]),
+  action: z.enum(MANAGE_ACTIONS.quests),
   id: z.string().max(80).optional(),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(4000).optional(),
@@ -1974,6 +2057,8 @@ export const questInputSchema = z.object({
   related_course_id: z.string().max(80).nullable().optional(),
   bloom: bloomSchema,
   category_ids: z.array(z.string().max(80)).max(20).optional(),
+  page: z.number().int().min(1).max(100000).optional(),
+  queue_page: z.number().int().min(1).max(100000).optional(),
 });
 export type QuestInput = z.infer<typeof questInputSchema>;
 

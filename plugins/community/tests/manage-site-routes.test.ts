@@ -158,13 +158,14 @@ describe("manage site routes: dispatch authz (fake actor, no DB)", () => {
 
   test("Editor classroom unknown action errors honestly; staff/Author classroom is 403; tiers money stays owner-only", async () => {
     const editor = actor({ role: 40 });
-    const err0 = (await handleManageRoute("classroom", { action: "list" }, { ...user, role: 40 },
-      { resolveActor: resolve(editor) }).catch((e) => e)) as ManageRouteError;
-    expect(err0).toBeInstanceOf(ManageRouteError);
-    expect(err0.status).toBe(400);
-    expect(err0.message).toContain("Unknown classroom action: list");
+    // "list" is dead (registry contract 2026-12-25): the schema
+    // refuses it before the handler, honest 400 at the surface.
+    const err0 = await handleManageRoute("classroom", { action: "list" },
+      { ...user, role: 40 },
+      { resolveActor: resolve(editor) }).catch((e) => e);
+    expect(manageErrorMessage(err0).status).toBe(400);
     for (const [role, a] of [[20, staff], [30, actor({ role: 30 })]] as const) {
-      const err = (await handleManageRoute("classroom", { action: "list" },
+      const err = (await handleManageRoute("classroom", { action: "list-admin" },
         { ...user, role }, { resolveActor: resolve(a) }).catch((e) => e)) as ManageRouteError;
       expect(err.status).toBe(403);
     }
@@ -321,13 +322,13 @@ describe("manage jujur (Stage 8 slice 1): missing fields / unknown action never 
     }
   });
 
-  test("unknown action on passthrough routes -> 400, not stats/queue", async () => {
+  test("unknown action on overview/moderation -> schema 400, not stats/queue", async () => {
+    // Passthrough died (registry contract 2026-12-25): explicit
+    // schemas refuse unknown actions before the handler.
     for (const [route, ctx] of [["overview", staff], ["moderation", assignedModerator]] as const) {
-      const err = (await handleManageRoute(route, { action: "bogus" }, user,
-        { resolveActor: resolve(ctx) }).catch((e) => e)) as ManageRouteError;
-      expect(err, route).toBeInstanceOf(ManageRouteError);
-      expect(err.status, route).toBe(400);
-      expect(err.message, route).toContain(`Unknown ${route} action: bogus`);
+      const err = await handleManageRoute(route, { action: "bogus" }, user,
+        { resolveActor: resolve(ctx) }).catch((e) => e);
+      expect(manageErrorMessage(err).status, route).toBe(400);
     }
   });
 
