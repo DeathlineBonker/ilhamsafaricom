@@ -1153,8 +1153,72 @@ export const staffWriteHandlers = {
     assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
     const { handleManageRoute } = await import("../manage-routes");
     const out = await handleManageRoute("payment-desk",
-      { action: "list", status: input.status, search: input.search,
-        page: input.page },
+      { action: "list", status: input.status, seller: input.seller,
+        search: input.search, page: input.page },
+      { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
+
+  // Fase 9 payment desk complete: every handler is a thin
+  // adapter to the same Manage payment-desk door the human
+  // panel uses (team vs owner identity enforced inside
+  // payment's public desk door, never re-derived here).
+  async get_payment_order_audit(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: "audit", id: input.order_id, page: input.page },
+      { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
+
+  async check_payments(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: "check" }, { id: c.userId, role: c.role });
+    await auditMcp(c, "check_payments", "payment:check",
+      reasonOf(input));
+    return { ok: true, ...(out as object) };
+  },
+
+  async test_payment_connection(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: "test-connection" }, { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
+
+  async get_cashier_settings(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    await assertOwnerClass(c, "read cashier settings");
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: "settings-get" }, { id: c.userId, role: c.role });
+    return { ok: true, ...(out as object) };
+  },
+
+  async update_cashier_settings(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    await assertOwnerClass(c, "edit cashier settings");
+    const { handleManageRoute } = await import("../manage-routes");
+    // Direct owner tool: secret values go straight to the
+    // payment door, never into a confirm payload, summary,
+    // audit detail, or error. Audit names the tool only.
+    const out = await handleManageRoute("payment-desk",
+      { action: "settings-update", settings: input.settings ?? {} },
+      { id: c.userId, role: c.role });
+    await auditMcp(c, "update_cashier_settings",
+      "payment:cashier-settings", reasonOf(input));
+    return { ok: true, ...(out as object) };
+  },
+
+  async get_payment_proof(c: Caller, input: any, ctx: any) {
+    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
+    const { handleManageRoute } = await import("../manage-routes");
+    const out = await handleManageRoute("payment-desk",
+      { action: "proof", id: input.order_id },
       { id: c.userId, role: c.role });
     return { ok: true, ...(out as object) };
   },

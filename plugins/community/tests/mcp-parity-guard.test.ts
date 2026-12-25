@@ -13,7 +13,8 @@ import { communityTools, TOOL_PARITY } from "../src/mcp/tools";
  *  tool fails here before merge instead of becoming a gap
  *  Henry discovers live. */
 const EXCEPTIONS: Record<string, string> = {
-  // Fase 8 covered analytics report/test: zero exceptions.
+  // Fase 8 covered analytics report/test; Fase 9 payment desk
+  // complete (audit/check/test/cashier/proof): zero exceptions.
   // A new Manage/payment action without a tool fails below.
 };
 
@@ -48,7 +49,7 @@ describe("mcp operator parity guard", () => {
       expect(required).toContain(key);
       expect(covered.has(key)).toBe(false);
     }
-    // Ratchet ceiling: Fase 8 covered analytics report/test,
+    // Ratchet ceiling: Fase 9 kept payment parity complete,
     // so the exception count is locked at 0.
     expect(Object.keys(EXCEPTIONS).length).toBeLessThanOrEqual(0);
   });

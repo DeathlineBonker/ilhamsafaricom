@@ -97,7 +97,7 @@ describe("fase2 oauth registry", () => {
     const tools = communityTools();
     // 99 + 7 Fase 7 plans/invites/access tools + 2 Fase 8
     // analytics report/test tools.
-    expect(tools).toHaveLength(108);
+    expect(tools).toHaveLength(114);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
     expect(readOnly).toHaveLength(37); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
@@ -316,6 +316,16 @@ describe("fase2 cloudflare oauth foundation", () => {
     expect(editorNames).toContain("update_community_settings");
     expect(editorNames).toContain("list_payment_orders");
     expect(editorNames).toContain("payment_order_action");
+    // Fase 9: editor desk audit/check/test/proof yes, cashier no.
+    for (const name of ["get_payment_order_audit",
+      "check_payments", "test_payment_connection",
+      "get_payment_proof"])
+      expect(editorNames, name).toContain(name);
+    for (const name of ["get_cashier_settings",
+      "update_cashier_settings"]) {
+      expect(editorNames, name).not.toContain(name);
+      expect(memberNames, name).not.toContain(name);
+    }
     for (const name of [...classroomTools, ...categoryTools])
       expect(editorNames, name).toContain(name);
     for (const name of ["create_event", "list_events_admin",
@@ -356,10 +366,13 @@ describe("fase2 cloudflare oauth foundation", () => {
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(108);
+    expect(ownerNames).toHaveLength(114);
     expect(ownerNames).toContain("update_analytics_settings");
     expect(ownerNames).toContain("get_analytics_report");
     expect(ownerNames).toContain("send_analytics_test_event");
+    expect(ownerNames).toContain("get_cashier_settings");
+    expect(ownerNames).toContain("update_cashier_settings");
+    expect(ownerNames).toContain("get_payment_proof");
   });
 
   test("profile: URL connect, connected agents, no token form", () => {

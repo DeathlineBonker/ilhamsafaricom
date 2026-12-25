@@ -198,7 +198,7 @@ describe("operator Fase 2 tool visibility matrix", () => {
   ];
 
   test("requires + annotation pin per Fase 2 tool", () => {
-    expect(communityTools()).toHaveLength(108);
+    expect(communityTools()).toHaveLength(114);
     for (const name of classroomTools)
       expect(byName.get(name)?.requires, name).toBe("classroom.manage");
     for (const name of categoryTools)
@@ -271,6 +271,24 @@ describe("operator Fase 2 tool visibility matrix", () => {
       expect(visible(name, owner), name).toBe(true);
       expect(visible(name, roleOnly), name).toBe(false);
     }
+    // Fase 9: cashier settings owner person only; desk
+    // audit/check/test/proof are team (gate.view) work.
+    for (const name of ["get_cashier_settings",
+      "update_cashier_settings"]) {
+      expect(byName.get(name)?.requires, name).toBe("owner");
+      expect(visible(name, editor), name).toBe(false);
+      expect(visible(name, owner), name).toBe(true);
+      expect(visible(name, roleOnly), name).toBe(false);
+    }
+    for (const name of ["get_payment_order_audit",
+      "check_payments", "test_payment_connection",
+      "get_payment_proof"]) {
+      expect(byName.get(name)?.requires, name).toBe("gate.view");
+      expect(visible(name, editor), name).toBe(true);
+      expect(visible(name, owner), name).toBe(true);
+    }
+    expect(byName.get("check_payments")?.destructive).toBe(true);
+    expect(byName.get("update_cashier_settings")?.destructive).toBe(true);
     expect(visible("update_community_settings", editor)).toBe(true);
     expect(visible("get_community_settings", editor)).toBe(true);
   });

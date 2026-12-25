@@ -575,6 +575,9 @@ export async function handlePaymentDesk(
     if (action === "audit")
       return await desk.deskOrderAudit(
         deskActor, String(body.id ?? "").slice(0, 80), Number(body.page ?? 1) || 1);
+    if (action === "proof")
+      return { proof: await desk.deskGetOrderProof(
+        deskActor, String(body.id ?? "").slice(0, 80)) };
     if (action === "check") return await desk.deskCheckPayments(deskActor);
     if (action === "test-connection") return await desk.deskTestConnection(deskActor);
     if (action === "settings-get")

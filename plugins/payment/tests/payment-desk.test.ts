@@ -6,7 +6,8 @@ import { describe, expect, test, beforeAll } from "bun:test";
 // @ts-ignore bun:sqlite is supplied by Bun.
 import { Database } from "bun:sqlite";
 import {
-  configurePaymentCore, createOrder, deskListOrders, deskOrderAction,
+  configurePaymentCore, createOrder, deskGetOrderProof,
+  deskListOrders, deskOrderAction,
   getCashierSettings, registerSeller, updateCashierSettings,
 } from "../src/public";
 
@@ -198,4 +199,65 @@ describe("Stage 4: jam order vs jam proof di desk", () => {
     expect(fmt("2026-12-18T02:29:00Z")).toContain("10:29");
     expect(fmt("2026-12-18T07:35:00Z")).toContain("15:35");
   });
+});
+
+describe("Fase 9 cashier revoke + proof door", () => {
+  test("null revokes, blank keeps, replace works, unknown key refused", async () => {
+    configurePaymentCore({ settings: { ...FULL_SETTINGS } });
+    const revoked = await updateCashierSettings(owner,
+      { apiToken: null });
+    expect(revoked.secretsSet.apiToken).toBe(false);
+    expect(revoked.secretsSet.webhookSecret).toBe(true);
+    expect(written[written.length - 1].apiToken).toBe("");
+    const kept = await updateCashierSettings(owner,
+      { webhookSecret: "" });
+    expect(kept.secretsSet.webhookSecret).toBe(true);
+    const replaced = await updateCashierSettings(owner,
+      { apiToken: "moota-token-zz" });
+    expect(replaced.secretsSet.apiToken).toBe(true);
+    expect(JSON.stringify(replaced)).not.toContain("moota-token-zz");
+    const before = written.length;
+    await expect(updateCashierSettings(owner,
+      { apiTokn: "x" } as never)).rejects.toThrow(/Unknown cashier/);
+    expect(written.length).toBe(before);
+    configurePaymentCore({ settings: { ...FULL_SETTINGS } });
+  });
+
+  test("proof: team reads image base64, member refused, no-proof honest", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a,
+      0x1a, 0x0a, 1, 2, 3]);
+    const store = new Map<string, unknown>();
+    configurePaymentCore({
+      media: {
+        put: async (k: string, v: unknown) => { store.set(k, v); },
+        get: async (k: string) => store.has(k)
+          ? { arrayBuffer: async () =>
+              (store.get(k) as Uint8Array).buffer,
+              httpMetadata: { contentType: "image/png" } }
+          : null,
+        delete: async (k: string) => { store.delete(k); },
+      } as never,
+    });
+    const key = "payment/private/proof/zz-fase9.png";
+    store.set(key, png);
+    db.raw.prepare(
+      "UPDATE payment_orders SET proof_url = ?, claimed_at = ? WHERE id = ?",
+    ).run(`/api/payment/proof/${key}?order_id=${orderId}`,
+      "2026-12-25T00:00:00.000Z", orderId);
+    const proof = await deskGetOrderProof(staff, orderId);
+    expect(proof.content_type).toBe("image/png");
+    expect(proof.byte_length).toBe(png.length);
+    expect(atob(proof.data_base64).length).toBe(png.length);
+    expect(JSON.stringify(proof)).not.toContain(key);
+    await expect(deskGetOrderProof(member, orderId))
+      .rejects.toThrow(/Only payment team/);
+    await expect(deskGetOrderProof(staff, "missing-order"))
+      .rejects.toThrow(/Order not found/);
+    db.raw.prepare(
+      "UPDATE payment_orders SET proof_url = NULL WHERE id = ?",
+    ).run(orderId);
+    await expect(deskGetOrderProof(staff, orderId))
+      .rejects.toThrow(/no payment proof/);
+  });
+
 });

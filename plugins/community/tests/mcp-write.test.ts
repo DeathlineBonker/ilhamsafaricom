@@ -59,6 +59,10 @@ const STAGE2 = [
   "update_analytics_settings", "get_analytics_report",
   "send_analytics_test_event", "payment_order_action",
   "get_community_settings", "get_analytics_settings", "list_payment_orders",
+  // Fase 9 payment desk complete.
+  "get_payment_order_audit", "check_payments",
+  "test_payment_connection", "get_cashier_settings",
+  "update_cashier_settings", "get_payment_proof",
   // Fase 6 members admin.
   "list_members_admin", "get_member_admin", "list_team_admin",
   "set_member_trusted", "reinstate_member",
@@ -103,13 +107,13 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     // analytics report + test event.
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(86);
-    expect(Object.keys(writeSchemas)).toHaveLength(86);
+    expect(tools).toHaveLength(92);
+    expect(Object.keys(writeSchemas)).toHaveLength(92);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(108); // 22 member reads + 86 above
+    expect(all).toHaveLength(114); // 22 member reads + 92 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -219,7 +223,9 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "rename_category", "reorder_category",
       "upload_asset", "get_community_settings",
       "get_analytics_settings", "get_analytics_report",
-      "list_payment_orders"])
+      "list_payment_orders", "get_payment_order_audit",
+      "test_payment_connection", "get_cashier_settings",
+      "get_payment_proof"])
       expect(writeDestructive[t as keyof typeof writeDestructive], t).toBe(false);
     for (const t of ["update_course", "set_course_gate",
       "set_lesson_gate", "set_module_gate", "delete_module",
@@ -228,7 +234,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "update_quest", "delete_quest", "review_quest_submission",
       "update_community_settings",
       "update_analytics_settings", "send_analytics_test_event",
-      "payment_order_action"])
+      "payment_order_action", "check_payments",
+      "update_cashier_settings"])
       expect(writeDestructive[t as keyof typeof writeDestructive], t).toBe(true);
     expect(writeDestructive.create_category).toBe(false);
     // Exact destructive set: a new tool cannot silently land in
@@ -245,7 +252,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "cleanup_orphan_uploads", "revoke_invite", "resend_invite",
       "set_resource_gate", "update_community_settings",
       "update_analytics_settings", "send_analytics_test_event",
-      "payment_order_action",
+      "payment_order_action", "check_payments",
+      "update_cashier_settings",
       "preview_sensitive_action", "confirm_sensitive_action",
     ].sort());
     // Preview executes ban/mute/broadcast in-role; confirm runs
@@ -317,7 +325,13 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       payment_order_action: { action: "mark-paid", order_id: "o1" },
       get_community_settings: {},
       get_analytics_settings: {},
-      list_payment_orders: { status: "pending", page: 1 },
+      list_payment_orders: { status: "pending", seller: "community", page: 1 },
+      get_payment_order_audit: { order_id: "o1", page: 1 },
+      check_payments: {},
+      test_payment_connection: {},
+      get_cashier_settings: {},
+      update_cashier_settings: { settings: { apiToken: null } },
+      get_payment_proof: { order_id: "o1" },
       list_courses_admin: {
         status: "draft", search: "quest", topic_id: "cat1", page: 1,
       },
@@ -606,14 +620,16 @@ describe("mcp write gates and audit", () => {
     // executed writes; owner delete/bulk previews audit via
     // confirmStep; Fase 5 cleanup audits dry-run, preview, and
     // delete (3 calls for 1 tool). Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(61);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(63);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
       ...STAGE1,
       ...STAGE2.filter((t) => !["get_community_settings",
         "get_analytics_settings", "get_analytics_report",
-        "list_payment_orders",
+        "list_payment_orders", "get_payment_order_audit",
+        "test_payment_connection", "get_cashier_settings",
+        "get_payment_proof",
         "list_members_admin", "get_member_admin",
         "list_team_admin", "list_plans_admin", "list_invites",
         "list_access_resources"].includes(t)),
@@ -897,7 +913,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(20);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
-      .toHaveLength(9);
+      .toHaveLength(15);
     expect(w).toContain("assertClassroomManagerCaller(c)");
     const mr = src("plugins/community/src/mcp/member-read.ts");
     // list_courses_admin + get_course_admin + search_resources.
@@ -2189,5 +2205,29 @@ describe("operator Fase 8 settings + analytics behavior (real DB)", () => {
       .toContain("mcp.send_analytics_test_event");
     expect(audits.map((a) => a.action))
       .toContain("mcp.update_analytics_settings");
+  });
+});
+
+describe("operator Fase 9 payment schemas", () => {
+  test("cashier settings strict: named keys, null revoke, unknown rejected", () => {
+    const schema = writeSchemas.update_cashier_settings;
+    expect((schema.parse({ settings: { apiToken: null,
+      webhookSecret: "", bankName: "BCA" } }) as any).settings.apiToken)
+      .toBeNull();
+    expect(() => schema.parse({ settings: { apiTokn: "x" } }))
+      .toThrow();
+    expect(() => schema.parse({ settings: {} })).toThrow();
+    expect((writeSchemas.list_payment_orders.parse(
+      { seller: "community" }) as any).seller).toBe("community");
+    expect(() => writeSchemas.get_payment_proof.parse({}))
+      .toThrow();
+  });
+
+  test("secret never in audit detail: handler audits tool name only", () => {
+    const w = writeSrc();
+    const handler = w.slice(w.indexOf("async update_cashier_settings"),
+      w.indexOf("async get_payment_proof"));
+    expect(handler).not.toContain("input.settings.apiToken");
+    expect(handler).not.toContain("JSON.stringify(input");
   });
 });
