@@ -29,7 +29,7 @@ describe("shared cache", () => {
     expect(SHARED_CACHE_TTL_SECONDS).toBeGreaterThanOrEqual(60);
   });
   test("key prefix", () => {
-    expect(sharedCacheKey("rail")).toBe("shared:v1:rail");
+    expect(sharedCacheKey("zz-test-rail")).toBe("shared:v1:zz-test-rail");
   });
   test("malformed payload is miss", () => {
     expect(parseShared("nope")).toBeNull();
@@ -42,17 +42,17 @@ describe("shared cache", () => {
     const { kv, puts } = fakeKv();
     let calls = 0;
     const load = async () => { calls++; return { members: 5 }; };
-    expect(await sharedCached("rail", load, kv)).toEqual({ members: 5 });
-    expect(await sharedCached("rail", load, kv)).toEqual({ members: 5 });
+    expect(await sharedCached("zz-test-rail", load, kv)).toEqual({ members: 5 });
+    expect(await sharedCached("zz-test-rail", load, kv)).toEqual({ members: 5 });
     expect(calls).toBe(1);
     expect(puts[0].ttl).toBeGreaterThanOrEqual(60);
     clearSharedMemo();
-    expect(await sharedCached("rail", load, kv)).toEqual({ members: 5 });
+    expect(await sharedCached("zz-test-rail", load, kv)).toEqual({ members: 5 });
     expect(calls).toBe(1); // KV hit across isolates
   });
   test("fail-open without KV", async () => {
     clearSharedMemo();
-    expect(await sharedCached("categories", async () => [1, 2], null)).toEqual([1, 2]);
+    expect(await sharedCached("zz-test-categories", async () => [1, 2], null)).toEqual([1, 2]);
   });
 });
 
@@ -72,9 +72,9 @@ describe("Kontrak B shared cache hardening", () => {
       return { n: calls };
     };
     const [a, b, c] = await Promise.all([
-      sharedCached("tiers", load, kv),
-      sharedCached("tiers", load, kv),
-      sharedCached("tiers", load, kv),
+      sharedCached("zz-test-tiers", load, kv),
+      sharedCached("zz-test-tiers", load, kv),
+      sharedCached("zz-test-tiers", load, kv),
     ]);
     expect(calls).toBe(1);
     expect(a).toEqual(b);
@@ -91,7 +91,7 @@ describe("Kontrak B shared cache hardening", () => {
       },
     };
     const deferred: Promise<unknown>[] = [];
-    const value = await sharedCached("offers", async () => [1], kv,
+    const value = await sharedCached("zz-test-offers", async () => [1], kv,
       { waitUntil: (p) => deferred.push(p) });
     expect(value).toEqual([1]);
     expect(putDone).toBe(false);
@@ -105,11 +105,11 @@ describe("Kontrak B shared cache hardening", () => {
     (kv as SharedKv).delete = async (key) => { store.delete(key); };
     let calls = 0;
     const load = async () => ++calls;
-    expect(await sharedCached("tiers", load, kv)).toBe(1);
-    expect(await sharedCached("tiers", load, kv)).toBe(1);
-    await purgeShared(["tiers"], kv);
-    expect(store.has(sharedCacheKey("tiers"))).toBe(false);
-    expect(await sharedCached("tiers", load, kv)).toBe(2);
+    expect(await sharedCached("zz-test-tiers", load, kv)).toBe(1);
+    expect(await sharedCached("zz-test-tiers", load, kv)).toBe(1);
+    await purgeShared(["zz-test-tiers"], kv);
+    expect(store.has(sharedCacheKey("zz-test-tiers"))).toBe(false);
+    expect(await sharedCached("zz-test-tiers", load, kv)).toBe(2);
   });
   test("request memo: once per locals+key, failure does not poison", async () => {
     const locals = {};
