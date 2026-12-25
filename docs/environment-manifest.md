@@ -63,10 +63,15 @@ configuration, like prices and bank accounts.
 
 ## 3. Bindings (declared in `wrangler.jsonc`, same shape every environment)
 
-`DB` (D1), `MEDIA` (R2), `SESSION` + `MCP_SSO_KV` + `SEARCH_CACHE_KV`
-(KV), `EMDASH_ROOMS` (Durable Object + exports), cron `* * * * *`,
+`DB` (D1), `MEDIA` (R2), `SESSION` + `MCP_SSO_KV` + `SEARCH_CACHE_KV` + `OAUTH_KV`
+(KV; OAUTH_KV holds community MCP OAuth grants, one namespace per
+environment so staging tokens never work in production), `EMDASH_ROOMS` (Durable Object + exports), cron `* * * * *`,
 ratelimits `RL_WRITE/RL_LIKE/RL_UPLOAD/RL_SEARCH/RL_JOIN/
-RL_CHECK_ORDER/RL_CREATE_ORDER/RL_WEBHOOK`, cache, observability.
+RL_CHECK_ORDER/RL_CREATE_ORDER/RL_WEBHOOK/RL_ANALYTICS`, cache,
+observability. Community MCP: agents connect to
+`<BETTER_AUTH_URL>/api/community/mcp` (that exact URL is the OAuth
+resource/audience), sign in with Better Auth, approve consent;
+revoke in Profile → Connect your AI. No personal tokens.
 Env blocks do not inherit `durable_objects`/`exports`/`triggers`, so
 each environment declares them explicitly — the parity test compares
 the two blocks key by key.
@@ -133,7 +138,7 @@ hostname.
    (`--dry-run` prints the plan first; staging hostname defaults
    to `dev.<apex>`, override with `--staging-domain`). It creates
    or reuses by name, per environment: D1 database, R2 bucket,
-   SESSION/MCP_SSO_KV/SEARCH_CACHE_KV namespaces; writes worker
+   SESSION/MCP_SSO_KV/SEARCH_CACHE_KV/OAUTH_KV namespaces; writes worker
    names, resource IDs, routes and `BETTER_AUTH_URL` into
    `wrangler.jsonc`; keeps ratelimit namespaces disjoint between
    environments. Commit the rewritten `wrangler.jsonc`. Idempotent:

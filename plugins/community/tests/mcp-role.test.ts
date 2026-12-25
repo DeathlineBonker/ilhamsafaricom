@@ -74,7 +74,7 @@ describe("mcp role: capability table is the permission", () => {
     // execute directly; owner preview issues the confirm token.
     // Security-copy reason: owner-only grant/revoke + no approval
     // queue must be stated to the agent; exact sentence free.
-    expect(/only the community owner can grant or revoke tiers/i.test(s)).toBe(true);
+    expect(/only the community owner can do this/i.test(s)).toBe(true);
     expect(/executed:\s*true/.test(s)).toBe(true);
     expect(/nothing is queued for approval/i.test(s)).toBe(true);
     expect(s.match(/assertOwnerCaller\(c\)/g)).toHaveLength(1);
@@ -126,8 +126,8 @@ describe("mcp role: capability table is the permission", () => {
     expect(g).not.toContain("const user = ctx?.user");
     expect(g).not.toContain("role: 50");
     const access = src("plugins/community/src/mcp/access-token.ts");
-    expect(access).toContain("export async function resolveTokenCaller");
-    expect(access).toContain('door: "community-token"');
+    expect(access).toContain("export async function resolveMcpCaller");
+    expect(access).toContain('door: "community-oauth"');
     expect(access).toContain("membershipRoleNumber");
   });
 });

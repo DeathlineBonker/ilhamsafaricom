@@ -290,7 +290,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict(),
   create_category: z.object({
-    label: z.string().trim().min(1).max(60),
+    label: z.string().trim().min(1).max(40),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     gate_read_only: z.boolean().optional(),
@@ -426,6 +426,51 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     "module_id and/or before_lesson_id is required"),
   duplicate_course: z.object({ course_id: id, reason }).strict(),
   duplicate_lesson: z.object({ lesson_id: id, reason }).strict(),
+  // Fase 2 comprehensive staff tools.
+  get_community_settings: empty,
+  get_analytics_settings: empty,
+  list_payment_orders: z.object({
+    status: z.enum(["pending", "paid", "expired", "cancelled", "refunded"]).optional(),
+    search: z.string().trim().max(120).optional(),
+    page,
+  }).strict(),
+  upload_asset: z.object({
+    filename: z.string().trim().min(1).max(200),
+    mime: z.string().trim().min(1).max(100),
+    data_base64: z.string().min(1).max(70_000_000),
+    reason,
+  }).strict(),
+  update_community_settings: z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    description: z.string().trim().max(2000).optional(),
+    tagline: z.string().trim().max(150).optional(),
+    logo_url: z.string().trim().max(500).optional(),
+    cover_url: z.string().trim().max(500).optional(),
+    accent_color: z.string().trim().max(30).optional(),
+    welcome_message: z.string().trim().max(2000).optional(),
+    rules_pt: z.string().max(120000).optional(),
+    raid_mode: z.boolean().optional(),
+    watched_words: z.string().max(2000).optional(),
+    automod_enabled: z.boolean().optional(),
+    links: z.array(z.object({
+      label: z.string().trim().min(1).max(40),
+      url: z.string().trim().min(1).max(500),
+    }).strict()).max(10).optional(),
+    visibility: z.enum(["public", "private"]).optional(),
+    join_mode: z.enum(["open", "invite"]).optional(),
+    reason,
+  }).strict().refine(
+    (v) => Object.keys(v).some((k) => k !== "reason"),
+    "at least one setting is required"),
+  update_analytics_settings: z.object({
+    settings: z.record(z.string(), z.string().max(500)),
+    reason,
+  }).strict(),
+  payment_order_action: z.object({
+    action: z.enum(["mark-paid", "reject-proof", "cancel", "retry-fulfillment"]),
+    order_id: id,
+    reason,
+  }).strict(),
   // Stage 3: owner-sensitive, two-step. Payload is validated against
   // the per-action schema in sensitive.ts at preview and confirm.
   preview_sensitive_action: z.object({
@@ -475,6 +520,13 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   move_lesson: false,
   duplicate_course: false,
   duplicate_lesson: false,
+  get_community_settings: false,
+  get_analytics_settings: false,
+  list_payment_orders: false,
+  upload_asset: false,
+  update_community_settings: true,
+  update_analytics_settings: true,
+  payment_order_action: true,
   preview_sensitive_action: true,
   confirm_sensitive_action: true,
 };
@@ -541,8 +593,22 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Staff: duplicate a course with its modules and lessons (no member progress). The copy is always a draft with the same gate; publishing a paid-gated copy is owner-class via update_course.",
   duplicate_lesson:
     "Staff: duplicate a lesson at the end of the same course/module with the same gate and body. Lessons have no draft status, so the copy is visible exactly when the course is published and the reader passes the gate.",
+  get_community_settings:
+    "Staff: read community settings/personalization (name, description, tagline, logo, cover, links, rules, visibility) and your decision rights. Write scope required (staff read).",
+  get_analytics_settings:
+    "Owner only: read analytics provider configuration. Secret values are write-only and never returned; only set/not-set booleans come back.",
+  list_payment_orders:
+    "Staff: list payment desk orders (pending/paid/expired/cancelled/refunded), search, paged, with queues and your desk permissions. Refund is owner-only via preview_sensitive_action refund_order.",
+  upload_asset:
+    "Staff: upload a new asset (image/video/audio/PDF/office/ZIP) as base64 into the same media registry as the web upload door. Returns the media URL to use in courses, lessons and posts. SVG is rejected; type is verified from file content.",
+  update_community_settings:
+    "Staff: update community settings/personalization through the same Manage door as the web. Business settings and visibility/join-mode changes are owner decisions (visibility/join-mode also need the emailed confirmation); staff are rejected for those, operational settings are staff work.",
+  update_analytics_settings:
+    "Owner only: plug in or revoke analytics credentials (GA4/Meta/TikTok/Google Ads/GTM IDs and tokens) write-only through the same Manage door. Empty value turns a provider off; saved secrets are never returned. Editor/staff are rejected.",
+  payment_order_action:
+    "Staff: payment desk action on one order: mark-paid, reject-proof, cancel, or retry-fulfillment, inside your desk role (moderators may mark paid). Refund is not here: owner-only via preview_sensitive_action refund_order with confirm.",
   preview_sensitive_action:
-    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer are owner-only: staff are rejected. ban_member/mute_member/broadcast_announcement inside your capability execute immediately (staff ban permanent + broadcast, moderators ban up to 7 days / mute, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}. user_id is the target member, never the actor.",
+    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/export_members/set_member_role/refund_order are owner-only: staff are rejected. ban_member/mute_member/broadcast_announcement inside your capability execute immediately (staff ban permanent + broadcast, moderators ban up to 7 days / mute, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}. user_id is the target member, never the actor.",
   confirm_sensitive_action:
     "Owner only, step 2 of 2: execute the sensitive action bound to confirm_token from preview_sensitive_action. Single-use, expires in 10 minutes, bound to the same owner and payload; a failed execution consumes the token, preview again. Staff cannot confirm.",
 };
@@ -592,6 +658,11 @@ function toolRequires(name: string): Capability | "owner" | null {
   if (name === "moderate") return "moderation.queue";
   if (name === "preview_sensitive_action") return "member.ban";
   if (name === "confirm_sensitive_action") return "owner";
+  if (name === "get_analytics_settings"
+    || name === "update_analytics_settings") return "owner";
+  if (name === "get_community_settings" || name === "list_payment_orders"
+    || name === "upload_asset" || name === "update_community_settings"
+    || name === "payment_order_action") return "gate.view";
   if (name === "create_course" || name in staffReadHandlers
     || name in classroomWriteHandlers)
     return "classroom.manage";

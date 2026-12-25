@@ -42,6 +42,7 @@ import { auditMcp, rateGate } from "./write";
 export const SENSITIVE_ACTIONS = [
   "grant_tier", "revoke_tier", "ban_member", "mute_member",
   "broadcast_announcement", "upsert_plan_offer",
+  "export_members", "set_member_role", "refund_order",
 ] as const;
 export type SensitiveAction = (typeof SENSITIVE_ACTIONS)[number];
 
@@ -95,6 +96,21 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     offer_id: z.string().trim().min(1).max(120).optional(),
     reason,
   }).strict(),
+  export_members: z.object({
+    status: z.string().trim().max(40).optional(),
+    tier: z.enum(["standard", "premium", "vip"]).optional(),
+    reason: requiredReason,
+  }).strict(),
+  set_member_role: z.object({
+    user_id: id,
+    role: z.enum(["member", "moderator", "editor"]),
+    reason: requiredReason,
+  }).strict(),
+  refund_order: z.object({
+    order_id: id,
+    amount_idr: z.number().int().min(1).max(100_000_000).optional(),
+    reason: requiredReason,
+  }).strict(),
 };
 
 const durationLabel = (days: number | null | undefined) =>
@@ -131,6 +147,18 @@ async function validateAndSummarize(
       summary: `Set the ${p.tier} ${durationLabel(p.duration_days)} plan offer to ${formatIdr(p.price_idr)}${p.active === false ? " (inactive)" : ""}. This changes what members pay at checkout.`,
     };
   }
+  if (action === "export_members") {
+    return {
+      target: "members:export",
+      summary: `Export members${p.tier ? ` on ${p.tier}` : ""}${p.status ? ` with status ${p.status}` : ""} including email addresses. Reason: ${p.reason}`,
+    };
+  }
+  if (action === "refund_order") {
+    return {
+      target: `order:${p.order_id}`,
+      summary: `Refund order ${p.order_id}${p.amount_idr ? ` partially (${formatIdr(p.amount_idr)}, access stays)` : " in full (access revoked)"}. Manual refund: send the money back to the buyer manually. Reason: ${p.reason}`,
+    };
+  }
   // Member-targeted actions.
   const member = await memberDetail(p.user_id);
   if (!member) fail("NOT_FOUND", "Member not found.");
@@ -141,6 +169,12 @@ async function validateAndSummarize(
     return {
       target: `member:${p.user_id}`,
       summary: `Grant ${name} the ${p.tier} plan (${durationLabel(p.duration_days)}, mode ${p.mode ?? "scheduled"}). Current tier: ${member!.tier}. This is free paid access, no payment taken.`,
+    };
+  }
+  if (action === "set_member_role") {
+    return {
+      target: `member:${p.user_id}`,
+      summary: `Set ${name}'s team role to ${p.role}. Reason: ${p.reason}`,
     };
   }
   if (action === "revoke_tier") {
@@ -237,6 +271,28 @@ async function executeSensitive(
           ? { warning: "Post published, but the broadcast brake blocked the email." }
           : {}) };
     }
+    case "export_members": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "export", status: p.status, tier: p.tier, reason },
+        { id: c.userId, role: c.role }) as any;
+      return { count: out.count, csv: out.csv };
+    }
+    case "set_member_role": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("members",
+        { action: "set-role", user_id: p.user_id, role: p.role, reason },
+        { id: c.userId, role: c.role });
+      return { user_id: p.user_id, role: p.role, result: out };
+    }
+    case "refund_order": {
+      const { handleManageRoute } = await import("../manage-routes");
+      const out = await handleManageRoute("payment-desk",
+        { action: "refund", id: p.order_id,
+          refund_amount: p.amount_idr, refund_reason: reason },
+        { id: c.userId, role: c.role });
+      return { order_id: p.order_id, ...(out as object) };
+    }
     case "upsert_plan_offer": {
       const offers = await upsertOffer(
         { id: p.offer_id, tier: p.tier, duration_days: p.duration_days,
@@ -295,7 +351,7 @@ async function assertSensitiveCapability(
   // business.decide rows). Staff agent = rejected, not queued.
   if (!owner)
     fail("FORBIDDEN",
-      "Only the community owner can grant or revoke tiers and set plan prices. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
+      "Only the community owner can do this (tiers, plan prices, member export, team roles, refunds). Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
 }
 
 export const sensitiveHandlers = {

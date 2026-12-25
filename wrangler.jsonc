@@ -10,7 +10,7 @@
 	"name": "ilhamsafaricom-staging",
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
-	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
 	// Secret names (values live in GitHub Environment secrets, synced by
 	// the deploy workflows): BETTER_AUTH_SECRET, TURNSTILE_SITE_KEY,
 	// TURNSTILE_SECRET_KEY, EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (one
@@ -101,6 +101,8 @@
 				{ "binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1" },
 				{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
 				{ "binding": "SEARCH_CACHE_KV", "id": "93d23ec2b7564cea9ce7bf2201cba46c" },
+				// Community MCP OAuth grants (Workers OAuth Provider).
+				{ "binding": "OAUTH_KV", "id": "b4ac3034477b4421a5aa2e61c9c3dfb6" },
 			],
 		},
 		"production": {
@@ -166,6 +168,8 @@
 				{ "binding": "SESSION", "id": "663869ef2d97485197c8dfa473371b7c" },
 				{ "binding": "MCP_SSO_KV", "id": "76a0e969da1e4d80aff9873f0ecbe2bf" },
 				{ "binding": "SEARCH_CACHE_KV", "id": "dcb9dd7ec8f147c186fa522f4ffd8cdf" },
+				// Community MCP OAuth grants (Workers OAuth Provider).
+				{ "binding": "OAUTH_KV", "id": "554647593b644ff880c26dae30d10189" },
 			],
 		},
 	},

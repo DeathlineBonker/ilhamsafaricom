@@ -40,6 +40,9 @@ const STAGE1 = [
 const STAGE2 = [
   "moderate", "pin_post", "create_event", "create_course",
   "create_quest", "create_category", "create_announcement_draft",
+  "upload_asset", "update_community_settings",
+  "update_analytics_settings", "payment_order_action",
+  "get_community_settings", "get_analytics_settings", "list_payment_orders",
 ];
 const STAGE3 = ["preview_sensitive_action", "confirm_sensitive_action"];
 // Kontrak H §3d: no approval polling tools; agent in person's role.
@@ -62,8 +65,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(Object.keys(sensitiveHandlers).sort()).toEqual([...STAGE3].sort());
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(32);
-    expect(all).toHaveLength(54); // 22 member reads + 32 above
+    expect(tools).toHaveLength(39);
+    expect(all).toHaveLength(61); // 22 member reads + 39 above
     for (const tool of tools) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.input).toBe(
@@ -79,7 +82,7 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       expect(plugin, hostFn).not.toContain(hostFn);
   });
 
-  test("personal-token door: readOnly flags, capability handler decides", () => {
+  test("oauth door: readOnly flags, capability handler decides", () => {
     // No host permission floor: a personal token's scope
     // (read|write) plus the handler capability decide. Handlers
     // enforce active-member / moderation.queue / gate.view /
@@ -91,8 +94,8 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     for (const t of CLASSROOM_READ)
       expect(byName.get(t)?.readOnly, t).toBe(true);
     const endpoint = src("plugins/community/src/mcp/endpoint.ts");
-    expect(calls(endpoint).has("authenticateMcpToken")).toBe(true);
-    expect(/community:\$\{auth\.scope\}/.test(endpoint)).toBe(true);
+    expect(calls(endpoint).has("createMcpHandler")).toBe(true);
+    expect(/mcp:\$\{scope\}/.test(endpoint)).toBe(true);
   });
 
   test("destructive flags: publish/hide/confirm true, reversible false", () => {
@@ -224,7 +227,7 @@ describe("mcp write gates and audit", () => {
     expect(/logAdmin\(c\.userId, `mcp\.\$\{tool\}`/.test(w)).toBe(true);
     // 14 stage 1+2 + 14 classroom handlers each audit executed
     // writes; owner delete previews audit via confirmStep.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(28);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(32);
     expect(/via=mcp preview/.test(w)).toBe(true);
     expect(w).not.toContain("approval_requested");
     // Sensitive: in-role execute, owner preview, confirm audit.
@@ -281,6 +284,7 @@ describe("mcp sensitive two-step confirmation", () => {
     expect([...SENSITIVE_ACTIONS]).toEqual([
       "grant_tier", "revoke_tier", "ban_member", "mute_member",
       "broadcast_announcement", "upsert_plan_offer",
+      "export_members", "set_member_role", "refund_order",
     ]);
   });
 
@@ -327,28 +331,28 @@ describe("mcp sensitive two-step confirmation", () => {
 });
 
 describe("mcp token-scope defense", () => {
-  test("endpoint always supplies the personal token's scope", () => {
+  test("endpoint always supplies the oauth grant scope", () => {
     expect(tokenScopesFromCtx(
-      { tokenScopes: ["community:read"] })).toEqual(["community:read"]);
+      { tokenScopes: ["mcp:read"] })).toEqual(["mcp:read"]);
     expect(tokenScopesFromCtx(
-      { tokenScopes: ["community:write"] })).toEqual(["community:write"]);
+      { tokenScopes: ["mcp:write"] })).toEqual(["mcp:write"]);
     expect(tokenScopesFromCtx(null)).toBeNull();
     const endpoint = src("plugins/community/src/mcp/endpoint.ts");
-    expect(endpoint).toContain("tokenScopes: [`community:${auth.scope}`]");
+    expect(endpoint).toContain("tokenScopes: [`mcp:${scope}`]");
     // Read-scoped tokens are also refused write tools at the door,
     // before any handler runs.
-    expect(endpoint).toContain('auth.scope === "read" && !tool.readOnly');
+    expect(endpoint).toContain('scope === "write" || (t.readOnly && !t.privilegedRead)');
   });
 
-  test("community:read blocks every write level; community:write passes", () => {
+  test("mcp:read blocks every write level; mcp:write passes", () => {
     // Personal tokens carry community:write (all levels, handler
     // capability decides member vs staff vs owner) or
     // community:read (never writes, even for the owner).
     for (const level of ["member", "staff", "owner"] as const) {
       expect(() => assertWriteScope(
-        { tokenScopes: ["community:write"] }, level)).not.toThrow();
+        { tokenScopes: ["mcp:write"] }, level)).not.toThrow();
       expect(() => assertWriteScope(
-        { tokenScopes: ["community:read"] }, level)).toThrow();
+        { tokenScopes: ["mcp:read"] }, level)).toThrow();
     }
   });
 });
