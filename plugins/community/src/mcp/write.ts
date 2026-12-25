@@ -8,8 +8,8 @@
 // Every write is audit-logged as mcp.<tool> with detail via=mcp.
 import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "../capability";
 import {
-  createCourse, createLesson, createModule, deleteCourse, deleteLesson,
-  deleteModule, duplicateCourse, duplicateLesson, gateSetDetail,
+  bulkCourses, createCourse, createLesson, createModule, deleteCourse,
+  deleteLesson, deleteModule, duplicateCourse, duplicateLesson, gateSetDetail,
   getCourseAdmin, getLessonBody, getLessonWithCourse, listLessons,
   listLessonsAdmin, listModules, moveBefore, moveLessonModule,
   normalizeLessonBody, orderedLessons, renameModule, setGate,
@@ -20,8 +20,7 @@ import { effectiveGate, normalizeGateInput } from "../rules";
 import { updatePrefs } from "../email";
 import { createEvent, setRsvp } from "../events";
 import {
-  createCategory, createComment, createPost, listCategories, moderate,
-  setPinned, toggleLike,
+  createComment, createPost, listCategories, moderate, setPinned, toggleLike,
 } from "../feed";
 import { createQuest, submitQuest } from "../gamification";
 import { currentOwnerId, logAdmin } from "../store";
@@ -105,6 +104,66 @@ async function classroomGate(c: Caller, ctx: any): Promise<void> {
   await assertClassroomManagerCaller(c);
   assertWriteScope(ctx, "staff");
   await rateGate(c);
+}
+
+/** Category writes go through the SAME Manage categories door the
+ *  human panel uses (one owner, one door): gate authority, slug
+ *  clash rules, and the shared-cache purge all live there, so MCP
+ *  can never drift from Manage or leave a stale feed nav behind.
+ *  Domain refusals map to honest MCP codes: authority refusals
+ *  ("Only ...", "Team only.") are FORBIDDEN, everything else the
+ *  domain rejects (name clash, label without letters, ...) is
+ *  INVALID_INPUT with the domain's own message. */
+async function manageCategory(
+  c: Caller, body: Record<string, unknown>,
+): Promise<any> {
+  const { handleManageRoute } = await import("../manage-routes");
+  try {
+    return await handleManageRoute("categories", body,
+      { id: c.userId, role: c.role });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "";
+    if (/^(Only|Team)\b/.test(message)) fail("FORBIDDEN", message);
+    fail("INVALID_INPUT",
+      message && !message.startsWith("[")
+        ? message : "Category input is invalid.");
+  }
+}
+
+const CATEGORY_KINDS = ["feed", "course", "quest"] as const;
+
+/** One category by id across every kind, read through the Manage
+ *  list door; null when no kind holds it. */
+async function findCategory(c: Caller, categoryId: string): Promise<any | null> {
+  for (const kind of CATEGORY_KINDS) {
+    const categories = await manageCategory(c, { action: "list", kind });
+    const found = (categories as any[]).find((cat) => cat.id === categoryId);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Course taxonomy references resolve BEFORE the domain write, so a
+ *  bad prerequisite/topic id fails with NOT_FOUND and zero partial
+ *  write (the domain checks topics after the course row lands).
+ *  The domain still owns the rules; this only pre-resolves ids
+ *  through the same doors (course admin read, Manage topic list). */
+async function assertCourseTaxonomy(
+  c: Caller, input: any, selfCourseId?: string,
+): Promise<void> {
+  if (input.prerequisite_course_id) {
+    if (input.prerequisite_course_id === selfCourseId)
+      fail("INVALID_INPUT", "A course cannot be its own prerequisite.");
+    await requireCourse(input.prerequisite_course_id);
+  }
+  const topicIds: string[] = input.category_ids ?? [];
+  if (topicIds.length) {
+    const topics = await manageCategory(c,
+      { action: "list", kind: "course" }) as any[];
+    const known = new Set(topics.map((t) => t.id));
+    const missing = topicIds.find((id) => !known.has(id));
+    if (missing) fail("NOT_FOUND", `Topic not found: ${missing}`);
+  }
 }
 
 // ---------- Stage 1: member writes (permission content:read) ----------
@@ -252,6 +311,7 @@ export const staffWriteHandlers = {
   async create_course(c: Caller, input: any, ctx: any) {
     await classroomGate(c, ctx);
     await assertGateAuthority(c, input);
+    await assertCourseTaxonomy(c, input);
     const out = await createCourse({
       title: input.title,
       description: input.description ?? "",
@@ -259,9 +319,19 @@ export const staffWriteHandlers = {
       gate_tier: input.gate_tier,
       cover_url: input.cover_url ?? "",
       status: input.status ?? "draft",
+      outcome: input.outcome,
+      prerequisite_course_id: input.prerequisite_course_id,
+      bloom: input.bloom,
+      category_ids: input.category_ids,
     });
     await auditMcp(c, "create_course", `course:${out.id}`, reasonOf(input));
-    return { ok: true, ...out, status: input.status ?? "draft" };
+    return { ok: true, ...out, status: input.status ?? "draft",
+      ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
+      ...(input.prerequisite_course_id !== undefined
+        ? { prerequisite_course_id: input.prerequisite_course_id } : {}),
+      ...(input.bloom !== undefined ? { bloom: input.bloom } : {}),
+      ...(input.category_ids !== undefined
+        ? { category_ids: input.category_ids } : {}) };
   },
 
   async create_quest(c: Caller, input: any, ctx: any) {
@@ -275,14 +345,77 @@ export const staffWriteHandlers = {
 
   async create_category(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
-    await assertGateAuthority(c, input);
-    const categories = await createCategory(
-      input.label,
-      { gate_tier: input.gate_tier, gate_level: input.gate_level,
-        gate_read_only: input.gate_read_only },
-      c.userId, reasonOf(input));
+    // Gate authority is a feed-category decision only: course/quest
+    // topics are labels and the domain ignores gate fields for them
+    // (the course/quest gate is the one access system), exactly as
+    // the Manage door treats them.
+    if (!input.kind || input.kind === "feed")
+      await assertGateAuthority(c, input);
+    const categories = await manageCategory(c, {
+      action: "create", label: input.label, kind: input.kind,
+      gate_tier: input.gate_tier, gate_level: input.gate_level,
+      gate_read_only: input.gate_read_only, reason: reasonOf(input),
+    });
     await auditMcp(c, "create_category", `category:${input.label}`, reasonOf(input));
     return { ok: true, categories };
+  },
+
+  async rename_category(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const existing = await findCategory(c, input.category_id);
+    if (!existing) fail("NOT_FOUND", "Category not found.");
+    const categories = await manageCategory(c, {
+      action: "rename", id: existing.id, label: input.label,
+      reason: reasonOf(input),
+    });
+    await auditMcp(c, "rename_category", `category:${existing.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, category_id: existing.id,
+      kind: existing.kind, label: input.label, categories };
+  },
+
+  async reorder_category(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const existing = await findCategory(c, input.category_id);
+    if (!existing) fail("NOT_FOUND", "Category not found.");
+    const before = await manageCategory(c,
+      { action: "list", kind: existing.kind }) as any[];
+    const indexBefore = before.findIndex((cat) => cat.id === existing.id);
+    const categories = await manageCategory(c, {
+      action: "reorder", id: existing.id, direction: input.direction,
+      reason: reasonOf(input),
+    }) as any[];
+    const indexAfter = categories.findIndex((cat) => cat.id === existing.id);
+    await auditMcp(c, "reorder_category", `category:${existing.id}`,
+      reasonOf(input));
+    // moved is honest: at the edge of its kind the domain no-ops
+    // and the position does not change.
+    return { ok: true, executed: true, category_id: existing.id,
+      kind: existing.kind, direction: input.direction,
+      moved: indexAfter !== indexBefore, categories };
+  },
+
+  async delete_category(c: Caller, input: any, ctx: any) {
+    await staffGate(c, ctx);
+    const existing = await findCategory(c, input.category_id);
+    if (!existing) fail("NOT_FOUND", "Category not found.");
+    // Deleting a paid/level-gated or read-only category removes an
+    // access decision: owner-only. The owner always confirms a
+    // delete; staff delete an ordinary category directly in role.
+    const ownerOnly = gateNeedsOwnerConfirm(existing)
+      || !!existing.gate_read_only;
+    const preview = await confirmStep(c, "delete_category", input,
+      `category:${existing.id}`,
+      `Delete ${existing.kind} category "${existing.label}" (gate ${existing.gate_tier ?? "free"} level ${existing.gate_level ?? 0}${existing.gate_read_only ? ", read-only" : ""}). Posts in it become uncategorized; course/quest assignments and moderator assignments for it are removed. This cannot be undone.`,
+      ownerOnly);
+    if (preview) return preview;
+    const categories = await manageCategory(c, {
+      action: "delete", id: existing.id, reason: reasonOf(input),
+    });
+    await auditMcp(c, "delete_category", `category:${existing.id}`,
+      reasonOf(input));
+    return { ok: true, executed: true, category_id: existing.id,
+      kind: existing.kind, deleted: true, categories };
   },
 
   async publish_announcement(c: Caller, input: any, ctx: any) {
@@ -481,7 +614,7 @@ const gateFieldsPresent = (input: any) =>
   || input.gate_mode !== undefined;
 
 /** Normalized gate from tool input, or null when no gate change. */
-function gateChange(input: any, target: "course" | "lesson") {
+function gateChange(input: any, target: "course" | "module" | "lesson") {
   if (!gateFieldsPresent(input)) return null;
   return normalizeGateInput(target, {
     gate_tier: input.gate_tier, gate_level: input.gate_level,
@@ -512,12 +645,14 @@ function assertCoursePtValid(input: any): void {
   }
 }
 
-/** Destructive-owner confirm step (deletes only). Returns a
- *  preview result when nothing has executed yet, or null to execute
- *  now. Staff deleting free/member content execute directly in
- *  their role (no token); paid/level-gated deletes are owner-only
- *  (staff rejected, not queued); the owner always confirms a
- *  delete with a single-use 10-minute token. */
+/** Destructive/mass-owner confirm step (deletes, bulk course
+ *  actions, category delete). Returns a preview result when
+ *  nothing has executed yet, or null to execute now. Staff acting
+ *  on free/member content execute directly in their role (no
+ *  token); touching paid/level-gated content is owner-only (staff
+ *  rejected, not queued); the owner always confirms with a
+ *  single-use 10-minute token — bulk publish/unpublish included,
+ *  not only delete. */
 async function confirmStep(
   c: Caller, tool: string, input: any, target: string,
   summary: string, ownerOnly: boolean,
@@ -525,7 +660,7 @@ async function confirmStep(
   const owner = await isOwnerCaller(c);
   if (ownerOnly && !owner)
     fail("FORBIDDEN",
-      "Only the community owner can delete paid/level-gated content. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
+      "Only the community owner can do this to paid/level-gated content. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
   if (!owner) return null;
   const { confirm_token: token, ...payload } = input;
   if (!token) {
@@ -546,6 +681,7 @@ export const classroomWriteHandlers = {
     await classroomGate(c, ctx);
     const existing = await requireCourse(input.course_id);
     assertCoursePtValid(input);
+    await assertCourseTaxonomy(c, input, existing.id);
     const statusChange = input.status !== undefined
       && input.status !== existing.status;
     // Publish/unpublish of a paid/level-gated course is an owner
@@ -563,6 +699,12 @@ export const classroomWriteHandlers = {
           ? undefined : (existing.description_pt ?? undefined)),
       cover_url: input.cover_url ?? existing.cover_url,
       status: input.status,
+      // Taxonomy: undefined keeps the stored value, explicit
+      // null/"" clears it (domain semantics, forwarded as-is).
+      outcome: input.outcome,
+      prerequisite_course_id: input.prerequisite_course_id,
+      bloom: input.bloom,
+      category_ids: input.category_ids,
     });
     await auditMcp(c, "update_course", `course:${existing.id}`, reasonOf(input));
     return { ok: true, executed: true,
@@ -601,6 +743,51 @@ export const classroomWriteHandlers = {
     await auditMcp(c, "set_lesson_gate", `lesson:${found.lesson.id}`,
       reasonOf(input), `via=mcp ${gateSetDetail("lesson", out)}`);
     return { ok: true, executed: true, ...out };
+  },
+
+  async set_module_gate(c: Caller, input: any, ctx: any) {
+    await classroomGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const mod = await requireModule(course.id, input.module_id);
+    const apply = input.apply_to_children === true;
+    let gate = gateChange(input, "module");
+    let gateInput = {
+      gate_tier: input.gate_tier, gate_level: input.gate_level,
+      gate_mode: input.gate_mode,
+    };
+    if (!gate) {
+      // Apply-only call: re-apply the module's current custom gate
+      // to its lessons. Without a gate change and without a custom
+      // module gate there is nothing honest to apply.
+      if (!apply || mod.gate_mode !== "custom")
+        fail("INVALID_INPUT",
+          "Pass gate_tier, gate_level, or gate_mode to set the module gate (apply_to_children alone only re-applies an existing custom module gate).");
+      gateInput = { gate_tier: mod.gate_tier ?? undefined,
+        gate_level: mod.gate_level ?? 0, gate_mode: "custom" };
+      gate = gateChange(gateInput, "module")!;
+    }
+    // Owner-class mirrors set_lesson_gate, widened for the module
+    // chain: the effective gate now (course -> module) is
+    // paid/level, OR the new gate is free/paid/level, OR applying
+    // would overwrite a lesson's custom free/paid/level gate.
+    const effective = effectiveGate([course, mod]);
+    let ownerOnly = gateNeedsOwnerConfirm(
+        { gate_tier: effective.tier, gate_level: effective.level })
+      || gateSetNeedsOwnerConfirm(gate!);
+    if (!ownerOnly && apply) {
+      const lessons = (await listLessonsAdmin(course.id))
+        .filter((l) => l.module_id === mod.id);
+      ownerOnly = lessons.some((l) => l.gate_mode === "custom"
+        && gateSetNeedsOwnerConfirm(l));
+    }
+    if (ownerOnly)
+      await assertOwnerClass(c, "set a paid/level/free access gate");
+    const out = await setGate("module", mod.id, gateInput, apply);
+    await auditMcp(c, "set_module_gate", `module:${mod.id}`,
+      reasonOf(input),
+      `via=mcp ${gateSetDetail("module", out, out.children_updated)}`);
+    return { ok: true, executed: true, course_id: course.id,
+      module_id: mod.id, apply_to_children: apply, ...out };
   },
 
   async create_module(c: Caller, input: any, ctx: any) {
@@ -660,6 +847,7 @@ export const classroomWriteHandlers = {
       body: input.body,
       body_pt: input.body_pt,
       video_url: input.video_url,
+      bloom: input.bloom,
     });
     if (gate)
       await setGate("lesson", out.id, {
@@ -669,6 +857,7 @@ export const classroomWriteHandlers = {
     await auditMcp(c, "create_lesson", `lesson:${out.id}`, reasonOf(input));
     return { ok: true, executed: true, lesson_id: out.id,
       course_id: course.id, module_id: input.module_id ?? null,
+      ...(input.bloom !== undefined ? { bloom: input.bloom } : {}),
       ...(gate ? { gate } : {}) };
   },
 
@@ -702,6 +891,9 @@ export const classroomWriteHandlers = {
       module_id: input.module_id !== undefined
         ? (input.module_id ?? undefined)
         : (found.lesson.module_id ?? undefined),
+      // Bloom: undefined keeps the stored level, explicit null
+      // clears it (domain semantics, forwarded as-is).
+      bloom: input.bloom,
     });
     if (gate)
       await setGate("lesson", found.lesson.id, {
@@ -714,6 +906,7 @@ export const classroomWriteHandlers = {
       course_id: found.course.id,
       module_id: input.module_id !== undefined
         ? input.module_id : found.lesson.module_id,
+      ...(input.bloom !== undefined ? { bloom: input.bloom } : {}),
       ...(gate ? { gate } : {}) };
   },
 
@@ -802,6 +995,73 @@ export const classroomWriteHandlers = {
     return { ok: true, executed: true, lesson_id: found.lesson.id,
       course_id: found.course.id, module_id: destination ?? null,
       before_lesson_id: input.before_lesson_id ?? null };
+  },
+
+  async move_course(c: Caller, input: any, ctx: any) {
+    await classroomGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const beforeId: string | null = input.before_course_id ?? null;
+    if (beforeId === course.id)
+      fail("INVALID_INPUT", "before_course_id cannot be the course itself.");
+    if (beforeId) await requireCourse(beforeId);
+    const out = await moveBefore("course", course.id, beforeId);
+    await auditMcp(c, "move_course", `course:${course.id}`,
+      reasonOf(input),
+      `via=mcp before=${beforeId ?? "end"} moved=${out.moved}`);
+    return { ok: true, executed: true, course_id: course.id,
+      before_course_id: beforeId, moved: out.moved };
+  },
+
+  async move_module(c: Caller, input: any, ctx: any) {
+    await classroomGate(c, ctx);
+    const course = await requireCourse(input.course_id);
+    const mod = await requireModule(course.id, input.module_id);
+    const beforeId: string | null = input.before_module_id ?? null;
+    if (beforeId === mod.id)
+      fail("INVALID_INPUT", "before_module_id cannot be the module itself.");
+    // The before module must exist in the SAME course; a module
+    // from another course is not found in this one.
+    if (beforeId) await requireModule(course.id, beforeId);
+    const out = await moveBefore("module", mod.id, beforeId, course.id);
+    await auditMcp(c, "move_module", `module:${mod.id}`,
+      reasonOf(input),
+      `via=mcp before=${beforeId ?? "end"} moved=${out.moved}`);
+    return { ok: true, executed: true, course_id: course.id,
+      module_id: mod.id, before_module_id: beforeId, moved: out.moved };
+  },
+
+  async bulk_courses(c: Caller, input: any, ctx: any) {
+    await classroomGate(c, ctx);
+    const ids: string[] = [...new Set<string>(input.course_ids ?? [])];
+    if (!ids.length)
+      fail("INVALID_INPUT", "course_ids must name at least one course.");
+    // Resolve EVERY id first: one missing course fails the whole
+    // call with NOT_FOUND and zero execution, never a partial bulk.
+    const courses = [];
+    for (const id of ids) courses.push(await requireCourse(id));
+    // Touching a paid/level-gated course in bulk is owner-only;
+    // the owner confirms EVERY bulk action (publish and unpublish
+    // included, not only delete); staff bulk free/member courses
+    // directly in their role.
+    const ownerOnly = courses.some((course) => gateNeedsOwnerConfirm(course));
+    const titles = courses.slice(0, 10)
+      .map((course) => `"${course.title}"`).join(", ");
+    const more = courses.length > 10
+      ? ` and ${courses.length - 10} more` : "";
+    const verb = input.action === "delete" ? "Delete"
+      : input.action === "publish" ? "Publish" : "Unpublish";
+    const preview = await confirmStep(c, "bulk_courses", input,
+      `courses:${ids.join(",")}`,
+      `${verb} ${courses.length} course(s): ${titles}${more}.${input.action === "delete"
+        ? " Their modules, lessons, and member progress are deleted too. This cannot be undone."
+        : ""}`,
+      ownerOnly);
+    if (preview) return preview;
+    const out = await bulkCourses(ids, input.action);
+    await auditMcp(c, "bulk_courses", `courses:${ids.join(",")}`,
+      reasonOf(input), `via=mcp action=${input.action} count=${out.count}`);
+    return { ok: true, executed: true, action: input.action,
+      course_ids: ids, count: out.count };
   },
 
   async duplicate_course(c: Caller, input: any, ctx: any) {

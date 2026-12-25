@@ -1732,6 +1732,9 @@ export const classroomInputSchema = z.object({
   // Stage 3: admin list search/filter/pagination, drag reorder, bulk.
   search: z.string().trim().max(200).optional(),
   tier: z.enum(TIER_SLOTS).optional(),
+  // Fase 2: server-side topic filter for the admin course list
+  // (category id, kind='course'); kills the per-page client filter.
+  topic_id: z.string().max(80).optional(),
   // Grant picker: annotate member_has_access for this member.
   user_id: z.string().max(80).optional(),
   page: z.number().int().min(1).max(100000).optional(),

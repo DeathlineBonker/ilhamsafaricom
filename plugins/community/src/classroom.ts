@@ -517,7 +517,7 @@ export async function deleteCourse(id: string): Promise<{ id: string; deleted: t
 
 // Admin list (Stage 3): server-side search + status/tier filter + pagination.
 export interface CourseAdminQuery {
-  search?: string; status?: string; tier?: string; page?: number; page_size?: number;
+  search?: string; status?: string; tier?: string; topic_id?: string; page?: number; page_size?: number;
   /** Grant-picker summary: no description_pt payload (title/gate/
    *  status/lesson_count only are rendered there). Server search +
    *  page already apply, so course 101+ is reachable by searching. */
@@ -547,6 +547,16 @@ export function courseAdminWhere(q: CourseAdminQuery): { where: string; binds: u
   if (q.tier) {
     if (q.tier === "standard") clauses.push(standardGateSqlClause("c.gate_tier"));
     else { clauses.push("c.gate_tier = ?"); binds.push(q.tier); }
+  }
+  if (q.topic_id) {
+    // Fase 2: topic filter server-side (one taxonomy, kind='course'),
+    // so pagination/total count the filtered set — the old per-page
+    // client filter in Manage is dead.
+    clauses.push(`EXISTS (SELECT 1 FROM community_category_assignments a
+       JOIN community_categories cat ON cat.id = a.category_id AND cat.kind = 'course'
+      WHERE a.community_id = c.community_id AND a.target_kind = 'course'
+        AND a.target_id = c.id AND a.category_id = ?)`);
+    binds.push(q.topic_id);
   }
   return { where: clauses.join(" AND "), binds };
 }

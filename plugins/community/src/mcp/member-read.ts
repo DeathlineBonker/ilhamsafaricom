@@ -1,7 +1,9 @@
 // MCP member read tools (Contract 1): thin handlers over existing domain
 // functions. Gates mirror the web pages exactly; sensitive fields are
 // filtered in guard.ts. No handler here writes data or auto-joins.
-import { COMMUNITY_PATH, coursePath, postPath } from "../constants";
+import {
+  COMMUNITY_PATH, coursePath, lessonPath, modulePath, postPath,
+} from "../constants";
 import {
   addToCalendarLinks, directoryRoleLabel, gateForResource, gateLabel, levelForPoints,
   planBenefitLines, resolveEffectiveGate, resolveGate, soldPlanSlots,
@@ -15,7 +17,7 @@ import { listCategories, listComments, listPosts, getPost } from "../feed";
 import {
   getCourse, getCourseAdmin, getLessonBody, getLessonWithCourse,
   listCourses, listCoursesAdminPage, listLessons, listLessonsAdmin,
-  listModules, orderedLessons, searchCourses,
+  listModules, orderedLessons, searchCourses, searchResources,
 } from "../classroom";
 import { eventForViewer, listEvents } from "../events";
 import {
@@ -31,7 +33,7 @@ import { checkRateLimit, getEnv } from "../ratelimit";
 import { getLevelConfig, viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
-  assertClassroomManagerCaller,
+  assertClassroomManagerCaller, assertStaffCaller,
   fail, gateActor, portableOrNull, postAllowed, publicComment, publicCourse, publicEvent, publicEvents,
   publicLesson, publicMember, publicPost, type Caller,
 } from "./guard";
@@ -224,7 +226,11 @@ export const memberReadHandlers = {
     return {
       ok: true,
       course: publicCourse(course!, c),
-      modules: modules.map((m) => ({ id: m.id, course_id: m.course_id, title: m.title })),
+      modules: modules.map((m, i) => ({
+        id: m.id, course_id: m.course_id, title: m.title,
+        gate_tier: m.gate_tier ?? null, gate_level: m.gate_level ?? 0,
+        gate_mode: m.gate_mode ?? "inherit", position: i + 1,
+      })),
       lessons: slice.map((lesson) => {
         const i = orderIndex.get(lesson.id) ?? 0;
         return {
@@ -261,6 +267,7 @@ export const memberReadHandlers = {
       course_title: course.title,
       module_id: lesson.module_id,
       title: lesson.title,
+      bloom: lesson.bloom ?? null,
       gate: gate.gate,
       gate_label: gateLabel(gate.gate),
       allowed: gate.allowed,
@@ -479,11 +486,64 @@ export const memberReadHandlers = {
         path: COMMUNITY_PATH,
       };
     }
-    if (input.target_type === "course") {
-      const course = await getCourse(String(input.id), c.userId);
-      if (!course) fail("NOT_FOUND", "Course not found.");
-      const path = coursePath(course!.id);
-      return { ok: true, target_type: "course", id: course!.id, title: course!.title, url: absolute(path), path };
+    if (input.target_type === "course"
+      || input.target_type === "module"
+      || input.target_type === "lesson") {
+      const target = input.target_type as "course" | "module" | "lesson";
+      const notFound = `${target[0].toUpperCase()}${target.slice(1)} not found.`;
+      // Member sees published courses only; staff may share a draft
+      // course/module/lesson link. A course the caller may not see
+      // is NOT_FOUND with no title leaked, whatever the target.
+      const courseId = target === "course"
+        ? input.id ?? input.course_id
+        : input.course_id;
+      // Lesson id alone resolves its course (schema: course_id is
+      // required only for module); visibility is checked before
+      // any title leaves, same published-or-staff rule.
+      if (target === "lesson" && !courseId) {
+        const found = await getLessonWithCourse(
+          String(input.id ?? input.lesson_id ?? ""));
+        if (!found
+          || (found!.course.status !== "published" && !c.staff))
+          fail("NOT_FOUND", notFound);
+        const path = lessonPath(found!.course.id, found!.lesson.id);
+        return { ok: true, target_type: "lesson", id: found!.lesson.id,
+          title: found!.lesson.title, course_id: found!.course.id,
+          course_title: found!.course.title,
+          course_status: found!.course.status,
+          module_id: found!.lesson.module_id,
+          url: absolute(path), path };
+      }
+      if (!courseId) fail("NOT_FOUND", notFound);
+      const course = (await getCourse(String(courseId), c.userId))
+        ?? (c.staff ? await getCourseAdmin(String(courseId)) : null);
+      if (!course) fail("NOT_FOUND", notFound);
+      if (target === "course") {
+        const path = coursePath(course!.id);
+        return { ok: true, target_type: "course", id: course!.id,
+          title: course!.title, course_id: course!.id,
+          course_status: course!.status, url: absolute(path), path };
+      }
+      if (target === "module") {
+        const moduleId = String(input.id ?? input.module_id ?? "");
+        const mod = (await listModules(course!.id))
+          .find((m) => m.id === moduleId);
+        if (!mod) fail("NOT_FOUND", notFound);
+        const path = modulePath(course!.id, mod!.id);
+        return { ok: true, target_type: "module", id: mod!.id,
+          title: mod!.title, course_id: course!.id,
+          course_title: course!.title, course_status: course!.status,
+          url: absolute(path), path };
+      }
+      const lessonId = String(input.id ?? input.lesson_id ?? "");
+      const lesson = (await listLessons(course!.id, c.userId))
+        .find((l) => l.id === lessonId);
+      if (!lesson) fail("NOT_FOUND", notFound);
+      const path = lessonPath(course!.id, lesson!.id);
+      return { ok: true, target_type: "lesson", id: lesson!.id,
+        title: lesson!.title, course_id: course!.id,
+        course_title: course!.title, course_status: course!.status,
+        module_id: lesson!.module_id, url: absolute(path), path };
     }
     const post = await visiblePost(c, String(input.id));
     const path = postPath(post.slug ?? post.id);
@@ -508,6 +568,11 @@ export function adminCourse(course: Awaited<ReturnType<typeof getCourseAdmin>>) 
     description: c.description,
     description_pt: portableOrNull(c.description_pt),
     cover_url: c.cover_url,
+    outcome: c.outcome ?? "",
+    prerequisite_course_id: c.prerequisite_course_id ?? null,
+    bloom: c.bloom ?? null,
+    topics: c.topics ?? [],
+    has_preview: Boolean(c.has_preview),
     gate_tier: c.gate_tier ?? "member",
     gate_level: c.gate_level ?? 0,
     gate_mode: c.gate_mode ?? "custom",
@@ -525,6 +590,7 @@ export const staffReadHandlers = {
       search: input.search ?? input.q,
       status: input.status,
       tier: input.tier ?? input.gate_tier,
+      topic_id: input.topic_id,
       page: input.page,
       page_size: input.page_size,
     });
@@ -543,28 +609,40 @@ export const staffReadHandlers = {
     await assertClassroomManagerCaller(c);
     const course = await getCourseAdmin(input.course_id);
     if (!course) fail("NOT_FOUND", "Course not found.");
-    const [modules, lessons] = await Promise.all([
+    const search = typeof input.search === "string" && input.search.trim()
+      ? String(input.search) : undefined;
+    // Search narrows only the displayed lesson slice (lessons_total
+    // counts matches); the full list still backs reading_order_ids,
+    // module lesson_count, and each match's reading-order position.
+    // With search the full list is summary-only — bodies ride only
+    // on the matched rows.
+    const [modules, lessons, matched] = await Promise.all([
       listModules(course!.id),
-      listLessonsAdmin(course!.id, { includeBody: true }),
+      listLessonsAdmin(course!.id, { includeBody: !search }),
+      search
+        ? listLessonsAdmin(course!.id, { includeBody: true, search })
+        : Promise.resolve(null),
     ]);
     const ordered = orderedLessons(modules, lessons);
+    const shown = matched ? orderedLessons(modules, matched) : ordered;
     // Lessons paged (phase 3): full body_pt per lesson is the
     // payload that must not grow unbounded. reading_order_ids
     // stays complete (ids only) so reorder_lessons still works
     // in one call without paging through bodies.
     const { slice, total, page, pages: lessonPages, per_page, has_next } =
-      pageSlice(ordered, input);
+      pageSlice(shown, input);
     const positionOf = new Map(ordered.map((l, i) => [l.id, i + 1]));
     return {
       ok: true,
       course: adminCourse(course),
-      modules: modules.map((m) => ({
+      modules: modules.map((m, i) => ({
         id: m.id,
         course_id: m.course_id,
         title: m.title,
         gate_tier: m.gate_tier ?? null,
         gate_level: m.gate_level ?? 0,
         gate_mode: m.gate_mode ?? "inherit",
+        position: i + 1,
         lesson_count: lessons.filter((l) => l.module_id === m.id).length,
       })),
       reading_order_ids: ordered.map((l) => l.id),
@@ -577,6 +655,7 @@ export const staffReadHandlers = {
           course_id: l.course_id,
           module_id: l.module_id,
           title: l.title,
+          bloom: l.bloom ?? null,
           body: pt ? portableToPlain(pt) : "",
           body_pt: pt,
           video_url: l.video_url ?? "",
@@ -590,6 +669,52 @@ export const staffReadHandlers = {
       lessons_pages: lessonPages, lessons_per_page: per_page,
       lessons_has_next: has_next,
     };
+  },
+
+  // Mention/resource picker search (Fase 2): the same domain search
+  // the Manage resource picker uses, classroom managers only.
+  // Domain hits carry hasMore per row; MCP maps it to one envelope
+  // has_more and absolutizes href into url (path keeps the href).
+  async search_resources(c: Caller, input: any, ctx: any) {
+    await assertClassroomManagerCaller(c);
+    const rl = await checkRateLimit(await getEnv(), "search", `user:${c.userId}`);
+    if (!rl.success)
+      fail("RATE_LIMITED", "Too many searches. Please wait a moment and try again.");
+    const search = String(input?.search ?? "").trim().slice(0, 100);
+    const limit = Math.min(50, Math.max(1,
+      Math.floor(input?.limit ?? 20) || 20));
+    const hits = await searchResources(search, { limit });
+    const absolute = (path: string) =>
+      typeof ctx?.url === "function" ? ctx.url(path) : path;
+    return {
+      ok: true,
+      search,
+      limit,
+      has_more: hits.some((h) => h.hasMore),
+      resources: hits.map(({ hasMore: _hasMore, href, ...hit }) => ({
+        ...hit, path: href, url: absolute(href),
+      })),
+    };
+  },
+
+  // Admin category list (Fase 2): through the Manage categories
+  // door (kind feed/course/quest), staff only; search filters
+  // label/slug here, paging reuses pageSlice like list_categories.
+  async list_categories_admin(c: Caller, input: any) {
+    assertStaffCaller(c);
+    const kind = input?.kind ?? null;
+    const { handleManageRoute } = await import("../manage-routes");
+    const kinds = kind ? [kind] : ["feed", "course", "quest"];
+    const rows = (await Promise.all(kinds.map((k) =>
+      handleManageRoute("categories", { action: "list", kind: k },
+        { id: c.userId, role: c.role }) as Promise<any[]>))).flat();
+    const q = String(input?.search ?? "").trim().toLowerCase();
+    const filtered = q
+      ? rows.filter((r) => String(r.label ?? "").toLowerCase().includes(q)
+          || String(r.slug ?? "").toLowerCase().includes(q))
+      : rows;
+    const { slice, ...meta } = pageSlice(filtered, input);
+    return { ok: true, kind, categories: slice, ...meta };
   },
 };
 

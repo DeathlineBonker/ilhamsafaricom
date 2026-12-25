@@ -7,8 +7,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { can, canRoleNumber } from "../src/capability";
-import { CONFIRM_TTL_MS } from "../src/mcp/guard";
-import { communityTools } from "../src/mcp/tools";
+import { CONFIRM_TTL_MS, type Caller } from "../src/mcp/guard";
+import {
+  communityTools, toolVisibleToCaller, writeSchemas,
+} from "../src/mcp/tools";
 import {
   MANAGE_ROUTES, handleManageRoute,
 } from "../src/manage-routes";
@@ -64,10 +66,10 @@ describe("mcp role: capability table is the permission", () => {
   test("outside role = rejected, not queued (gate/grant/price/ban/broadcast)", () => {
     const w = write();
     // Gated create_* and owner-class classroom steps reject staff.
-    expect(w).toContain("async function assertGateAuthority");
-    expect(w).toContain("async function assertOwnerClass");
+    expect(w.includes("async function assertGateAuthority")).toBe(true);
+    expect(w.includes("async function assertOwnerClass")).toBe(true);
     expect(w.match(/await assertGateAuthority\(c, input\)/g)).toHaveLength(4);
-    expect(w).toContain("rejected, not queued");
+    expect(w.includes("rejected, not queued")).toBe(true);
     expect(w).not.toContain("requires_owner_approval");
     const s = sensitive();
     // Grant/revoke/offer owner-only; ban/mute/broadcast in-role
@@ -93,15 +95,41 @@ describe("mcp role: capability table is the permission", () => {
   test("confirm-token: destructive-owner only, single-use, 10 minutes", () => {
     expect(CONFIRM_TTL_MS).toBe(10 * 60 * 1000);
     const w = write();
-    // confirmStep is wired to deletes only.
+    // Fase 2: confirmStep also brakes bulk course actions (every
+    // action, publish/unpublish included) and category delete.
     const confirmCalls = [...w.matchAll(/confirmStep\(c, "(\w+)"/g)]
       .map((m) => m[1]);
     expect(confirmCalls.sort()).toEqual(
-      ["delete_course", "delete_lesson", "delete_module"]);
+      ["bulk_courses", "delete_category", "delete_course",
+        "delete_lesson", "delete_module"]);
+    // Bulk: owner-only iff ANY target is paid/level-gated; every
+    // id resolves before the preview, so a missing course fails
+    // the whole call with zero execution (no partial bulk).
+    const bulk = w.slice(w.indexOf("async bulk_courses"),
+      w.indexOf("async duplicate_course"));
+    expect(bulk.includes(
+      "courses.some((course) => gateNeedsOwnerConfirm(course))")).toBe(true);
+    expect(bulk.indexOf("await requireCourse(id)"))
+      .toBeLessThan(bulk.indexOf("confirmStep(c, \"bulk_courses\""));
+    expect(bulk.indexOf("confirmStep(c, \"bulk_courses\""))
+      .toBeLessThan(bulk.indexOf("await bulkCourses("));
+    expect(bulk.includes("if (preview) return preview;")).toBe(true);
+    // Category delete: a paid/level/read-only category is an
+    // access decision (owner-only); the preview precedes the
+    // Manage delete door, staff delete ordinary categories
+    // directly via the shared confirmStep semantics below.
+    const delCat = w.slice(w.indexOf("async delete_category"),
+      w.indexOf("async publish_announcement"));
+    expect(delCat.includes("gateNeedsOwnerConfirm(existing)")).toBe(true);
+    expect(delCat.includes("!!existing.gate_read_only")).toBe(true);
+    expect(delCat.indexOf("confirmStep(c, \"delete_category\""))
+      .toBeLessThan(delCat.indexOf("action: \"delete\""));
+    expect(delCat.includes("if (preview) return preview;")).toBe(true);
     const step = w.slice(w.indexOf("async function confirmStep"),
       w.indexOf("export const classroomWriteHandlers"));
-    // Paid-gated delete by staff rejected before any token; staff
-    // free/member delete executes directly (no token); owner token.
+    // Paid/level-gated target by staff rejected before any token;
+    // staff on free/member targets execute directly (no token);
+    // the owner always confirms, bulk publish/unpublish included.
     expect(step.indexOf("ownerOnly && !owner"))
       .toBeLessThan(step.indexOf("issueConfirmation("));
     expect(step).toContain("if (!owner) return null;");
@@ -129,5 +157,203 @@ describe("mcp role: capability table is the permission", () => {
     expect(access).toContain("export async function resolveMcpCaller");
     expect(access).toContain('door: "community-oauth"');
     expect(access).toContain("membershipRoleNumber");
+  });
+});
+
+describe("operator Fase 2 tool visibility matrix", () => {
+  const caller = (over: Partial<Caller> = {}): Caller => ({
+    userId: "u1", personId: "u1", door: "community-token",
+    role: 10, staff: false,
+    community: {
+      id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
+      visibility: "public", cover_url: "", join_mode: "open",
+      moderation_default: "first_time", post_min_level: 0,
+      comment_min_level: 0, leaderboard_min_level: 0,
+      owner_user_id: "owner1",
+    },
+    status: "active", activeMember: true,
+    gate: {
+      activeMember: true, tier: "standard", tier_expires_at: null,
+      points: 0, level: 1, overrides: new Set(), read_only: false,
+      pending_tier: null, pending_starts_at: null,
+    },
+    ...over,
+  });
+  const byName = new Map(communityTools().map((t) => [t.name, t]));
+  const visible = (name: string, c: Caller) =>
+    toolVisibleToCaller(byName.get(name)!, c);
+
+  // Fase 2 split: classroom tools (incl. search_resources, the
+  // draft-including resource search) are classroom.manage
+  // (editor/owner); category admin (incl. list_categories_admin)
+  // is the wider staff gate.view door (global moderator included).
+  const classroomTools = [
+    "list_courses_admin", "get_course_admin", "search_resources",
+    "set_module_gate", "move_course", "move_module", "bulk_courses",
+  ];
+  const categoryTools = [
+    "list_categories_admin", "rename_category",
+    "reorder_category", "delete_category",
+  ];
+
+  test("requires + annotation pin per Fase 2 tool", () => {
+    expect(communityTools()).toHaveLength(70);
+    for (const name of classroomTools)
+      expect(byName.get(name)?.requires, name).toBe("classroom.manage");
+    for (const name of categoryTools)
+      expect(byName.get(name)?.requires, name).toBe("gate.view");
+    // Staff reads mutate nothing but stay privileged; the writes
+    // that destroy or re-gate are destructive-annotated.
+    for (const name of ["list_courses_admin", "get_course_admin",
+      "search_resources", "list_categories_admin"]) {
+      expect(byName.get(name)?.readOnly, name).toBe(true);
+      expect(byName.get(name)?.privilegedRead, name).toBe(true);
+      expect(byName.get(name)?.destructive, name).toBe(false);
+    }
+    for (const name of ["bulk_courses", "delete_category",
+      "set_module_gate"])
+      expect(byName.get(name)?.destructive, name).toBe(true);
+    for (const name of ["move_course", "move_module",
+      "rename_category", "reorder_category"]) {
+      expect(byName.get(name)?.destructive, name).toBe(false);
+      expect(byName.get(name)?.readOnly, name).toBe(false);
+    }
+  });
+
+  test("member sees member tools only; inactive member sees none", () => {
+    const member = caller();
+    expect(visible("list_courses", member)).toBe(true);
+    expect(visible("get_share_link", member)).toBe(true);
+    for (const name of [...classroomTools, ...categoryTools])
+      expect(visible(name, member), name).toBe(false);
+    const inactive = caller({ activeMember: false, status: null });
+    expect(visible("list_courses", inactive)).toBe(false);
+    expect(visible("get_share_link", inactive)).toBe(false);
+  });
+
+  test("global moderator: category admin yes, classroom no", () => {
+    const moderator = caller({ role: 20, staff: true });
+    for (const name of categoryTools)
+      expect(visible(name, moderator), name).toBe(true);
+    for (const name of classroomTools)
+      expect(visible(name, moderator), name).toBe(false);
+  });
+
+  test("scoped moderator assignment: neither staff door", () => {
+    // A category-scoped moderator (plain member + assignment) is
+    // not global team: gate.view stays closed, classroom too.
+    const scoped = caller({ moderatorCategories: ["cat1"] });
+    for (const name of [...classroomTools, ...categoryTools])
+      expect(visible(name, scoped), name).toBe(false);
+  });
+
+  test("editor and owner person see both doors; role alone is not owner", () => {
+    const editor = caller({ role: 40, staff: true });
+    const owner = caller({
+      userId: "owner1", personId: "owner1", role: 50, staff: true,
+    });
+    for (const c of [editor, owner])
+      for (const name of [...classroomTools, ...categoryTools])
+        expect(visible(name, c), name).toBe(true);
+    // Owner-only tools still need the owner person, not role 50.
+    const roleOnly = caller({ role: 50, staff: true });
+    expect(visible("confirm_sensitive_action", roleOnly)).toBe(false);
+    expect(visible("confirm_sensitive_action", owner)).toBe(true);
+    expect(visible("get_analytics_settings", editor)).toBe(false);
+  });
+});
+
+describe("operator Fase 2 write schemas (taxonomy/category/bulk)", () => {
+  test("course taxonomy fields validate at the schema door", () => {
+    expect(writeSchemas.create_course.safeParse({
+      title: "T", outcome: "x".repeat(300), prerequisite_course_id: null,
+      bloom: "create", category_ids: ["t1"],
+    }).success).toBe(true);
+    expect(writeSchemas.create_course.safeParse(
+      { title: "T", bloom: "master" }).success).toBe(false);
+    expect(writeSchemas.create_course.safeParse(
+      { title: "T", outcome: "x".repeat(301) }).success).toBe(false);
+    expect(writeSchemas.create_course.safeParse({
+      title: "T", category_ids: Array(21).fill("t"),
+    }).success).toBe(false);
+    // Clearing is a real update: [] topics / null bloom count as
+    // the one required field; an empty update still fails.
+    expect(writeSchemas.update_course.safeParse(
+      { course_id: "c1", category_ids: [] }).success).toBe(true);
+    expect(writeSchemas.update_course.safeParse(
+      { course_id: "c1", bloom: null }).success).toBe(true);
+    expect(writeSchemas.update_course.safeParse(
+      { course_id: "c1" }).success).toBe(false);
+    expect(writeSchemas.update_lesson.safeParse(
+      { lesson_id: "l1", bloom: null }).success).toBe(true);
+    expect(writeSchemas.create_lesson.safeParse({
+      course_id: "c1", title: "L", bloom: "remember",
+    }).success).toBe(true);
+  });
+
+  test("category kinds: topic labels take no gate, feed keeps it", () => {
+    expect(writeSchemas.create_category.safeParse(
+      { label: "Fokus", kind: "course" }).success).toBe(true);
+    expect(writeSchemas.create_category.safeParse(
+      { label: "Fokus", kind: "quest" }).success).toBe(true);
+    for (const kind of ["course", "quest"] as const)
+      expect(writeSchemas.create_category.safeParse({
+        label: "Fokus", kind, gate_tier: "premium",
+      }).success, kind).toBe(false);
+    expect(writeSchemas.create_category.safeParse({
+      label: "Feed", kind: "feed", gate_tier: "premium", gate_level: 0,
+    }).success).toBe(true);
+    expect(writeSchemas.create_category.safeParse(
+      { label: "x".repeat(60) }).success).toBe(true);
+    expect(writeSchemas.create_category.safeParse(
+      { label: "x".repeat(61) }).success).toBe(false);
+    expect(writeSchemas.list_categories_admin.safeParse(
+      { kind: "quest", search: "fokus" }).success).toBe(true);
+    expect(writeSchemas.list_categories_admin.safeParse(
+      { kind: "lesson" }).success).toBe(false);
+    expect(writeSchemas.rename_category.safeParse(
+      { category_id: "t1", label: "Baru" }).success).toBe(true);
+    expect(writeSchemas.reorder_category.safeParse(
+      { category_id: "t1", direction: "sideways" }).success).toBe(false);
+  });
+
+  test("bulk/module-gate/move/search schemas reject bad shapes", () => {
+    expect(writeSchemas.bulk_courses.safeParse(
+      { course_ids: ["c1", "c2"], action: "publish" }).success).toBe(true);
+    expect(writeSchemas.bulk_courses.safeParse(
+      { course_ids: ["c1", "c1"], action: "delete" }).success).toBe(false);
+    expect(writeSchemas.bulk_courses.safeParse(
+      { course_ids: [], action: "delete" }).success).toBe(false);
+    expect(writeSchemas.bulk_courses.safeParse({
+      course_ids: Array.from({ length: 101 }, (_, i) => `c${i}`),
+      action: "delete",
+    }).success).toBe(false);
+    expect(writeSchemas.set_module_gate.safeParse({
+      course_id: "c1", module_id: "m1", gate_mode: "inherit",
+    }).success).toBe(true);
+    expect(writeSchemas.set_module_gate.safeParse({
+      course_id: "c1", module_id: "m1", gate_mode: "inherit",
+      gate_tier: "premium",
+    }).success).toBe(false);
+    expect(writeSchemas.set_module_gate.safeParse({
+      course_id: "c1", module_id: "m1", gate_tier: "premium",
+    }).success).toBe(false);
+    expect(writeSchemas.set_module_gate.safeParse({
+      course_id: "c1", module_id: "m1", gate_tier: "premium",
+      gate_level: 0, apply_to_children: true,
+    }).success).toBe(true);
+    expect(writeSchemas.move_course.safeParse(
+      { course_id: "c1", before_course_id: null }).success).toBe(true);
+    expect(writeSchemas.move_module.safeParse(
+      { course_id: "c1", module_id: "m1" }).success).toBe(false);
+    expect(writeSchemas.search_resources.safeParse(
+      { search: "fokus", limit: 50 }).success).toBe(true);
+    expect(writeSchemas.search_resources.safeParse(
+      { limit: 51 }).success).toBe(false);
+    // Admin reads: topic filter + lesson search ride the schema.
+    expect(writeSchemas.list_courses_admin.safeParse(
+      { topic_id: "t1" }).success).toBe(true);
+    expect(writeSchemas.get_course_admin.safeParse(
+      { course_id: "c1", search: "intro" }).success).toBe(true);
   });
 });

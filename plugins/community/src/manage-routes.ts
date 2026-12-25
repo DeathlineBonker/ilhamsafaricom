@@ -673,7 +673,7 @@ export async function handleManageRoute(
       } else if (i.action !== "list-admin" && i.action !== "resource-search")
         unknownManageAction("classroom", i.action);
       if (i.action === "list-admin") {
-        const page = await c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, page: i.page, page_size: i.page_size });
+        const page = await c.listCoursesAdminPage({ search: i.search, status: i.status, tier: i.tier, topic_id: i.topic_id, page: i.page, page_size: i.page_size });
         // Grant picker: the access answer comes from the gate owner
         // on the server (effective tier incl. grace/pending, level,
         // staff, override) — the browser never ranks raw tier.

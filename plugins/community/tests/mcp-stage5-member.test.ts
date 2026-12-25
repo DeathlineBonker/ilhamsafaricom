@@ -95,11 +95,23 @@ async function freshDb() {
 describe("fase2 oauth registry", () => {
   test("one registry, readOnly flags; no EmDash host registration", () => {
     const tools = communityTools();
-    expect(tools).toHaveLength(61); // 54 + 7 comprehensive Fase 2
+    // 61 + 9 Fase 2 classroom/category parity tools
+    // (set_module_gate, move_course, move_module, bulk_courses,
+    // search_resources, list_categories_admin, rename_category,
+    // reorder_category, delete_category).
+    expect(tools).toHaveLength(70);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
-    expect(readOnly).toHaveLength(24); // staff settings/analytics/payment reads need write scope
+    expect(readOnly).toHaveLength(26); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
     expect(readOnly).toContain("list_courses_admin");
+    // The two new staff reads are readOnly (but privileged:
+    // write scope + capability, proven in visible-tools below).
+    expect(readOnly).toContain("search_resources");
+    expect(readOnly).toContain("list_categories_admin");
+    for (const write of ["set_module_gate", "move_course",
+      "move_module", "bulk_courses", "rename_category",
+      "reorder_category", "delete_category"])
+      expect(readOnly, write).not.toContain(write);
     expect(readOnly).not.toContain("create_post");
     expect(readOnly).not.toContain("moderate");
     expect(readOnly).not.toContain("confirm_sensitive_action");
@@ -228,8 +240,8 @@ describe("fase2 cloudflare oauth foundation", () => {
     const access = readFileSync(
       "plugins/community/src/mcp/access-token.ts", "utf8");
     const worker = readFileSync("src/worker.ts", "utf8");
-    expect(endpoint).toContain("createMcpHandler");
-    expect(authorize).toContain("resolveViewer");
+    expect(endpoint.includes("createMcpHandler")).toBe(true);
+    expect(authorize.includes("resolveViewer")).toBe(true);
     expect(authorize).toContain("props: { person_id: personId }");
     expect(authorize).not.toContain('from "@better-auth/mcp"');
     for (const dead of ["createMcpToken", "authenticateMcpToken",
@@ -240,25 +252,48 @@ describe("fase2 cloudflare oauth foundation", () => {
   test("visible tools: read scope member reads only; editor no owner tools; owner all", async () => {
     const { db, member, setOwner, community, deps } = await freshDb();
     member("person-member"); member("person-editor", "active", "editor");
+    member("person-moderator", "active", "moderator");
     member("person-owner"); setOwner("person-owner");
     community.owner_user_id = "person-owner";
+    // Fase 2 parity tools split by capability: classroom tools
+    // need classroom.manage (Editor+), category tools gate.view
+    // (global Moderator+); plain members see none of them.
+    const classroomTools = ["set_module_gate", "move_course",
+      "move_module", "bulk_courses", "search_resources"];
+    const categoryTools = ["list_categories_admin", "rename_category",
+      "reorder_category", "delete_category"];
     const memberCaller = await resolveMcpCaller("person-member", db, deps);
     const readNames = visibleTools(memberCaller, "read").map((t) => t.name);
     expect(readNames).toContain("get_my_profile");
     expect(readNames).not.toContain("create_post");
     expect(readNames).not.toContain("list_courses_admin");
+    const memberNames = visibleTools(memberCaller, "write")
+      .map((t) => t.name);
+    for (const name of [...classroomTools, ...categoryTools]) {
+      expect(memberNames, name).not.toContain(name);
+      expect(readNames, name).not.toContain(name);
+    }
+    const moderator = await resolveMcpCaller("person-moderator", db, deps);
+    const moderatorNames = visibleTools(moderator, "write")
+      .map((t) => t.name);
+    for (const name of categoryTools)
+      expect(moderatorNames, name).toContain(name);
+    for (const name of classroomTools)
+      expect(moderatorNames, name).not.toContain(name);
     const editor = await resolveMcpCaller("person-editor", db, deps);
     const editorNames = visibleTools(editor, "write").map((t) => t.name);
     expect(editorNames).toContain("upload_asset");
     expect(editorNames).toContain("update_community_settings");
     expect(editorNames).toContain("list_payment_orders");
     expect(editorNames).toContain("payment_order_action");
+    for (const name of [...classroomTools, ...categoryTools])
+      expect(editorNames, name).toContain(name);
     expect(editorNames).not.toContain("get_analytics_settings");
     expect(editorNames).not.toContain("update_analytics_settings");
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(61);
+    expect(ownerNames).toHaveLength(70);
     expect(ownerNames).toContain("update_analytics_settings");
   });
 

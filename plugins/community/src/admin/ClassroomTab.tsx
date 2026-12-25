@@ -283,8 +283,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     return true;
   };
 
-  const queryRef = useRef({ search: "", status: "", tier: "", page: 1 });
-  queryRef.current = { search, status: statusFilter, tier: tierFilter, page };
+  const queryRef = useRef({ search: "", status: "", tier: "", topic: "", page: 1 });
+  queryRef.current = { search, status: statusFilter, tier: tierFilter, topic: topicFilter, page };
   const loadSeq = useRef(0);
   const loadCourses = useCallback(async () => {
     const q = queryRef.current;
@@ -294,7 +294,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       const out = await call<{ courses: CourseRow[]; total: number; page: number; pages: number }>(
         "classroom",
         { action: "list-admin", search: q.search || undefined, status: q.status || undefined,
-          tier: q.tier || undefined, page: q.page, page_size: 25 },
+          tier: q.tier || undefined, topic_id: q.topic || undefined, page: q.page, page_size: 25 },
       );
       if (seq !== loadSeq.current) return; // stale response: a newer search owns the list
       setCourses(out.courses); setError("");
@@ -315,7 +315,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   useEffect(() => {
     const t = setTimeout(() => { void loadCourses(); }, 300);
     return () => clearTimeout(t);
-  }, [search, statusFilter, tierFilter, page, loadCourses]);
+  }, [search, statusFilter, tierFilter, topicFilter, page, loadCourses]);
   // Selected course may live on another page: fetch it directly.
   useEffect(() => {
     if (!selected || selected === "new") { setSelectedCourse(null); return; }
@@ -727,13 +727,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       {!loading && courses.length === 0 && !error && (
         <EmptyState>{search || statusFilter || tierFilter || topicFilter ? "No courses match." : "No courses yet."}</EmptyState>
       )}
-      {topicFilter && courses.length > 0
-        && !courses.some((c) => (c.topics ?? []).some((t) => t.id === topicFilter)) && (
-        <EmptyState>No courses with this topic on this page.</EmptyState>
-      )}
-      {courses
-        .filter((c) => !topicFilter || (c.topics ?? []).some((t) => t.id === topicFilter))
-        .map((c) => (
+      {courses.map((c) => (
         <Row
           key={c.id}
           selected={c.id === selected}
