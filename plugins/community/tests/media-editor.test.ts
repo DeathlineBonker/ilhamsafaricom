@@ -170,10 +170,14 @@ describe("R4 deletions cannot return", () => {
     expect(lesson).not.toContain("uploadImages");
   });
   test("locked lesson preview strips media attachments everywhere", () => {
-    expect(src("plugins/community/src/mcp/member-read.ts"))
+    // Fase 3: strip lives in the ONE teaser owner; both surfaces
+    // consume it (behavior proven in classroom.test.ts).
+    expect(src("plugins/community/src/classroom.ts"))
       .toContain('b._type !== "media"');
+    expect(src("plugins/community/src/mcp/member-read.ts"))
+      .toContain("lockedLessonPreview(");
     expect(src("src/pages/community/[slug]/classroom/[course].astro"))
-      .toContain('!== "media"');
+      .toContain("lockedLessonPreview(");
   });
   test("MCP media validation via registry", () => {
     const guard = src("plugins/community/src/mcp/guard.ts");

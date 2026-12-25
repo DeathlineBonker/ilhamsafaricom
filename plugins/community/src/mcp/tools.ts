@@ -10,7 +10,7 @@ import { z } from "astro/zod";
 import {
   canRoleNumber, isOwnerPerson, type Capability,
 } from "../capability";
-import { bloomSchema, isSafeUrl } from "../rules";
+import { bloomSchema, isSafeUrl, teaserSchema } from "../rules";
 import {
   errorResult, isLessonVideoUrl, isOwnMediaImageUrl, type Caller,
 } from "./guard";
@@ -114,7 +114,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   get_course:
     "Read one course with its modules and lessons in reading order, progress, position, and prev/next lesson ids. Lessons are paged (page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next say what remains). Locked lessons never include video_url.",
   get_lesson:
-    "Read one lesson. If the user's tier/level passes the gate, returns the full body and video_url. If denied, returns a short preview, deny_reason, and an upgrade/join call to action, without video_url.",
+    "Read one lesson. If the user's tier/level passes the gate, returns the full body and video_url. If denied, returns the locked teaser preview (first paragraph by default, media/video never included), deny_reason, and an upgrade/join call to action, without video_url.",
   list_events:
     "List published events from the last 7 days onward, 100 per page (page + has_next), with RSVP state. join_url is included only when the user's tier passes the event gate.",
   get_event:
@@ -288,6 +288,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     outcome,
     prerequisite_course_id: prerequisiteCourseId,
     bloom: bloomSchema,
+    teaser_mode: teaserSchema,
     category_ids: categoryIds,
     reason,
   }).strict(),
@@ -353,13 +354,14 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     outcome,
     prerequisite_course_id: prerequisiteCourseId,
     bloom: bloomSchema,
+    teaser_mode: teaserSchema,
     category_ids: categoryIds,
     confirm_token: confirmToken,
     reason,
   }).strict().refine(
     (v) => ["title", "description", "description_pt", "cover_url",
       "status", "outcome", "prerequisite_course_id", "bloom",
-      "category_ids"].some((k) => (v as any)[k] !== undefined),
+      "teaser_mode", "category_ids"].some((k) => (v as any)[k] !== undefined),
     "at least one course field is required"),
   set_course_gate: z.object({
     course_id: id,
@@ -405,6 +407,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     body_pt: bodyPt,
     video_url: videoUrl,
     bloom: bloomSchema,
+    teaser_mode: teaserSchema,
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
     gate_mode: gateMode,
@@ -418,6 +421,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     body_pt: bodyPt,
     video_url: videoUrl,
     bloom: bloomSchema,
+    teaser_mode: teaserSchema,
     module_id: id.nullable().optional(),
     gate_tier: gateTier.optional(),
     gate_level: gateLevel,
@@ -426,7 +430,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict().refine(completeGate, gateRefine.message).refine(
     (v) => ["title", "body", "body_pt", "video_url", "bloom",
-      "module_id", "gate_tier", "gate_level", "gate_mode"]
+      "teaser_mode", "module_id", "gate_tier", "gate_level", "gate_mode"]
       .some((k) => (v as any)[k] !== undefined),
     "at least one lesson field is required"),
   delete_lesson: z.object({
@@ -652,7 +656,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   create_event:
     "Staff: create a calendar event, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_course:
-    "Staff: create a course, draft by default (status published to publish immediately), with optional outcome (max 300), prerequisite_course_id (nullable), bloom (remember/understand/apply/analyze/evaluate/create, nullable), and category_ids (up to 20 course-topic category ids). An explicit free or premium/vip gate_tier is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
+    "Staff: create a course, draft by default (status published to publish immediately), with optional outcome (max 300), prerequisite_course_id (nullable), bloom (remember/understand/apply/analyze/evaluate/create, nullable), teaser_mode (locked-lesson teaser default for the course: first_paragraph default, percent_30, or none; null resets to first_paragraph), and category_ids (up to 20 course-topic category ids). An explicit free or premium/vip gate_tier is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_quest:
     "Staff: create a quest, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_category:
@@ -665,7 +669,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   get_course_admin:
     "Staff: read one course (draft or published) with module structure, complete reading_order_ids, and lessons in reading order (paged: page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next), each gate and bloom explicit, lesson body_pt and video_url included. Optional search (max 120) filters lessons by title server-side.",
   update_course:
-    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url (existing media URL), status draft/published, outcome, prerequisite_course_id (null clears), bloom (null clears), and/or category_ids (up to 20 course-topic ids, replaces the topic set; [] clears); omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
+    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url (existing media URL), status draft/published, outcome, prerequisite_course_id (null clears), bloom (null clears), teaser_mode (first_paragraph/percent_30/none; null resets to first_paragraph), and/or category_ids (up to 20 course-topic ids, replaces the topic set; [] clears); omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
   set_course_gate:
     "Staff: set a course gate (gate_tier free/member/premium/vip + gate_level 0-9, both required). If the current gate is premium/vip or level > 0, or the new gate is free, premium/vip, or level > 0, this is owner-only: staff are rejected (nothing queued), the owner proceeds directly. Lessons inheriting the course gate follow it.",
   set_lesson_gate:
@@ -677,9 +681,9 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   delete_module:
     "Delete a module; its lessons are NOT deleted, they become ungrouped in the same course. Staff delete a free/member module directly in their role. Deleting a module of a paid/level-gated course is owner-only (staff rejected), and the owner confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
   create_lesson:
-    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional bloom (nullable), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-only: staff are rejected, the owner proceeds directly.",
+    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional bloom (nullable), optional teaser_mode (first_paragraph/percent_30/none; null or omitted inherits the course teaser), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-only: staff are rejected, the owner proceeds directly.",
   update_lesson:
-    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), bloom (null clears), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-only: staff are rejected, the owner proceeds directly.",
+    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), bloom (null clears), teaser_mode (first_paragraph/percent_30/none; null inherits the course teaser), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-only: staff are rejected, the owner proceeds directly.",
   delete_lesson:
     "Delete a lesson and its member progress. Staff delete a free/member lesson directly in their role. Deleting a lesson whose effective gate is premium/vip or level > 0 is owner-only (staff rejected), and the owner confirms first: first call returns summary + confirm_token, repeat identical fields plus confirm_token within 10 minutes.",
   delete_course:

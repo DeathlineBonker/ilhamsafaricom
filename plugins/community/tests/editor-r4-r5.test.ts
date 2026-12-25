@@ -322,7 +322,7 @@ describe("ED-34/36/43 wiring (source-level)", () => {
   });
   test("lesson page renders PT, no static-renderer", () => {
     const lesson = src("src/pages/community/[slug]/classroom/[course].astro");
-    expect(lesson).toContain("truncatePortable");
+    expect(lesson).toContain("lockedLessonPreview"); // Fase 3: one teaser owner
     expect(lesson).toContain('youtube: "facade"');
     expect(lesson).not.toContain("static-renderer");
     expect(lesson).not.toContain("truncateTiptapPreview");

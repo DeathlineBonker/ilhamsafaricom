@@ -453,6 +453,21 @@ export function effectiveBloom(lessonBloom: unknown, courseBloom: unknown): Bloo
   return normalizeBloom(lessonBloom) ?? normalizeBloom(courseBloom);
 }
 
+/** Locked-lesson teaser (operator Fase 3, Henry 2026-12-25): what a
+ *  reader who fails the gate may see. Course carries the default
+ *  (first_paragraph), lesson null inherits the course. Media/video
+ *  never ride along (enforced by lockedLessonPreview, classroom.ts). */
+export const TEASER_MODES = ["first_paragraph", "percent_30", "none"] as const;
+export type TeaserMode = typeof TEASER_MODES[number];
+export const teaserSchema = z.enum(TEASER_MODES).nullable().optional();
+export function normalizeTeaserMode(raw: unknown): TeaserMode | null {
+  return TEASER_MODES.includes(raw as TeaserMode) ? raw as TeaserMode : null;
+}
+export function effectiveTeaserMode(lessonMode: unknown, courseMode: unknown): TeaserMode {
+  return normalizeTeaserMode(lessonMode)
+    ?? normalizeTeaserMode(courseMode) ?? "first_paragraph";
+}
+
 export interface Category {
   id: string;
   slug: string;
@@ -1685,6 +1700,7 @@ export interface CourseRow extends GateFields {
   outcome?: string;
   prerequisite_course_id?: string | null;
   bloom?: BloomLevel | null;
+  teaser_mode?: TeaserMode | null;
   topics?: TopicRef[];
   lesson_count: number;
   done_count: number;
@@ -1709,6 +1725,7 @@ export interface LessonRow extends GateFields {
   body_pt?: string;
   video_url: string;
   bloom?: BloomLevel | null;
+  teaser_mode?: TeaserMode | null;
   done: number;
 }
 
@@ -1751,6 +1768,7 @@ export const classroomInputSchema = z.object({
   outcome: z.string().trim().max(300).optional(),
   prerequisite_course_id: z.string().max(80).nullable().optional(),
   bloom: bloomSchema,
+  teaser_mode: teaserSchema,
   category_ids: z.array(z.string().max(80)).max(20).optional(),
 });
 

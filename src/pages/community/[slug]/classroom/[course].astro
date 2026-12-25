@@ -5,13 +5,13 @@ import { communityNotFound } from "../../../../../plugins/community/src/notfound
 import CommunityLayout from "../../../../layouts/CommunityLayout.astro";
 import { COMMUNITY_PATH, coursePath, lessonPath } from "../../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
-import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, mentionLocks, orderedLessons, relatedCourses } from "../../../../../plugins/community/src/classroom";
+import { getCourse, getCourseAdmin, getLessonBody, lessonNeighbors, listLessons, listModules, lockedLessonPreview, mentionLocks, orderedLessons, relatedCourses } from "../../../../../plugins/community/src/classroom";
 import { bloomBand, gateLabel, parseLevelConfig, resolveGate, linkify, isPaidTier, TIER_LABELS } from "../../../../../plugins/community/src/rules";
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed, renderMediaHtml } from "../../../../../plugins/community/src/media/registry";
 import {
-  bodyExcerpt, legacyTextToPortable, parsePortableText, portableCharCount,
-  renderPortableHtml, truncatePortable,
+  bodyExcerpt, legacyTextToPortable, parsePortableText,
+  renderPortableHtml,
 } from "../../../../../plugins/community/src/portable";
 import CourseBanner from "../../../../components/community/CourseBanner.astro";
 import { countMembers } from "../../../../../plugins/community/src/store";
@@ -86,13 +86,13 @@ let lessonHtml = "";
   let pt = parsePortableText(lessonBody?.body_pt);
   if (!pt && lessonBody?.body) pt = legacyTextToPortable(lessonBody.body);
   if (pt?.length) {
-    // Denied readers get a server-truncated preview only (30% of
-    // visible chars, embeds stripped) — full body and video URL
-    // never enter their HTML (Medium fade, leak-proof).
+    // Denied readers get the locked teaser only (one owner:
+    // lockedLessonPreview — first paragraph by default, media/video
+    // never included) — full body and video URL never enter their
+    // HTML (Medium fade, leak-proof).
     const visible = currentGate.allowed
       ? pt
-      : truncatePortable(pt, Math.max(1, Math.floor(portableCharCount(pt) * 0.3)))
-          .filter((b) => b._type !== "image" && b._type !== "youtube" && b._type !== "media");
+      : lockedLessonPreview(pt, current?.teaser_mode, course.teaser_mode);
     const mentions = visible.flatMap((b) =>
       b._type === "block"
         ? b.children.flatMap((c) =>

@@ -285,6 +285,15 @@ describe("operator Fase 2 taxonomy shape (public + admin)", () => {
     // get_lesson + get_course_admin lesson rows expose bloom.
     expect(src.includes("bloom: lesson.bloom ?? null")).toBe(true);
     expect(src.includes("bloom: l.bloom ?? null")).toBe(true);
+    // Fase 3: denied lesson teaser comes from the ONE owner, the
+    // duplicated local 0.3 cut is dead in MCP and web alike.
+    expect(src.includes("lockedLessonPreview(")).toBe(true);
+    expect(src).not.toContain("* 0.3");
+    const coursePage = readFileSync(new URL(
+      "../../../src/pages/community/[slug]/classroom/[course].astro",
+      import.meta.url), "utf8");
+    expect(coursePage.includes("lockedLessonPreview(")).toBe(true);
+    expect(coursePage).not.toContain("* 0.3");
     // Admin lesson search narrows the slice server-side; the full
     // list still backs reading_order_ids.
     expect(src.includes(

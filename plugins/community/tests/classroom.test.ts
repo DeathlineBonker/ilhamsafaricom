@@ -110,3 +110,66 @@ describe("phase H1 visitor preview through the one gate", () => {
     expect(classroomSrc).not.toContain("THEN 'custom' ELSE 'inherit' END");
   });
 });
+
+import { lockedLessonPreview } from "../src/classroom";
+import { effectiveTeaserMode } from "../src/rules";
+import { portableCharCount, portableToPlain } from "../src/portable";
+describe("operator Fase 3 locked teaser (one owner)", () => {
+  const para = (key: string, text: string, style = "normal") => ({
+    _type: "block", _key: key, style, markDefs: [],
+    children: [{ _type: "span", _key: `${key}s`, text, marks: [] }],
+  });
+  const media = { _type: "image", _key: "img", src: "/api/community/media/x.png" };
+  const video = { _type: "youtube", _key: "yt", url: "https://youtube.com/watch?v=secret" };
+  const body = [
+    media, para("h", "Judul besar", "h2"),
+    para("p1", "Paragraf pertama yang boleh dilihat."),
+    video, para("p2", "Paragraf kedua rahasia berbayar."),
+    para("p3", "Paragraf ketiga juga rahasia."),
+  ] as never;
+
+  test("default is first paragraph only, heading/media/video never ride", () => {
+    const out = lockedLessonPreview(body, null, null);
+    expect(portableToPlain(out)).toBe("Paragraf pertama yang boleh dilihat.");
+    expect(JSON.stringify(out)).not.toContain("secret");
+    expect(JSON.stringify(out)).not.toContain("media/x.png");
+    expect(JSON.stringify(out)).not.toContain("rahasia");
+  });
+  test("lesson mode wins, course is default, garbage falls to first paragraph", () => {
+    expect(effectiveTeaserMode(null, "none")).toBe("none");
+    expect(effectiveTeaserMode("percent_30", "none")).toBe("percent_30");
+    expect(effectiveTeaserMode("junk", "junk")).toBe("first_paragraph");
+    expect(lockedLessonPreview(body, "none", "first_paragraph")).toEqual([]);
+    expect(lockedLessonPreview(body, null, "none")).toEqual([]);
+  });
+  test("percent_30 cuts visible text and strips media wherever it sits", () => {
+    const out = lockedLessonPreview(body, "percent_30", null);
+    const plain = portableToPlain(out);
+    expect(plain.length).toBeGreaterThan(0);
+    expect(plain).not.toContain("Paragraf ketiga");
+    expect(JSON.stringify(out)).not.toContain("secret");
+    expect(JSON.stringify(out)).not.toContain("media/x.png");
+  });
+  test("first paragraph hard cap 600 visible chars incl ellipsis", () => {
+    const long = [para("p1", "kata ".repeat(300).trim()),
+      para("p2", "rahasia")] as never;
+    const out = lockedLessonPreview(long, null, null);
+    expect(portableCharCount(out)).toBeLessThanOrEqual(600);
+    expect(portableToPlain(out)).not.toContain("rahasia");
+  });
+  test("empty/media-only body teasers empty in every mode", () => {
+    for (const mode of ["first_paragraph", "percent_30", "none"] as const) {
+      expect(lockedLessonPreview([media, video] as never, mode, null)).toEqual([]);
+      expect(lockedLessonPreview([], mode, null)).toEqual([]);
+      expect(lockedLessonPreview(null, mode, null)).toEqual([]);
+    }
+  });
+  test("classroom input accepts teaser modes, rejects junk, null explicit", () => {
+    expect(classroomInputSchema.parse(
+      { action: "create-course", title: "C", teaser_mode: "none" }).teaser_mode).toBe("none");
+    expect(classroomInputSchema.parse(
+      { action: "update-lesson", lesson_id: "l1", title: "L", teaser_mode: null }).teaser_mode).toBeNull();
+    expect(() => classroomInputSchema.parse(
+      { action: "create-course", title: "C", teaser_mode: "half" })).toThrow();
+  });
+});

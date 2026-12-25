@@ -299,7 +299,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 52;
+export const SCHEMA_VERSION = 53;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1730,6 +1730,12 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     await addColumn("community_quests", "sort_order", "sort_order INTEGER NOT NULL DEFAULT 0");
     await addColumn("community_quests", "related_course_id", "related_course_id TEXT");
     await addColumn("community_quests", "bloom", "bloom TEXT");
+    // v53 (operator Fase 3): locked-lesson teaser control. Course
+    // default first_paragraph (Medium-style, Henry 2026-12-25);
+    // lesson NULL inherits the course. Additive, guarded.
+    await addColumn("community_courses", "teaser_mode",
+      "teaser_mode TEXT NOT NULL DEFAULT 'first_paragraph'");
+    await addColumn("community_lessons", "teaser_mode", "teaser_mode TEXT");
     // Generic course topics seed ONLY on a fresh copy whose category
     // table was empty at boot; an upgrading database keeps a clean
     // empty taxonomy and deleted topics never resurrect.
