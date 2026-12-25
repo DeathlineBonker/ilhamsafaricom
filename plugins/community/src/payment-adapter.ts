@@ -219,7 +219,7 @@ export async function createCommunityOrder(
   slot: TierSlot,
   method?: PaymentMethodInput,
   offerId?: string,
-  opts: { downgrade_mode?: "scheduled" | "immediate" } = {},
+  opts: { downgrade_mode?: "scheduled" | "immediate"; attribution?: import("../../payment/src/public").AttributionContext | null } = {},
 ): Promise<CommunityCreatedOrder> {
   if (slot === "standard") throw new Error("Standard is free — no payment needed.");
   const gate = await membershipGate(COMMUNITY_ID, user.id);
@@ -293,6 +293,7 @@ export async function createCommunityOrder(
     returnUrl: COMMUNITY_RETURN_URL,
     metadata: { ...metadata },
     dedupeKey: communityDedupeKey(user.id, slot, offer.id),
+    attribution: opts.attribution ?? null,
     preselectMethod: method,
   });
   // No order-created email here: the cashier sends it (with the guest
@@ -486,10 +487,28 @@ export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<vo
   });
 }
 
+/** Partial refund policy (Fase A): access stays, no revoke. */
+export async function partialRefundCommunityOrder(order: ConfirmedOrder): Promise<void> {
+  const grant = parseCommunityOrderGrant(order);
+  await notifyEvent({
+    kind: "plan", actorId: "system",
+    recipients: [{ user_id: grant.userId, email: "" }],
+    text: "A partial refund was issued for your order. Your plan stays active.",
+    href: `${COMMUNITY_PATH}/plans`,
+    dedupeKey: `refund-partial:${order.orderId}:${order.refundedAmount}`,
+  });
+}
+/** Dispute policy (Fase A): opened/won keeps access, lost revokes. */
+export async function disputeCommunityOrder(order: ConfirmedOrder, actor = "payment"): Promise<void> {
+  if (order.disputeStatus === "closed_lost")
+    await refundCommunityOrder(order, actor);
+}
 export function registerCommunityPaymentHandler(): void {
   registerSeller(COMMUNITY_SOURCE_PLUGIN, {
     onPaid: fulfillCommunityOrder,
     onRefund: refundCommunityOrder,
+    onPartialRefund: partialRefundCommunityOrder,
+    onDispute: disputeCommunityOrder,
     onProofRejected: rejectCommunityProof,
     onProofSubmitted: proofSubmittedCommunity,
     resolveAlertEmails: async () =>
@@ -550,7 +569,9 @@ export async function handlePaymentDesk(
           // the community plugin first. Central desk: orders from
           // other sellers still block explicitly in payment if their
           // handler is missing in this isolate.
-          ensureSeller: () => registerCommunityPaymentHandler() });
+          ensureSeller: () => registerCommunityPaymentHandler(),
+          refundAmount: typeof body.refund_amount === "number" ? body.refund_amount : undefined,
+          refundReason: typeof body.refund_reason === "string" ? body.refund_reason.slice(0, 200) : undefined });
     if (action === "audit")
       return await desk.deskOrderAudit(
         deskActor, String(body.id ?? "").slice(0, 80), Number(body.page ?? 1) || 1);

@@ -469,7 +469,7 @@ describe("A1 fulfillment dispatch", () => {
     buyer: { userId: null, email: "a@b.c", name: "A" },
     snapshot: null, product: null, metadata: {},
     currency: "IDR", amountIdr: 50000, amount: 50000, total: 50000, method: "bank-transfer", provider: "manual",
-    status: "paid", proof: null, paidAt: null, expiresAt: "2026-12-17T00:00:00Z",
+    status: "paid", proof: null, paidAt: null, refundedAmount: 0, disputeStatus: null, expiresAt: "2026-12-17T00:00:00Z",
     createdAt: "2026-12-16T00:00:00Z",
   });
   test("no handler registered -> failure with reason, never throws", async () => {
@@ -488,5 +488,22 @@ describe("A1 fulfillment dispatch", () => {
     registerSeller("test-shop-boom", { onPaid: async () => { throw new Error("grant failed"); } });
     const r = await dispatchConfirmation(order("test-shop-boom"), "admin");
     expect(r).toEqual({ ok: false, error: "grant failed" });
+  });
+});
+
+describe("Fase A provider classification", () => {
+  test("non-paid events classify instead of vanishing", async () => {
+    const { classifyXenditCallback } = await import("../src/providers/xendit");
+    const { classifyMayarWebhook } = await import("../src/providers/mayar");
+    const order = { id: "o1", total: 99000 };
+    expect(classifyXenditCallback(
+      { id: "i1", external_id: "o1", status: "EXPIRED", amount: 99000 }).kind)
+      .toBe("expired");
+    expect(classifyMayarWebhook(
+      { event: "payment.expired", data: { id: "p1", amount: 99000 } }).kind)
+      .toBe("expired");
+    expect(classifyMayarWebhook(
+      { event: "payment.received", data: { id: "p1", amount: 99000 } }).currency)
+      .toBeNull();
   });
 });

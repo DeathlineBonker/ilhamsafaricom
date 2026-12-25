@@ -6,6 +6,8 @@
 // signed with the Client Secret (not the HMAC Validation Key).
 // Environments: sandbox https://sandbox-payment-b2b.singapay.id,
 // production https://payment-b2b.singapay.id.
+import type { ProviderEvent } from "../facts";
+
 export const SINGAPAY_DEFAULT_BASE = "https://payment-b2b.singapay.id";
 export const SINGAPAY_WEBHOOK_TOLERANCE_SECONDS = 300;
 /** Exact path+query the admin registers as transaction_notif_url;
@@ -170,23 +172,47 @@ export function singapayWebhookRefs(wh: SingaPayWebhook) {
     transactionRef: (tx.reference_number ?? tx.reff_no ?? tx.transaction_id ?? tx.id ?? null) as string | null,
   };
 }
+/** Classify a webhook into a typed provider event; orders decide.
+ *  An absent currency stays null so orders can reject a paid/refund
+ *  event without a stated currency instead of it silently passing
+ *  as IDR. */
+export function classifySingaPayWebhook(wh: SingaPayWebhook): ProviderEvent {
+  const d = wh.data ?? {};
+  const tx = d.transaction ?? {};
+  const link = d.additional_info?.payment_link ?? d.payment_link ?? {};
+  const status = String(tx.status ?? "").toLowerCase();
+  const kind: ProviderEvent["kind"] =
+    status === "paid" ? "paid"
+    : status.includes("refund") ? "refund"
+    : status.includes("dispute") || status.includes("chargeback") ? "dispute"
+    : status.includes("expir") ? "expired"
+    : status.includes("fail") || status.includes("cancel") ? "failed"
+    : status === "pending" ? "pending"
+    : "ignored";
+  const refs = singapayWebhookRefs(wh);
+  const currency = tx.amount?.currency ?? tx.currency;
+  return {
+    kind,
+    providerEventId: refs.transactionRef ?? refs.paymentLinkId,
+    orderRef: refs.orderId,
+    invoiceRef: refs.paymentLinkId,
+    amount: num(tx.amount?.value ?? tx.amount?.amount ?? tx.amount ?? link.total_amount),
+    currency: currency ? String(currency).toUpperCase() : null,
+    ...(kind === "dispute" ? { disputeStatus: "opened" as const } : {}),
+  };
+}
 /** Validate a paid payment-link webhook against our order.
  *  Returns the replay-guard reference, or null. */
 export function validateSingaPayWebhook(
   wh: SingaPayWebhook,
   order: { id: string; total: number; provider_invoice_id?: string | null },
 ): string | null {
-  const d = wh.data ?? {};
-  const tx = d.transaction ?? {};
-  const link = d.additional_info?.payment_link ?? d.payment_link ?? {};
-  if (tx.status !== "paid") return null;
-  const refs = singapayWebhookRefs(wh);
-  if (refs.orderId && refs.orderId !== order.id) return null;
-  if (order.provider_invoice_id && refs.paymentLinkId &&
-      refs.paymentLinkId !== order.provider_invoice_id) return null;
-  const amount = num(tx.amount?.value ?? tx.amount?.amount ?? tx.amount ?? link.total_amount);
-  if (amount === null || Math.round(amount) !== order.total) return null;
-  const currency = tx.amount?.currency ?? tx.currency;
-  if (currency && String(currency).toUpperCase() !== "IDR") return null;
-  return refs.transactionRef ?? refs.paymentLinkId ?? order.id;
+  const ev = classifySingaPayWebhook(wh);
+  if (ev.kind !== "paid") return null;
+  if (ev.orderRef && ev.orderRef !== order.id) return null;
+  if (order.provider_invoice_id && ev.invoiceRef &&
+      ev.invoiceRef !== order.provider_invoice_id) return null;
+  if (ev.amount === null || Math.round(ev.amount) !== order.total) return null;
+  if (ev.currency && ev.currency !== "IDR") return null;
+  return ev.providerEventId ?? order.id;
 }

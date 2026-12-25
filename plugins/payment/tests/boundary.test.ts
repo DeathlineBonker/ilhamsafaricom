@@ -308,3 +308,16 @@ describe("rebuild copy/layout guard (LT-09, contract §2.2/§3)", () => {
     expect(orders).toContain("e !== buyer");
   });
 });
+
+describe("Fase A fact boundary", () => {
+  test("buyer view never carries attribution or provider identity", async () => {
+    const { publicOrderView } = await import("../src/api");
+    const view = publicOrderView({
+      id: "o1", method: "bank-transfer", provider: "moota",
+      attribution: "{\"fbclid\":\"x\"}", metadata: "{}", total: 99001,
+    }) as Record<string, unknown>;
+    expect(view.attribution).toBeUndefined();
+    expect(view.provider).toBeUndefined();
+    expect(view.method).toBe("bank-transfer");
+  });
+});

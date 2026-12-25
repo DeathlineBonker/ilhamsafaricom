@@ -7,6 +7,8 @@
 // tiers, offers or members. EmDash has no inter-plugin RPC, and these are
 // native plugins in one codebase, so the contract is a typed import —
 // not a monkey patch.
+import { normalizeAttribution, type AttributionContext } from "./facts";
+export type { AttributionContext, PaymentFact, PaymentFactKind, ProviderEvent } from "./facts";
 export interface ProductSnapshot {
   sourcePlugin: string;
   productRef: string;
@@ -198,6 +200,9 @@ export interface CreateOrderInput {
    *  duplicate (retired and recreated if method/product/price changed).
    *  Callers should pass a stable key per buyer+product. */
   dedupeKey?: string | null;
+  /** Declarative attribution context (analytics Fase A): seller declares,
+   *  payment stores and forwards it on payment facts. Never metadata. */
+  attribution?: AttributionContext | null;
 }
 
 export interface NormalizedCreateOrderInput {
@@ -207,6 +212,7 @@ export interface NormalizedCreateOrderInput {
   returnUrl: string | null;
   metadata: Record<string, unknown>;
   dedupeKey: string | null;
+  attribution: AttributionContext | null;
 }
 
 const MAX_METADATA_BYTES = 8192;
@@ -256,6 +262,7 @@ export function normalizeCreateOrderInput(input: CreateOrderInput): NormalizedCr
     snapshot, method,
     returnUrl: validateReturnUrl(input.returnUrl),
     metadata, dedupeKey,
+    attribution: normalizeAttribution(input.attribution),
   };
 }
 
@@ -415,6 +422,8 @@ export interface ConfirmedOrder {
   status: OrderStatus;
   proof: { url: string; submittedAt: string | null } | null;
   paidAt: string | null;
+  refundedAmount?: number;
+  disputeStatus?: string | null;
   expiresAt: string | null;
   createdAt: string | null;
 }
@@ -431,6 +440,7 @@ export function confirmedOrderFromRow(row: {
   method: string; provider?: string | null;
   offer_id?: string | null; duration_days?: number | null;
   status?: OrderStatus | null; proof_url?: string | null;
+  refunded_amount?: number | null; dispute_status?: string | null;
   claimed_at?: string | null; paid_at?: string | null;
   expires_at?: string | null; created_at?: string | null;
 }): ConfirmedOrder {
@@ -458,6 +468,8 @@ export function confirmedOrderFromRow(row: {
     status: row.status ?? "pending",
     proof: row.proof_url ? { url: row.proof_url, submittedAt: row.claimed_at ?? null } : null,
     paidAt: row.paid_at ?? null,
+    refundedAmount: row.refunded_amount ?? 0,
+    disputeStatus: row.dispute_status ?? null,
     expiresAt: row.expires_at ?? null,
     createdAt: row.created_at ?? null,
   };
@@ -472,6 +484,8 @@ const handlers = new Map<string, ConfirmationHandler>();
 const refundHandlers = new Map<string, ConfirmationHandler>();
 const rejectHandlers = new Map<string, ConfirmationHandler>();
 const proofSubmittedHandlers = new Map<string, ConfirmationHandler>();
+const partialRefundHandlers = new Map<string, ConfirmationHandler>();
+const disputeHandlers = new Map<string, ConfirmationHandler>();
 const alertEmailResolvers = new Map<string, () => Promise<string[]>>();
 const alertPathResolvers = new Map<string, () => string | null>();
 
@@ -490,6 +504,12 @@ export interface SellerHandlers {
    *  this handler never sends money email. Best-effort: failure
    *  never undoes the stored proof or the alert email. */
   onProofSubmitted?: ConfirmationHandler;
+  /** Partial refund policy: seller declares what partial means
+   *  (community: access stays). Absent = access stays, fact recorded. */
+  onPartialRefund?: ConfirmationHandler;
+  /** Dispute policy: called on opened/closed; seller revokes only
+   *  when order.disputeStatus is closed_lost (community policy). */
+  onDispute?: ConfirmationHandler;
   /** Fallback cashier-alert recipients when alertEmails setting is
    *  empty (owner/staff who can mark paid). Seller answers, payment
    *  stays product-agnostic. */
@@ -509,6 +529,8 @@ export function registerSeller(seller: string, sellerHandlers: SellerHandlers): 
   if (sellerHandlers.onRefund) refundHandlers.set(id, sellerHandlers.onRefund);
   if (sellerHandlers.onProofRejected) rejectHandlers.set(id, sellerHandlers.onProofRejected);
   if (sellerHandlers.onProofSubmitted) proofSubmittedHandlers.set(id, sellerHandlers.onProofSubmitted);
+  if (sellerHandlers.onPartialRefund) partialRefundHandlers.set(id, sellerHandlers.onPartialRefund);
+  if (sellerHandlers.onDispute) disputeHandlers.set(id, sellerHandlers.onDispute);
   if (sellerHandlers.resolveAlertEmails) alertEmailResolvers.set(id, sellerHandlers.resolveAlertEmails);
   if (sellerHandlers.resolveAlertPath) alertPathResolvers.set(id, sellerHandlers.resolveAlertPath);
 }
@@ -517,6 +539,16 @@ export function hasSellerHandler(
 ): boolean {
   const map = kind === "onPaid" ? handlers : kind === "onRefund" ? refundHandlers : rejectHandlers;
   return map.has(seller);
+}
+export async function dispatchPartialRefund(order: ConfirmedOrder, actor: string): Promise<boolean> {
+  const h = partialRefundHandlers.get(order.sourcePlugin);
+  if (!h) return false;
+  await h(order, actor); return true;
+}
+export async function dispatchDispute(order: ConfirmedOrder, actor: string): Promise<boolean> {
+  const h = disputeHandlers.get(order.sourcePlugin);
+  if (!h) return false;
+  await h(order, actor); return true;
 }
 export async function dispatchProofSubmitted(order: ConfirmedOrder, actor: string): Promise<boolean> {
   const h = proofSubmittedHandlers.get(order.sourcePlugin);
@@ -584,7 +616,7 @@ export function safePaymentError(e: unknown, fallback = "Payment failed. Try aga
  *  Legacy method ids read back normalized. */
 export function publicOrderView<T extends object>(order: T) {
   const { metadata: _m, mutation_id: _mut, dedupe_key: _d,
-    guest_token_hash: _g, guest_token: _gt, provider: _p, ...rest } = order as any;
+    guest_token_hash: _g, guest_token: _gt, provider: _p, attribution: _a, ...rest } = order as any;
   if (typeof rest.method === "string")
     rest.method = normalizeStoredMethodProvider(rest.method).method;
   return rest;

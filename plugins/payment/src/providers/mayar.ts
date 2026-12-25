@@ -5,6 +5,8 @@
 // required; invoice create also demands a customer mobile we don't hold).
 // Mayar does NOT sign webhooks: authenticity = secret token in the webhook
 // URL, and we additionally re-check the payment via API before granting.
+import type { ProviderEvent } from "../facts";
+
 export const MAYAR_DEFAULT_BASE = "https://api.mayar.id/hl/v2";
 
 export interface MayarPayment { id: string; transactionId?: string; link: string }
@@ -59,25 +61,76 @@ export async function testMayar(apiKey: string, apiBase: string, fetchFn: typeof
 export interface MayarWebhook {
   event?: string;
   data?: {
-    id?: string; status?: boolean | string; amount?: number;
+    id?: string; transactionId?: string; status?: boolean | string;
+    amount?: number; currency?: string;
     productId?: string; extraData?: { orderId?: string };
+  };
+}
+export interface MayarPaymentState {
+  id?: string; status?: string; amount?: number; currency?: string;
+}
+/** Classify a webhook into a typed provider event; orders decide.
+ *  A paid webhook is still never trusted alone: orders re-check via
+ *  API (classifyMayarPayment) before granting. Mayar payloads may
+ *  omit currency; that stays null here so orders can reject a
+ *  paid/refund event without a stated currency instead of it
+ *  silently passing as IDR. */
+export function classifyMayarWebhook(wh: MayarWebhook): ProviderEvent {
+  const event = (wh.event ?? "").toLowerCase();
+  const kind: ProviderEvent["kind"] =
+    event === "payment.received" ? "paid"
+    : event.includes("refund") ? "refund"
+    : event.includes("expir") ? "expired"
+    : event.includes("fail") || event.includes("cancel") ? "failed"
+    : event.includes("pending") ? "pending"
+    : "ignored";
+  return {
+    kind,
+    providerEventId: wh.data?.transactionId ?? wh.data?.id ?? null,
+    orderRef: wh.data?.extraData?.orderId ?? null,
+    invoiceRef: wh.data?.id ?? null,
+    amount: wh.data?.amount ?? null,
+    currency: wh.data?.currency ? wh.data.currency.toUpperCase() : null,
+  };
+}
+/** Classify an API re-check result (getMayarPayment) the same way. */
+export function classifyMayarPayment(
+  payment: MayarPaymentState | null,
+): ProviderEvent {
+  const status = (payment?.status ?? "").toLowerCase();
+  const kind: ProviderEvent["kind"] =
+    !payment?.id ? "ignored"
+    : status === "paid" ? "paid"
+    : status.includes("refund") ? "refund"
+    : status.includes("expir") ? "expired"
+    : status.includes("fail") || status.includes("cancel") ? "failed"
+    : status === "pending" || status === "unpaid" || status === "waiting"
+      ? "pending"
+    : "ignored";
+  return {
+    kind,
+    providerEventId: payment?.id ?? null,
+    orderRef: null,
+    invoiceRef: payment?.id ?? null,
+    amount: payment?.amount ?? null,
+    currency: payment?.currency ? payment.currency.toUpperCase() : null,
   };
 }
 /** Extract our order id from a webhook, tolerating documented shape variance. */
 export function mayarWebhookOrderId(wh: MayarWebhook): string | null {
-  return wh.data?.extraData?.orderId ?? null;
+  return classifyMayarWebhook(wh).orderRef;
 }
 export function isMayarPaidEvent(wh: MayarWebhook): boolean {
-  return wh.event === "payment.received";
+  return classifyMayarWebhook(wh).kind === "paid";
 }
 /** Validate the API re-check against our order. Returns payment id when payable. */
 export function validateMayarPayment(
-  payment: { id?: string; status?: string; amount?: number } | null,
+  payment: MayarPaymentState | null,
   order: { total: number; provider_invoice_id?: string | null },
 ): string | null {
-  if (!payment?.id) return null;
-  if (order.provider_invoice_id && payment.id !== order.provider_invoice_id) return null;
-  if ((payment.status ?? "").toLowerCase() !== "paid") return null;
-  if (payment.amount !== order.total) return null;
-  return payment.id;
+  const ev = classifyMayarPayment(payment);
+  if (ev.kind !== "paid" || !ev.invoiceRef) return null;
+  if (order.provider_invoice_id && ev.invoiceRef !== order.provider_invoice_id) return null;
+  if (ev.amount !== order.total) return null;
+  return ev.invoiceRef;
 }

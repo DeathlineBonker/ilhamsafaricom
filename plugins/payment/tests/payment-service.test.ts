@@ -913,3 +913,23 @@ describe("alert buyer exclusion + order email final total", () => {
     configurePaymentCore({ db, media, alertEmails: ["ops@example.com"] });
   });
 });
+
+describe("Fase A desk partial refund", () => {
+  test("partial keeps paid status, full remaining refunds", async () => {
+    const created = await createOrder({
+      seller: "ticket-shop",
+      product: { ref: "seat", title: "Seat", amount: 50000, currency: "IDR" },
+      buyer: { userId: "u9", email: "nine@example.com", name: "Nine" },
+      dedupeKey: "fase-a-partial", preselectMethod: "bank-transfer",
+    });
+    const owner = { id: "owner", isOwner: true };
+    await deskOrderAction(owner, "mark-paid", created.orderId);
+    const partial = await deskOrderAction(owner, "refund", created.orderId,
+      { refundAmount: 20000, refundReason: "goodwill" });
+    expect(partial.order?.status).toBe("paid");
+    expect(partial.order?.refunded_amount).toBe(20000);
+    const full = await deskOrderAction(owner, "refund", created.orderId);
+    expect(full.order?.status).toBe("refunded");
+    expect(full.order?.refunded_amount).toBe(50000);
+  });
+});

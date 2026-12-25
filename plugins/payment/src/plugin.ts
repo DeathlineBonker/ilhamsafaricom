@@ -71,6 +71,7 @@ export function createPlugin() {
             o.setCashierEmailTransport(pipelineTransport(ctx, takeLastDeliveryMessageId));
           await stepLoud("fulfillment-retry", () => o.retryFulfillmentQueue());
           await stepLoud("order-expiry", () => o.expireOrdersSweep());
+          await stepLoud("fact-outbox-drain", () => o.drainFactOutbox());
           if (ctx.email) {
             await stepLoud("cashier-email-drain", () =>
               o.drainCashierEmailQueue(pipelineTransport(ctx, takeLastDeliveryMessageId)));

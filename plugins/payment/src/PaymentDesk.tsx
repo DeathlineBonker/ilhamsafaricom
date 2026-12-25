@@ -48,6 +48,7 @@ interface DeskOrder {
   fulfillment_status: string; fulfillment_error: string | null;
   proof_url: string | null; claimed_at: string | null;
   created_at: string; paid_at: string | null;
+  amount_idr?: number; refunded_amount?: number; dispute_status?: string | null;
 }
 interface DeskPermissions {
   canMarkPaid: boolean; canRefund: boolean; isOwner: boolean;
@@ -82,6 +83,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
   const [audit, setAudit] = useState<Record<string, { rows: any[]; total: number; page: number; pages: number }>>({});
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState("");
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundReason, setRefundReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState<null | {
     action: string; order: DeskOrder; title: string; body: string;
@@ -187,8 +190,8 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
       },
       "refund": {
         title: "Refund order?",
-        body: "Access revoked, buyer emailed. Money NOT auto-returned — send it back manually.",
-        confirmLabel: "Refund + revoke", danger: true,
+        body: `Remaining refundable: ${formatIdr((order.amount_idr ?? order.total) - (order.refunded_amount ?? 0))}. Full remaining revokes access; partial keeps it. Money NOT auto-returned — send it back manually.`,
+        confirmLabel: "Refund", danger: true,
       },
     };
     const confirm = confirms[action];
@@ -200,7 +203,10 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
     setBusy(order.id + action); setError("");
     try {
       const data = await call<{ message: string; order?: DeskOrder | null }>(
-        "payment-desk", { action, id: order.id });
+        "payment-desk", { action, id: order.id,
+          ...(action === "refund" && refundAmount.trim()
+            ? { refund_amount: Number(refundAmount), refund_reason: refundReason.trim() }
+            : {}) });
       // The desk shows the status the action actually returned
       // before any success toast — never a stale paid row.
       if (data.order)
@@ -629,6 +635,21 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false }: Pa
             <DialogTitle>{pending?.title}</DialogTitle>
             <DialogDescription>{pending?.body}</DialogDescription>
           </DialogHeader>
+          {pending?.action === "refund" && (
+            <div className="space-y-3">
+              <label className="block text-sm font-medium">
+                Refund amount (IDR, empty = full remaining)
+                <Input type="number" min={1} value={refundAmount}
+                  onChange={(e) => setRefundAmount(e.target.value)}
+                  placeholder={String((pending.order.amount_idr ?? pending.order.total) - (pending.order.refunded_amount ?? 0))} />
+              </label>
+              <label className="block text-sm font-medium">
+                Reason
+                <Input value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)} />
+              </label>
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline"
               onClick={() => setPending(null)}>
