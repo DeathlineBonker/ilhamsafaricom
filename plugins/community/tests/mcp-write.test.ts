@@ -39,7 +39,7 @@ const STAGE1 = [
 ];
 const STAGE2 = [
   "moderate", "pin_post", "create_event", "create_course",
-  "create_quest", "create_category", "create_announcement_draft",
+  "create_quest", "create_category", "publish_announcement",
   "upload_asset", "update_community_settings",
   "update_analytics_settings", "payment_order_action",
   "get_community_settings", "get_analytics_settings", "list_payment_orders",
@@ -105,7 +105,7 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     expect(writeDestructive.create_event).toBe(true);
     expect(writeDestructive.create_course).toBe(true);
     expect(writeDestructive.create_quest).toBe(true);
-    expect(writeDestructive.create_announcement_draft).toBe(true);
+    expect(writeDestructive.publish_announcement).toBe(true);
     expect(writeDestructive.pin_post).toBe(false);
     // P0-C: admin reads + reversible classroom writes false;
     // gate/status/delete class true.
@@ -140,7 +140,7 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       create_course: { title: "Course" },
       create_quest: { title: "Quest" },
       create_category: { label: "Wins" },
-      create_announcement_draft: { title: "News", body: "x" },
+      publish_announcement: { title: "News", body: "x" },
       list_courses_admin: { status: "draft", page: 1 },
       get_course_admin: { course_id: "c1" },
       update_course: { course_id: "c1", title: "New" },

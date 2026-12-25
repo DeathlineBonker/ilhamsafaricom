@@ -508,7 +508,6 @@ export function adminCourse(course: Awaited<ReturnType<typeof getCourseAdmin>>) 
     description: c.description,
     description_pt: portableOrNull(c.description_pt),
     cover_url: c.cover_url,
-    banner_url: c.cover_url,
     gate_tier: c.gate_tier ?? "member",
     gate_level: c.gate_level ?? 0,
     gate_mode: c.gate_mode ?? "custom",
@@ -546,7 +545,7 @@ export const staffReadHandlers = {
     if (!course) fail("NOT_FOUND", "Course not found.");
     const [modules, lessons] = await Promise.all([
       listModules(course!.id),
-      listLessonsAdmin(course!.id),
+      listLessonsAdmin(course!.id, { includeBody: true }),
     ]);
     const ordered = orderedLessons(modules, lessons);
     // Lessons paged (phase 3): full body_pt per lesson is the

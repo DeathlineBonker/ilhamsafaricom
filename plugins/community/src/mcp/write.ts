@@ -285,7 +285,7 @@ export const staffWriteHandlers = {
     return { ok: true, categories };
   },
 
-  async create_announcement_draft(c: Caller, input: any, ctx: any) {
+  async publish_announcement(c: Caller, input: any, ctx: any) {
     await staffGate(c, ctx);
     const categories = await listCategories();
     if (!categories.some((cat) => cat.slug === "announcements"))
@@ -299,7 +299,7 @@ export const staffWriteHandlers = {
         category_slug: "announcements", image_url: input.image_url ?? "" },
       { suppressEmail: true },
     );
-    await auditMcp(c, "create_announcement_draft", `post:${out.id}`, reasonOf(input));
+    await auditMcp(c, "publish_announcement", `post:${out.id}`, reasonOf(input));
     return { ok: true, ...out, category_slug: "announcements", emailed: false };
   },
   // Fase 2 comprehensive writes: same domain doors as the web.
@@ -561,7 +561,7 @@ export const classroomWriteHandlers = {
         ? input.description_pt
         : (input.description !== undefined
           ? undefined : (existing.description_pt ?? undefined)),
-      cover_url: input.banner_url ?? input.cover_url ?? existing.cover_url,
+      cover_url: input.cover_url ?? existing.cover_url,
       status: input.status,
     });
     await auditMcp(c, "update_course", `course:${existing.id}`, reasonOf(input));

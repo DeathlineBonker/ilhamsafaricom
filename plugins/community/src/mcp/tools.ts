@@ -163,7 +163,7 @@ const gateMode = z.enum(["inherit", "custom"]).optional();
 // new writes; values already stored are untouched.
 const coverUrl = z.string().trim().max(500)
   .refine(isOwnMediaImageUrl,
-    "Cover/banner must be an image uploaded to this community " +
+    "Cover must be an image uploaded to this community " +
     "(/api/community/media/...); external image links are not accepted")
   .optional();
 const imageUrl = z.string().trim().max(300)
@@ -296,7 +296,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     gate_read_only: z.boolean().optional(),
     reason,
   }).strict(),
-  create_announcement_draft: z.object({
+  publish_announcement: z.object({
     title: z.string().trim().min(1).max(200),
     body: bodyText,
     body_pt: bodyPt,
@@ -325,13 +325,12 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     description: z.string().trim().max(2000).optional(),
     description_pt: bodyPt,
     cover_url: coverUrl,
-    banner_url: coverUrl,
     status: publishStatus,
     confirm_token: confirmToken,
     reason,
   }).strict().refine(
     (v) => ["title", "description", "description_pt", "cover_url",
-      "banner_url", "status"].some((k) => (v as any)[k] !== undefined),
+      "status"].some((k) => (v as any)[k] !== undefined),
     "at least one course field is required"),
   set_course_gate: z.object({
     course_id: id,
@@ -502,7 +501,7 @@ export const writeDestructive: Record<WriteTool, boolean> = {
   create_course: true,
   create_quest: true,
   create_category: false,
-  create_announcement_draft: true,
+  publish_announcement: true,
 
   list_courses_admin: false,
   get_course_admin: false,
@@ -558,7 +557,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Staff: create a quest, draft by default (status published to publish immediately). Setting an explicit free, paid-tier, or level access gate is an owner decision: staff are rejected (nothing executes, nothing is queued); the owner proceeds directly. Omitting gate_tier keeps the default.",
   create_category:
     "Staff: create a feed category. An explicit free, paid-tier, level, or read-only gate is an owner decision: staff are rejected; omitting gate_tier keeps the default and returns the category list.",
-  create_announcement_draft:
+  publish_announcement:
     "Staff: publish a post in the Announcements category WITHOUT emailing anyone. To email members, staff run broadcast_announcement via preview_sensitive_action with this post_id (broadcast is staff+, moderators cannot; the fixed frequency brake applies to everyone).",
 
   list_courses_admin:
@@ -566,7 +565,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   get_course_admin:
     "Staff: read one course (draft or published) with module structure, complete reading_order_ids, and lessons in reading order (paged: page + page_size, default 50, max 100; lessons_total/lessons_pages/lessons_has_next), each gate explicit, lesson body_pt and video_url included.",
   update_course:
-    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url/banner_url (existing media URL), and/or status draft/published; omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
+    "Staff: update a course title, description (plain or description_pt Portable Text), cover_url (existing media URL), and/or status draft/published; omitted fields keep current values. Publishing or unpublishing a premium/vip or level-gated course is owner-only: staff are rejected, the owner proceeds directly. Staff publish free/member courses directly.",
   set_course_gate:
     "Staff: set a course gate (gate_tier free/member/premium/vip + gate_level 0-9, both required). If the current gate is premium/vip or level > 0, or the new gate is free, premium/vip, or level > 0, this is owner-only: staff are rejected (nothing queued), the owner proceeds directly. Lessons inheriting the course gate follow it.",
   set_lesson_gate:
@@ -683,6 +682,78 @@ export function toolVisibleToCaller(
     moderatorCategories: caller.moderatorCategories,
   });
 }
+
+
+/** Parity declaration (operator contract Fase 1): every tool
+ *  names the human door it mirrors — "manage:<route>:<action>",
+ *  "payment:<PaymentDeskAction>", "member:<surface>" for member
+ *  web parity, or "mcp-only:<reason>". The parity guard test
+ *  proves every MANAGE_ACTIONS + PaymentDeskAction action has a
+ *  tool here or a written shrinking exception, so a new Manage
+ *  action without an agent tool fails tests before merge. */
+export const TOOL_PARITY: Record<string, string[]> = {
+  get_my_profile: ["member:profile"], get_my_level: ["member:profile"],
+  list_categories: ["manage:categories:list"],
+  list_posts: ["member:feed"], get_post: ["member:feed"],
+  list_comments: ["member:feed"], search_community: ["member:search"],
+  list_reviews: ["manage:overview:reviews"],
+  list_courses: ["member:classroom"], get_course: ["member:classroom"],
+  get_lesson: ["manage:classroom:get-lesson"],
+  list_events: ["manage:events:list"], get_event: ["manage:events:get"],
+  get_event_calendar_links: ["member:calendar"],
+  list_quests: ["manage:quests:list"],
+  get_leaderboard: ["member:leaderboard"],
+  list_members: ["member:members"],
+  get_member_profile: ["member:members"],
+  list_plans: ["manage:tiers:list"],
+  list_notifications: ["member:notifications"],
+  get_email_preferences: ["member:settings"],
+  get_share_link: ["member:share"],
+  create_post: ["member:feed"], create_comment: ["member:feed"],
+  toggle_like: ["member:feed"], rsvp_event: ["member:calendar"],
+  submit_quest: ["member:quests"], mark_lesson_done: ["member:classroom"],
+  update_email_preferences: ["member:settings"],
+  moderate: ["manage:moderate:approve", "manage:moderate:hide",
+    "manage:moderate:trust", "manage:moderate:dismiss",
+    "manage:moderate:restore"],
+  pin_post: ["manage:moderate:pin", "manage:moderate:unpin"],
+  create_event: ["manage:events:create"],
+  create_course: ["manage:classroom:create-course"],
+  create_quest: ["manage:quests:create"],
+  create_category: ["manage:categories:create"],
+  publish_announcement: ["member:feed"],
+  list_courses_admin: ["manage:classroom:list-admin"],
+  get_course_admin: ["manage:classroom:get-course",
+    "manage:classroom:list-modules", "manage:classroom:list-lessons"],
+  update_course: ["manage:classroom:update-course"],
+  set_course_gate: ["manage:classroom:gate.set"],
+  set_lesson_gate: ["manage:classroom:gate.set"],
+  create_module: ["manage:classroom:create-module"],
+  rename_module: ["manage:classroom:rename-module"],
+  delete_module: ["manage:classroom:delete-module"],
+  create_lesson: ["manage:classroom:create-lesson"],
+  update_lesson: ["manage:classroom:update-lesson"],
+  delete_lesson: ["manage:classroom:delete-lesson"],
+  delete_course: ["manage:classroom:delete-course"],
+  reorder_lessons: ["manage:classroom:reorder"],
+  move_lesson: ["manage:classroom:move-lesson-module"],
+  duplicate_course: ["manage:classroom:duplicate-course"],
+  duplicate_lesson: ["manage:classroom:duplicate-lesson"],
+  get_community_settings: ["manage:summary:"],
+  get_analytics_settings: ["manage:analytics:view"],
+  list_payment_orders: ["mcp-only:payment desk list read"],
+  upload_asset: ["member:upload"],
+  update_community_settings: ["manage:update:"],
+  update_analytics_settings: ["manage:analytics:save"],
+  payment_order_action: ["payment:mark-paid", "payment:reject-proof",
+    "payment:cancel", "payment:retry-fulfillment"],
+  preview_sensitive_action: ["manage:tiers:assign",
+    "manage:tiers:revoke", "manage:tiers:revoke-tier",
+    "manage:tiers:offer-upsert", "manage:members:export",
+    "manage:members:set-role", "manage:members:status",
+    "payment:refund", "member:broadcast"],
+  confirm_sensitive_action: ["mcp-only:confirm step of preview"],
+};
 
 export function communityTools(): CommunityTool[] {
   const readNames = new Set([
