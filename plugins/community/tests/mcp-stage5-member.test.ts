@@ -95,10 +95,9 @@ async function freshDb() {
 describe("fase2 oauth registry", () => {
   test("one registry, readOnly flags; no EmDash host registration", () => {
     const tools = communityTools();
-    // 99 + 7 Fase 7 plans/invites/access tools (plans/invites/
-    // matrix reads; invite create/revoke/resend + resource gate
-    // writes).
-    expect(tools).toHaveLength(106);
+    // 99 + 7 Fase 7 plans/invites/access tools + 2 Fase 8
+    // analytics report/test tools.
+    expect(tools).toHaveLength(108);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
     expect(readOnly).toHaveLength(37); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
@@ -350,11 +349,17 @@ describe("fase2 cloudflare oauth foundation", () => {
       expect(memberNames, name).not.toContain(name);
     expect(editorNames).not.toContain("get_analytics_settings");
     expect(editorNames).not.toContain("update_analytics_settings");
+    expect(editorNames).not.toContain("get_analytics_report");
+    expect(editorNames).not.toContain("send_analytics_test_event");
+    expect(moderatorNames).not.toContain("get_analytics_report");
+    expect(memberNames).not.toContain("send_analytics_test_event");
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(106);
+    expect(ownerNames).toHaveLength(108);
     expect(ownerNames).toContain("update_analytics_settings");
+    expect(ownerNames).toContain("get_analytics_report");
+    expect(ownerNames).toContain("send_analytics_test_event");
   });
 
   test("profile: URL connect, connected agents, no token form", () => {

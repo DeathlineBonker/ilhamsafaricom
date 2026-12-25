@@ -184,6 +184,21 @@ export async function analyticsOwnerView() {
 }
 export async function analyticsSaveSettings(input: Record<string, unknown>) {
   const { writeSettings, settingsView } = await import("./settings");
+  const { SETTINGS_SCHEMA } = await import("./constants");
+  // One standard at the owner door: an unknown key (typo'd ID
+  // name, invented field) is rejected, never silently dropped
+  // while the caller believes it saved. Key names only in the
+  // error, never values. Mode is an enum, not free text that
+  // silently normalizes to direct.
+  for (const [k, v] of Object.entries(input)) {
+    if (!(k in SETTINGS_SCHEMA))
+      throw new Error(`Unknown analytics setting: ${k}.`);
+    if (v !== null && typeof v !== "string")
+      throw new Error(`Analytics setting ${k} must be a string or null.`);
+    if (k === "mode" && v !== null && v !== "" &&
+        v !== "direct" && v !== "gtm")
+      throw new Error("Analytics mode must be direct or gtm.");
+  }
   // Plug & play credentials: owner fills/replaces/clears in Manage.
   // Blank secret = keep existing; explicit null = revoke/clear.
   const values: Record<string, string> = {};
