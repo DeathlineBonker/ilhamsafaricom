@@ -95,10 +95,10 @@ async function freshDb() {
 describe("fase2 oauth registry", () => {
   test("one registry, readOnly flags; no EmDash host registration", () => {
     const tools = communityTools();
-    // 82 + 12 Fase 5 kategori/moderation/overview tools (queue,
-    // hidden, stats, log, reviews, outbox reads; slowmode, bulk,
-    // signal, review status, requeue, cleanup writes).
-    expect(tools).toHaveLength(99);
+    // 99 + 7 Fase 7 plans/invites/access tools (plans/invites/
+    // matrix reads; invite create/revoke/resend + resource gate
+    // writes).
+    expect(tools).toHaveLength(106);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
     expect(readOnly).toHaveLength(37); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
@@ -353,7 +353,7 @@ describe("fase2 cloudflare oauth foundation", () => {
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(99);
+    expect(ownerNames).toHaveLength(106);
     expect(ownerNames).toContain("update_analytics_settings");
   });
 

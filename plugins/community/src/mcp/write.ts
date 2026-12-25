@@ -23,6 +23,8 @@ import {
   createComment, createPost, listCategories, moderate, setPinned, toggleLike,
 } from "../feed";
 import { submitQuest, withdrawQuest } from "../gamification";
+import { COMMUNITY_PATH } from "../constants";
+import { getInvite } from "../invites";
 import { currentOwnerId, logAdmin } from "../store";
 import {
   assertActiveMemberCaller, assertCapabilityCaller,
@@ -326,6 +328,43 @@ async function moderationGate(c: Caller, ctx: any) {
     fail("FORBIDDEN", "Moderators and staff only.");
   await rateGate(c);
   return actor;
+}
+
+/** Create one invite through the SAME Manage invites door as the
+ *  human panel (Fase 7). The door answers with the default list,
+ *  not the created row, so the created invite is identified by
+ *  diffing the filtered list before/after through that same door
+ *  (newest first: the new row is on page 1). Shared by the direct
+ *  Standard tool and the owner-confirm paid sensitive action —
+ *  one invite-creation path, never a second writer. */
+export async function createInviteThroughManageDoor(
+  c: Caller,
+  input: { tier: string; email?: string; max_uses?: number;
+    expires_days?: number; duration_days?: number | null;
+    reason?: string },
+): Promise<Record<string, unknown>> {
+  const filter = { action: "list", status: "active",
+    tier: input.tier, search: input.email, page: 1 };
+  const before = await manageDoor(c, "invites", filter);
+  const beforeIds = new Set(
+    (before.invites ?? []).map((i: any) => i.id));
+  await manageDoor(c, "invites", {
+    action: input.email ? "email" : "create",
+    tier: input.tier, email: input.email,
+    max_uses: input.max_uses, expires_days: input.expires_days,
+    duration_days: input.duration_days, reason: input.reason ?? "",
+  });
+  const after = await manageDoor(c, "invites", filter);
+  const invite = (after.invites ?? [])
+    .find((i: any) => !beforeIds.has(i.id)) ?? null;
+  return {
+    invite,
+    join_path: invite
+      ? `${COMMUNITY_PATH}/join?invite=${invite.code}` : null,
+    invites: after.invites, total: after.total,
+    page: after.page, pages: after.pages,
+    page_size: after.page_size,
+  };
 }
 
 // ---------- Stage 2: staff writes (capability gate.view) ----------
@@ -961,6 +1000,109 @@ export const staffWriteHandlers = {
     await auditMcp(c, "reinstate_member",
       `member:${input.member_id}`, reasonOf(input));
     return { ok: true, member };
+  },
+
+  // Fase 7 plans/invites/access matrix: same Manage tiers/
+  // invites/resources doors as the human panel (one owner, one
+  // door) — owner-only billing/gate decisions and paid-invite
+  // authority live there; MCP never re-implements them.
+  async list_plans_admin(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    const out = await manageDoor(c, "tiers", { action: "list" });
+    return { ok: true, tiers: out.tiers, offers: out.offers };
+  },
+
+  async list_invites(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    const out = await manageDoor(c, "invites", {
+      action: "list", status: input.status, tier: input.tier,
+      search: input.search, page: input.page,
+    });
+    return { ok: true, ...out };
+  },
+
+  async create_invite(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    const tier = input.tier ?? "standard";
+    if (tier !== "standard") {
+      // Paid access is an owner money/access decision with the
+      // confirm brake; staff are rejected, never queued.
+      if (await isOwnerCaller(c))
+        fail("INVALID_INPUT",
+          "A paid-tier invite needs the owner confirm step: use preview_sensitive_action create_paid_invite with an explicit duration_days, then confirm_sensitive_action. Nothing was created.");
+      fail("FORBIDDEN",
+        "Only the community owner can invite with paid access. Your agent acts in your role and this is outside it, so it is rejected, not queued. Ask the owner to run it with their own MCP connection.");
+    }
+    const out = await createInviteThroughManageDoor(c, {
+      tier, email: input.email, max_uses: input.max_uses,
+      expires_days: input.expires_days, reason: reasonOf(input),
+    });
+    await auditMcp(c, "create_invite",
+      `invite:${(out.invite as any)?.id ?? ""}`, reasonOf(input));
+    return { ok: true, executed: true, ...out };
+  },
+
+  async revoke_invite(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    // Existence honesty: the domain revoke of a missing id is a
+    // silent no-op, so resolve first through the invites owner.
+    const existing = await getInvite(input.invite_id);
+    if (!existing) fail("NOT_FOUND", "Invite not found.");
+    if (existing!.status !== "active")
+      return { ok: true, executed: false, already_revoked: true,
+        invite: existing };
+    const out = await manageDoor(c, "invites", {
+      action: "revoke", id: input.invite_id, reason: reasonOf(input),
+    });
+    await auditMcp(c, "revoke_invite",
+      `invite:${input.invite_id}`, reasonOf(input));
+    return { ok: true, executed: true, invite_id: input.invite_id,
+      status: "revoked", ...out };
+  },
+
+  async resend_invite(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    const existing = await getInvite(input.invite_id);
+    if (!existing) fail("NOT_FOUND", "Invite not found.");
+    if (!existing!.email)
+      fail("INVALID_INPUT", "Only email invites can be resent.");
+    if (existing!.status !== "active")
+      fail("INVALID_INPUT", "This invite is no longer active.");
+    // The Manage door re-checks both rules before queueing.
+    await manageDoor(c, "invites", {
+      action: "resend", id: input.invite_id, reason: reasonOf(input),
+    });
+    await auditMcp(c, "resend_invite",
+      `invite:${input.invite_id}`, reasonOf(input));
+    return { ok: true, executed: true, invite_id: input.invite_id,
+      resent: true };
+  },
+
+  async list_access_resources(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    const out = await manageDoor(c, "resources", {
+      action: "list", group: input.group, page: input.page,
+      pages: input.pages, page_size: input.page_size, q: input.q,
+    });
+    return { ok: true, ...out };
+  },
+
+  async set_resource_gate(c: Caller, input: any, ctx: any) {
+    await capabilityGate(c, ctx, "gate.view", "Team only.");
+    // Owner-only for every gate (free included) inside the
+    // resources door; staff are rejected there, owner direct.
+    const out = await manageDoor(c, "resources", {
+      action: "set", kind: input.kind, id: input.id,
+      gate_tier: input.gate_tier, gate_level: input.gate_level,
+      gate_read_only: input.gate_read_only,
+      group: input.kind, page_size: 100, reason: reasonOf(input),
+    });
+    await auditMcp(c, "set_resource_gate",
+      `${input.kind}:${input.id}`, reasonOf(input));
+    const resource = (out.resources ?? []).find(
+      (r: any) => r.kind === input.kind && r.id === input.id) ?? null;
+    return { ok: true, executed: true, kind: input.kind,
+      id: input.id, resource, ...out };
   },
 
   // Fase 2 comprehensive staff reads (write scope, like draft reads):

@@ -78,11 +78,11 @@ describe("mcp member read declarations", () => {
       "export function memberReadRoutes", "export function writeTools",
       "export function writeRoutes", "export const writePermissions"])
       expect(toolsSrc, hostFn).not.toContain(hostFn);
-    // Fase 5 registry pin: 94 tools total; readOnly = 22 member
+    // Fase 7 registry pin: 106 tools total; readOnly = 22 member
     // reads + 15 staff admin reads (privileged: write-scoped
     // token + capability gate, never the read-scoped list).
     const all = communityTools();
-    expect(all).toHaveLength(99);
+    expect(all).toHaveLength(106);
     expect(all.filter((t) => t.readOnly)).toHaveLength(37);
     expect(Object.keys(staffReadHandlers).sort()).toEqual([
       "get_course_admin", "get_email_outbox_status",

@@ -198,7 +198,7 @@ describe("operator Fase 2 tool visibility matrix", () => {
   ];
 
   test("requires + annotation pin per Fase 2 tool", () => {
-    expect(communityTools()).toHaveLength(99);
+    expect(communityTools()).toHaveLength(106);
     for (const name of classroomTools)
       expect(byName.get(name)?.requires, name).toBe("classroom.manage");
     for (const name of categoryTools)
@@ -602,5 +602,82 @@ describe("operator Fase 6 members visibility + schemas", () => {
       { member_id: "u2", trusted: true }).success).toBe(true);
     expect(writeSchemas.set_member_trusted.safeParse(
       { member_id: "u2" }).success).toBe(false);
+  });
+});
+
+describe("operator Fase 7 plans/invites/access visibility", () => {
+  const caller = (over: Partial<Caller> = {}): Caller => ({
+    userId: "u1", personId: "u1", door: "community-token",
+    role: 10, staff: false,
+    community: {
+      id: "sdq", slug: "sdq", name: "Self Dev Quest", description: "",
+      visibility: "public", cover_url: "", join_mode: "open",
+      moderation_default: "first_time", post_min_level: 0,
+      comment_min_level: 0, leaderboard_min_level: 0,
+      owner_user_id: "owner1",
+    },
+    status: "active", activeMember: true,
+    gate: {
+      activeMember: true, tier: "standard", tier_expires_at: null,
+      points: 0, level: 1, overrides: new Set(), read_only: false,
+      pending_tier: null, pending_starts_at: null,
+    },
+    ...over,
+  });
+  const byName = new Map(communityTools().map((t) => [t.name, t]));
+  const fase7 = ["list_plans_admin", "list_invites", "create_invite",
+    "revoke_invite", "resend_invite", "list_access_resources",
+    "set_resource_gate"];
+
+  test("gate.view row; team yes, member/scoped moderator no", () => {
+    for (const name of fase7)
+      expect(byName.get(name)?.requires, name).toBe("gate.view");
+    for (const name of ["revoke_invite", "resend_invite",
+      "set_resource_gate"])
+      expect(byName.get(name)?.destructive, name).toBe(true);
+    for (const name of ["list_plans_admin", "list_invites",
+      "create_invite", "list_access_resources"])
+      expect(byName.get(name)?.destructive, name).toBe(false);
+    const editor = caller({ role: 40, staff: true });
+    const moderator = caller({ role: 20, staff: true });
+    const member = caller();
+    const scoped = caller({ moderatorCategories: ["cat1"] });
+    for (const name of fase7) {
+      expect(toolVisibleToCaller(byName.get(name)!, editor), name)
+        .toBe(true);
+      expect(toolVisibleToCaller(byName.get(name)!, moderator), name)
+        .toBe(true);
+      expect(toolVisibleToCaller(byName.get(name)!, member), name)
+        .toBe(false);
+      expect(toolVisibleToCaller(byName.get(name)!, scoped), name)
+        .toBe(false);
+    }
+  });
+
+  test("schemas: classroom kinds refused in resource set, complete gate", () => {
+    const ok = (v: unknown) =>
+      writeSchemas.set_resource_gate.safeParse(v).success;
+    // Course/module/lesson gates live in the classroom tools;
+    // the matrix set must never duplicate them.
+    for (const kind of ["course", "module", "lesson"])
+      expect(ok({ kind, id: "x1", gate_tier: "member",
+        gate_level: 0 }), kind).toBe(false);
+    for (const kind of ["quest", "event", "category", "post"])
+      expect(ok({ kind, id: "x1", gate_tier: "premium",
+        gate_level: 0 }), kind).toBe(true);
+    // Partial gate would silently reset the level: refused.
+    expect(ok({ kind: "quest", id: "x1", gate_tier: "free" }))
+      .toBe(false);
+    expect(ok({ kind: "quest", id: "x1", gate_level: 0 }))
+      .toBe(false);
+    // Read-only is category-only; post inherit is explicit null.
+    expect(ok({ kind: "quest", id: "x1", gate_tier: "member",
+      gate_level: 0, gate_read_only: true })).toBe(false);
+    expect(ok({ kind: "category", id: "x1", gate_tier: "member",
+      gate_level: 0, gate_read_only: true })).toBe(true);
+    expect(ok({ kind: "post", id: "x1", gate_tier: null }))
+      .toBe(true);
+    expect(ok({ kind: "post", id: "x1", gate_tier: null,
+      gate_level: 2 })).toBe(false);
   });
 });
