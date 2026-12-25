@@ -1,0 +1,115 @@
+---
+// OAuth consent page (community MCP): the ONE render surface for
+// /oauth/authorize, on the same frontend system as sign-in
+// (AuthCard cover/logo/brand/tokens, dark + light). All OAuth
+// logic lives in plugins/community/src/mcp/authorize.ts; this
+// page only renders its outcome — consent, or an honest error
+// card. No plain-text responses, no second frontend.
+import AuthCard from "../../components/community/AuthCard.astro";
+import {
+  AUTHORIZE_ROUTE, handleAuthorize, type McpEnv,
+} from "../../../plugins/community/src/mcp/authorize";
+import {
+  COMMUNITY_NAME, COMMUNITY_SLUG,
+} from "../../../plugins/community/src/constants";
+import { getCommunityBySlug } from "../../../plugins/community/src/store";
+import type { Community } from "../../../plugins/community/src/rules";
+
+export const prerender = false;
+
+const { env } = (await import("virtual:emdash/env")) as unknown as
+  { env: McpEnv };
+const outcome = await handleAuthorize(Astro.request, env);
+if (outcome.kind === "redirect") return outcome.response;
+
+const community: Community = await getCommunityBySlug(COMMUNITY_SLUG)
+  .catch(() => null) ?? {
+    id: COMMUNITY_SLUG, slug: COMMUNITY_SLUG, name: COMMUNITY_NAME,
+    description: "", visibility: "public", cover_url: "",
+    join_mode: "open", moderation_default: "first_time",
+    post_min_level: 0, comment_min_level: 0, leaderboard_min_level: 0,
+    owner_user_id: null,
+  };
+
+if (outcome.kind === "consent") {
+  // beginConsent security headers (frame-ancestors none, browser
+  // binding cookie) go to the browser exactly as issued.
+  for (const [name, value] of outcome.headers) {
+    if (name.toLowerCase() === "set-cookie") continue;
+    Astro.response.headers.set(name, value);
+  }
+  for (const cookie of outcome.headers.getSetCookie())
+    Astro.response.headers.append("Set-Cookie", cookie);
+} else {
+  Astro.response.status = outcome.status;
+}
+const view = outcome.kind === "consent" ? outcome.view : null;
+const heading = view ? "Connect your AI agent?" : outcome.kind === "error"
+  ? outcome.heading : "Connect your AI agent?";
+---
+<AuthCard community={community} heading={heading} slotOnly>
+  {view ? (
+    <>
+      <p class="consent__lead">
+        <strong>{view.clientName}</strong> wants to act as
+        <strong> {view.account}</strong> ({view.roleLabel}) in
+        {` ${view.communityName}`}.
+      </p>
+      <p class="consent__fact">
+        {view.clientDomain
+          ? <>Published by <strong>{view.clientDomain}</strong>.</>
+          : <>This app registered itself; its name is not verified.
+              Check it is the agent you started from.</>}
+        {" "}Access will be sent to <strong>{view.redirectHost}</strong>.
+      </p>
+      {view.redirectIsLoopback && (
+        <p class="consent__warn" role="alert">
+          This sends access to an app on your computer. Continue only
+          if you just started connecting from it.
+        </p>
+      )}
+      <p class="consent__fact">
+        It will only ever have your own access. Anything outside your
+        role is rejected, never queued. You can revoke this any time
+        in Profile → Connect your AI.
+      </p>
+      <form class="consent__form" method="post" action={AUTHORIZE_ROUTE}>
+        <input type="hidden" name="handle" value={view.handle} />
+        {view.offlineAccess && (
+          <input type="hidden" name="scope" value="offline_access" />
+        )}
+        <label class="consent__scope">
+          <input type="checkbox" name="scope" value="mcp:read"
+            checked={view.readChecked} />
+          <span><strong>Read</strong> — see community content you can see</span>
+        </label>
+        <label class="consent__scope">
+          <input type="checkbox" name="scope" value="mcp:write"
+            checked={view.writeChecked} />
+          <span><strong>Write</strong> — post, edit and manage inside your role</span>
+        </label>
+        <div class="consent__actions">
+          <button type="submit" name="decision" value="approve"
+            class="consent__allow">Allow</button>
+          <button type="submit" name="decision" value="deny"
+            class="consent__deny">Deny</button>
+        </div>
+      </form>
+    </>
+  ) : outcome.kind === "error" && (
+    <p class="consent__lead">{outcome.message}</p>
+  )}
+</AuthCard>
+<style>
+  .consent__lead{margin:0;font-size:15px;line-height:1.55;overflow-wrap:anywhere}
+  .consent__fact{margin:0;font-size:14px;line-height:1.55;color:var(--color-text-secondary);overflow-wrap:anywhere}
+  .consent__warn{margin:0;padding:10px 12px;border:1px solid var(--color-border-strong);border-radius:10px;font-size:14px;line-height:1.5;color:var(--color-danger)}
+  .consent__form{display:flex;flex-direction:column;gap:10px}
+  .consent__scope{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding:10px 12px;border:1px solid var(--color-border);border-radius:10px;font-size:14.5px;line-height:1.45;cursor:pointer}
+  .consent__scope input{width:20px;height:20px;flex:none;margin:1px 0 0;accent-color:var(--color-brand)}
+  .consent__actions{display:flex;gap:12px;margin-top:4px}
+  .consent__allow,.consent__deny{flex:1;min-height:48px;border-radius:10px;font:inherit;font-size:15.5px;font-weight:650;cursor:pointer}
+  .consent__allow{border:0;background:var(--color-brand);color:var(--color-on-brand)}
+  .consent__deny{border:1px solid var(--color-border-strong);background:var(--color-bg);color:var(--color-text)}
+  .consent__deny:hover{background:var(--color-sunken)}
+</style>

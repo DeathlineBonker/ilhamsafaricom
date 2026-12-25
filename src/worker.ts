@@ -17,8 +17,10 @@ export { EmDashRoom, EmDashRoomSite, PluginBridge };
  * default scheduled behaviour, and adds: email() (Cloudflare Email
  * Routing into the Email Inbox plugin) and fetch() (www -> apex 301,
  * then the Cloudflare Workers OAuth Provider for the community MCP
- * route + OAuth endpoints; every other route is the untouched
- * EmDash/Astro fetch as the provider's defaultHandler).
+ * route + token/register endpoints; every other route — including
+ * /oauth/authorize, rendered by Astro on the community frontend
+ * system — is the untouched EmDash/Astro fetch as the provider's
+ * defaultHandler).
  */
 export default class extends EmDashWorker {
 	override fetch(request: Request): Response | Promise<Response> {

@@ -16,11 +16,15 @@ import { brandInitials, brandLogoSrc, brandStyleVars } from "../../../plugins/co
 interface Props {
   community: Community; heading?: string; notice?: string;
   memberAuth?: boolean; turnstileSiteKey?: string | null;
+  // Consent variant (OAuth authorize): slot only — no sign-in
+  // form, no sign-in legal text. One card, two lawful callers:
+  // sign-in and consent. Sign-in behavior is unchanged.
+  slotOnly?: boolean;
   // Batch P: a failed auth round trip (errorCallbackURL) shows
   // here, above the still-usable form — never silently dropped.
   error?: string;
 }
-const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null, error } = Astro.props;
+const { community, heading = "Sign in", notice, memberAuth = false, turnstileSiteKey = null, error, slotOnly = false } = Astro.props;
 const callbackURL = `${COMMUNITY_PATH}/sign-in`;
 ---
 <Base analyticsZone="auth" analyticsSurface="auth" title={`${heading} | ${siteConfig.domain}`} chrome={false} robots="noindex, nofollow">
@@ -34,7 +38,7 @@ const callbackURL = `${COMMUNITY_PATH}/sign-in`;
       </div>
       <div class="auth__body">
         <h1 class="auth__heading">{heading}</h1>
-        {notice && <p class="auth__notice">{notice}</p>}{error && !notice && <p class="auth__error" role="alert">{error}</p>}<slot />{!notice && (<>
+        {notice && <p class="auth__notice">{notice}</p>}{error && !notice && <p class="auth__error" role="alert">{error}</p>}<slot />{!notice && !slotOnly && (<>
         <p class="auth__sub">New or returning — same door. We'll create your account if you don't have one.</p>
         {memberAuth ? (
         <button type="button" class="auth__google" data-google-signin data-callback={callbackURL}>
