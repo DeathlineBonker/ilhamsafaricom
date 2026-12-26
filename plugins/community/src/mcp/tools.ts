@@ -267,7 +267,7 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
   }).strict(),
   mark_notifications_read: z.object({ reason }).strict(),
   update_my_profile: z.object({
-    bio: z.string().trim().max(280).optional(),
+    bio: z.string().trim().max(280).nullable().optional(),
     avatar_url: z.string().trim().max(500).nullable().optional(),
     reason,
   }).strict().refine(
