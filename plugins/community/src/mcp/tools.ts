@@ -84,7 +84,11 @@ export const memberReadSchemas: Record<MemberReadTool, z.ZodTypeAny> = {
   }).strict(),
   get_member_profile: z.object({ user_id: id }).strict(),
   list_plans: empty,
-  list_notifications: z.object({ page }).strict(),
+  list_notifications: z.object({
+    page, unread_only: z.boolean().optional(),
+  }).strict(),
+  get_my_referral: empty,
+  list_connected_agents: empty,
   get_email_preferences: empty,
   get_share_link: z.object({
     target_type: z.enum(["post", "course", "community", "module", "lesson"]),
@@ -138,7 +142,11 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   list_plans:
     "List membership plans (standard, premium, vip) with price, benefits, active flag, member count, and the signed-in user's current tier.",
   list_notifications:
-    "List the signed-in user's in-app notifications, 30 per page, newest first, with unread_count.",
+    "List the signed-in user's in-app notifications, 30 per page, newest first, with unread_count. unread_only=true filters server-side; mark read with mark_notification_read / mark_notifications_read.",
+  get_my_referral:
+    "Read the signed-in member's own referral: enabled, reward days, share code and join link, joined/paying counts, days earned. Reward only when a referred friend first pays; joining alone earns nothing.",
+  list_connected_agents:
+    "List the signed-in person's own connected AI agents (OAuth grants for this community MCP): id, client name, scopes, created date. Same list as Profile; revoke one with revoke_connected_agent.",
   get_email_preferences:
     "Read the signed-in user's email notification preferences: two toggles only, daily_summary and announcements. Mandatory email (payments, security, ban, plan expiry) always sends and cannot be turned off.",
   get_share_link:
@@ -225,6 +233,47 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict().refine(
     (v) => !!(v.body?.trim() || v.body_pt), "body or body_pt is required"),
+  edit_post: z.object({
+    post_id: id,
+    title: z.string().trim().min(1).max(200),
+    body: bodyText,
+    body_pt: bodyPt,
+    image_url: imageUrl,
+    reason,
+  }).strict(),
+  delete_post: z.object({ post_id: id, reason }).strict(),
+  edit_comment: z.object({
+    comment_id: id,
+    body: z.string().trim().max(5000).optional(),
+    body_pt: bodyPt,
+    reason,
+  }).strict().refine(
+    (v) => !!(v.body?.trim() || v.body_pt), "body or body_pt is required"),
+  delete_comment: z.object({ comment_id: id, reason }).strict(),
+  report_content: z.object({
+    target_type: z.enum(["post", "comment"]),
+    target_id: id,
+    reason_code: z.enum(["spam", "harassment", "hate", "sexual",
+      "violence", "misinformation", "other"]).optional(),
+    reason,
+  }).strict(),
+  pin_comment: z.object({
+    post_id: id,
+    comment_id: id.nullable().optional(),
+    reason,
+  }).strict(),
+  mark_notification_read: z.object({
+    notification_id: id, reason,
+  }).strict(),
+  mark_notifications_read: z.object({ reason }).strict(),
+  update_my_profile: z.object({
+    bio: z.string().trim().max(280).optional(),
+    avatar_url: z.string().trim().max(500).nullable().optional(),
+    reason,
+  }).strict().refine(
+    (v) => v.bio !== undefined || v.avatar_url !== undefined,
+    "bio or avatar_url is required"),
+  revoke_connected_agent: z.object({ agent_id: id, reason }).strict(),
   toggle_like: z.object({
     target_type: z.enum(["post", "comment"]),
     target_id: id,
@@ -834,6 +883,16 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
 export const writeDestructive: Record<WriteTool, boolean> = {
   create_post: false,
   create_comment: false,
+  edit_post: false,
+  delete_post: true,
+  edit_comment: false,
+  delete_comment: true,
+  report_content: false,
+  pin_comment: false,
+  mark_notification_read: false,
+  mark_notifications_read: false,
+  update_my_profile: false,
+  revoke_connected_agent: true,
   toggle_like: false,
   rsvp_event: false,
   submit_quest: false,
@@ -932,6 +991,26 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
     "Create a feed post as the signed-in member. Plain body is converted to Portable Text server-side (or pass body_pt). Same category gate, quota, slowmode, and moderation verdict as the web composer; untrusted members may land in the approval queue (status pending). Never emails members.",
   create_comment:
     "Comment on a published post as the signed-in member, optionally replying to parent_id. Same gates and moderation verdict as the web; may land pending.",
+  edit_post:
+    "Edit the signed-in member's own post (title, body/body_pt, image_url). Author only, exactly like the web composer; a spam/new-link edit of a published post goes back to the approval queue (status pending).",
+  delete_post:
+    "Delete a post as its author (staff may delete any post, same as the web). Soft delete: hidden with deleted_at, comments stay for moderation history.",
+  edit_comment:
+    "Edit the signed-in member's own comment (body/body_pt). Author only; a spam/new-link edit of a published comment goes back to the approval queue.",
+  delete_comment:
+    "Delete a comment as its author (staff may delete any comment, same as the web).",
+  report_content:
+    "Report a post or comment to the moderation queue as the signed-in member, with reason_code spam/harassment/hate/sexual/violence/misinformation/other. Deduped while open; enough reporter weight auto-hides pending review. Own content cannot be reported.",
+  pin_comment:
+    "Pin one top-level comment to the top of its post (post author or staff), or unpin with comment_id null/omitted.",
+  mark_notification_read:
+    "Mark one of the signed-in member's own notifications read. Returns the remaining unread_count.",
+  mark_notifications_read:
+    "Mark all of the signed-in member's own notifications read.",
+  update_my_profile:
+    "Update the signed-in member's own bio (max 280) and/or avatar_url (an image uploaded to this community via upload_asset, or a plain https photo URL; null clears). Omitted fields keep current values.",
+  revoke_connected_agent:
+    "Revoke one of the signed-in person's own connected AI agents by agent_id from list_connected_agents. That agent's tokens stop working immediately, including this connection if it revokes itself. Another person's grant cannot be revoked.",
   toggle_like:
     "Like or unlike a published post or comment as the signed-in member. Returns the new liked state and like_count.",
   rsvp_event:
@@ -1098,7 +1177,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   get_payment_proof:
     "Staff: read one order's transfer proof image (order_id from list_payment_orders) as base64 with content_type and byte_length, capped at 5 MB, through the same payment door that serves the human proof link. Orders without proof are an honest error. Proof is buyer evidence: never share it outside the desk team.",
   upload_asset:
-    "Staff: upload a new asset (image/video/audio/PDF/office/ZIP) as base64 into the same media registry as the web upload door. Returns the media URL to use in courses, lessons and posts. SVG is rejected; type is verified from file content.",
+    "Upload one file (base64) through the same storeUpload door as the web: images, audio and PDF for members (daily quota 20 files / 50 MB), video and office/ZIP staff-only, staff caps larger. Returns the community media URL to embed in body_pt, cover_url, image_url or avatar_url. Multi-media posts/lessons embed several uploaded URLs in body_pt.",
   update_community_settings:
     "Staff: update any community setting through the same Manage door and schema as the human form — identity/brand (name max 80, description, description_pt, tagline, uploaded logo/cover only, accent_color, up to 8 https links, rules_pt, welcome_message), comment_min_level, leaderboard_min_level, posting_gate, quota_standard/premium/vip (0 = unlimited), referral_enabled/referral_reward_days, broadcast_min_interval_hours (24/72/168), level_config (9 titles + 9 thresholds), and operational raid_mode, watched_words, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit. Omitted fields keep current values. Business settings are owner-only: staff changing them are rejected (nothing queued); operational settings are staff work. visibility/join_mode are owner-only AND need the owner to click the emailed confirmation link — the agent cannot complete that step; non-critical fields in the same call save at once and the reply carries pending_confirmation.",
   update_analytics_settings:
@@ -1211,7 +1290,7 @@ function toolRequires(name: string): Capability | "owner" | null {
   if (name === "get_community_settings" || name === "list_payment_orders"
     || name === "get_payment_order_audit" || name === "check_payments"
     || name === "test_payment_connection" || name === "get_payment_proof"
-    || name === "upload_asset" || name === "update_community_settings"
+    || name === "update_community_settings"
     || name === "payment_order_action") return "gate.view";
   if (name === "create_course" || name in staffReadHandlers
     || name in classroomWriteHandlers)
@@ -1261,6 +1340,15 @@ export const TOOL_PARITY: Record<string, string[]> = {
   get_email_preferences: ["member:settings"],
   get_share_link: ["member:share"],
   create_post: ["member:feed"], create_comment: ["member:feed"],
+  edit_post: ["member:feed"], delete_post: ["member:feed"],
+  edit_comment: ["member:feed"], delete_comment: ["member:feed"],
+  report_content: ["member:feed"], pin_comment: ["member:feed"],
+  mark_notification_read: ["member:notifications"],
+  mark_notifications_read: ["member:notifications"],
+  update_my_profile: ["member:profile"],
+  revoke_connected_agent: ["member:profile"],
+  get_my_referral: ["member:profile"],
+  list_connected_agents: ["member:profile"],
   toggle_like: ["member:feed"], rsvp_event: ["member:calendar"],
   submit_quest: ["member:quests"], mark_lesson_done: ["member:classroom"],
   update_email_preferences: ["member:settings"],

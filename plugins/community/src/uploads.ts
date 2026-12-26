@@ -9,7 +9,11 @@
 // Payment proof is the cashier's (payment plugin owns its storage,
 // retention and deletion); this scan never reads payment tables.
 import { getDb } from "./store";
-import { MEMBER_DAILY_BYTES, MEMBER_DAILY_UPLOADS } from "./media/registry";
+import {
+  MEMBER_DAILY_BYTES, MEMBER_DAILY_UPLOADS, UPLOAD_KIND_LABEL,
+  canonicalUploadMime, imageDimensions, matchesMagicBytes,
+  sanitizeDownloadName, uploadCapBytes, uploadSpecForMime,
+} from "./media/registry";
 import type { UploadKind } from "./media/model";
 export { MEMBER_DAILY_BYTES, MEMBER_DAILY_UPLOADS };
 
@@ -162,4 +166,112 @@ export async function cleanupOrphanUploads(dryRun = false): Promise<{
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return { scanned, orphans, deleted, dry_run: dryRun };
+}
+
+/** Upload refusal with the HTTP status the human route answers;
+ *  MCP maps it to its error envelope. One door, one message. */
+export class UploadError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface StoreUploadInput {
+  userId: string;
+  isStaff: boolean;
+  filename: string;
+  mime: string;
+  size: number;
+  /** First 64 KB, read from the file itself — magic bytes,
+   *  canonical type and image dimensions come from here, never
+   *  from client metadata. */
+  head: Uint8Array;
+  /** Stream (human route) or bytes (MCP base64). */
+  data: ReadableStream | Uint8Array;
+  duration?: number;
+  /** Injectable seams for behavior tests. */
+  media?: {
+    put: (k: string, v: unknown, o: unknown) => Promise<unknown>;
+    delete: (k: string) => Promise<unknown>;
+  };
+  record?: typeof recordUpload;
+  quotaExceeded?: typeof uploadQuotaExceeded;
+}
+
+/** THE upload door (operator Fase 10): human route and MCP
+ *  upload_asset are thin consumers of this one owner — spec,
+ *  staff/member caps, magic bytes, member daily quota, R2 put,
+ *  dimensions, record-or-remove. Member quota applies to members
+ *  on BOTH surfaces; staff caps follow gate.view on both. */
+export async function storeUpload(input: StoreUploadInput): Promise<{
+  url: string; size: number; kind: UploadKind; mime: string;
+  name: string; width?: number; height?: number; duration?: number;
+}> {
+  const { filename, mime } = input;
+  // SVG is rejected outright (contract 2026-12-22): it never
+  // rendered on our surfaces and does not survive email/OG.
+  if (mime === "image/svg+xml" || /\.svg$/i.test(filename))
+    throw new UploadError(400,
+      "SVG uploads are not supported — use PNG, JPG, WebP or GIF instead.");
+  const spec = uploadSpecForMime(mime);
+  if (!spec)
+    throw new UploadError(400,
+      "That file type is not supported — images, MP4/WebM video, MP3/M4A/OGG audio, PDF, PPT/Word/Excel or ZIP.");
+  const capBytes = uploadCapBytes(spec, input.isStaff);
+  if (capBytes === null)
+    throw new UploadError(403, spec.kind === "video"
+      ? "Video files are staff-only — paste a YouTube, Vimeo or Loom link instead."
+      : `${UPLOAD_KIND_LABEL[spec.kind]} are staff-only.`);
+  if (input.size === 0) throw new UploadError(400, "That file is empty.");
+  if (input.size > capBytes)
+    throw new UploadError(400, `Max ${Math.round(capBytes / 1024 / 1024)} MB`);
+  if (!matchesMagicBytes(input.head, mime))
+    throw new UploadError(400, "File content does not match its type.");
+  const canonical = canonicalUploadMime(spec, input.head);
+  if (!input.isStaff) {
+    const quota = input.quotaExceeded ?? uploadQuotaExceeded;
+    if (await quota(input.userId, input.size, spec.kind))
+      throw new UploadError(429,
+        "Daily upload limit reached (20 files / 50 MB)");
+  }
+  let media = input.media;
+  if (!media) {
+    const { env } = (await import("virtual:emdash/env")) as {
+      env: Record<string, unknown>;
+    };
+    media = env.MEDIA as StoreUploadInput["media"];
+  }
+  if (!media) throw new UploadError(500, "Media storage unavailable");
+  const name = sanitizeDownloadName(filename || `upload.${spec.ext}`);
+  const key = `community/${crypto.randomUUID()}.${spec.ext}`;
+  try {
+    await media.put(key, input.data, {
+      httpMetadata: {
+        contentType: canonical,
+        ...(spec.kind === "file"
+          ? { contentDisposition: spec.ext === "pdf"
+              ? `inline; filename="${name}"`
+              : `attachment; filename="${name}"` } : {}),
+      },
+    });
+  } catch {
+    throw new UploadError(500, "Media storage unavailable");
+  }
+  const dims = spec.kind === "image"
+    ? imageDimensions(input.head, canonical) : null;
+  const meta = {
+    kind: spec.kind, mime: canonical, name,
+    width: dims?.width, height: dims?.height,
+    duration: input.duration,
+  };
+  try {
+    await (input.record ?? recordUpload)(key, input.userId, input.size, meta);
+  } catch {
+    // Honest failure: an unrecorded upload would leak quota and
+    // orphan accounting, so remove the object and fail.
+    await media.delete(key).catch(() => {});
+    throw new UploadError(500,
+      "Upload could not be recorded — please try again.");
+  }
+  return { url: `/api/community/media/${key}`, size: input.size, ...meta };
 }

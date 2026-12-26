@@ -149,12 +149,12 @@ describe("deleted duplicate systems stay dead", () => {
     expect(existsSync(src("../src/editor.ts"))).toBe(false);
     expect(existsSync(src("../src/instrument.ts"))).toBe(false);
     const route = readFileSync(src("../../../src/pages/api/community/upload.ts"), "utf8");
-    expect(route).toContain("uploadSpecForMime");
-    // PDF inline for reading, office/ZIP attachment (phase E).
-    expect(route).toContain('spec.ext === "pdf"');
-    expect(route).toContain("inline; filename=");
-    expect(route).toContain("attachment; filename=");
-    expect(route).toContain("file.stream()");
+    // Fase 10: spec/disposition live in the storeUpload owner;
+    // the human route is a thin consumer streaming the file.
+    const owner = readFileSync(src("../src/uploads.ts"), "utf8");
+    expect(owner).not.toContain("editor-upload");
+    expect(route).not.toContain("uploadSpecForMime");
+    expect(route).not.toContain("matchesMagicBytes");
     expect(route).not.toContain("matches the server caps");
     const serve = readFileSync(
       src("../../../src/pages/api/community/media/[...key].ts"), "utf8");
@@ -323,5 +323,55 @@ describe("Batch L D1 compound-select guard", () => {
       expect(sql).not.toContain(" LIKE ");
       expect(sql).toContain("instr(");
     }
+  });
+});
+
+describe("Fase 10 storeUpload one door", () => {
+  test("quota, record-failure cleanup, human+MCP same door", async () => {
+    const { storeUpload, UploadError } = await import(
+      "../src/uploads");
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47,
+      0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)]);
+    const base = {
+      userId: "u1", isStaff: false, filename: "a.png",
+      mime: "image/png", size: png.length, head: png, data: png,
+    };
+    const stored = new Map<string, unknown>();
+    const media = {
+      put: async (k: string, d: unknown) => { stored.set(k, d); },
+      delete: async (k: string) => { stored.delete(k); },
+    };
+    // Member quota exceeded: 429, nothing stored.
+    await expect(storeUpload({ ...base, media,
+      record: async () => {},
+      quotaExceeded: async () => true }))
+      .rejects.toMatchObject({ status: 429 });
+    expect(stored.size).toBe(0);
+    // Staff skips member quota.
+    const ok = await storeUpload({ ...base, isStaff: true, media,
+      record: async () => {},
+      quotaExceeded: async () => true });
+    expect(ok.url).toContain("/api/community/media/community/");
+    expect(stored.size).toBe(1);
+    // Record failure removes the object (no orphan leak).
+    await expect(storeUpload({ ...base, media,
+      record: async () => { throw new Error("db down"); },
+      quotaExceeded: async () => false }))
+      .rejects.toBeInstanceOf(UploadError);
+    expect(stored.size).toBe(1);
+    // SVG rejected before storage.
+    await expect(storeUpload({ ...base, media,
+      filename: "a.svg", mime: "image/svg+xml",
+      record: async () => {}, quotaExceeded: async () => false }))
+      .rejects.toMatchObject({ status: 400 });
+    // One door lock (reason: duplicated upload logic in the human
+    // route or MCP handler drifts caps/quota from the owner).
+    const route = readFileSync(
+      "src/pages/api/community/upload.ts", "utf8");
+    const write = readFileSync(
+      "plugins/community/src/mcp/write.ts", "utf8");
+    expect(route).not.toContain("uploadSpecForMime");
+    expect(route).not.toContain("matchesMagicBytes");
+    expect(write).not.toContain("matchesMagicBytes");
   });
 });

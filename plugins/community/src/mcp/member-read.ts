@@ -29,7 +29,7 @@ import { listOffers, listTiers } from "../tiers";
 import { planBenefits } from "../resources";
 import { getPrefs } from "../email";
 import { checkRateLimit, getEnv } from "../ratelimit";
-import { getLevelConfig, viewerMembership } from "../store";
+import { getDb, getLevelConfig, viewerMembership } from "../store";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
   assertCapabilityCaller, assertClassroomManagerCaller, assertStaffCaller,
@@ -84,10 +84,14 @@ async function visiblePost(c: Caller, idOrSlug: string) {
 
 export const memberReadHandlers = {
   async get_my_profile(c: Caller, _input: unknown, ctx: any) {
-    const [membership, level, prefs] = await Promise.all([
+    const [membership, level, prefs, profile] = await Promise.all([
       viewerMembership(c.userId),
       memberLevel(c.userId),
       getPrefs(c.userId),
+      (await getDb()).prepare(
+        "SELECT bio, avatar_url FROM community_profiles WHERE user_id = ?",
+      ).bind(c.userId).first<{ bio: string; avatar_url: string }>()
+        .catch(() => null),
     ]);
     return {
       ok: true,
@@ -103,6 +107,8 @@ export const memberReadHandlers = {
       points: level.points,
       level: level.level,
       level_title: level.title,
+      bio: profile?.bio ?? "",
+      avatar_url: profile?.avatar_url ?? "",
       email_preferences: prefs,
     };
   },
@@ -469,7 +475,8 @@ export const memberReadHandlers = {
   async list_notifications(c: Caller, input: any) {
     assertActiveMemberCaller(c);
     const [result, unread] = await Promise.all([
-      listNotifications(c.userId, input.page ?? 1),
+      listNotifications(c.userId, input.page ?? 1,
+        { unreadOnly: input.unread_only === true }),
       unreadCount(c.userId),
     ]);
     return { ok: true, ...result, per_page: 30, unread_count: unread };
@@ -479,6 +486,31 @@ export const memberReadHandlers = {
     assertActiveMemberCaller(c);
     // Two toggles for everyone; no staff-only keys exist anymore.
     return { ok: true, preferences: await getPrefs(c.userId) };
+  },
+
+  async get_my_referral(c: Caller, _input: unknown, ctx: any) {
+    assertActiveMemberCaller(c);
+    const { referralStats } = await import("../referral");
+    const stats = await referralStats(c.userId);
+    const path = stats.code
+      ? `${COMMUNITY_PATH}/join?ref=${stats.code}` : null;
+    const absolute = (p: string) =>
+      typeof ctx?.url === "function" ? ctx.url(p) : p;
+    return {
+      ok: true, enabled: stats.enabled,
+      reward_days: stats.rewardDays, code: stats.code || null,
+      join_path: path, join_url: path ? absolute(path) : null,
+      joined: stats.joined, paying: stats.paying,
+      days_earned: stats.daysEarned,
+    };
+  },
+
+  async list_connected_agents(c: Caller) {
+    assertActiveMemberCaller(c);
+    const { listConnectedAgents } = await import("./authorize");
+    const env = await getEnv() as never;
+    const agents = await listConnectedAgents(env, c.userId);
+    return { ok: true, agents, total: agents.length };
   },
 
   async get_share_link(c: Caller, input: any, ctx: any) {

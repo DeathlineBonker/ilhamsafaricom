@@ -97,9 +97,9 @@ describe("fase2 oauth registry", () => {
     const tools = communityTools();
     // 99 + 7 Fase 7 plans/invites/access tools + 2 Fase 8
     // analytics report/test tools.
-    expect(tools).toHaveLength(114);
+    expect(tools).toHaveLength(126);
     const readOnly = tools.filter((t) => t.readOnly).map((t) => t.name);
-    expect(readOnly).toHaveLength(37); // staff settings/analytics/payment reads need write scope
+    expect(readOnly).toHaveLength(39); // staff settings/analytics/payment reads need write scope
     expect(readOnly).toContain("get_my_profile");
     expect(readOnly).toContain("list_courses_admin");
     // The two new staff reads are readOnly (but privileged:
@@ -366,7 +366,7 @@ describe("fase2 cloudflare oauth foundation", () => {
     expect(editorNames).not.toContain("confirm_sensitive_action");
     const owner = await resolveMcpCaller("person-owner", db, deps);
     const ownerNames = visibleTools(owner, "write").map((t) => t.name);
-    expect(ownerNames).toHaveLength(114);
+    expect(ownerNames).toHaveLength(126);
     expect(ownerNames).toContain("update_analytics_settings");
     expect(ownerNames).toContain("get_analytics_report");
     expect(ownerNames).toContain("send_analytics_test_event");

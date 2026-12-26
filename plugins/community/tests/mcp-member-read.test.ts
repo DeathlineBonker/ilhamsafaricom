@@ -1,5 +1,5 @@
 // @ts-ignore - bun:test types are supplied by Bun.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   assertActiveMemberCaller, assertCanReadInside, assertCanReadPublic,
@@ -50,11 +50,11 @@ const event = {
 };
 
 describe("mcp member read declarations", () => {
-  test("exactly the 22 Contract 1 read tools, all non-destructive", () => {
+  test("exactly the 24 member read tools (22 Contract 1 + Fase 10 referral/agents), all non-destructive", () => {
     const tools = communityTools().filter(
       (t) => t.name in memberReadHandlers);
-    expect(tools).toHaveLength(22);
-    expect(Object.keys(memberReadHandlers)).toHaveLength(22);
+    expect(tools).toHaveLength(24);
+    expect(Object.keys(memberReadHandlers)).toHaveLength(24);
     for (const tool of tools) {
       expect(tool.readOnly).toBe(true);
       expect(tool.destructive).toBe(false);
@@ -78,12 +78,12 @@ describe("mcp member read declarations", () => {
       "export function memberReadRoutes", "export function writeTools",
       "export function writeRoutes", "export const writePermissions"])
       expect(toolsSrc, hostFn).not.toContain(hostFn);
-    // Fase 9 registry pin: 114 tools total; readOnly = 22 member
+    // Fase 10 registry pin: 126 tools total; readOnly = 24 member
     // reads + 15 staff admin reads (privileged: write-scoped
     // token + capability gate, never the read-scoped list).
     const all = communityTools();
-    expect(all).toHaveLength(114);
-    expect(all.filter((t) => t.readOnly)).toHaveLength(37);
+    expect(all).toHaveLength(126);
+    expect(all.filter((t) => t.readOnly)).toHaveLength(39);
     expect(Object.keys(staffReadHandlers).sort()).toEqual([
       "get_course_admin", "get_email_outbox_status",
       "get_event_admin", "get_overview_stats", "get_quest_admin",
@@ -511,5 +511,53 @@ describe("operator Fase 4 admin shapes (event/quest/submission)", () => {
     // the Manage queue_page, never a status the door cannot do.
     expect(quests).toContain("queue_page: input?.page ?? 1");
     expect(quests).toContain('status: "pending"');
+  });
+});
+
+describe("Fase 10 connected agents helper", () => {
+  test("list/revoke own grants only via fake oauth", async () => {
+    // authorize.ts imports the Workers OAuth provider package,
+    // which needs cloudflare:workers; stub it — the helper logic
+    // under test takes the oauth door as an injected fake.
+    mock.module("@cloudflare/workers-oauth-provider", () => ({
+      OAuthProvider: class {},
+      AuthorizationError: class extends Error {},
+      CimdFetchError: class extends Error {},
+      getOAuthApi: () => { throw new Error("stub"); },
+    }));
+    const { listConnectedAgents, revokeConnectedAgent } =
+      await import("../src/mcp/authorize");
+    const grants = new Map([
+      ["g1", { id: "g1", clientId: "claude", scope: ["mcp:read"],
+        createdAt: 1767225600, metadata: {} }],
+      ["g2", { id: "g2", clientId: "other", scope: ["mcp:write"],
+        createdAt: 1767225600, metadata: {} }],
+    ]);
+    const seen: string[] = [];
+    const oauth = {
+      listUserGrants: async (userId: string) => {
+        seen.push(`list:${userId}`);
+        return { items: [...grants.values()] };
+      },
+      lookupClient: async (clientId: string) =>
+        ({ clientName: `Client ${clientId}` }),
+      revokeGrant: async (id: string, userId: string) => {
+        seen.push(`revoke:${id}:${userId}`);
+        grants.delete(id);
+      },
+    };
+    const agents = await listConnectedAgents(
+      {} as never, "ba:u1", oauth as never);
+    expect(agents.map((a) => a.id).sort()).toEqual(["g1", "g2"]);
+    expect(agents[0].created_at).toContain("2026-01-01");
+    await revokeConnectedAgent({} as never, "ba:u1", "g1",
+      oauth as never);
+    expect(grants.has("g1")).toBe(false);
+    expect(seen).toEqual(["list:ba:u1", "revoke:g1:ba:u1"]);
+    // Human route is a thin consumer of the same helper.
+    const route = readFileSync(
+      "src/pages/api/community/mcp-tokens.ts", "utf8");
+    expect(route).not.toContain("listUserGrants");
+    expect(route).not.toContain("revokeGrant");
   });
 });

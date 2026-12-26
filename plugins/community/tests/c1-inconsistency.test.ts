@@ -46,8 +46,9 @@ describe("C1 MCP write rate limit (§3.4)", () => {
     const write = src("plugins/community/src/mcp/write.ts");
     expect(write).toContain("await rateGate(c, kind)");
     expect(write).toContain('await memberGate(c, ctx, "like")');
-    // 7 member writes: 6 lama + Fase 4 withdraw_quest_submission.
-    expect(write.match(/await memberGate\(c, ctx\)/g)).toHaveLength(7);
+    // 18 member writes: 7 lama + Fase 10 member parity (10) +
+    // upload_asset member parity (1).
+    expect(write.match(/await memberGate\(c, ctx\)/g)).toHaveLength(18);
     // 10 generic staff writes (pin/category-create/announcement +
     // 3 Fase 2 category writes + Fase 5 slowmode/review-status/
     // outbox-requeue/orphan-cleanup); Fase 4 event/quest writes
@@ -229,9 +230,10 @@ describe("C1 upload cap message + cover //evil.com (§4.3)", () => {
     expect(validateImageFile({ type: "image/png", size: 11 * 1024 * 1024 },
       10 * 1024 * 1024)).toContain("max 10 MB");
     expect(UPLOAD_MAX_BYTES).toBe(5 * 1024 * 1024);
-    const route = src("src/pages/api/community/upload.ts");
-    expect(route).toContain("capBytes");
-    expect(route).not.toContain('"Max 10 MB"');
+    // Fase 10: cap lives in the storeUpload owner, route thin.
+    const owner = src("plugins/community/src/uploads.ts");
+    expect(owner).toContain("capBytes");
+    expect(owner).not.toContain('"Max 10 MB"');
   });
   test("protocol-relative cover is rejected, site-relative/https pass", async () => {
     expect(isSafeUrl("//evil.com/x.png")).toBe(false);
