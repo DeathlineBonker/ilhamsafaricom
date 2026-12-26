@@ -36,7 +36,8 @@ mock.module("@cloudflare/workers-oauth-provider", () => {
   return { AuthorizationError, CimdFetchError,
     getOAuthApi: () => { throw new Error("no provider in tests"); } };
 });
-const { handleAuthorize } = await import("../src/mcp/authorize");
+const { handleAuthorize, isOAuthProviderRoute } =
+  await import("../src/mcp/authorize");
 const { AuthorizationError } = await import(
   "@cloudflare/workers-oauth-provider");
 
@@ -259,6 +260,21 @@ describe("fase2 cloudflare oauth foundation", () => {
     for (const dead of ["createMcpToken", "authenticateMcpToken",
       "community_mcp_tokens"])
       expect(access, dead).not.toContain(dead);
+  });
+
+  test("oauth provider owns only its routes; homepage stays site fetch", () => {
+    // Homepage staging 404 (2026-12-26): wrapping every site
+    // route through the provider cut `/` and `/id`.
+    for (const site of ["/", "/id", "/contact", "/community/sdq",
+      "/oauth/authorize", "/posts"])
+      expect(isOAuthProviderRoute(site), site).toBe(false);
+    for (const oauth of ["/api/community/mcp", "/oauth/token",
+      "/oauth/register", "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-protected-resource/api/community/mcp"])
+      expect(isOAuthProviderRoute(oauth), oauth).toBe(true);
+    const worker = readFileSync("src/worker.ts", "utf8");
+    expect(worker).toContain("isOAuthProviderRoute(url.pathname)");
+    expect(worker).toContain("return super.fetch(request)");
   });
 
   test("visible tools: read scope member reads only; editor no owner tools; owner all", async () => {

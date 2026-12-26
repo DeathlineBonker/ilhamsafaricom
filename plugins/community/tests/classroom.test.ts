@@ -22,7 +22,7 @@ describe("lesson video via media registry (R4, videoEmbedUrl dead)", () => {
   });
 });
 
-import { lessonNeighbors, orderedLessons } from "../src/classroom";
+import { lessonNeighbors, orderedLessons, withLessonDone } from "../src/classroom";
 import { coursePath, lessonPath, modulePath } from "../src/constants";
 
 describe("orderedLessons + lessonNeighbors (Gate Stage 4)", () => {
@@ -49,6 +49,11 @@ describe("orderedLessons + lessonNeighbors (Gate Stage 4)", () => {
     const missing = lessonNeighbors(ordered, "nope");
     expect([missing.index, missing.prev, missing.next]).toEqual([-1, null, null]);
     expect(lessonNeighbors([], null)).toEqual({ index: -1, total: 0, prev: null, next: null });
+  });
+  test("lesson done is boolean at the domain boundary, never stray 0", () => {
+    expect(withLessonDone({ id: "a", done: 0 }).done).toBe(false);
+    expect(withLessonDone({ id: "b", done: 1 }).done).toBe(true);
+    expect(withLessonDone({ id: "c", done: true }).done).toBe(true);
   });
   test("canonical paths", () => {
     expect(coursePath("c1")).toBe("/community/sdq/classroom/c1");

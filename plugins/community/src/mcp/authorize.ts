@@ -31,6 +31,19 @@ import { resolveMcpCaller } from "./access-token";
 import { handleMcpApiRequest, MCP_ROUTE, MCP_SCOPES } from "./endpoint";
 
 export const AUTHORIZE_ROUTE = "/oauth/authorize";
+/** Routes the OAuthProvider itself must handle: the MCP apiRoute,
+ *  token, register, and its discovery metadata. Everything else —
+ *  homepage included — is the site's own fetch, untouched
+ *  (homepage staging 404, 2026-12-26: wrapping every site route
+ *  through the provider cut `/` and `/id` before Astro).
+ *  AUTHORIZE_ROUTE is deliberately NOT here: consent renders in
+ *  Astro like sign-in. */
+export function isOAuthProviderRoute(pathname: string): boolean {
+  return pathname === MCP_ROUTE
+    || pathname === TOKEN_ROUTE
+    || pathname === REGISTER_ROUTE
+    || pathname.startsWith("/.well-known/oauth-");
+}
 export const TOKEN_ROUTE = "/oauth/token";
 export const REGISTER_ROUTE = "/oauth/register";
 const RETURN_COOKIE = "sdq_mcp_authorize";
