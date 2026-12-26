@@ -125,6 +125,17 @@ describe("M5 calendar / leaderboard / homepage / blog", () => {
     expect(split).toContain("aspect-ratio: 4 / 3");
   });
 
+  test("homepage: next-event ISO date parses as-is, invalid date fail-open", () => {
+    // starts_at is stored as full ISO ending in Z; appending another Z
+    // made Invalid Date and crashed the homepage render (2026-12-26).
+    expect(funnel).not.toContain('replace(" ", "T") + "Z"');
+    expect(funnel).toContain("new Date(proof.nextEvent.starts_at)");
+    expect(funnel).toContain("Number.isNaN(nextEventAt.getTime())");
+    expect(funnel).toContain("proof.nextEvent && eventDate");
+    expect(Number.isNaN(new Date("2027-01-15T10:00:00.000Z").getTime())).toBe(false);
+    expect(Number.isNaN(new Date("not-a-date").getTime())).toBe(true);
+  });
+
   test("blog: widgets after related, TOC is collapsed details <=1024", () => {
     expect(article.indexOf("Continue reading")).toBeLessThan(
       article.indexOf("post-widgets-section"),

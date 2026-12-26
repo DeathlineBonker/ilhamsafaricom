@@ -30,8 +30,9 @@ const t = id ? {
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
 try { proof = await communityProof(); } catch {}
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
-const eventDate = proof.nextEvent
-  ? new Intl.DateTimeFormat(id ? "id-ID" : "en-GB", { day: "numeric", month: "short", timeZone: "Asia/Makassar" }).format(new Date(proof.nextEvent.starts_at.replace(" ", "T") + "Z"))
+const nextEventAt = proof.nextEvent ? new Date(proof.nextEvent.starts_at) : null;
+const eventDate = nextEventAt && !Number.isNaN(nextEventAt.getTime())
+  ? new Intl.DateTimeFormat(id ? "id-ID" : "en-GB", { day: "numeric", month: "short", timeZone: "Asia/Makassar" }).format(nextEventAt)
   : null;
 ---
 <section class="sheet-section funnel">
@@ -72,7 +73,7 @@ const eventDate = proof.nextEvent
       </div>
     )}
 
-    {proof.nextEvent && <p class="funnel__event">{t.nextEvent}: <strong>{proof.nextEvent.title}</strong> · {eventDate}</p>}
+    {proof.nextEvent && eventDate && <p class="funnel__event">{t.nextEvent}: <strong>{proof.nextEvent.title}</strong> · {eventDate}</p>}
 
   </div></div>
 </section>
