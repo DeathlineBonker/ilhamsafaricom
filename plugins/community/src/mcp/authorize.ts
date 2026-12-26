@@ -89,6 +89,39 @@ export function oauthHelpers(env: McpEnv): OAuthHelpers {
   );
 }
 
+/** Connected agents (operator Fase 10): ONE owner for listing and
+ *  revoking a person's own OAuth grants — the Profile route
+ *  (mcp-tokens.ts) and the MCP tools are thin consumers, so the
+ *  human and the agent see/revoke exactly the same grants.
+ *  Revoke is scoped by userId inside the provider: another
+ *  person's grant id revokes nothing. */
+export interface ConnectedAgent {
+  id: string; client_name: string; scope: string[];
+  created_at: string | null;
+}
+export async function listConnectedAgents(
+  env: McpEnv, userId: string,
+  oauth: OAuthHelpers = oauthHelpers(env),
+): Promise<ConnectedAgent[]> {
+  const { items } = await oauth.listUserGrants(userId, { limit: 50 });
+  return Promise.all(items.map(async (g) => {
+    const client = await oauth.lookupClient(g.clientId).catch(() => null);
+    return {
+      id: g.id,
+      client_name: client?.clientName ?? "AI agent",
+      scope: g.scope,
+      created_at: g.createdAt ? new Date(g.createdAt * 1000).toISOString() : null,
+    };
+  }));
+}
+export async function revokeConnectedAgent(
+  env: McpEnv, userId: string, grantId: string,
+  oauth: OAuthHelpers = oauthHelpers(env),
+): Promise<{ revoked: true; id: string }> {
+  await oauth.revokeGrant(grantId, userId);
+  return { revoked: true, id: grantId };
+}
+
 function roleLabel(role: number, owner: boolean): string {
   if (owner) return "Owner";
   if (canRoleNumber(role, "classroom.manage")) return "Editor";

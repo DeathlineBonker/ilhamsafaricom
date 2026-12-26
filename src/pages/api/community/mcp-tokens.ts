@@ -6,30 +6,20 @@ import type { APIRoute } from "astro";
 import { viewerUser } from "../../../lib/identity";
 import { apiFail, apiOk, csrfGuard } from "../../../lib/api";
 import {
-  oauthHelpers, type McpEnv,
+  listConnectedAgents, revokeConnectedAgent, type McpEnv,
 } from "../../../../plugins/community/src/mcp/authorize";
 
 export const prerender = false;
 
-async function helpers() {
+async function mcpEnv() {
   const { env } = (await import("virtual:emdash/env")) as unknown as { env: McpEnv };
-  return oauthHelpers(env);
+  return env;
 }
 
 export const GET: APIRoute = async ({ locals, request }) => {
   const user = viewerUser(locals);
   if (!user) return apiFail("Sign in first.", 401);
-  const oauth = await helpers();
-  const { items } = await oauth.listUserGrants(user.id, { limit: 50 });
-  const agents = await Promise.all(items.map(async (g) => {
-    const client = await oauth.lookupClient(g.clientId).catch(() => null);
-    return {
-      id: g.id,
-      client_name: client?.clientName ?? "AI agent",
-      scope: g.scope,
-      created_at: g.createdAt ?? null,
-    };
-  }));
+  const agents = await listConnectedAgents(await mcpEnv(), user.id);
   return apiOk({
     endpoint: new URL("/api/community/mcp", request.url).toString(),
     agents,
@@ -47,7 +37,5 @@ export const DELETE: APIRoute = async ({ locals, request }) => {
   }
   const id = String(body.id ?? "");
   if (!id) return apiFail("Agent id is required.", 400);
-  const oauth = await helpers();
-  await oauth.revokeGrant(id, user.id);
-  return apiOk({ revoked: true, id });
+  return apiOk(await revokeConnectedAgent(await mcpEnv(), user.id, id));
 };

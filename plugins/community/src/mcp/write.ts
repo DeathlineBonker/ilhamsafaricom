@@ -20,7 +20,9 @@ import { effectiveGate, normalizeGateInput } from "../rules";
 import { updatePrefs } from "../email";
 import { setRsvp } from "../events";
 import {
-  createComment, createPost, listCategories, moderate, setPinned, toggleLike,
+  createComment, createPost, deleteComment, deletePost, editComment,
+  editPost, listCategories, moderate, setPinned, setPinnedComment,
+  toggleLike,
 } from "../feed";
 import { submitQuest, withdrawQuest } from "../gamification";
 import { COMMUNITY_PATH } from "../constants";
@@ -291,6 +293,145 @@ export const memberWriteHandlers = {
       : await toggleProgress({ id: c.userId, role: c.role }, input.lesson_id);
     await auditMcp(c, "mark_lesson_done", `lesson:${input.lesson_id}`, reasonOf(input));
     return { ok: true, lesson_id: input.lesson_id, course_id: found!.course.id, ...state };
+  },
+
+
+  // Fase 10 member parity: same domain doors as the web feed
+  // actions (edit/delete own post+comment, report, pin comment,
+  // mark notifications read, own bio/avatar, own agent revoke).
+  async edit_post(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const out = await editPost(c.userId, {
+      post_id: input.post_id, title: input.title,
+      body: input.body ?? "", body_pt: input.body_pt,
+      image_url: input.image_url,
+    }, c.role);
+    if (!out.ok)
+      fail("FORBIDDEN", "Only the author can edit this post, or it no longer exists.");
+    await auditMcp(c, "edit_post", `post:${input.post_id}`, reasonOf(input));
+    return { ok: true, post_id: input.post_id, status: out.status };
+  },
+
+  async delete_post(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const ok = await deletePost(c.userId, c.role, input.post_id);
+    if (!ok)
+      fail("FORBIDDEN", "Only the author or staff can delete this post, or it no longer exists.");
+    await auditMcp(c, "delete_post", `post:${input.post_id}`, reasonOf(input));
+    return { ok: true, post_id: input.post_id, deleted: true };
+  },
+
+  async edit_comment(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const out = await editComment(c.userId, input.comment_id,
+      input.body ?? "", c.role, input.body_pt);
+    if (!out.ok)
+      fail("FORBIDDEN", "Only the author can edit this comment, or it no longer exists.");
+    await auditMcp(c, "edit_comment", `comment:${input.comment_id}`, reasonOf(input));
+    return { ok: true, comment_id: input.comment_id,
+      status: out.status, body: out.body, body_pt: out.body_pt };
+  },
+
+  async delete_comment(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const ok = await deleteComment(c.userId, c.role, input.comment_id);
+    if (!ok)
+      fail("FORBIDDEN", "Only the author or staff can delete this comment, or it no longer exists.");
+    await auditMcp(c, "delete_comment", `comment:${input.comment_id}`, reasonOf(input));
+    return { ok: true, comment_id: input.comment_id, deleted: true };
+  },
+
+  async report_content(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const { reportContent } = await import("../reports");
+    let out;
+    try {
+      out = await reportContent({ id: c.userId, role: c.role },
+        input.target_type, input.target_id, input.reason_code ?? "other");
+    } catch (e) {
+      fail("INVALID_INPUT", e instanceof Error ? e.message : "Report failed.");
+    }
+    await auditMcp(c, "report_content",
+      `${input.target_type}:${input.target_id}`, reasonOf(input));
+    return { ok: true, target_type: input.target_type,
+      target_id: input.target_id, ...out };
+  },
+
+  async pin_comment(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const commentId = input.comment_id ?? null;
+    const ok = await setPinnedComment({ id: c.userId, role: c.role },
+      input.post_id, commentId, reasonOf(input));
+    if (!ok)
+      fail("FORBIDDEN", "Only the post author or staff can pin a comment here, or the post/comment no longer exists.");
+    await auditMcp(c, "pin_comment", `post:${input.post_id}`, reasonOf(input));
+    return { ok: true, post_id: input.post_id,
+      pinned_comment_id: commentId };
+  },
+
+  async mark_notification_read(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const { markOneRead, unreadCount } = await import("../notifications");
+    await markOneRead(c.userId, input.notification_id);
+    await auditMcp(c, "mark_notification_read",
+      `notification:${input.notification_id}`, reasonOf(input));
+    return { ok: true, notification_id: input.notification_id,
+      unread_count: await unreadCount(c.userId) };
+  },
+
+  async mark_notifications_read(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const { markAllRead } = await import("../notifications");
+    await markAllRead(c.userId);
+    await auditMcp(c, "mark_notifications_read",
+      `member:${c.userId}`, reasonOf(input));
+    return { ok: true, unread_count: 0 };
+  },
+
+  async update_my_profile(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const { getDb } = await import("../store");
+    const { safeAvatarUrl } = await import("../rules");
+    const db = await getDb();
+    const row = await db.prepare(
+      "SELECT display_name, bio, avatar_url FROM community_profiles WHERE user_id = ?",
+    ).bind(c.userId).first<{ display_name: string; bio: string; avatar_url: string }>()
+      .catch(() => null);
+    const bio = input.bio !== undefined
+      ? String(input.bio ?? "").trim() : (row?.bio ?? "");
+    let avatar = row?.avatar_url ?? "";
+    if (input.avatar_url !== undefined) {
+      if (input.avatar_url === null || input.avatar_url === "") avatar = "";
+      else {
+        const raw = String(input.avatar_url).trim();
+        // Own uploaded image, or a plain https photo (the same
+        // safeAvatarUrl rule Google photos pass). Nothing else.
+        avatar = raw.startsWith("/api/community/media/")
+          ? raw : safeAvatarUrl(raw);
+        if (!avatar)
+          fail("INVALID_INPUT", "avatar_url must be an image uploaded to this community or a plain https URL, or null to clear.");
+      }
+    }
+    await db.prepare(
+      `INSERT INTO community_profiles (user_id, display_name, avatar_url, bio, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         avatar_url = excluded.avatar_url, bio = excluded.bio,
+         updated_at = excluded.updated_at`,
+    ).bind(c.userId, row?.display_name ?? "", avatar, bio,
+      new Date().toISOString()).run();
+    await auditMcp(c, "update_my_profile", `member:${c.userId}`, reasonOf(input));
+    return { ok: true, bio, avatar_url: avatar };
+  },
+
+  async revoke_connected_agent(c: Caller, input: any, ctx: any) {
+    await memberGate(c, ctx);
+    const { revokeConnectedAgent } = await import("./authorize");
+    const env = await getEnv() as never;
+    const out = await revokeConnectedAgent(env, c.userId, input.agent_id);
+    await auditMcp(c, "revoke_connected_agent",
+      `agent:${input.agent_id}`, reasonOf(input));
+    return { ok: true, ...out };
   },
 
   async update_email_preferences(c: Caller, input: any, ctx: any) {
@@ -837,58 +978,38 @@ export const staffWriteHandlers = {
   },
   // Fase 2 comprehensive writes: same domain doors as the web.
   async upload_asset(c: Caller, input: any, ctx: any) {
-    assertStaffCaller(c); assertWriteScope(ctx, "staff"); await rateGate(c);
-    
-    const registry = await import("../media/registry");
-    const mime = String(input.mime ?? "");
-    if (mime === "image/svg+xml" || /\.svg$/i.test(String(input.filename ?? "")))
-      fail("INVALID_INPUT", "SVG uploads are not supported — use PNG, JPG, WebP or GIF instead.");
-    const spec = registry.uploadSpecForMime(mime);
-    if (!spec)
-      fail("INVALID_INPUT", "That file type is not supported — images, MP4/WebM video, MP3/M4A/OGG audio, PDF, PPT/Word/Excel or ZIP.");
-    const cap = registry.uploadCapBytes(spec!, true);
+    // Fase 10: member parity — any active member uploads through
+    // the same storeUpload door as the web route; staff caps
+    // follow gate.view, member daily quota applies to members.
+    await memberGate(c, ctx);
     let bytes: Uint8Array = new Uint8Array();
     try {
       bytes = Uint8Array.from(atob(String(input.data_base64 ?? "")),
         (ch) => ch.charCodeAt(0));
     } catch { fail("INVALID_INPUT", "data_base64 is not valid base64."); }
-    if (!bytes.length) fail("INVALID_INPUT", "That file is empty.");
-    if (cap !== null && bytes.length > cap)
-      fail("INVALID_INPUT", `Max ${Math.round(cap / 1024 / 1024)} MB for this type.`);
-    const head = bytes.slice(0, 65536);
-    if (!registry.matchesMagicBytes(head, mime))
-      fail("INVALID_INPUT", "File content does not match its type.");
-    const canonical = registry.canonicalUploadMime(spec!, head);
-    const { getEnv: envOf } = await import("../ratelimit");
-    const env = await envOf() as any;
-    const media = env?.MEDIA;
-    if (!media) fail("UNAVAILABLE", "Media storage unavailable.");
-    const name = registry.sanitizeDownloadName(
-      String(input.filename ?? `upload.${spec!.ext}`));
-    const key = `community/${crypto.randomUUID()}.${spec!.ext}`;
-    await media.put(key, bytes, {
-      httpMetadata: {
-        contentType: canonical,
-        ...(spec!.kind === "file"
-          ? { contentDisposition: spec!.ext === "pdf"
-              ? `inline; filename="${name}"`
-              : `attachment; filename="${name}"` } : {}),
-      },
-    });
-    const dims = spec!.kind === "image"
-      ? registry.imageDimensions(head, canonical) : null;
-    const meta = { kind: spec!.kind, mime: canonical, name,
-      width: dims?.width, height: dims?.height };
+    const { storeUpload, UploadError } = await import("../uploads");
+    let out;
     try {
-      const { recordUpload } = await import("../uploads");
-      await recordUpload(key, c.userId, bytes.length, meta);
-    } catch {
-      await media.delete(key).catch(() => {});
-      fail("UNAVAILABLE", "Upload could not be recorded — please try again.");
+      out = await storeUpload({
+        userId: c.userId,
+        isStaff: canRoleNumber(c.role, "gate.view"),
+        filename: String(input.filename ?? ""),
+        mime: String(input.mime ?? ""),
+        size: bytes.length,
+        head: bytes.slice(0, 65536),
+        data: bytes,
+      });
+    } catch (e) {
+      if (e instanceof UploadError)
+        fail(e.status === 403 ? "FORBIDDEN"
+          : e.status === 429 ? "RATE_LIMITED"
+          : e.status >= 500 ? "UNAVAILABLE" : "INVALID_INPUT", e.message);
+      throw e;
     }
-    await auditMcp(c, "upload_asset", `media:${key}`, reasonOf(input));
-    return { ok: true, url: `/api/community/media/${key}`,
-      size: bytes.length, ...meta };
+    await auditMcp(c, "upload_asset",
+      `media:${out!.url.replace("/api/community/media/", "")}`,
+      reasonOf(input));
+    return { ok: true, ...out };
   },
 
   async update_community_settings(c: Caller, input: any, ctx: any) {

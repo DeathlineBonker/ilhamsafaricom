@@ -44,6 +44,11 @@ const STAGE1 = [
   "create_post", "create_comment", "toggle_like", "rsvp_event",
   "submit_quest", "withdraw_quest_submission",
   "mark_lesson_done", "update_email_preferences",
+  // Fase 10 member parity.
+  "edit_post", "delete_post", "edit_comment", "delete_comment",
+  "report_content", "pin_comment", "mark_notification_read",
+  "mark_notifications_read", "update_my_profile",
+  "revoke_connected_agent",
 ];
 const STAGE2 = [
   "moderate", "pin_post", "create_event", "update_event",
@@ -96,7 +101,7 @@ const CLASSROOM_WRITE = [
 ];
 
 describe("mcp write tool declarations (Stages 1-3)", () => {
-  test("exactly 8 member + 36 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
+  test("exactly 18 member + 36 staff + 15 staff-read + 18 classroom + 2 sensitive tools, merged with reads", () => {
     expect(Object.keys(memberWriteHandlers).sort()).toEqual([...STAGE1].sort());
     expect(Object.keys(staffWriteHandlers).sort()).toEqual([...STAGE2].sort());
     expect(Object.keys(staffReadHandlers).sort()).toEqual([...STAFF_READ].sort());
@@ -107,13 +112,13 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
     // analytics report + test event.
     const all = communityTools();
     const tools = all.filter((t) => t.name in writeSchemas);
-    expect(tools).toHaveLength(92);
-    expect(Object.keys(writeSchemas)).toHaveLength(92);
+    expect(tools).toHaveLength(102);
+    expect(Object.keys(writeSchemas)).toHaveLength(102);
     expect(Object.keys(writeSchemas).sort()).toEqual(
       [...STAGE1, ...STAGE2, ...STAFF_READ, ...CLASSROOM_WRITE, ...STAGE3].sort());
     expect(Object.keys(writeDestructive).sort())
       .toEqual(Object.keys(writeSchemas).sort());
-    expect(all).toHaveLength(114); // 22 member reads + 92 above
+    expect(all).toHaveLength(126); // 24 member reads + 102 above
     // Capability mirror for the Fase 2 tools: category admin is
     // staff (gate.view); resource search + classroom writes are
     // classroom.manage, same as their handlers.
@@ -200,8 +205,12 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
   });
 
   test("destructive flags: publish/hide/confirm true, reversible false", () => {
+    // Fase 10: member delete/revoke are destructive-class, the
+    // rest of member parity stays reversible.
     for (const t of STAGE1)
-      expect(writeDestructive[t as keyof typeof writeDestructive]).toBe(false);
+      expect(writeDestructive[t as keyof typeof writeDestructive], t)
+        .toBe(["delete_post", "delete_comment",
+          "revoke_connected_agent"].includes(t));
     expect(writeDestructive.moderate).toBe(true);
     expect(writeDestructive.create_event).toBe(true);
     expect(writeDestructive.create_course).toBe(true);
@@ -255,6 +264,7 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       "payment_order_action", "check_payments",
       "update_cashier_settings",
       "preview_sensitive_action", "confirm_sensitive_action",
+      "delete_post", "delete_comment", "revoke_connected_agent",
     ].sort());
     // Preview executes ban/mute/broadcast in-role; confirm runs
     // the owner sensitive action. Both destructive-class.
@@ -271,6 +281,17 @@ describe("mcp write tool declarations (Stages 1-3)", () => {
       submit_quest: { quest_id: "q1", body: "done" },
       mark_lesson_done: { lesson_id: "l1" },
       update_email_preferences: { announcements: false },
+      edit_post: { post_id: "p1", title: "Hi 2", body: "y" },
+      delete_post: { post_id: "p1" },
+      edit_comment: { comment_id: "c1", body: "y" },
+      delete_comment: { comment_id: "c1" },
+      report_content: { target_type: "post", target_id: "p1",
+        reason_code: "spam" },
+      pin_comment: { post_id: "p1", comment_id: "c1" },
+      mark_notification_read: { notification_id: "n1" },
+      mark_notifications_read: {},
+      update_my_profile: { bio: "Halo", avatar_url: null },
+      revoke_connected_agent: { agent_id: "g1" },
       moderate: { action: "approve", target_type: "post", target_id: "p1" },
       pin_post: { post_id: "p1" },
       create_event: { title: "Live", starts_at: "2026-12-20T00:00:00Z", ends_at: "2026-12-20T01:00:00Z" },
@@ -620,7 +641,7 @@ describe("mcp write gates and audit", () => {
     // executed writes; owner delete/bulk previews audit via
     // confirmStep; Fase 5 cleanup audits dry-run, preview, and
     // delete (3 calls for 1 tool). Staff reads audit nothing.
-    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(63);
+    expect(w.match(/auditMcp\(c, "/g)).toHaveLength(73);
     const audited = [...w.matchAll(/auditMcp\(c, "([^"]+)"/g)]
       .map((m) => m[1]);
     expect([...audited].sort()).toEqual([
@@ -913,7 +934,7 @@ describe("mcp classroom Editor tools (P0-C)", () => {
     expect(w.match(/await capabilityGate\(c, ctx,/g)).toHaveLength(20);
     expect(w.match(
       /assertStaffCaller\(c\); assertWriteScope\(ctx, "staff"\); await rateGate\(c\);/g))
-      .toHaveLength(15);
+      .toHaveLength(14);
     expect(w).toContain("assertClassroomManagerCaller(c)");
     const mr = src("plugins/community/src/mcp/member-read.ts");
     // list_courses_admin + get_course_admin + search_resources.
@@ -2229,5 +2250,172 @@ describe("operator Fase 9 payment schemas", () => {
       w.indexOf("async get_payment_proof"));
     expect(handler).not.toContain("input.settings.apiToken");
     expect(handler).not.toContain("JSON.stringify(input");
+  });
+});
+
+describe("operator Fase 10 member parity behavior (real DB)", () => {
+  test("edit/delete own post+comment; other member refused; pin by author", async () => {
+    const { mem, mem2, ed, ctx, raw } = await freshDb();
+    raw.query(`INSERT OR IGNORE INTO community_categories
+      (id, community_id, slug, label, kind, sort_order)
+      VALUES ('cat-general', 'sdq', 'general', 'General', 'feed', 0)`)
+      .run();
+
+    const post: any = await MW.create_post(mem,
+      { title: "ZZ Fase10", body: "awal", category_slug: "general" }, ctx);
+    const pid = post.id ?? post.post?.id;
+    expect(pid).toBeTruthy();
+    const edited: any = await MW.edit_post(mem,
+      { post_id: pid, title: "ZZ Fase10 edit", body: "baru" }, ctx);
+    expect(edited.ok).toBe(true);
+    await expect(MW.edit_post(mem2,
+      { post_id: pid, body: "curi" }, ctx))
+      .rejects.toMatchObject(forbidden);
+    await expect(MW.delete_post(mem2, { post_id: pid }, ctx))
+      .rejects.toMatchObject(forbidden);
+    const comment: any = await MW.create_comment(mem2,
+      { post_id: pid, body: "komentar" }, ctx);
+    const cid = comment.id ?? comment.comment?.id;
+    expect(cid).toBeTruthy();
+    await expect(MW.edit_comment(mem,
+      { comment_id: cid, body: "curi" }, ctx))
+      .rejects.toMatchObject(forbidden);
+    const cEdited: any = await MW.edit_comment(mem2,
+      { comment_id: cid, body: "komentar edit" }, ctx);
+    expect(cEdited.ok).toBe(true);
+    // Pin: post author yes, unrelated member no, staff yes, unpin.
+    const pinned: any = await MW.pin_comment(mem,
+      { post_id: pid, comment_id: cid }, ctx);
+    expect(pinned.pinned_comment_id).toBe(cid);
+    await expect(MW.pin_comment(mem2,
+      { post_id: pid, comment_id: null }, ctx))
+      .rejects.toMatchObject(forbidden);
+    const unpinned: any = await MW.pin_comment(ed,
+      { post_id: pid, comment_id: null }, ctx);
+    expect(unpinned.pinned_comment_id).toBeNull();
+    const cDeleted: any = await MW.delete_comment(mem2,
+      { comment_id: cid }, ctx);
+    expect(cDeleted.deleted).toBe(true);
+    const pDeleted: any = await MW.delete_post(mem,
+      { post_id: pid }, ctx);
+    expect(pDeleted.deleted).toBe(true);
+    const audits = raw.query(
+      "SELECT action FROM community_admin_log WHERE action LIKE 'mcp.%'")
+      .all() as { action: string }[];
+    for (const a of ["mcp.edit_post", "mcp.delete_post",
+      "mcp.edit_comment", "mcp.delete_comment", "mcp.pin_comment"])
+      expect(audits.map((x) => x.action)).toContain(a);
+  });
+
+  test("report: own refused, other dedupes; notifications mark own only", async () => {
+    const { mem, mem2, ctx, raw } = await freshDb();
+    raw.query(`INSERT OR IGNORE INTO community_categories
+      (id, community_id, slug, label, kind, sort_order)
+      VALUES ('cat-general', 'sdq', 'general', 'General', 'feed', 0)`)
+      .run();
+
+    const post: any = await MW.create_post(mem,
+      { title: "ZZ report", body: "x", category_slug: "general" }, ctx);
+    const pid = post.id ?? post.post?.id;
+    await expect(MW.report_content(mem,
+      { target_type: "post", target_id: pid, reason_code: "spam" }, ctx))
+      .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    const first: any = await MW.report_content(mem2,
+      { target_type: "post", target_id: pid, reason_code: "spam" }, ctx);
+    expect(first.ok).toBe(true);
+    const again: any = await MW.report_content(mem2,
+      { target_type: "post", target_id: pid, reason_code: "spam" }, ctx);
+    expect(again.ok).toBe(true);
+    const rows = raw.query(
+      "SELECT COUNT(*) AS n FROM community_reports WHERE target_id = ?")
+      .get(pid) as { n: number };
+    expect(rows.n).toBe(1);
+    // Notifications: seed two for mem, one for mem2.
+    const now = new Date().toISOString();
+    for (const [id, user] of [["n1", "mem"], ["n2", "mem"],
+      ["n3", "mem2"]] as const)
+      raw.query(`INSERT INTO community_notifications
+        (id, community_id, user_id, actor_id, kind, text, href,
+         read_at, created_at)
+        VALUES (?, 'sdq', ?, 'mem2', 'zz', 'ZZ', '', NULL, ?)`)
+        .run(id, user, now);
+    const unread: any = await MR.list_notifications(mem,
+      { unread_only: true }, ctx);
+    expect(unread.items.map((n: any) => n.id).sort())
+      .toEqual(["n1", "n2"]);
+    // Marking another member's notification changes nothing.
+    const foreign: any = await MW.mark_notification_read(mem,
+      { notification_id: "n3" }, ctx);
+    expect(foreign.unread_count).toBe(2);
+    const one: any = await MW.mark_notification_read(mem,
+      { notification_id: "n1" }, ctx);
+    expect(one.unread_count).toBe(1);
+    const all: any = await MW.mark_notifications_read(mem, {}, ctx);
+    expect(all.unread_count).toBe(0);
+    const other: any = await MR.list_notifications(mem2,
+      { unread_only: true }, ctx);
+    expect(other.items).toHaveLength(1);
+  });
+
+  test("profile bio/avatar own only + validation; referral link shape", async () => {
+    const { mem, ctx } = await freshDb();
+    const saved: any = await MW.update_my_profile(mem,
+      { bio: "Halo dari agent", avatar_url: "https://example.com/a.png" },
+      ctx);
+    expect(saved).toMatchObject({
+      bio: "Halo dari agent", avatar_url: "https://example.com/a.png",
+    });
+    const profile: any = await MR.get_my_profile(mem, {}, ctx);
+    expect(profile.bio).toBe("Halo dari agent");
+    expect(profile.avatar_url).toBe("https://example.com/a.png");
+    await expect(MW.update_my_profile(mem,
+      { avatar_url: "javascript:alert(1)" }, ctx))
+      .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    const cleared: any = await MW.update_my_profile(mem,
+      { bio: null, avatar_url: null }, ctx);
+    expect(cleared.bio).toBe("");
+    expect(cleared.avatar_url).toBe("");
+    const referral: any = await MR.get_my_referral(mem, {}, ctx);
+    expect(referral.code).toBeTruthy();
+    expect(referral.join_path)
+      .toBe(`/community/sdq/join?ref=${referral.code}`);
+    expect(referral.join_url).toContain(referral.join_path);
+    expect(referral).toMatchObject({ joined: 0, paying: 0 });
+  });
+
+  test("member upload parity: image ok, staff-only kind + bad magic refused", async () => {
+    const { mem, ctx, raw } = await freshDb();
+    const stored = new Map<string, unknown>();
+    envHolder.media = {
+      put: async (key: string, data: unknown) => {
+        stored.set(key, data);
+      },
+      delete: async (key: string) => { stored.delete(key); },
+      list: async () => ({ objects: [], truncated: false }),
+    };
+    // Minimal PNG: signature + IHDR-ish filler (magic is the gate).
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(64),
+    ]);
+    const up: any = await W.upload_asset(mem, {
+      filename: "zz.png", mime: "image/png",
+      data_base64: png.toString("base64"),
+    }, ctx);
+    expect(up.url).toContain("/media/");
+    expect(stored.size).toBe(1);
+    const row = raw.query(
+      "SELECT user_id FROM community_uploads WHERE key LIKE ?")
+      .get(`%${up.url.split("/").pop()}%`) as { user_id: string };
+    expect(row.user_id).toBe("mem");
+    await expect(W.upload_asset(mem, {
+      filename: "zz.mp4", mime: "video/mp4",
+      data_base64: Buffer.from("....ftypisomzz").toString("base64"),
+    }, ctx)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(W.upload_asset(mem, {
+      filename: "zz.png", mime: "image/png",
+      data_base64: Buffer.from("not a png at all").toString("base64"),
+    }, ctx)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(stored.size).toBe(1);
   });
 });
