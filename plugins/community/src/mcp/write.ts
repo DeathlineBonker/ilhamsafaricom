@@ -280,15 +280,15 @@ export const memberWriteHandlers = {
     if (!found) fail("NOT_FOUND", "Lesson not found.");
     const lessons = await listLessons(found!.course.id, c.userId);
     const current = lessons.find((l) => l.id === input.lesson_id);
-    const isDone = current?.done === 1;
+    const isDone = current?.done === true;
     // Idempotent: toggleProgress flips state, so only call it when the
     // current state differs from the desired one.
     const state = isDone === desired
       ? { done: isDone,
-          done_count: lessons.filter((l) => l.done === 1).length,
+          done_count: lessons.filter((l) => l.done).length,
           lesson_count: lessons.length,
           pct: lessons.length
-            ? Math.round((lessons.filter((l) => l.done === 1).length / lessons.length) * 100)
+            ? Math.round((lessons.filter((l) => l.done).length / lessons.length) * 100)
             : 0 }
       : await toggleProgress({ id: c.userId, role: c.role }, input.lesson_id);
     await auditMcp(c, "mark_lesson_done", `lesson:${input.lesson_id}`, reasonOf(input));

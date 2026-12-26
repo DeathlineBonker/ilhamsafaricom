@@ -407,6 +407,15 @@ const limitClause = (opts: { limit?: number; offset?: number }) =>
         binds: [clampLimit(opts.limit, { default: 50, max: 500 }),
                 Math.max(0, Math.floor(opts.offset ?? 0) || 0)] };
 
+/** D1 returns EXISTS/0 as 0|1; the domain boundary maps it to a
+ *  boolean once, so no consumer renders a stray "0" (Astro
+ *  `{lesson.done && …}` printed 0 in lesson titles, 2026-12-26). */
+export function withLessonDone<T extends { done: unknown }>(
+  row: T,
+): Omit<T, "done"> & { done: boolean } {
+  return { ...row, done: row.done === 1 || row.done === true };
+}
+
 /** Admin lesson list: SUMMARY by default (no body_pt — a big course
  *  no longer ships every lesson body to render its outline). */
 export async function listLessonsAdmin(
@@ -424,7 +433,7 @@ export async function listLessonsAdmin(
     )
     .bind(courseId, ...search.binds, ...limit.binds)
     .all<LessonRow>();
-  return rows.results ?? [];
+  return (rows.results ?? []).map(withLessonDone);
 }
 
 /** Paged admin lessons (pattern B): clamped page + honest total. */
@@ -452,7 +461,7 @@ export async function getLessonAdmin(id: string): Promise<LessonRow | null> {
             l.gate_tier, l.gate_level, l.gate_mode, 0 AS done
      FROM community_lessons l WHERE l.id = ? AND l.community_id = ?`,
   ).bind(id, COMMUNITY_ID).first<LessonRow>();
-  return row ?? null;
+  return row ? withLessonDone(row) : null;
 }
 
 export async function listLessons(
@@ -470,7 +479,7 @@ export async function listLessons(
     )
     .bind(userId ?? "", courseId, ...search.binds, ...limit.binds)
     .all<LessonRow>();
-  return rows.results ?? [];
+  return (rows.results ?? []).map(withLessonDone);
 }
 
 // Gate Stage 4: reading order = sidebar visual order — modules in
@@ -1233,6 +1242,7 @@ export async function getLessonWithCourse(lessonId: string): Promise<{
      FROM community_lessons WHERE id = ?`,
   ).bind(lessonId).first<LessonRow>();
   if (!lesson) return null;
+  const lessonRow = withLessonDone(lesson);
   const course = await db.prepare(
     `SELECT id, title, description, description_pt, cover_url, gate_tier, gate_level, gate_mode, status,
             sort_order, outcome, prerequisite_course_id, bloom, teaser_mode, 0 AS lesson_count, 0 AS done_count, 0 AS completions
@@ -1244,5 +1254,5 @@ export async function getLessonWithCourse(lessonId: string): Promise<{
         "SELECT id, course_id, title, gate_tier, gate_level, gate_mode FROM community_modules WHERE id = ?",
       ).bind(lesson.module_id).first<ModuleRow>()
     : null;
-  return { lesson, course, module: module ?? null };
+  return { lesson: lessonRow, course, module: module ?? null };
 }

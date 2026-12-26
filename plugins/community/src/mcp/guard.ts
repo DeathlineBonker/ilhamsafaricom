@@ -486,7 +486,7 @@ export function publicLesson(
     module_id: lesson.module_id,
     title: lesson.title,
     bloom: lesson.bloom ?? null,
-    done: lesson.done === 1,
+    done: lesson.done,
     gate: gate.gate,
     allowed: gate.allowed,
     deny_reason: gate.denyReason,

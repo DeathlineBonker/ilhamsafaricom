@@ -1726,7 +1726,7 @@ export interface LessonRow extends GateFields {
   video_url: string;
   bloom?: BloomLevel | null;
   teaser_mode?: TeaserMode | null;
-  done: number;
+  done: boolean;
 }
 
 export const classroomInputSchema = z.object({

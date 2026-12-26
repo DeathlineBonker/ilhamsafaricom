@@ -39,7 +39,7 @@ const course = {
 const lesson = {
   id: "l1", course_id: "c1", module_id: null, title: "Lesson",
   video_url: "https://video.example/secret", bloom: "apply" as const,
-  gate_tier: null, gate_level: null, gate_mode: "inherit", done: 0,
+  gate_tier: null, gate_level: null, gate_mode: "inherit", done: false,
 };
 const event = {
   id: "e1", title: "Live", description: "SECRET DESCRIPTION", starts_at: "2026-12-20T00:00:00Z",

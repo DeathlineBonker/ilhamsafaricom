@@ -7,7 +7,7 @@ import {
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ingestEmail, type IncomingEmailMessage } from "./lib/email-inbox-store";
 import {
-	oauthProviderOptions, type McpEnv,
+	isOAuthProviderRoute, oauthProviderOptions, type McpEnv,
 } from "../plugins/community/src/mcp/authorize";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
@@ -16,11 +16,13 @@ export { EmDashRoom, EmDashRoomSite, PluginBridge };
  * Site Worker entrypoint. Extends the EmDash Worker so the site keeps the
  * default scheduled behaviour, and adds: email() (Cloudflare Email
  * Routing into the Email Inbox plugin) and fetch() (www -> apex 301,
- * then the Cloudflare Workers OAuth Provider for the community MCP
- * route + token/register endpoints; every other route — including
- * /oauth/authorize, rendered by Astro on the community frontend
- * system — is the untouched EmDash/Astro fetch as the provider's
- * defaultHandler).
+ * then the Cloudflare Workers OAuth Provider ONLY for its own
+ * routes (community MCP + token/register/discovery, owned by
+ * authorize.ts); every other route — homepage, /oauth/authorize
+ * rendered by Astro on the community frontend system — is the
+ * untouched EmDash/Astro fetch, exactly as production. Wrapping
+ * every site route through the provider 404ed the staging
+ * homepage (2026-12-26).)
  */
 export default class extends EmDashWorker {
 	override fetch(request: Request): Response | Promise<Response> {
@@ -29,6 +31,8 @@ export default class extends EmDashWorker {
 			url.hostname = url.hostname.slice(4);
 			return Response.redirect(url.toString(), 301);
 		}
+		if (!isOAuthProviderRoute(url.pathname))
+			return super.fetch(request);
 		const env = this.env as unknown as McpEnv;
 		const provider = new OAuthProvider<McpEnv>(
 			oauthProviderOptions(env, (req) =>
