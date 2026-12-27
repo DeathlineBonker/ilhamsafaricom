@@ -41,9 +41,10 @@ export default class extends EmDashWorker {
 		if (url.pathname === "/favicon.ico")
 			return Response.redirect(
 				new URL(faviconPathForHostname(url.hostname), url).toString(), 302);
-		// Legacy door (Fase 2B): ilhamsafari.com/community/sdq/*
-		// 301s to sdq.nulis.in/* with the query (referral ref)
-		// intact. Website staging host is never claimed.
+		// Legacy door (Fase 2B): the old website address of the
+		// community 301s to the production community hostname,
+		// short path + query (referral ref) intact. Website
+		// staging host is never claimed.
 		const legacy = legacyCommunityRedirect(url);
 		if (legacy) return Response.redirect(legacy, 301);
 		// Community hostname door (Fase 1): community hostnames'
