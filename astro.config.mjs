@@ -118,7 +118,7 @@ export default defineConfig({
 		"/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
 		"/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
 		"/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
-		"/id": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		// "/id" intentionally uncached: language entry redirect.
 		"/id/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
 		"/id/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
 		"/id/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },

@@ -108,9 +108,12 @@ if (cacheHints && Astro.cache?.enabled) {
 	}
 }
 
-const { siteTitle, siteTagline, siteLogo, titleSeparator } = resolveSiteIdentity(
+const { siteTitle, siteTagline, titleSeparator } = resolveSiteIdentity(
 	settingsResult.data,
 );
+// Brand package 2026-12-27: header/footer logo is the new IS icon
+// from the codebase, never the old EmDash site-settings logo.
+const siteLogo = { url: "/brand/is-icon-2026-12-27-512.png", alt: siteTitle, width: 512, height: 512 };
 const fullTitle = title
 	? title.includes(siteTitle)
 		? title
