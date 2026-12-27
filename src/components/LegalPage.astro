@@ -1,10 +1,10 @@
 ---
 import { siteConfig } from "../../site.config";
 import Base from "../layouts/Base.astro";
-interface Props { title: string; intro: string; updated: string; sections: { h: string; p: string }[]; }
-const { title, intro, updated, sections } = Astro.props;
+interface Props { title: string; intro: string; updated: string; sections: { h: string; p: string }[]; brand?: string; }
+const { title, intro, updated, sections, brand } = Astro.props;
 ---
-<Base title={`${title} | ${siteConfig.siteName}`} description={intro}>
+<Base title={`${title} | ${brand ?? siteConfig.siteName}`} description={intro}>
   <main class="legal">
     <h1>{title}</h1>
     <p class="legal__intro">{intro}</p>

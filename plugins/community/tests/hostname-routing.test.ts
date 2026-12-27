@@ -69,7 +69,13 @@ describe("brand hostname (Fase 1B)", () => {
         pathname: "/brand/sdq-icon-2026-12-27-favicon-32.png",
       });
       expect(route(`${host}/manifest-community.webmanifest`)).toBeNull();
-      expect(route(`${host}/manifest.webmanifest`)).toBeNull();
+      // Personal manifest rewrites to community manifest (1C).
+      expect(route(`${host}/manifest.webmanifest`)).toEqual({
+        kind: "rewrite", pathname: "/manifest-community.webmanifest",
+      });
+      // Legal pages pass through at root (OAuth consent, 1C).
+      expect(route(`${host}/privacy`)).toBeNull();
+      expect(route(`${host}/terms`)).toBeNull();
     }
     // Website host keeps the static IS favicon.ico untouched.
     expect(route("https://dev.ilhamsafari.com/favicon.ico")).toBeNull();
