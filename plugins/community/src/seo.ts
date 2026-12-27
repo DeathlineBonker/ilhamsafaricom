@@ -1,6 +1,7 @@
 import { siteConfig } from "../../../site.config";
 import {
-  COMMUNITY_PRODUCTION_HOSTNAME, isCommunityHostname, shortPath,
+  COMMUNITY_PATH, COMMUNITY_PRODUCTION_HOSTNAME,
+  isCommunityHostname, shortPath,
 } from "./constants";
 import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
 
@@ -445,7 +446,11 @@ export function cacheHeadersFor(input: {
     && PRIVATE_QUERY_PARAMS.some((k) => input.searchParams!.has(k));
   const shared = input.visibility !== "private"
     && cacheVariantFor(input) === "anon"
-    && !personalized && !input.setCookie && !NEVER_SHARED.test(input.pathname);
+    && !personalized && !input.setCookie && !NEVER_SHARED.test(input.pathname)
+    // Community hostname root rewrites to COMMUNITY_PATH before
+    // middleware: that exact path is the same shared-root hazard.
+    && input.pathname !== COMMUNITY_PATH
+    && input.pathname !== `${COMMUNITY_PATH}/`;
   if (!shared) return { "Cache-Control": "private, no-store" };
   const cc = cacheControlFor(input.visibility, input.loggedIn);
   return {
