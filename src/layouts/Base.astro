@@ -96,7 +96,10 @@ const [
 		: Promise.resolve([]),
 ]);
 
-if (cacheHints && Astro.cache?.enabled) {
+// Language entry roots must never be shared-cached: the redirect
+// decision varies per visitor cookie/Accept-Language.
+const isLocaleEntryRoot = Astro.url.pathname === "/" || Astro.url.pathname === "/id" || Astro.url.pathname === "/id/";
+if (cacheHints && !isLocaleEntryRoot && Astro.cache?.enabled) {
 	for (const result of [
 		settingsResult,
 		menuResult,
