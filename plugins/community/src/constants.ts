@@ -71,7 +71,6 @@ const COMMUNITY_HOST_PASSTHROUGH = [
 ];
 const COMMUNITY_HOST_PASSTHROUGH_EXACT = new Set([
   "/robots.txt", "/sitemap.xml", "/llms.txt",
-  "/manifest-community.webmanifest",
   // Legal pages live at root on every deployment (OAuth consent
   // privacy/terms per community domain, Fase 1C).
   "/privacy", "/terms",
@@ -85,14 +84,10 @@ export type CommunityHostRoute =
 export function communityHostRoute(url: URL): CommunityHostRoute {
   if (!isCommunityHostname(url.hostname)) return null;
   const { pathname } = url;
-  // /favicon.ico is the website (IS) icon file; the community
-  // hostname serves the SDQ icon at the same well-known path.
-  // Personal manifest never lives on the community hostname.
-  if (pathname === "/manifest.webmanifest")
-    return { kind: "rewrite", pathname: "/manifest-community.webmanifest" };
-  if (pathname === "/favicon.ico")
-    return { kind: "rewrite",
-      pathname: "/brand/sdq-icon-2026-12-27-favicon-32.png" };
+  // Manifest/favicon are served by the worker per hostname
+  // (manifestForHostname/faviconPathForHostname): static public
+  // files are served before the worker and leaked the personal
+  // manifest on the community hostname (Fase 1C miss).
   if (pathname === COMMUNITY_PATH || pathname.startsWith(`${COMMUNITY_PATH}/`)) {
     const short = pathname.slice(COMMUNITY_PATH.length) || "/";
     return { kind: "redirect", location: `${short}${url.search}` };
@@ -152,3 +147,29 @@ export function shortenCommunityHrefs(html: string): string {
     .replaceAll("%2Fcommunity%2Fsdq%2F", "%2F")
     .replaceAll("%2Fcommunity%2Fsdq", "%2F");
 }
+
+/** One door for the web app manifest per hostname. Served by the
+ *  worker, never a static public file (assets run before the
+ *  worker, so a static manifest cannot vary by hostname). */
+export function manifestForHostname(hostname: string): string {
+  const community = isCommunityHostname(hostname);
+  return JSON.stringify({
+    name: community ? "Self Dev Quest" : "Ilham Safari",
+    short_name: community ? "Self Dev Quest" : "Ilham Safari",
+    start_url: "/",
+    display: "standalone",
+    background_color: "#FBF9F5",
+    theme_color: "#3F5244",
+    icons: [{
+      src: community
+        ? "/brand/sdq-icon-2026-12-27-512.png"
+        : "/brand/is-icon-2026-12-27-512.png",
+      sizes: "512x512",
+      type: "image/png",
+    }],
+  });
+}
+export const faviconPathForHostname = (hostname: string): string =>
+  isCommunityHostname(hostname)
+    ? "/brand/sdq-icon-2026-12-27-favicon-32.png"
+    : "/brand/is-icon-2026-12-27-favicon-32.png";
