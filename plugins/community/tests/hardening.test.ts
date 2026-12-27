@@ -138,8 +138,9 @@ describe("cache accuracy headers", () => {
     const mw = readFileSync(new URL("../../../src/middleware.ts", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
     expect(mw).not.toContain("caches.default");
     expect(mw).not.toContain("caches.open");
-    // Signed-in serve-time bypass: Vary Cookie on shared responses.
-    expect(mw).toContain('"Vary", "Cookie"');
+    // Signed-in serve-time bypass + per-hostname variant:
+    // Vary Host, Cookie on shared responses (one Worker, two hosts).
+    expect(mw).toContain('"Vary", "Host, Cookie"');
   });
   test("edge cache route rules cover visitor surfaces only", () => {
     const cfg = readFileSync(new URL("../../../astro.config.mjs", import.meta.url), "utf8");

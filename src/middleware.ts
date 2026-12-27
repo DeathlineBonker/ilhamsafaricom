@@ -271,10 +271,18 @@ export const onRequest = defineMiddleware(async (context, next) => {
         response.headers.set("CDN-Cache-Control", cc);
       if (!response.headers.has("Cache-Tag") && decided["Cache-Tag"])
         response.headers.set("Cache-Tag", decided["Cache-Tag"]);
+      // Vary Host too: one Worker serves website + community
+      // hostnames, and Workers Cache keys variants by Vary only --
+      // without Host the root "/" variant flips between the
+      // personal homepage and the community feed (Fase 1B live).
       const vary = response.headers.get("Vary");
-      if (!vary) response.headers.set("Vary", "Cookie");
-      else if (!/(^|,)\s*cookie\s*(,|$)/i.test(vary))
-        response.headers.set("Vary", `${vary}, Cookie`);
+      if (!vary) response.headers.set("Vary", "Host, Cookie");
+      else {
+        let v = vary;
+        if (!/(^|,)\s*host\s*(,|$)/i.test(v)) v = `${v}, Host`;
+        if (!/(^|,)\s*cookie\s*(,|$)/i.test(v)) v = `${v}, Cookie`;
+        response.headers.set("Vary", v);
+      }
       response.headers.set("X-Community-Edge", "cacheable");
     }
   }
