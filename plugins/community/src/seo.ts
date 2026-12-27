@@ -402,7 +402,11 @@ export function cacheTagsForPath(pathname: string): string[] {
   else tags.push("community-feed");
   return tags;
 }
-const NEVER_SHARED = /\/(join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$)/;
+// Root "/" is never shared: one Worker serves the personal
+// homepage and the community feed at the same path on different
+// hostnames, and Workers Cache does not split variants by Host
+// (Fase 1B live: the root variant flipped between hosts).
+const NEVER_SHARED = /(^\/$|\/(join|sign-in|checkout|profile|notifications|manage|confirm-setting|unsubscribe)(\/|$))/;
 // Kontrak B: only AUTH cookies may split shared vs private. An
 // irrelevant cookie (theme/analytics/intent) must not force a
 // private render, and a request carrying an auth cookie is private
