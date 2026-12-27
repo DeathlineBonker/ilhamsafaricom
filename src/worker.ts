@@ -9,6 +9,7 @@ import { ingestEmail, type IncomingEmailMessage } from "./lib/email-inbox-store"
 import {
 	isOAuthProviderRoute, oauthProviderOptions, type McpEnv,
 } from "../plugins/community/src/mcp/authorize";
+import { communityHostRoute } from "../plugins/community/src/constants";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
 
@@ -27,6 +28,17 @@ export { EmDashRoom, EmDashRoomSite, PluginBridge };
 export default class extends EmDashWorker {
 	override fetch(request: Request): Response | Promise<Response> {
 		const url = new URL(request.url);
+		// Community hostname door (Fase 1): sdq-dev.nulis.in short
+		// paths rewrite internally to the community routes; the
+		// long community prefix 302s to the short path with
+		// the query intact. Other hostnames are untouched.
+		const hostRoute = communityHostRoute(url);
+		if (hostRoute?.kind === "redirect")
+			return Response.redirect(new URL(hostRoute.location, url).toString(), 302);
+		if (hostRoute?.kind === "rewrite") {
+			url.pathname = hostRoute.pathname;
+			request = new Request(url.toString(), request);
+		}
 		if (url.hostname.startsWith("www.")) {
 			url.hostname = url.hostname.slice(4);
 			return Response.redirect(url.toString(), 301);

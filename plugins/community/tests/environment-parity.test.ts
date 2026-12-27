@@ -54,8 +54,12 @@ function normalize(env: any): any {
 	// production www alias is also declared (manifest §4) — drop it
 	// here only after the route-shape test below has pinned it, so it
 	// can neither appear nor vanish silently.
+	// Declared second routes (manifest §4): production www alias,
+	// staging website host during the community-host transition.
+	// Drop the second route in each env only after the route-shape
+	// test below has pinned both.
 	clone.routes = (clone.routes ?? [])
-		.filter((r: any) => !r.pattern.startsWith("www."))
+		.slice(0, 1)
 		.map((r: any) => ({ ...r, pattern: "<hostname>" }));
 	if (clone.vars?.BETTER_AUTH_URL) clone.vars.BETTER_AUTH_URL = "<url>";
 	for (const db of clone.d1_databases ?? []) {
@@ -96,15 +100,18 @@ describe("environment parity (manifest)", () => {
 		}
 	});
 
-	test("route shape: production apex + www alias, staging one route", () => {
+	test("route shape: canonical first, declared second route each env", () => {
 		const prod = production.routes.map((r: any) => r.pattern);
 		expect(prod).toHaveLength(2);
 		expect(prod[1]).toBe(`www.${prod[0]}`);
-		// Apex first: it is the canonical hostname (BETTER_AUTH_URL).
+		// Canonical first: it is the BETTER_AUTH_URL hostname.
 		expect(production.vars.BETTER_AUTH_URL).toBe(`https://${prod[0]}`);
-		expect(staging.routes).toHaveLength(1);
-		expect(staging.routes[0].pattern.startsWith("www.")).toBe(false);
-		expect(staging.routes[0].pattern).not.toBe(prod[0]);
+		const stag = staging.routes.map((r: any) => r.pattern);
+		expect(stag).toHaveLength(2);
+		expect(staging.vars.BETTER_AUTH_URL).toBe(`https://${stag[0]}`);
+		expect(stag[0].startsWith("www.")).toBe(false);
+		expect(stag[0]).not.toBe(prod[0]);
+		expect(stag[1]).not.toBe(stag[0]);
 	});
 
 	test("env blocks identical outside manifest-allowed differences", () => {

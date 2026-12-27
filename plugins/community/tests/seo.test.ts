@@ -361,3 +361,15 @@ describe("share preview image choice (OG/icon package)", () => {
     expect(previewImageFor({ surface: "website", image: "/hero.jpg" })).toBe("/hero.jpg");
   });
 });
+
+describe("community staging hostname (Fase 1 sdq-dev)", () => {
+  test("sdq-dev is noindex, robots disallow, canonical stays production", () => {
+    expect(isIndexableHost("sdq-dev.nulis.in")).toBe(false);
+    expect(robotsFor("public", true, "sdq-dev.nulis.in")).toBe("noindex, nofollow");
+    const robots = robotsTxt("https://sdq-dev.nulis.in", "public");
+    expect(robots).toContain("Disallow: /");
+    expect(robots).not.toContain("Sitemap:");
+    expect(canonicalOrigin()).toBe("https://ilhamsafari.com");
+    expect(previewImageFor({ surface: "community" })).toBe(OG_COMMUNITY_IMAGE);
+  });
+});

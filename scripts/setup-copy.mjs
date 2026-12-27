@@ -6,6 +6,8 @@
  *
  *   npm run setup:copy -- --name <slug> --domain <apex-domain> \
  *     [--staging-domain <host>] [--dry-run]
+ *   Staging komunitas default <nama>-dev.<domain>, pola baku
+ *   client (production <nama>.<domain> / custom domain).
  *
  * What it does, per environment (staging + production):
  *   - creates (or reuses, by name) the D1 database, R2 bucket and the
@@ -47,7 +49,10 @@ function parseArgs(argv) {
 		throw new Error("--name <slug> is required (lowercase letters, digits, dashes)");
 	if (!args.domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(args.domain))
 		throw new Error("--domain <apex-domain> is required, e.g. example.com");
-	args.stagingDomain ??= `dev.${args.domain}`;
+	// Pola baku client: production <nama>.<domain>, staging
+	// komunitas <nama>-dev.<domain> (website staging dev.<domain>
+	// tetap route kedua selama transisi).
+	args.stagingDomain ??= `${args.name}-dev.${args.domain}`;
 	return args;
 }
 
@@ -122,8 +127,9 @@ function rewriteConfig(text, staging, production, args) {
 	const plan = [
 		// worker names: top-level (local default) + staging + production
 		[/^(\t+"name":\s*")[^"]+(")/gm, [staging.worker, staging.worker, production.worker]],
-		// routes: staging host, production apex, production www alias
-		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, args.domain, `www.${args.domain}`]],
+		// routes: community staging, website staging, production
+		// apex, production www alias
+		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, args.domain, `www.${args.domain}`]],
 		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://${args.domain}`]],
 		[/("database_name":\s*")[^"]+(")/g, [staging.dbName, production.dbName]],
 		[/("database_id":\s*")[^"]+(")/g, [staging.dbId, production.dbId]],

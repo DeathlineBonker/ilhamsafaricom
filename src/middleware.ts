@@ -12,7 +12,9 @@
 // return is consumed only on community/sign-in landing pages, never
 // on the EmDash admin.
 import { defineMiddleware } from "astro:middleware";
-import { COMMUNITY_PATH, SUBSCRIBER_ROLE } from "../plugins/community/src/constants";
+import {
+  COMMUNITY_PATH, SUBSCRIBER_ROLE, isCommunityHostname,
+} from "../plugins/community/src/constants";
 import { cacheHeadersFor } from "../plugins/community/src/seo";
 import {
   INTENT_COOKIE, INTENT_COOKIE_NAMES, LEGACY_INVITE_COOKIE,
@@ -114,7 +116,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Language entry redirect (website root only, Henry 2026-12-27):
   // decideLocale owns priority; community/admin/api/pay untouched
   // because only / and /id can return a target. 302, never stored.
-  if ((pathname === "/" || pathname === "/id" || pathname === "/id/")
+  if (!isCommunityHostname(context.url.hostname)
+    && (pathname === "/" || pathname === "/id" || pathname === "/id/")
     && (context.request.method === "GET" || context.request.method === "HEAD")) {
     const target = decideLocale({
       pathname,

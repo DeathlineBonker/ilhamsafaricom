@@ -21,7 +21,7 @@ done by hand.
 | Var | Staging | Production |
 |---|---|---|
 | `MEMBER_AUTH_ENABLED` | `"1"` | `"1"` |
-| `BETTER_AUTH_URL` | `https://dev.ilhamsafari.com` | `https://ilhamsafari.com` |
+| `BETTER_AUTH_URL` | `https://sdq-dev.nulis.in` | `https://ilhamsafari.com` |
 
 `BETTER_AUTH_URL` must equal `https://` + the environment's custom
 domain route in the same file. The parity test checks this, so the
@@ -84,10 +84,17 @@ the workflow to the target D1 before deploy.
 ## 4. Allowed staging ↔ production differences (complete list)
 
 - Worker name (`ilhamsafaricom-staging` / `ilhamsafaricom-production`)
-- Custom domain route (`dev.ilhamsafari.com` / `ilhamsafari.com`);
-  production additionally declares the `www.ilhamsafari.com` alias
-  route, which exists only so the Worker 301-redirects it to the
-  apex (`src/worker.ts`). Staging has no www alias.
+- Custom domain routes: staging declares the community hostname
+  `sdq-dev.nulis.in` first (canonical staging origin) plus
+  `dev.ilhamsafari.com` (website staging, alive during the
+  transition); production declares `ilhamsafari.com` plus the
+  `www.ilhamsafari.com` alias route, which exists only so the
+  Worker 301-redirects it to the apex (`src/worker.ts`). Pola baku
+  client (Henry 2026-12-27): production `<nama>.nulis.in` or a
+  custom domain, staging `<nama>-dev.nulis.in`, two deployments
+  per client. Google OAuth staging client needs the redirect URI
+  `https://sdq-dev.nulis.in/api/auth/callback/google` added before
+  member Google sign-in works on the community hostname.
 - `BETTER_AUTH_URL` hostname (follows the route, §1)
 - Resource names/IDs: D1 database, R2 bucket, KV namespace IDs
 - Ratelimit namespace IDs (counters must never be shared between
