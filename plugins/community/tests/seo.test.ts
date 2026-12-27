@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
+import { previewImageFor, OG_WEBSITE_IMAGE, OG_COMMUNITY_IMAGE, robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -347,5 +347,17 @@ describe("batch P auth/SEO honesty", () => {
       .not.toContain("JSON.stringify(jsonLd)");
     expect(read("../../../src/pages/robots.txt.ts"))
       .not.toContain('?? "public"');
+  });
+});
+
+describe("share preview image choice (OG/icon package)", () => {
+  test("community preview is banner, never logo", () => {
+    expect(previewImageFor({ surface: "community", cover: "/cover.jpg" })).toBe("/cover.jpg");
+    expect(previewImageFor({ surface: "community" })).toBe(OG_COMMUNITY_IMAGE);
+    expect(previewImageFor({ surface: "community", image: "/course.jpg", cover: "/cover.jpg" })).toBe("/course.jpg");
+  });
+  test("website preview falls back to website banner", () => {
+    expect(previewImageFor({ surface: "website" })).toBe(OG_WEBSITE_IMAGE);
+    expect(previewImageFor({ surface: "website", image: "/hero.jpg" })).toBe("/hero.jpg");
   });
 });

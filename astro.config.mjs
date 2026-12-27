@@ -114,7 +114,7 @@ export default defineConfig({
 		"/community/[slug]/leaderboard": { maxAge: 30, swr: 60, tags: ["community", "community-leaderboard"] },
 		// Marketing pages already pass EmDash cacheHints; bound them
 		// explicitly instead of the provider 2h default.
-		"/": { maxAge: 300, swr: 600, tags: ["pages", "all"] },
+		// "/" intentionally uncached: language entry redirect must reach the Worker per visitor.
 		"/posts": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
 		"/posts/[slug]": { maxAge: 300, swr: 600, tags: ["posts", "all"] },
 		"/[slug]": { maxAge: 300, swr: 600, tags: ["pages", "all"] },

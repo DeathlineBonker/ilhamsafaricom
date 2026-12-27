@@ -27,6 +27,8 @@ const ariaLabel =
 	lang={targetLocale}
 	aria-label={ariaLabel}
 	class="nav__locale"
+	data-site-lang={targetLocale}
+	onclick={`document.cookie='site-lang=${targetLocale}; path=/; max-age=31536000; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'')`}
 >
 	{label}
 </a>

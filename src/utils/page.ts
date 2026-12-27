@@ -1,4 +1,5 @@
 import type { PageContentBlock } from "../../emdash-env";
+import { OG_WEBSITE_IMAGE } from "../../plugins/community/src/seo";
 
 type HeroBlock = Extract<PageContentBlock, { _type: "marketing_hero" }>;
 type HeroImage = NonNullable<HeroBlock["image"]>;
@@ -31,6 +32,6 @@ export function heroSeoDefaults(blocks: PageContentBlock[] | undefined, origin: 
 	const hero = blocks?.find((block): block is HeroBlock => block._type === "marketing_hero");
 	return {
 		defaultDescription: hero?.subheadline?.trim() || undefined,
-		defaultOgImage: hero?.image ? absoluteImageUrl(hero.image, origin) : undefined,
+		defaultOgImage: hero?.image ? absoluteImageUrl(hero.image, origin) : `${origin}${OG_WEBSITE_IMAGE}`,
 	};
 }
