@@ -177,15 +177,28 @@ Remaining manual steps (once per copy — docs/environment-manifest.md §5):
 2. GitHub Environments "staging" and "production": fill every secret
    named in .env.example (values differ per environment). Template
    repos do not copy secrets — this step is always manual.
-3. Google OAuth client per environment, redirect URIs:
-   https://${args.stagingDomain}/_emdash/api/auth/oauth/google/callback
-   https://${args.stagingDomain}/api/auth/callback/google
-   https://${args.domain}/_emdash/api/auth/oauth/google/callback
-   https://${args.domain}/api/auth/callback/google
-4. Turnstile widget per hostname (${args.stagingDomain}, ${args.domain});
-   keys go into the GitHub Environments.
-5. Email: Mailketing sender domain verified (MX/SPF/DKIM records);
-   Email Routing rule sending the inbox address to this Worker.
+3. Google OAuth: ONE GCP project per community in the owner's own
+   Google account (consent branding is per project — a shared
+   project shows the wrong name at login). Branding app name =
+   community name, support email team@${args.name}.${args.domain},
+   authorized domain verified in Search Console, verify branding,
+   publish before general members. Two Web clients (staging
+   ${args.stagingDomain}, production ${args.name}.${args.domain}),
+   redirect URIs per client:
+   https://<hostname>/_emdash/api/auth/oauth/google/callback
+   https://<hostname>/api/auth/callback/google
+   Secret dialogs show once: store into the GitHub Environment in
+   the same session, never chat/repo/logs.
+4. Turnstile widget per hostname; allowed hostnames must include
+   BOTH ${args.stagingDomain} and ${args.name}.${args.domain}
+   (a missing hostname silently kills magic link). Keys go into
+   the GitHub Environments; prove magic-link send+sign-in.
+5. Email: replyable senders, never noreply — team@${args.name}.${args.domain}
+   (mandatory + consent support) and news@${args.name}.${args.domain}
+   (broadcast only), same addresses staging+production, declared
+   in site.config.ts. Mailketing sender domain verified
+   (SPF/DKIM/DMARC records); Email Routing for the community
+   subdomain routes team@/news@ to the owner's monitored inbox.
 6. Run the Deploy Staging workflow. On a fresh database the
    bootstrap step (0002) defers with a loud warning until EmDash
    tables exist.

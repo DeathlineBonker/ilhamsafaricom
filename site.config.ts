@@ -21,13 +21,17 @@ export const siteConfig = {
     id: "Website dan sistem untuk kolaborasi manusia dan AI",
   },
   contactEmail: "hello@ilhamsafari.com",
-  // One sender identity (email contract 2026-12-22, acceptance 13):
-  // from name = the community brand members recognize, from email on
-  // the site domain so SPF/DKIM/DMARC align with the links inside.
-  // A from name/email saved in Mailketing plugin settings overrides
-  // these defaults at send time — keep the saved values aligned too.
+  // Sender identity (Henry 2026-12-27): NO noreply — every email
+  // must be replyable. Mandatory/transactional mail and the Google
+  // consent support email share team@ on the community production
+  // hostname (same address staging + production); broadcast uses
+  // news@ so its reputation never drags magic links. Mailketing
+  // has no reply-to, so replies land on the From address itself:
+  // both must route to a monitored inbox. A from name/email saved
+  // in Mailketing plugin settings overrides these defaults at send
+  // time — keep the saved values aligned too.
   mailFromName: "Self Dev Quest",
-  mailFromEmail: "noreply@ilhamsafari.com",
+  mailFromEmail: "team@sdq.nulis.in",
   community: {
     id: "sdq",
     slug: "sdq",
@@ -39,6 +43,12 @@ export const siteConfig = {
     // sendiri per client. Fase 1 membuktikan staging; production
     // hostname menyusul fase berikutnya.
     stagingHostname: "sdq-dev.nulis.in",
+    productionHostname: "sdq.nulis.in",
+    // Brand hostname (Fase 1B): community surfaces title/og/manifest
+    // carry the community brand, never the website brand.
+    titleSuffix: "Self Dev Quest",
+    supportEmail: "team@sdq.nulis.in",
+    broadcastEmail: "news@sdq.nulis.in",
   },
   socialLinks: [
     {

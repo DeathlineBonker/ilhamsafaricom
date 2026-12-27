@@ -15,6 +15,7 @@ import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { gateOfferTruth, leaderboard, upgradeTargetTier } from "../../plugins/community/src/gamification";
 import { absoluteSeoUrl, indexableForTab, robotsFor } from "../../plugins/community/src/seo";
+import { communityLinkBase, isCommunityHostname, shortPath } from "../../plugins/community/src/constants";
 import { brandInitials, brandLogoSrc, brandStyleVars } from "../../plugins/community/src/brand";
 import { pendingCounts } from "../../plugins/community/src/feed";
 import { isModeratorActor } from "../../plugins/community/src/admin-team";
@@ -140,13 +141,22 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
 // stale page prop).
 const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole);
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
-const base = `/community/${community.slug}`;
+const longBase = `/community/${community.slug}`;
+// Brand hostname (Fase 1B): on the community hostname every
+// internal link is the short path (base = ""); the long base
+// stays only as the client-script data door
+// (dataset.communityBase) and the internal pathname check.
+const onCommunityHost = isCommunityHostname(Astro.url.hostname);
+const base = communityLinkBase(Astro.url.hostname);
+const homeHref = base || "/";
+const addressLabel = onCommunityHost
+  ? Astro.url.hostname : `${siteConfig.domain}${longBase}`;
 // Search one system (2026-12-24): the header box is the ONE
 // community search bar. Off the search page it previews realtime
 // results in a panel; on the search page it is filled with the
 // keyword and typing updates the results in place. Enter always
 // reaches the full results page (GET form, no-JS intact).
-const onSearchPage = Astro.url.pathname === `${base}/search`;
+const onSearchPage = Astro.url.pathname === `${longBase}/search`;
 const searchQuery = onSearchPage
   ? (Astro.url.searchParams.get("q") ?? "").slice(0, 100) : "";
 // One persona entry for visitors: the single Sign in door, and
@@ -154,7 +164,7 @@ const searchQuery = onSearchPage
 // auto-joins a public, open community, so a signed-in non-member
 // here is private/invite/raid/left/banned; /join is the explicit
 // screen for those states only, not an auth door.
-const personaHref = `${base}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
+const personaHref = `${base}/sign-in?returnTo=${encodeURIComponent((onCommunityHost ? shortPath(Astro.url.pathname) : Astro.url.pathname) + Astro.url.search)}`;
 const viewerTier = viewerGate.tier;
 // Private/invite-only: non-members only see tabs they can actually open
 // (About landing + Plans), never six tabs that redirect without a word.
@@ -210,10 +220,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
 <Base analyticsZone={activeTab === "manage" ? "staff" : activeTab === "plans" ? "conversion" : isMember ? "member" : "public"} analyticsSurface={activeTab === "community" || activeTab === "none" ? "community" : activeTab} analyticsViewerGroup={isMember ? viewerTier : "visitor"} title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url, Astro.url.origin) || null} favicon="community" robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
-  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={longBase}>
     {!focus && (
     <div class="cm__head">
-      <a class="cm__identity" href={base} aria-label={`${community.name} home`}>
+      <a class="cm__identity" href={homeHref} aria-label={`${community.name} home`}>
         <span class="cm__logo cm__logo--initials" aria-hidden="true">{brandInitials(community.name)}{brandLogoSrc(community.logo_url) && <img class="cm__logo-img" src={brandLogoSrc(community.logo_url)} alt="" width="40" height="40" onerror="this.remove()" />}</span>
         <span class="cm__identity-text">
           <span class="cm__name">{community.name}</span>
@@ -234,7 +244,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {unread > 0 && <span class="cm__tab-badge" data-bell-badge>{unread > 99 ? "99+" : unread}</span>}
           </button>
           <div class="cm__bell-pop" id="cm-bell-pop" popover="auto" data-overlay="menu" data-overlay-align="end" role="menu" aria-label="Notifications" hidden>
-            <NotificationList variant="compact" unread={unread} seeAllHref={`${base}/notifications`} fallbackHref={base} />
+            <NotificationList variant="compact" unread={unread} seeAllHref={`${base}/notifications`} fallbackHref={homeHref} />
           </div>
         </span>
       )}
@@ -249,7 +259,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
             {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {canManage && <a href={`${base}/manage`} data-astro-reload>Manage{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
-            <a href="/" data-astro-reload>Back to {siteConfig.domain}</a>
+            <a href="/" data-astro-reload>Back to {onCommunityHost ? community.name : siteConfig.domain}</a>
             <div class="cm__me-foot">
               <form id="cm-signout" method="post" data-member-session={Astro.locals.viewer?.member ? "1" : "0"}><button type="submit">Sign out</button><p class="cm__signout-note" role="alert" hidden></p></form>
               <button type="button" class="cm__theme-cycle" data-theme-cycle data-theme-current="system" aria-label="Theme: System. Switch to light theme"><svg class="cm__theme-icon cm__theme-icon--light" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="cm__theme-icon cm__theme-icon--dark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg><svg class="cm__theme-icon cm__theme-icon--system" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
@@ -281,7 +291,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {!focus && (
     <nav class="cm__tabs" aria-label="Community">
       {canInside && <>
-      <a href={base} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]} aria-current={activeTab === "community" ? "page" : undefined}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
+      <a href={homeHref} class:list={["cm__tab", { "cm__tab--active": activeTab === "community" }]} aria-current={activeTab === "community" ? "page" : undefined}>Community{pending.moderation > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation} waiting for moderation`}>{pending.moderation}</span>}</a>
       <a href={`${base}/classroom`} class:list={["cm__tab", { "cm__tab--active": activeTab === "classroom" }]} aria-current={activeTab === "classroom" ? "page" : undefined}>Classroom</a>
       <a href={`${base}/calendar`} class:list={["cm__tab", { "cm__tab--active": activeTab === "calendar" }]} aria-current={activeTab === "calendar" ? "page" : undefined}>Calendar</a>
       <a href={`${base}/members`} class:list={["cm__tab", { "cm__tab--active": activeTab === "members" }]} aria-current={activeTab === "members" ? "page" : undefined}>Members</a>
@@ -299,7 +309,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           <div class="cm__card">
             {!railPrivate && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" onerror="this.remove()" />}
             <div class="cm__card-body">
-            <p class="cm__card-url">{siteConfig.domain}{base}</p>
+            <p class="cm__card-url">{addressLabel}</p>
             {!railPrivate && <p class="cm__card-desc">{community.tagline || community.description}</p>}
             {!railPrivate && parseCommunityLinks(community.links_json).length > 0 && (
               <p class="cm__links">

@@ -23,7 +23,7 @@ import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
 import { brandStyleVars } from "../../plugins/community/src/brand";
-import { absoluteSeoUrl, canonicalOrigin, canonicalUrl, isIndexableHost, previewImageFor, serializeJsonLd, WEBSITE_ICON, WEBSITE_APPLE_ICON, COMMUNITY_ICON, COMMUNITY_APPLE_ICON } from "../../plugins/community/src/seo";
+import { absoluteSeoUrl, canonicalOrigin, canonicalUrlFor, fullTitleFor, isCommunitySurface, isIndexableHost, manifestHrefFor, previewImageFor, serializeJsonLd, siteNameForSurface, WEBSITE_ICON, WEBSITE_APPLE_ICON, COMMUNITY_ICON, COMMUNITY_APPLE_ICON } from "../../plugins/community/src/seo";
 import Analytics from "../../plugins/analytics/src/Analytics.astro";
 import { getPublicConfig } from "../../plugins/analytics/src/public";
 
@@ -117,11 +117,14 @@ const { siteTitle, siteTagline, titleSeparator } = resolveSiteIdentity(
 // Brand package 2026-12-27: header/footer logo is the new IS icon
 // from the codebase, never the old EmDash site-settings logo.
 const siteLogo = { url: "/brand/is-icon-2026-12-27-512.png", alt: siteTitle, width: 512, height: 512 };
-const fullTitle = title
-	? title.includes(siteTitle)
-		? title
-		: `${title} ${titleSeparator} ${siteTitle}`
-	: siteTitle;
+// Brand hostname (Fase 1B): community surface/hostname titles
+// carry the community brand only, never the website brand.
+const communitySurface = isCommunitySurface(favicon, Astro.url.hostname);
+const brandSiteName = siteNameForSurface(favicon, Astro.url.hostname, siteTitle);
+const fullTitle = fullTitleFor({
+	title, surface: favicon, hostname: Astro.url.hostname,
+	websiteSiteName: siteTitle, separator: titleSeparator,
+});
 const WHITESPACE = /\s+/;
 const menuItems = menuResult.data?.items ?? [];
 const isButtonItem = (item: (typeof menuItems)[number]) =>
@@ -156,11 +159,20 @@ const footerColumns = [footerCompanyResult, footerProductResult, footerSupportRe
 	.filter((column) => column.items.length > 0);
 
 const seoImage = absoluteSeoUrl(previewImageFor({
-		surface: favicon === "community" ? "community" : "website",
+		surface: communitySurface ? "community" : "website",
 		image,
-	})) || image;
-const faviconHref = favicon === "community" ? COMMUNITY_ICON : WEBSITE_ICON;
-const appleIconHref = favicon === "community" ? COMMUNITY_APPLE_ICON : WEBSITE_APPLE_ICON;
+	}), Astro.url.origin) || image;
+const faviconHref = communitySurface ? COMMUNITY_ICON : WEBSITE_ICON;
+const appleIconHref = communitySurface ? COMMUNITY_APPLE_ICON : WEBSITE_APPLE_ICON;
+const manifestHref = manifestHrefFor(favicon, Astro.url.hostname);
+const canonicalHref = canonical
+	? absoluteSeoUrl(canonical, Astro.url.origin)
+		|| canonicalUrlFor(Astro.url.pathname, Astro.url.hostname)
+	: canonicalUrlFor(Astro.url.pathname, Astro.url.hostname);
+const robotsContent = isIndexableHost(Astro.url.hostname)
+	? robots : "noindex, nofollow";
+const metaDescription = description
+	|| (communitySurface ? siteConfig.community.description : siteTagline);
 // hreflang must name the canonical URLs (/ and /id), never the
 // content-entry paths (/home, /id/home) EmDash alternates carry.
 const fixedAlternates = alternates.map((a) => ({
@@ -172,13 +184,13 @@ const pageCtx = createPublicPageContext({
 	kind: content ? "content" : "custom",
 	pageType: "website",
 	title: fullTitle,
-	pageTitle: pageTitle ?? title ?? siteTitle,
-	description: description || siteTagline || undefined,
-	canonical: canonical ? absoluteSeoUrl(canonical) || canonicalUrl(Astro.url.pathname) : canonicalUrl(Astro.url.pathname),
+	pageTitle: pageTitle ?? title ?? brandSiteName,
+	description: metaDescription || undefined,
+	canonical: canonicalHref,
 	image: seoImage,
 	content,
-	seo: { ogImage: seoImage, robots: isIndexableHost(Astro.url.hostname) ? robots : "noindex, nofollow" },
-	siteName: siteTitle,
+	seo: { ogImage: seoImage, robots: robotsContent },
+	siteName: brandSiteName,
 });
 
 const isLoggedIn = !!Astro.locals.viewer;
@@ -204,10 +216,32 @@ const wordmarkLength = [...siteTitle].length;
 				<link rel="alternate" hreflang={a.hreflang} href={a.href} />
 			))
 		}
-		<EmDashHead page={pageCtx} />
+		{communitySurface ? (
+			<Fragment>
+				{/* One favicon door per surface: EmDashHead always emits
+				    the EmDash site-settings icon, so community surfaces
+				    render their head meta here (seo.ts owns the values)
+				    and the old icon is never referenced. */}
+				{metaDescription && <meta name="description" content={metaDescription} />}
+				<link rel="canonical" href={canonicalHref} />
+				<meta property="og:type" content="website" />
+				<meta property="og:title" content={fullTitle} />
+				{metaDescription && <meta property="og:description" content={metaDescription} />}
+				<meta property="og:url" content={canonicalHref} />
+				<meta property="og:site_name" content={brandSiteName} />
+				{seoImage && <meta property="og:image" content={seoImage} />}
+				<meta name="twitter:card" content="summary_large_image" />
+				<meta name="twitter:title" content={fullTitle} />
+				{metaDescription && <meta name="twitter:description" content={metaDescription} />}
+				{seoImage && <meta name="twitter:image" content={seoImage} />}
+				{robotsContent && <meta name="robots" content={robotsContent} />}
+			</Fragment>
+		) : (
+			<EmDashHead page={pageCtx} />
+		)}
 		<link rel="icon" type="image/png" sizes="32x32" href={faviconHref} />
 		<link rel="apple-touch-icon" sizes="180x180" href={appleIconHref} />
-		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="manifest" href={manifestHref} />
 		{analyticsConfig?.searchConsoleVerification && <meta name="google-site-verification" content={analyticsConfig.searchConsoleVerification} />}
 		{analyticsConfig?.bingVerification && <meta name="msvalidate.01" content={analyticsConfig.bingVerification} />}
 		{clientRouter && (

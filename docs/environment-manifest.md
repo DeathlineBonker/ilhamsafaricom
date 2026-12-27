@@ -150,20 +150,34 @@ hostname.
    `wrangler.jsonc`; keeps ratelimit namespaces disjoint between
    environments. Commit the rewritten `wrangler.jsonc`. Idempotent:
    rerunning reuses, never duplicates.
-4. **Google OAuth client, one per environment** (staging hostname
-   and production hostname are different clients): in Google
-   Cloud, create an OAuth web client with authorized redirect
-   URIs exactly
+4. **Google OAuth: one GCP project per community, in the copy
+   owner's own Google account** (never a shared product project —
+   the consent screen/branding is per GCP project, so a shared
+   project shows the wrong name on every client's login). Google
+   Auth Platform branding: app name = the community name, logo =
+   community logo, support email = `team@<production-hostname>`
+   (replyable, §5.7), homepage/privacy/terms on the community
+   hostname, authorized domain verified in Search Console by the
+   project owner; verify branding so name+logo show, publish
+   before general members sign in. Two Web clients in that
+   project, one per environment (staging `<nama>-dev` hostname,
+   production hostname), each with authorized redirect URIs
+   exactly
    - `<BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback`
    - `<BETTER_AUTH_URL>/api/auth/callback/google`
 
-   (`<BETTER_AUTH_URL>` = `https://dev.<apex>` for staging,
-   `https://<apex>` for production.) Client ID + secret go into
-   that environment's GitHub Environment (§2). The consent screen
-   is the copy owner's branding decision.
-5. **Turnstile widget, one per hostname** (`dev.<apex>` and
-   `<apex>`): create in the copy's Cloudflare account; site key +
-   secret key go into that environment's GitHub Environment (§2).
+   Client ID + secret go into that environment's GitHub
+   Environment (§2); a secret dialog is shown once — store it in
+   the same session, never in chat/repo/logs.
+5. **Turnstile widget, one per hostname**: the widget's allowed
+   hostnames must include BOTH community hostnames
+   (`<nama>-dev.<domain>` staging and the production hostname)
+   plus the website hostnames while they share a deployment; a
+   missing hostname kills the magic-link widget silently
+   ("Unable to connect to website") while Google login still
+   works, so prove magic-link send+sign-in per hostname. Create
+   in the copy's Cloudflare account; site key + secret key go
+   into that environment's GitHub Environment (§2).
 6. **GitHub Environments + secrets**: create Environments named
    exactly `staging` and `production` in the copy's repo and fill
    every §2 secret in both (`.env.example` is the name list;
@@ -173,14 +187,28 @@ hostname.
    secrets or environments, so this step is always manual.
    Production environment protection rules (required reviewers)
    are the owner's choice.
-7. **Email**: Mailketing account for the copy; verify the sender
-   domain in Mailketing and add the MX/SPF/DKIM records it gives
-   you to the Cloudflare zone. Enable Cloudflare Email Routing on
-   the zone and add a rule sending the inbox/contact address
-   (`site.config.ts` contact email) to this Worker. The Mailketing
-   API token is **not** an env secret: after step 9, enter it once
-   per environment in the EmDash admin (Mailketing plugin
-   settings), with the verified from-address.
+7. **Email — replyable senders, never noreply**: Mailketing has
+   no reply-to, so replies land on the From address itself; both
+   senders are real routed inboxes on the community production
+   hostname, the same addresses in staging and production:
+   `team@<production-hostname>` for mandatory/transactional mail
+   and the Google consent support email, `news@<production-
+   hostname>` for broadcast only (its reputation must never drag
+   magic links). Declared in `site.config.ts`
+   (`mailFromEmail`, `community.supportEmail`,
+   `community.broadcastEmail`). Mailketing account for the copy;
+   verify the sender domain in Mailketing and add the
+   SPF/DKIM/DMARC records it gives you to the Cloudflare zone.
+   Enable Cloudflare Email Routing for the community subdomain
+   and route `team@`/`news@` to the owner's monitored inbox
+   (subdomain routing is literal per address; a zone allows at
+   most 30 routed domains/subdomains — client custom domains use
+   their own zone). Prove SPF/DKIM/DMARC pass and a member reply
+   arriving. The Mailketing API token is **not** an env secret:
+   after step 9, enter it once per environment in the EmDash
+   admin (Mailketing plugin settings), with the verified
+   from-address (`team@...`) — a saved setting overrides the
+   `site.config.ts` default, so keep them aligned.
 8. **First deploy, staging**: push to `main` (or run **Deploy
    Staging** manually). The workflow does everything in
    "Automatic" below. On a fresh database the bootstrap step
