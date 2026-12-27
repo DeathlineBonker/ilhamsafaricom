@@ -162,11 +162,27 @@ jobs:
             sleep 10
           done
           echo "get-session: $code"; [ "$code" = "200" ]
-          for path in / /community/sdq /community/sdq/sign-in /_emdash/admin/login; do
+          # Community hostname (sdq-dev.nulis.in): root serves the
+          # community (200) and the long prefix redirects to the
+          # short path (302). Website hostname copies keep the
+          # long prefix at 200. Either shape must hold exactly.
+          for path in / /_emdash/admin/login; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
             echo "$path: $code"; [ "$code" = "200" ]
           done
-          if ! curl -s "https://$HOST/community/sdq/sign-in" | grep -q "challenges.cloudflare.com"; then
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/community/sdq")
+          echo "/community/sdq: $code"
+          if [ "$code" = "302" ]; then
+            signin_path=/sign-in
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/community/sdq/sign-in")
+            echo "/community/sdq/sign-in: $code"; [ "$code" = "302" ]
+          else
+            [ "$code" = "200" ]
+            signin_path=/community/sdq/sign-in
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$signin_path")
+          echo "$signin_path: $code"; [ "$code" = "200" ]
+          if ! curl -s "https://$HOST$signin_path" | grep -q "challenges.cloudflare.com"; then
             echo "turnstile widget: MISSING"; exit 1
           fi
           echo "turnstile widget: present"
