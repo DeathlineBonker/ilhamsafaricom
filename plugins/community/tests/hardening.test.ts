@@ -113,9 +113,14 @@ describe("evasion hashing", () => {
 
 describe("cache accuracy headers", () => {
   test("anonymous public gets s-maxage + tags; personalized never shared", () => {
-    const pub = cacheHeadersFor({ visibility: "public", loggedIn: false, pathname: "/community/sdq" });
+    // Root paths never shared: one Worker, website homepage and
+    // community feed share "/" across hostnames (Fase 1B).
+    for (const pathname of ["/", "/community/sdq", "/community/sdq/"])
+      expect(cacheHeadersFor({ visibility: "public", loggedIn: false, pathname })["Cache-Control"])
+        .toBe("private, no-store");
+    const pub = cacheHeadersFor({ visibility: "public", loggedIn: false, pathname: "/community/sdq/classroom" });
     expect(pub["Cache-Control"]).toContain("s-maxage=30");
-    expect(pub["Cache-Tag"]).toContain("community-feed");
+    expect(pub["Cache-Tag"]).toContain("community-classroom");
     expect(pub["CDN-Cache-Control"]).toBe(pub["Cache-Control"]);
     // Anonymous search is edge-cacheable full-answer; q is not
     // personalized for visitors.
