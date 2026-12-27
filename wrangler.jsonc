@@ -45,7 +45,13 @@
 	"env": {
 		"staging": {
 			"name": "ilhamsafaricom-staging",
-			"routes": [{ "pattern": "dev.ilhamsafari.com", "custom_domain": true }],
+			// Community hostname first (canonical staging origin,
+			// BETTER_AUTH_URL); website staging stays alive during
+			// the transition. Rollback = drop the first route.
+			"routes": [
+				{ "pattern": "sdq-dev.nulis.in", "custom_domain": true },
+				{ "pattern": "dev.ilhamsafari.com", "custom_domain": true },
+			],
 			"workers_dev": false,
 			// env blocks do not inherit durable_objects/exports/triggers:
 			// without these the staging deploy drops the rooms DO and
@@ -60,7 +66,7 @@
 			// Member auth ON: see top-level vars note + environment manifest.
 			"vars": {
 				"MEMBER_AUTH_ENABLED": "1",
-				"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
+				"BETTER_AUTH_URL": "https://sdq-dev.nulis.in",
 			},
 			"cache": { "enabled": true },
 			"observability": {

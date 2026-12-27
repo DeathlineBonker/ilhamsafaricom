@@ -34,6 +34,11 @@ export const siteConfig = {
     name: "Self Dev Quest",
     description:
       "A community for people building a normal, capable life: clear mind, honest work, steady growth.",
+    // Pola baku client (Henry 2026-12-27): production
+    // <nama>.nulis.in, staging <nama>-dev.nulis.in, dua deployment
+    // sendiri per client. Fase 1 membuktikan staging; production
+    // hostname menyusul fase berikutnya.
+    stagingHostname: "sdq-dev.nulis.in",
   },
   socialLinks: [
     {

@@ -30,6 +30,43 @@ export const COMMUNITY_SLUG = siteConfig.community.slug;
 export const COMMUNITY_NAME = siteConfig.community.name;
 export const COMMUNITY_DESCRIPTION = siteConfig.community.description;
 export const COMMUNITY_PATH = `/community/${COMMUNITY_SLUG}`;
+// Community hostname (Fase 1 sdq-dev.nulis.in): one owner here,
+// value from site.config. The Worker rewrites this host's short
+// paths to COMMUNITY_PATH internally; COMMUNITY_PATH itself does
+// not change until the Fase 2 deployment split.
+export const COMMUNITY_STAGING_HOSTNAME = siteConfig.community.stagingHostname;
+export const isCommunityHostname = (hostname: string): boolean =>
+  hostname.toLowerCase() === COMMUNITY_STAGING_HOSTNAME;
+// Global routes that already live at root on every host and must
+// never be prefixed with the community path.
+const COMMUNITY_HOST_PASSTHROUGH = [
+  "/api/", "/oauth/", "/.well-known/", "/_emdash/", "/_astro/",
+  "/pay/", "/sso/", "/brand/",
+];
+const COMMUNITY_HOST_PASSTHROUGH_EXACT = new Set([
+  "/robots.txt", "/sitemap.xml", "/llms.txt", "/manifest.webmanifest",
+]);
+export type CommunityHostRoute =
+  | { kind: "redirect"; location: string }
+  | { kind: "rewrite"; pathname: string }
+  | null;
+/** One door for hostname routing: null = not the community host
+ *  or a global route, leave the request untouched. */
+export function communityHostRoute(url: URL): CommunityHostRoute {
+  if (!isCommunityHostname(url.hostname)) return null;
+  const { pathname } = url;
+  if (pathname === COMMUNITY_PATH || pathname.startsWith(`${COMMUNITY_PATH}/`)) {
+    const short = pathname.slice(COMMUNITY_PATH.length) || "/";
+    return { kind: "redirect", location: `${short}${url.search}` };
+  }
+  if (COMMUNITY_HOST_PASSTHROUGH_EXACT.has(pathname)
+    || COMMUNITY_HOST_PASSTHROUGH.some((p) => pathname.startsWith(p)))
+    return null;
+  return {
+    kind: "rewrite",
+    pathname: pathname === "/" ? COMMUNITY_PATH : `${COMMUNITY_PATH}${pathname}`,
+  };
+}
 // Gate Stage 4: canonical classroom URLs (copy-link + prev/next + mentions
 // later all build from these, never hand-assembled strings).
 export const coursePath = (courseId: string) =>
