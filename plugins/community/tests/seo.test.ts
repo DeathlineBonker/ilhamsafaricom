@@ -373,3 +373,60 @@ describe("community staging hostname (Fase 1 sdq-dev)", () => {
     expect(previewImageFor({ surface: "community" })).toBe(OG_COMMUNITY_IMAGE);
   });
 });
+
+import {
+  canonicalUrlFor, fullTitleFor, manifestHrefFor, siteNameForSurface,
+} from "../src/seo";
+
+describe("brand hostname seo (Fase 1B)", () => {
+  test("community title/site_name carry no website brand", () => {
+    const base = { websiteSiteName: "ILHAMSAFARI", separator: "|" };
+    expect(fullTitleFor({ ...base, title: "Classroom", surface: "community" }))
+      .toBe("Classroom | Self Dev Quest");
+    expect(fullTitleFor({ ...base, title: "Self Dev Quest", surface: "community" }))
+      .toBe("Self Dev Quest");
+    expect(fullTitleFor({ ...base, surface: "community", hostname: "sdq-dev.nulis.in" }))
+      .toBe("Self Dev Quest");
+    expect(fullTitleFor({ ...base, title: "Home", surface: "website" }))
+      .toBe("Home | ILHAMSAFARI");
+    expect(siteNameForSurface("community", null, "ILHAMSAFARI"))
+      .toBe("Self Dev Quest");
+    expect(siteNameForSurface("website", "sdq-dev.nulis.in", "ILHAMSAFARI"))
+      .toBe("Self Dev Quest");
+    expect(siteNameForSurface("website", "dev.ilhamsafari.com", "ILHAMSAFARI"))
+      .toBe("ILHAMSAFARI");
+  });
+  test("canonical + manifest per host; staging noindex, production indexes", () => {
+    expect(canonicalUrlFor("/community/sdq", "sdq-dev.nulis.in"))
+      .toBe("https://sdq-dev.nulis.in/");
+    expect(canonicalUrlFor("/community/sdq/classroom", "sdq-dev.nulis.in"))
+      .toBe("https://sdq-dev.nulis.in/classroom");
+    expect(canonicalUrlFor("/community/sdq/sign-in", "sdq.nulis.in"))
+      .toBe("https://sdq.nulis.in/sign-in");
+    expect(canonicalUrlFor("/", "dev.ilhamsafari.com"))
+      .toBe("https://ilhamsafari.com/");
+    expect(manifestHrefFor("community")).toBe("/manifest-community.webmanifest");
+    expect(manifestHrefFor("website", "sdq-dev.nulis.in"))
+      .toBe("/manifest-community.webmanifest");
+    expect(manifestHrefFor("website", "ilhamsafari.com"))
+      .toBe("/manifest.webmanifest");
+    expect(isIndexableHost("sdq.nulis.in")).toBe(true);
+    expect(isIndexableHost("sdq-dev.nulis.in")).toBe(false);
+    expect(robotsFor("public", true, "sdq-dev.nulis.in"))
+      .toBe("noindex, nofollow");
+    const robots = robotsTxt("https://sdq.nulis.in", "public");
+    expect(robots).toContain("Sitemap: https://sdq.nulis.in/sitemap.xml");
+    expect(robots).toContain("Disallow: /sign-in");
+    expect(robots).not.toContain("ilhamsafari.com");
+  });
+  test("og urls absolutize on the community host, short path", () => {
+    expect(absoluteSeoUrl("/brand/og-community-2026-12-27-1200x630.jpg",
+      "https://sdq-dev.nulis.in"))
+      .toBe("https://sdq-dev.nulis.in/brand/og-community-2026-12-27-1200x630.jpg");
+    expect(absoluteSeoUrl("https://sdq-dev.nulis.in/community/sdq/about"))
+      .toBe("https://sdq-dev.nulis.in/about");
+    expect(absoluteSeoUrl("/brand/og-website-2026-12-27-1200x630.jpg",
+      "https://dev.ilhamsafari.com"))
+      .toBe("https://ilhamsafari.com/brand/og-website-2026-12-27-1200x630.jpg");
+  });
+});

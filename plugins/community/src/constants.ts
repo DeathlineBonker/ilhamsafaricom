@@ -35,8 +35,34 @@ export const COMMUNITY_PATH = `/community/${COMMUNITY_SLUG}`;
 // paths to COMMUNITY_PATH internally; COMMUNITY_PATH itself does
 // not change until the Fase 2 deployment split.
 export const COMMUNITY_STAGING_HOSTNAME = siteConfig.community.stagingHostname;
+export const COMMUNITY_PRODUCTION_HOSTNAME =
+  siteConfig.community.productionHostname;
+export const COMMUNITY_HOSTNAMES = [
+  COMMUNITY_STAGING_HOSTNAME, COMMUNITY_PRODUCTION_HOSTNAME,
+] as const;
 export const isCommunityHostname = (hostname: string): boolean =>
-  hostname.toLowerCase() === COMMUNITY_STAGING_HOSTNAME;
+  (COMMUNITY_HOSTNAMES as readonly string[])
+    .includes(hostname.toLowerCase());
+/** Origin of the community deployment serving this hostname; any
+ *  other host (website) names the production community origin. */
+export const communityOrigin = (hostname?: string | null): string =>
+  `https://${hostname && isCommunityHostname(hostname)
+    ? hostname.toLowerCase() : COMMUNITY_PRODUCTION_HOSTNAME}`;
+/** Internal long path -> the short path a community hostname
+ *  serves (query/hash untouched, non-community paths unchanged). */
+export function shortPath(path: string): string {
+  if (path === COMMUNITY_PATH) return "/";
+  if (path.startsWith(`${COMMUNITY_PATH}/`))
+    return path.slice(COMMUNITY_PATH.length);
+  if (path.startsWith(`${COMMUNITY_PATH}?`)
+    || path.startsWith(`${COMMUNITY_PATH}#`))
+    return `/${path.slice(COMMUNITY_PATH.length)}`;
+  return path;
+}
+/** Link prefix for community surfaces: short (empty) on the
+ *  community hostname, the long community path everywhere else. */
+export const communityLinkBase = (hostname: string): string =>
+  isCommunityHostname(hostname) ? "" : COMMUNITY_PATH;
 // Global routes that already live at root on every host and must
 // never be prefixed with the community path.
 const COMMUNITY_HOST_PASSTHROUGH = [
@@ -45,6 +71,7 @@ const COMMUNITY_HOST_PASSTHROUGH = [
 ];
 const COMMUNITY_HOST_PASSTHROUGH_EXACT = new Set([
   "/robots.txt", "/sitemap.xml", "/llms.txt", "/manifest.webmanifest",
+  "/manifest-community.webmanifest",
 ]);
 export type CommunityHostRoute =
   | { kind: "redirect"; location: string }
@@ -55,6 +82,11 @@ export type CommunityHostRoute =
 export function communityHostRoute(url: URL): CommunityHostRoute {
   if (!isCommunityHostname(url.hostname)) return null;
   const { pathname } = url;
+  // /favicon.ico is the website (IS) icon file; the community
+  // hostname serves the SDQ icon at the same well-known path.
+  if (pathname === "/favicon.ico")
+    return { kind: "rewrite",
+      pathname: "/brand/sdq-icon-2026-12-27-favicon-32.png" };
   if (pathname === COMMUNITY_PATH || pathname.startsWith(`${COMMUNITY_PATH}/`)) {
     const short = pathname.slice(COMMUNITY_PATH.length) || "/";
     return { kind: "redirect", location: `${short}${url.search}` };

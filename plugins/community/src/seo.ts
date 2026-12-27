@@ -1,4 +1,7 @@
 import { siteConfig } from "../../../site.config";
+import {
+  COMMUNITY_PRODUCTION_HOSTNAME, isCommunityHostname, shortPath,
+} from "./constants";
 import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
 
 /** Batch P: canonical identity is the production domain from
@@ -9,7 +12,51 @@ import { absoluteBrandUrl } from "../../../src/lib/email-outbox";
 export const canonicalOrigin = (): string => `https://${siteConfig.domain}`;
 export function isIndexableHost(hostname: string | null | undefined): boolean {
   const host = (hostname ?? "").toLowerCase();
-  return host === siteConfig.domain || host === `www.${siteConfig.domain}`;
+  // Website production + community production index; every staging
+  // hostname (dev.*, *-dev.*) stays noindex from code.
+  return host === siteConfig.domain || host === `www.${siteConfig.domain}`
+    || host === COMMUNITY_PRODUCTION_HOSTNAME;
+}
+/** Brand per surface (Fase 1B): community surfaces and the
+ *  community hostname carry the community brand — title suffix,
+ *  og site_name, manifest — never the website brand. */
+export type BrandSurface = "website" | "community";
+export const isCommunitySurface = (
+  surface: BrandSurface, hostname?: string | null,
+): boolean => surface === "community"
+  || (!!hostname && isCommunityHostname(hostname));
+export function siteNameForSurface(
+  surface: BrandSurface, hostname: string | null | undefined,
+  websiteSiteName: string,
+): string {
+  return isCommunitySurface(surface, hostname)
+    ? siteConfig.community.titleSuffix : websiteSiteName;
+}
+export function fullTitleFor(o: {
+  title?: string | null; surface: BrandSurface;
+  hostname?: string | null; websiteSiteName: string; separator: string;
+}): string {
+  const brand = siteNameForSurface(o.surface, o.hostname, o.websiteSiteName);
+  if (!o.title) return brand;
+  return o.title.includes(brand)
+    ? o.title : `${o.title} ${o.separator} ${brand}`;
+}
+export function manifestHrefFor(
+  surface: BrandSurface, hostname?: string | null,
+): string {
+  return isCommunitySurface(surface, hostname)
+    ? "/manifest-community.webmanifest" : "/manifest.webmanifest";
+}
+/** Canonical for a rendered pathname: on the community hostname
+ *  the canonical is that host + short path; everywhere else the
+ *  website production canonical (unchanged until Fase 2 moves
+ *  production community traffic to its own hostname). */
+export function canonicalUrlFor(
+  pathname: string, hostname?: string | null,
+): string {
+  if (hostname && isCommunityHostname(hostname))
+    return `https://${hostname.toLowerCase()}${shortPath(pathname)}`;
+  return canonicalUrl(pathname);
 }
 export function canonicalUrl(pathname: string): string {
   return `${canonicalOrigin()}${pathname.startsWith("/") ? pathname : `/${pathname}`}`;
@@ -34,10 +81,21 @@ export function absoluteSeoUrl(
         && !host.endsWith(`.${siteConfig.domain}`)) base = origin;
     } catch { /* keep canonical */ }
   }
+  // Community hostname: relative brand/media URLs absolutize on
+  // that host, never the personal domain.
+  let originHost = "";
+  try { originHost = origin ? new URL(origin).hostname : ""; } catch {}
+  if (isCommunityHostname(originHost)) base = `https://${originHost}`;
   const absolute = absoluteBrandUrl(value, base);
   if (!absolute) return absolute;
   try {
     const url = new URL(absolute);
+    if (isCommunityHostname(url.hostname)) {
+      url.protocol = "https:";
+      url.pathname = shortPath(url.pathname);
+      url.port = "";
+      return url.toString();
+    }
     if (url.hostname === siteConfig.domain
       || url.hostname.endsWith(`.${siteConfig.domain}`)) {
       url.protocol = "https:";
@@ -416,6 +474,27 @@ export function robotsTxt(origin: string, visibility: string): string {
       ...["*", ...AI_CRAWLERS].flatMap((agent) => [
         `User-agent: ${agent}`, "Disallow: /", "",
       ]),
+    ].join("\n");
+  }
+  if (hostname === COMMUNITY_PRODUCTION_HOSTNAME) {
+    // Community production hostname: short paths, own sitemap.
+    const communityBlock = (agent: string) => [
+      `User-agent: ${agent}`,
+      ...(robotsFor(visibility, true) ? ["Disallow: /"] : ["Allow: /"]),
+      "Disallow: /_emdash/",
+      "Disallow: /api/",
+      "Disallow: /pay/",
+      "Disallow: /sign-in",
+      "Disallow: /join",
+      "Disallow: /manage",
+      "Disallow: /checkout",
+      "",
+    ];
+    return [
+      ...communityBlock("*"),
+      ...AI_CRAWLERS.flatMap(communityBlock),
+      `Sitemap: https://${COMMUNITY_PRODUCTION_HOSTNAME}/sitemap.xml`,
+      "",
     ].join("\n");
   }
   const block = (agent: string) => [
