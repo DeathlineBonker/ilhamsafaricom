@@ -70,8 +70,11 @@ const COMMUNITY_HOST_PASSTHROUGH = [
   "/pay/", "/sso/", "/brand/",
 ];
 const COMMUNITY_HOST_PASSTHROUGH_EXACT = new Set([
-  "/robots.txt", "/sitemap.xml", "/llms.txt", "/manifest.webmanifest",
+  "/robots.txt", "/sitemap.xml", "/llms.txt",
   "/manifest-community.webmanifest",
+  // Legal pages live at root on every deployment (OAuth consent
+  // privacy/terms per community domain, Fase 1C).
+  "/privacy", "/terms",
 ]);
 export type CommunityHostRoute =
   | { kind: "redirect"; location: string }
@@ -84,6 +87,9 @@ export function communityHostRoute(url: URL): CommunityHostRoute {
   const { pathname } = url;
   // /favicon.ico is the website (IS) icon file; the community
   // hostname serves the SDQ icon at the same well-known path.
+  // Personal manifest never lives on the community hostname.
+  if (pathname === "/manifest.webmanifest")
+    return { kind: "rewrite", pathname: "/manifest-community.webmanifest" };
   if (pathname === "/favicon.ico")
     return { kind: "rewrite",
       pathname: "/brand/sdq-icon-2026-12-27-favicon-32.png" };
@@ -131,3 +137,18 @@ export type TierSlot = (typeof TIER_SLOTS)[number];
 export const tierRank = (slot: string): number =>
   Math.max(0, TIER_SLOTS.indexOf(slot as TierSlot));
 // Money label formatIdr: ONE owner src/lib/format.ts (mega D2).
+
+/** Fase 1C one door: HTML served on the community hostname
+ *  carries short hrefs, never the long COMMUNITY_PATH prefix.
+ *  Surfaces still build long paths internally; the Worker
+ *  shortens at the hostname boundary only. */
+export function shortenCommunityHrefs(html: string): string {
+  return html
+    .replaceAll(`"${COMMUNITY_PATH}"`, '"/"')
+    .replaceAll(`'${COMMUNITY_PATH}'`, "'/'")
+    .replaceAll(`${COMMUNITY_PATH}/`, "/")
+    .replaceAll(`${COMMUNITY_PATH}?`, "/?")
+    .replaceAll(`${COMMUNITY_PATH}#`, "/#")
+    .replaceAll("%2Fcommunity%2Fsdq%2F", "%2F")
+    .replaceAll("%2Fcommunity%2Fsdq", "%2F");
+}

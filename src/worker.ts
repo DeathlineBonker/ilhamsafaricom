@@ -9,7 +9,9 @@ import { ingestEmail, type IncomingEmailMessage } from "./lib/email-inbox-store"
 import {
 	isOAuthProviderRoute, oauthProviderOptions, type McpEnv,
 } from "../plugins/community/src/mcp/authorize";
-import { communityHostRoute } from "../plugins/community/src/constants";
+import {
+	communityHostRoute, isCommunityHostname, shortenCommunityHrefs,
+} from "../plugins/community/src/constants";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
 
@@ -26,7 +28,7 @@ export { EmDashRoom, EmDashRoomSite, PluginBridge };
  * homepage (2026-12-26).)
  */
 export default class extends EmDashWorker {
-	override fetch(request: Request): Response | Promise<Response> {
+	override async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 		// Community hostname door (Fase 1): sdq-dev.nulis.in short
 		// paths rewrite internally to the community routes; the
@@ -43,8 +45,20 @@ export default class extends EmDashWorker {
 			url.hostname = url.hostname.slice(4);
 			return Response.redirect(url.toString(), 301);
 		}
-		if (!isOAuthProviderRoute(url.pathname))
-			return super.fetch(request);
+		if (!isOAuthProviderRoute(url.pathname)) {
+			const response = await super.fetch(request);
+			// Fase 1C: community hostname HTML carries short hrefs.
+			if (isCommunityHostname(url.hostname)
+				&& response.headers.get("content-type")?.includes("text/html")) {
+				const html = shortenCommunityHrefs(await response.text());
+				const headers = new Headers(response.headers);
+				headers.delete("content-length");
+				return new Response(html, {
+					status: response.status, statusText: response.statusText, headers,
+				});
+			}
+			return response;
+		}
 		const env = this.env as unknown as McpEnv;
 		const provider = new OAuthProvider<McpEnv>(
 			oauthProviderOptions(env, (req) =>

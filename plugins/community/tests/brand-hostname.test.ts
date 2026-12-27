@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { siteConfig } from "../../../site.config";
+import { shortenCommunityHrefs } from "../src/constants";
 
 /** Fase 1B brand hostname: config/manifest behaviour plus
  *  absence locks for the dead brand leaks. Live HTTP acceptance
@@ -42,5 +43,32 @@ describe("brand hostname surfaces", () => {
     const card = read("../../../src/components/community/AuthCard.astro");
     // Back label is host-aware, never unconditionally the website.
     expect(card).not.toContain("label={`Back to ${siteConfig.domain}`}");
+  });
+});
+
+describe("Fase 1C legal + short hrefs", () => {
+  test("hrefs shorten at hostname boundary", () => {
+    const html = '<a href="/community/sdq">a</a>'
+      + '<a href="/community/sdq/classroom?x=1">b</a>'
+      + '<a href="/sign-in?returnTo=%2Fcommunity%2Fsdq%2Fabout">c</a>';
+    const out = shortenCommunityHrefs(html);
+    expect(out).not.toContain("/community/sdq");
+    expect(out).toContain('href="/"');
+    expect(out).toContain('href="/classroom?x=1"');
+    expect(out).toContain("returnTo=%2Fabout");
+  });
+  test("legal identity per hostname, team@ on community", () => {
+    for (const f of ["../../../src/pages/privacy.astro",
+      "../../../src/pages/terms.astro"]) {
+      const src = read(f);
+      expect(src).toContain("isCommunityHostname(Astro.url.hostname)");
+      expect(src).toContain("siteConfig.community.supportEmail");
+      expect(src).toContain("brand={brand}");
+      expect(src).not.toContain("hello@ilhamsafari.com");
+    }
+    expect(read("../../../src/components/LegalPage.astro"))
+      .toContain("brand ?? siteConfig.siteName");
+    expect(read("../../../src/worker.ts"))
+      .toContain("shortenCommunityHrefs");
   });
 });
