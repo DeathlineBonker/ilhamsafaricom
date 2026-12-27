@@ -403,6 +403,11 @@ describe("brand hostname seo (Fase 1B)", () => {
       .toBe("https://sdq-dev.nulis.in/classroom");
     expect(canonicalUrlFor("/community/sdq/sign-in", "sdq.nulis.in"))
       .toBe("https://sdq.nulis.in/sign-in");
+    expect(canonicalUrlFor("/community/sdq", "sdq.nulis.in"))
+      .toBe("https://sdq.nulis.in/");
+    expect(canonicalUrlFor("/community/sdq/classroom", "sdq.nulis.in"))
+      .toBe("https://sdq.nulis.in/classroom");
+    expect(robotsFor("public", true, "sdq.nulis.in")).toBeUndefined();
     expect(canonicalUrlFor("/", "dev.ilhamsafari.com"))
       .toBe("https://ilhamsafari.com/");
     expect(manifestHrefFor("community")).toBe("/manifest-community.webmanifest");

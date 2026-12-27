@@ -76,9 +76,26 @@ const COMMUNITY_HOST_PASSTHROUGH_EXACT = new Set([
   "/privacy", "/terms",
 ]);
 export type CommunityHostRoute =
-  | { kind: "redirect"; location: string }
+  | { kind: "redirect"; location: string; status: 301 | 302 }
   | { kind: "rewrite"; pathname: string }
   | null;
+/** Long-prefix redirect status per hostname: production is the
+ *  permanent address (301), staging stays temporary (302). */
+export const communityRedirectStatus = (hostname: string): 301 | 302 =>
+  hostname.toLowerCase() === COMMUNITY_PRODUCTION_HOSTNAME ? 301 : 302;
+/** Fase 2B legacy door: the old website address of the community
+ *  301s to the production community hostname, short path + query
+ *  (referral ref included) intact. Website staging host is never
+ *  claimed — the demo stays alive there. */
+export function legacyCommunityRedirect(url: URL): string | null {
+  const host = url.hostname.toLowerCase();
+  if (host !== siteConfig.domain && host !== `www.${siteConfig.domain}`)
+    return null;
+  if (url.pathname !== COMMUNITY_PATH
+    && !url.pathname.startsWith(`${COMMUNITY_PATH}/`)) return null;
+  return `https://${COMMUNITY_PRODUCTION_HOSTNAME}`
+    + `${shortPath(url.pathname)}${url.search}`;
+}
 /** One door for hostname routing: null = not the community host
  *  or a global route, leave the request untouched. */
 export function communityHostRoute(url: URL): CommunityHostRoute {
@@ -90,7 +107,10 @@ export function communityHostRoute(url: URL): CommunityHostRoute {
   // manifest on the community hostname (Fase 1C miss).
   if (pathname === COMMUNITY_PATH || pathname.startsWith(`${COMMUNITY_PATH}/`)) {
     const short = pathname.slice(COMMUNITY_PATH.length) || "/";
-    return { kind: "redirect", location: `${short}${url.search}` };
+    return {
+      kind: "redirect", location: `${short}${url.search}`,
+      status: communityRedirectStatus(url.hostname),
+    };
   }
   if (COMMUNITY_HOST_PASSTHROUGH_EXACT.has(pathname)
     || COMMUNITY_HOST_PASSTHROUGH.some((p) => pathname.startsWith(p)))

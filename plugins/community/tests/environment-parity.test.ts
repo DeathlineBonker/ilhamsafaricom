@@ -5,8 +5,10 @@ import { existsSync, readFileSync } from "node:fs";
 /**
  * Environment parity guard (docs/environment-manifest.md): staging and
  * production are the same system. The only allowed differences are the
- * manifest §4 list — worker name, custom domain (production also
- * declares the www alias route, 301 to apex in src/worker.ts),
+ * manifest §4 list — worker name, custom domain routes
+ * (community hostname first each env; website host second;
+ * production also declares the www alias route, 301 to apex in
+ * src/worker.ts),
  * BETTER_AUTH_URL hostname, resource names/IDs, ratelimit namespace
  * IDs, secret values. This test reads wrangler.jsonc + both
  * workflows and goes red on any other difference, on a missing
@@ -54,10 +56,10 @@ function normalize(env: any): any {
 	// production www alias is also declared (manifest §4) — drop it
 	// here only after the route-shape test below has pinned it, so it
 	// can neither appear nor vanish silently.
-	// Declared second routes (manifest §4): production www alias,
-	// staging website host during the community-host transition.
-	// Drop the second route in each env only after the route-shape
-	// test below has pinned both.
+	// Declared extra routes (manifest §4): website host second in
+	// each env during the community-host transition, production
+	// www alias third. Drop them here only after the route-shape
+	// test below has pinned all of them.
 	clone.routes = (clone.routes ?? [])
 		.slice(0, 1)
 		.map((r: any) => ({ ...r, pattern: "<hostname>" }));
@@ -100,18 +102,21 @@ describe("environment parity (manifest)", () => {
 		}
 	});
 
-	test("route shape: canonical first, declared second route each env", () => {
+	test("route shape: community canonical first, website second, www third", () => {
 		const prod = production.routes.map((r: any) => r.pattern);
-		expect(prod).toHaveLength(2);
-		expect(prod[1]).toBe(`www.${prod[0]}`);
+		expect(prod).toHaveLength(3);
 		// Canonical first: it is the BETTER_AUTH_URL hostname.
 		expect(production.vars.BETTER_AUTH_URL).toBe(`https://${prod[0]}`);
+		// Website apex second, its www alias third.
+		expect(prod[2]).toBe(`www.${prod[1]}`);
 		const stag = staging.routes.map((r: any) => r.pattern);
 		expect(stag).toHaveLength(2);
 		expect(staging.vars.BETTER_AUTH_URL).toBe(`https://${stag[0]}`);
 		expect(stag[0].startsWith("www.")).toBe(false);
 		expect(stag[0]).not.toBe(prod[0]);
 		expect(stag[1]).not.toBe(stag[0]);
+		// Community hostnames are the -dev / plain pair, never www.
+		expect(prod[0].startsWith("www.")).toBe(false);
 	});
 
 	test("env blocks identical outside manifest-allowed differences", () => {

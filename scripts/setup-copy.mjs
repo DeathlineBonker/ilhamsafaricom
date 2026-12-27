@@ -127,10 +127,10 @@ function rewriteConfig(text, staging, production, args) {
 	const plan = [
 		// worker names: top-level (local default) + staging + production
 		[/^(\t+"name":\s*")[^"]+(")/gm, [staging.worker, staging.worker, production.worker]],
-		// routes: community staging, website staging, production
-		// apex, production www alias
-		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, args.domain, `www.${args.domain}`]],
-		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://${args.domain}`]],
+		// routes: community staging, website staging, community
+		// production (<nama>.<domain>), website apex, www alias
+		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, `${args.name}.${args.domain}`, args.domain, `www.${args.domain}`]],
+		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://${args.name}.${args.domain}`]],
 		[/("database_name":\s*")[^"]+(")/g, [staging.dbName, production.dbName]],
 		[/("database_id":\s*")[^"]+(")/g, [staging.dbId, production.dbId]],
 		[/("bucket_name":\s*")[^"]+(")/g, [staging.bucket, production.bucket]],
@@ -209,8 +209,11 @@ Remaining manual steps (once per copy — docs/environment-manifest.md §5):
    becomes admin. Then rerun the workflow so bootstrap applies.
 8. First community owner: the first member who signs in claims
    ownership. Make sure that is the owner, before going public.
-9. Production: same wizard + owner steps on https://${args.domain}
-   after the manual Deploy Production run.`;
+9. Production: same wizard + owner steps on
+   https://${args.name}.${args.domain} after the manual Deploy
+   Production run. The website apex https://${args.domain} stays
+   on the same Worker; its /community/<slug>/* 301s to the
+   community production hostname.`;
 }
 
 function main() {

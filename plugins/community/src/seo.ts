@@ -49,9 +49,9 @@ export function manifestHrefFor(
     ? "/manifest-community.webmanifest" : "/manifest.webmanifest";
 }
 /** Canonical for a rendered pathname: on the community hostname
- *  the canonical is that host + short path; everywhere else the
- *  website production canonical (unchanged until Fase 2 moves
- *  production community traffic to its own hostname). */
+ *  the canonical is that host + short path (production
+ *  sdq.nulis.in indexable, staging sdq-dev noindex from code);
+ *  everywhere else the website production canonical. */
 export function canonicalUrlFor(
   pathname: string, hostname?: string | null,
 ): string {

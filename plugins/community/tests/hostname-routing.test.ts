@@ -3,7 +3,8 @@ import { describe, expect, test } from "bun:test";
 import {
   COMMUNITY_PATH, COMMUNITY_PRODUCTION_HOSTNAME,
   COMMUNITY_STAGING_HOSTNAME, communityHostRoute, communityLinkBase,
-  communityOrigin, isCommunityHostname, shortPath,
+  communityOrigin, isCommunityHostname, legacyCommunityRedirect,
+  shortPath,
 } from "../src/constants";
 
 /** Fase 1 hostname door: sdq-dev.nulis.in short paths rewrite to
@@ -23,13 +24,15 @@ describe("community hostname routing", () => {
       kind: "rewrite", pathname: `${COMMUNITY_PATH}/join`,
     });
   });
-  test("long prefix redirects short, query intact", () => {
-    expect(route(`${HOST}${COMMUNITY_PATH}`)).toEqual({ kind: "redirect", location: "/" });
+  test("long prefix redirects short, query intact, staging 302", () => {
+    expect(route(`${HOST}${COMMUNITY_PATH}`)).toEqual({
+      kind: "redirect", location: "/", status: 302,
+    });
     expect(route(`${HOST}${COMMUNITY_PATH}/join?ref=CE1E4F98`)).toEqual({
-      kind: "redirect", location: "/join?ref=CE1E4F98",
+      kind: "redirect", location: "/join?ref=CE1E4F98", status: 302,
     });
     expect(route(`${HOST}${COMMUNITY_PATH}/classroom/x?lesson=y`)).toEqual({
-      kind: "redirect", location: "/classroom/x?lesson=y",
+      kind: "redirect", location: "/classroom/x?lesson=y", status: 302,
     });
   });
   test("global routes pass through untouched", () => {
@@ -59,7 +62,7 @@ describe("brand hostname (Fase 1B)", () => {
       kind: "rewrite", pathname: `${COMMUNITY_PATH}/classroom`,
     });
     expect(route(`${PROD}${COMMUNITY_PATH}/join?ref=X`)).toEqual({
-      kind: "redirect", location: "/join?ref=X",
+      kind: "redirect", location: "/join?ref=X", status: 301,
     });
   });
   test("manifest/favicon served by worker per hostname, not routed", () => {
@@ -83,5 +86,27 @@ describe("brand hostname (Fase 1B)", () => {
     expect(communityOrigin("ilhamsafari.com")).toBe(PROD);
     expect(communityLinkBase(COMMUNITY_PRODUCTION_HOSTNAME)).toBe("");
     expect(communityLinkBase("dev.ilhamsafari.com")).toBe(COMMUNITY_PATH);
+  });
+});
+
+describe("legacy website address (Fase 2B)", () => {
+  const legacy = (u: string) => legacyCommunityRedirect(new URL(u));
+  test("old address 301 target: short path, referral query intact", () => {
+    expect(legacy("https://ilhamsafari.com/community/sdq"))
+      .toBe(`https://${COMMUNITY_PRODUCTION_HOSTNAME}/`);
+    expect(legacy("https://ilhamsafari.com/community/sdq/join?ref=CE1E4F98"))
+      .toBe(`https://${COMMUNITY_PRODUCTION_HOSTNAME}/join?ref=CE1E4F98`);
+    expect(legacy("https://www.ilhamsafari.com/community/sdq/classroom/x?lesson=y"))
+      .toBe(`https://${COMMUNITY_PRODUCTION_HOSTNAME}/classroom/x?lesson=y`);
+  });
+  test("website, staging demo and lookalike paths untouched", () => {
+    for (const u of [
+      "https://ilhamsafari.com/", "https://ilhamsafari.com/id",
+      "https://ilhamsafari.com/contact",
+      "https://ilhamsafari.com/community/sdqx",
+      "https://dev.ilhamsafari.com/community/sdq/join?ref=X",
+      `https://${COMMUNITY_STAGING_HOSTNAME}/community/sdq`,
+      `https://${COMMUNITY_PRODUCTION_HOSTNAME}/community/sdq`,
+    ]) expect(legacy(u)).toBeNull();
   });
 });
