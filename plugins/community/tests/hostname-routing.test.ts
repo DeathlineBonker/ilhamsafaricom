@@ -62,23 +62,16 @@ describe("brand hostname (Fase 1B)", () => {
       kind: "redirect", location: "/join?ref=X",
     });
   });
-  test("favicon.ico serves SDQ on community host, manifests pass through", () => {
+  test("manifest/favicon served by worker per hostname, not routed", () => {
     for (const host of [HOST, PROD]) {
+      // Worker intercepts these paths before routing (static public
+      // files leaked the personal manifest, Fase 1C miss).
       expect(route(`${host}/favicon.ico`)).toEqual({
-        kind: "rewrite",
-        pathname: "/brand/sdq-icon-2026-12-27-favicon-32.png",
+        kind: "rewrite", pathname: `${COMMUNITY_PATH}/favicon.ico`,
       });
-      expect(route(`${host}/manifest-community.webmanifest`)).toBeNull();
-      // Personal manifest rewrites to community manifest (1C).
-      expect(route(`${host}/manifest.webmanifest`)).toEqual({
-        kind: "rewrite", pathname: "/manifest-community.webmanifest",
-      });
-      // Legal pages pass through at root (OAuth consent, 1C).
       expect(route(`${host}/privacy`)).toBeNull();
       expect(route(`${host}/terms`)).toBeNull();
     }
-    // Website host keeps the static IS favicon.ico untouched.
-    expect(route("https://dev.ilhamsafari.com/favicon.ico")).toBeNull();
   });
   test("shortPath, origin and link base share one hostname door", () => {
     expect(shortPath(COMMUNITY_PATH)).toBe("/");

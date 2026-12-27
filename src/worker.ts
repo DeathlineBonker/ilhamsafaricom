@@ -10,7 +10,8 @@ import {
 	isOAuthProviderRoute, oauthProviderOptions, type McpEnv,
 } from "../plugins/community/src/mcp/authorize";
 import {
-	communityHostRoute, isCommunityHostname, shortenCommunityHrefs,
+	communityHostRoute, faviconPathForHostname, isCommunityHostname,
+	manifestForHostname, shortenCommunityHrefs,
 } from "../plugins/community/src/constants";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
@@ -30,6 +31,15 @@ export { EmDashRoom, EmDashRoomSite, PluginBridge };
 export default class extends EmDashWorker {
 	override async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
+		// Manifest/favicon per hostname, one door in constants.
+		if (url.pathname === "/manifest.webmanifest"
+			|| url.pathname === "/manifest-community.webmanifest")
+			return new Response(manifestForHostname(url.hostname), {
+				headers: { "content-type": "application/manifest+json" },
+			});
+		if (url.pathname === "/favicon.ico")
+			return Response.redirect(
+				new URL(faviconPathForHostname(url.hostname), url).toString(), 302);
 		// Community hostname door (Fase 1): sdq-dev.nulis.in short
 		// paths rewrite internally to the community routes; the
 		// long community prefix 302s to the short path with

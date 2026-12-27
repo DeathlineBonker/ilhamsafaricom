@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { siteConfig } from "../../../site.config";
-import { shortenCommunityHrefs } from "../src/constants";
+import { faviconPathForHostname, manifestForHostname, shortenCommunityHrefs } from "../src/constants";
 
 /** Fase 1B brand hostname: config/manifest behaviour plus
  *  absence locks for the dead brand leaks. Live HTTP acceptance
@@ -21,14 +21,15 @@ describe("brand hostname surfaces", () => {
     expect(read("../../../site.config.ts")).not.toContain("noreply@");
   });
   test("community manifest is SDQ; website manifest stays website", () => {
-    const community = JSON.parse(
-      read("../../../public/manifest-community.webmanifest"));
+    const community = JSON.parse(manifestForHostname("sdq-dev.nulis.in"));
     expect(community.name).toBe("Self Dev Quest");
     expect(community.start_url).toBe("/");
     expect(community.icons[0].src).toBe("/brand/sdq-icon-2026-12-27-512.png");
-    const website = JSON.parse(read("../../../public/manifest.webmanifest"));
+    const website = JSON.parse(manifestForHostname("dev.ilhamsafari.com"));
     expect(website.name).toBe("Ilham Safari");
     expect(website.icons[0].src).toBe("/brand/is-icon-2026-12-27-512.png");
+    expect(faviconPathForHostname("sdq.nulis.in")).toContain("sdq-icon");
+    expect(faviconPathForHostname("ilhamsafari.com")).toContain("is-icon");
   });
   test("dead brand leaks stay dead in the three surfaces", () => {
     const base = read("../../../src/layouts/Base.astro");
