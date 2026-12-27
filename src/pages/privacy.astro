@@ -3,7 +3,7 @@ import { siteConfig } from "../../site.config";
 import LegalPage from "../../src/components/LegalPage.astro";
 import { isCommunityHostname } from "../../plugins/community/src/constants";
 // Fase 1C: legal identity follows the deployment hostname.
-// Community host = Self Dev Quest + team@ support; website host
+// Community host = community brand + support email; website host
 // keeps the personal identity. One template, owner variables.
 const community = isCommunityHostname(Astro.url.hostname);
 const brand = community ? siteConfig.community.name : siteConfig.siteName;
