@@ -150,20 +150,22 @@ export function shortenCommunityHrefs(html: string): string {
 
 /** One door for the web app manifest per hostname. Served by the
  *  worker, never a static public file (assets run before the
- *  worker, so a static manifest cannot vary by hostname). */
+ *  worker, so a static manifest cannot vary by hostname).
+ *  Identity values live in site.config.ts only. */
 export function manifestForHostname(hostname: string): string {
   const community = isCommunityHostname(hostname);
+  const name = community ? siteConfig.community.name : siteConfig.siteName;
   return JSON.stringify({
-    name: community ? "Self Dev Quest" : "Ilham Safari",
-    short_name: community ? "Self Dev Quest" : "Ilham Safari",
+    name,
+    short_name: name,
     start_url: "/",
     display: "standalone",
-    background_color: "#FBF9F5",
-    theme_color: "#3F5244",
+    background_color: siteConfig.manifest.backgroundColor,
+    theme_color: siteConfig.manifest.themeColor,
     icons: [{
       src: community
-        ? "/brand/sdq-icon-2026-12-27-512.png"
-        : "/brand/is-icon-2026-12-27-512.png",
+        ? siteConfig.manifest.communityIcon
+        : siteConfig.manifest.websiteIcon,
       sizes: "512x512",
       type: "image/png",
     }],
@@ -171,5 +173,5 @@ export function manifestForHostname(hostname: string): string {
 }
 export const faviconPathForHostname = (hostname: string): string =>
   isCommunityHostname(hostname)
-    ? "/brand/sdq-icon-2026-12-27-favicon-32.png"
-    : "/brand/is-icon-2026-12-27-favicon-32.png";
+    ? siteConfig.manifest.communityFavicon
+    : siteConfig.manifest.websiteFavicon;

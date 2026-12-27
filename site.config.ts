@@ -102,5 +102,15 @@ export const siteConfig = {
   ] as SiteSocialLink[],
   // MCP platform origin for the SSO bridge; empty string disables
   // SSO cleanly (the /sso route answers 404).
+  // Web app manifest per surface, served by the worker (static
+  // public files run before the worker and cannot vary by host).
+  manifest: {
+    backgroundColor: "#FBF9F5",
+    themeColor: "#3F5244",
+    websiteIcon: "/brand/is-icon-2026-12-27-512.png",
+    websiteFavicon: "/brand/is-icon-2026-12-27-favicon-32.png",
+    communityIcon: "/brand/sdq-icon-2026-12-27-512.png",
+    communityFavicon: "/brand/sdq-icon-2026-12-27-favicon-32.png",
+  },
   mcpUrl: "https://mcp.ilhamsafari.com",
 };
