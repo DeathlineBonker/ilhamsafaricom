@@ -46,6 +46,8 @@ export default class extends EmDashWorker {
 			return Response.redirect(url.toString(), 301);
 		}
 		if (!isOAuthProviderRoute(url.pathname)) {
+			if (!isCommunityHostname(url.hostname))
+				return super.fetch(request);
 			const response = await super.fetch(request);
 			// Fase 1C: community hostname HTML carries short hrefs.
 			if (isCommunityHostname(url.hostname)
