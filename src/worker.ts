@@ -35,7 +35,8 @@ export default class extends EmDashWorker {
 		if (url.pathname === "/manifest.webmanifest"
 			|| url.pathname === "/manifest-community.webmanifest")
 			return new Response(manifestForHostname(url.hostname), {
-				headers: { "content-type": "application/manifest+json" },
+				headers: { "content-type": "application/manifest+json",
+					"cache-control": "private, no-store" },
 			});
 		if (url.pathname === "/favicon.ico")
 			return Response.redirect(
