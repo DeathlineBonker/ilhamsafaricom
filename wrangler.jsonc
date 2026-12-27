@@ -113,12 +113,15 @@
 		},
 		"production": {
 			"name": "ilhamsafaricom-production",
-			// One canonical hostname (the apex, first route). www is a
-			// second declared custom domain only so the Worker can 301 it to
-			// apex (src/worker.ts) — no manual zone rule. workers.dev stays
-			// off so the host-only session cookie can never be minted on a
-			// second hostname.
+			// Community hostname first (canonical production origin,
+			// BETTER_AUTH_URL, Fase 2B); website apex + www stay alive
+			// on the same Worker during the transition, www only so
+			// the Worker can 301 it to apex (src/worker.ts) — no
+			// manual zone rule. workers.dev stays off so the host-only
+			// session cookie can never be minted on a second hostname.
+			// Rollback = drop the first route + BETTER_AUTH_URL back.
 			"routes": [
+				{ "pattern": "sdq.nulis.in", "custom_domain": true },
 				{ "pattern": "ilhamsafari.com", "custom_domain": true },
 				{ "pattern": "www.ilhamsafari.com", "custom_domain": true },
 			],
@@ -137,7 +140,7 @@
 			// Member auth ON, same as staging (environment manifest).
 			"vars": {
 				"MEMBER_AUTH_ENABLED": "1",
-				"BETTER_AUTH_URL": "https://ilhamsafari.com",
+				"BETTER_AUTH_URL": "https://sdq.nulis.in",
 			},
 			"cache": { "enabled": true },
 			"observability": {

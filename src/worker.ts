@@ -11,7 +11,7 @@ import {
 } from "../plugins/community/src/mcp/authorize";
 import {
 	communityHostRoute, faviconPathForHostname, isCommunityHostname,
-	manifestForHostname, shortenCommunityHrefs,
+	legacyCommunityRedirect, manifestForHostname, shortenCommunityHrefs,
 } from "../plugins/community/src/constants";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
@@ -41,13 +41,20 @@ export default class extends EmDashWorker {
 		if (url.pathname === "/favicon.ico")
 			return Response.redirect(
 				new URL(faviconPathForHostname(url.hostname), url).toString(), 302);
-		// Community hostname door (Fase 1): sdq-dev.nulis.in short
-		// paths rewrite internally to the community routes; the
-		// long community prefix 302s to the short path with
-		// the query intact. Other hostnames are untouched.
+		// Legacy door (Fase 2B): ilhamsafari.com/community/sdq/*
+		// 301s to sdq.nulis.in/* with the query (referral ref)
+		// intact. Website staging host is never claimed.
+		const legacy = legacyCommunityRedirect(url);
+		if (legacy) return Response.redirect(legacy, 301);
+		// Community hostname door (Fase 1): community hostnames'
+		// short paths rewrite internally to the community routes;
+		// the long community prefix redirects to the short path
+		// with the query intact (production 301, staging 302).
+		// Other hostnames are untouched.
 		const hostRoute = communityHostRoute(url);
 		if (hostRoute?.kind === "redirect")
-			return Response.redirect(new URL(hostRoute.location, url).toString(), 302);
+			return Response.redirect(
+				new URL(hostRoute.location, url).toString(), hostRoute.status);
 		if (hostRoute?.kind === "rewrite") {
 			url.pathname = hostRoute.pathname;
 			request = new Request(url.toString(), request);
