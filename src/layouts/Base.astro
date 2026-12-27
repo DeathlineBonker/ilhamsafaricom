@@ -23,7 +23,7 @@ import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
 import { brandStyleVars } from "../../plugins/community/src/brand";
-import { absoluteSeoUrl, canonicalOrigin, canonicalUrl, isIndexableHost, serializeJsonLd } from "../../plugins/community/src/seo";
+import { absoluteSeoUrl, canonicalOrigin, canonicalUrl, isIndexableHost, previewImageFor, serializeJsonLd, WEBSITE_ICON, WEBSITE_APPLE_ICON, COMMUNITY_ICON, COMMUNITY_APPLE_ICON } from "../../plugins/community/src/seo";
 import Analytics from "../../plugins/analytics/src/Analytics.astro";
 import { getPublicConfig } from "../../plugins/analytics/src/public";
 
@@ -53,9 +53,11 @@ interface Props {
 	analyticsZone?: string;
 	analyticsSurface?: string;
 	analyticsViewerGroup?: string;
+	// OG/icon package: website tab = IS icon, community tab = SDQ.
+	favicon?: "website" | "community";
 }
 
-const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false, analyticsZone = "public", analyticsSurface = "site", analyticsViewerGroup = "" } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false, analyticsZone = "public", analyticsSurface = "site", analyticsViewerGroup = "", favicon = "website" } = Astro.props;
 const analyticsConfig = await getPublicConfig(Astro.url.hostname)
 	.catch((e) => { console.error("[analytics] config failed", e); return null; });
 const currentLocale = Astro.currentLocale ?? "en";
@@ -147,7 +149,18 @@ const footerColumns = [footerCompanyResult, footerProductResult, footerSupportRe
 	}))
 	.filter((column) => column.items.length > 0);
 
-const seoImage = image ? absoluteSeoUrl(image) || image : image;
+const seoImage = absoluteSeoUrl(previewImageFor({
+		surface: favicon === "community" ? "community" : "website",
+		image,
+	})) || image;
+const faviconHref = favicon === "community" ? COMMUNITY_ICON : WEBSITE_ICON;
+const appleIconHref = favicon === "community" ? COMMUNITY_APPLE_ICON : WEBSITE_APPLE_ICON;
+// hreflang must name the canonical URLs (/ and /id), never the
+// content-entry paths (/home, /id/home) EmDash alternates carry.
+const fixedAlternates = alternates.map((a) => ({
+	...a,
+	href: a.href.replace(/\/id\/home$/, "/id").replace(/\/home$/, "/"),
+}));
 const pageCtx = createPublicPageContext({
 	Astro,
 	kind: content ? "content" : "custom",
@@ -181,11 +194,14 @@ const wordmarkLength = [...siteTitle].length;
 		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
 		<title>{fullTitle}</title>
 		{
-			alternates.map((a) => (
+			fixedAlternates.map((a) => (
 				<link rel="alternate" hreflang={a.hreflang} href={a.href} />
 			))
 		}
 		<EmDashHead page={pageCtx} />
+		<link rel="icon" type="image/png" sizes="32x32" href={faviconHref} />
+		<link rel="apple-touch-icon" sizes="180x180" href={appleIconHref} />
+		<link rel="manifest" href="/manifest.webmanifest" />
 		{analyticsConfig?.searchConsoleVerification && <meta name="google-site-verification" content={analyticsConfig.searchConsoleVerification} />}
 		{analyticsConfig?.bingVerification && <meta name="msvalidate.01" content={analyticsConfig.bingVerification} />}
 		{clientRouter && (

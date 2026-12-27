@@ -61,6 +61,27 @@ export function serializeJsonLd(jsonLd: Record<string, unknown>): string {
 const seoUrl = (value: string, origin?: string | null): string =>
   absoluteSeoUrl(value, origin);
 
+// OG/icon package 2026-12-27 (Henry): versioned brand assets in
+// public/brand — new URLs so no stale favicon/preview cache sticks.
+// Preview is always a banner, never an icon/logo: community pages
+// fall back cover -> community banner, website pages hero -> website
+// banner. Logo stays logo/favicon only.
+export const OG_WEBSITE_IMAGE = "/brand/og-website-2026-12-27-1200x630.jpg";
+export const OG_COMMUNITY_IMAGE = "/brand/og-community-2026-12-27-1200x630.jpg";
+export const WEBSITE_ICON = "/brand/is-icon-2026-12-27-favicon-32.png";
+export const WEBSITE_APPLE_ICON = "/brand/is-icon-2026-12-27-apple-touch-180.png";
+export const COMMUNITY_ICON = "/brand/sdq-icon-2026-12-27-favicon-32.png";
+export const COMMUNITY_APPLE_ICON = "/brand/sdq-icon-2026-12-27-apple-touch-180.png";
+export function previewImageFor(o: {
+  surface: "website" | "community";
+  image?: string | null;
+  cover?: string | null;
+}): string {
+  if (o.image?.trim()) return o.image;
+  if (o.surface === "community") return o.cover?.trim() ? o.cover : OG_COMMUNITY_IMAGE;
+  return OG_WEBSITE_IMAGE;
+}
+
 // Slice 8: visibility-driven SEO decisions, pure + tested.
 // Visibility switch timing: origin checks visibility on every request
 // (immediate), but shared caches may serve the previous public copy

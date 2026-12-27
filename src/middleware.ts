@@ -22,6 +22,7 @@ import {
   validateInviteCode, validateReturnTo, type SignInIntent,
 } from "../plugins/community/src/intent";
 import { resolveViewer } from "./lib/identity";
+import { decideLocale, SITE_LANG_COOKIE } from "./utils/locale";
 
 const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
@@ -109,6 +110,29 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
     const response = await next();
     return response;
+  }
+  // Language entry redirect (website root only, Henry 2026-12-27):
+  // decideLocale owns priority; community/admin/api/pay untouched
+  // because only / and /id can return a target. 302, never stored.
+  if ((pathname === "/" || pathname === "/id" || pathname === "/id/")
+    && (context.request.method === "GET" || context.request.method === "HEAD")) {
+    const target = decideLocale({
+      pathname,
+      cookie: context.cookies.get(SITE_LANG_COOKIE)?.value,
+      acceptLanguage: context.request.headers.get("accept-language"),
+      country: context.request.headers.get("cf-ipcountry"),
+      userAgent: context.request.headers.get("user-agent"),
+    });
+    if (target) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: target === "id" ? "/id" : "/",
+          "Cache-Control": "private, no-store",
+          Vary: "Accept-Language, Cookie",
+        },
+      });
+    }
   }
   // Stage 5: carry the 30-day referral cookie into locals so EVERY
   // signed-in auto-join door (member snapshot on any community
