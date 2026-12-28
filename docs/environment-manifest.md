@@ -159,25 +159,74 @@ hostname.
    `wrangler.jsonc`; keeps ratelimit namespaces disjoint between
    environments. Commit the rewritten `wrangler.jsonc`. Idempotent:
    rerunning reuses, never duplicates.
-4. **Google OAuth: one GCP project per community, in the copy
-   owner's own Google account** (never a shared product project —
-   the consent screen/branding is per GCP project, so a shared
-   project shows the wrong name on every client's login). Google
-   Auth Platform branding: app name = the community name, logo =
-   community logo, support email = `team@<production-hostname>`
-   (replyable, §5.7), homepage/privacy/terms on the community
-   hostname, authorized domain verified in Search Console by the
-   project owner; verify branding so name+logo show, publish
-   before general members sign in. Two Web clients in that
-   project, one per environment (staging `<nama>-dev` hostname,
-   production hostname), each with authorized redirect URIs
-   exactly
-   - `<BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback`
-   - `<BETTER_AUTH_URL>/api/auth/callback/google`
+4. **Google OAuth — template provision GCP per client.** One GCP
+   project per community, created in the client's own Google
+   account (never a shared product project, never the operator's
+   account — consent branding is per GCP project, so a shared
+   project shows the wrong name+logo on every client's login, and
+   the client must own their login identity). Fill in per client:
+   `<community-name>`, `<production-hostname>`,
+   `<staging-hostname>`, `<authorized-domain>` (the registrable
+   domain the client owns). In order:
 
-   Client ID + secret go into that environment's GitHub
-   Environment (§2); a secret dialog is shown once — store it in
-   the same session, never in chat/repo/logs.
+   a. **Legal pages live first.** Homepage, privacy and terms must
+      already be reachable on the client's production domain
+      before they are entered in GCP — Google checks them during
+      branding verification:
+      `https://<production-hostname>`,
+      `https://<production-hostname>/privacy`,
+      `https://<production-hostname>/terms`.
+   b. **Branding (Google Auth Platform).** App name =
+      `<community-name>` exactly as members know it; logo = the
+      community logo from the client's own brand assets (square
+      PNG, the same mark as the site favicon/manifest, not a
+      product logo); support email and developer contact =
+      `team@<production-hostname>` (replyable, §5.7); homepage/
+      privacy/terms as in (a); authorized domain =
+      `<authorized-domain>`.
+   c. **Authorized domain + Search Console.** The same Google
+      account that owns the GCP project verifies
+      `<authorized-domain>` as a Search Console domain property.
+      Without this, branding verification cannot complete and the
+      consent screen shows only the domain, never name+logo — no
+      code change can fix that; Google decides what consent shows.
+   d. **Warning — subdomain pattern.** A client on
+      `<nama>.nulis.in` cannot verify the product domain
+      `nulis.in` in Search Console from their own account, because
+      it is not their domain. Their consent screen will keep
+      showing `nulis.in` instead of their community name+logo.
+      The clean path to own-name consent is a custom domain the
+      client owns and can verify. Decide this with the client
+      before selling the subdomain pattern; never promise
+      own-name consent on a product subdomain.
+   e. **Two OAuth Web clients in that one project**, one per
+      environment: staging client for `<staging-hostname>`,
+      production client for `<production-hostname>`, each with
+      authorized redirect URIs exactly
+      - `<BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback`
+      - `<BETTER_AUTH_URL>/api/auth/callback/google`
+
+      (that environment's own `BETTER_AUTH_URL`, §1). Staging and
+      production never share a client.
+   f. **Secrets straight into GitHub Environments.** Each client
+      ID + secret goes directly from the GCP dialog into that
+      environment's GitHub Environment secrets (§2) in the same
+      session — staging values only in `staging`, production
+      values only in `production`. A secret dialog is shown once;
+      values never pass through chat, repo, logs or screenshots,
+      only secret names are reported.
+   g. **Publish + verify branding.** While the app is in Testing,
+      only listed test users can sign in — add the owner/test
+      accounts first and prove sign-in with them. Then, before
+      general members sign in: publish the app out of Testing,
+      run Verify branding, then Publish branding. All three, in
+      that order; publishing alone does not put name+logo on the
+      consent screen.
+   h. **Proof.** Screenshot the Google consent screen in the
+      owner's Chrome: it must show `<community-name>` + logo, not
+      just the domain. Until that screenshot exists this step is
+      not done, however green the deploy is.
+
 5. **Turnstile widget, one per hostname**: the widget's allowed
    hostnames must include BOTH community hostnames
    (`<nama>-dev.<domain>` staging and the production hostname)
