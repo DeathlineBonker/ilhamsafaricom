@@ -143,9 +143,11 @@ const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole)
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const longBase = `/community/${community.slug}`;
 // Brand hostname (Fase 1B): on the community hostname every
-// internal link is the short path (base = ""); the long base
-// stays only as the client-script data door
-// (dataset.communityBase) and the internal pathname check.
+// internal link is the short path (base = ""). The client-script
+// data door (dataset.communityBase) carries that same base, so
+// modal fetch/history, invite and leave URLs are born short —
+// never the long prefix rescued by HTML shortening. longBase
+// stays only for the internal pathname check.
 const onCommunityHost = isCommunityHostname(Astro.url.hostname);
 const base = communityLinkBase(Astro.url.hostname);
 const homeHref = base || "/";
@@ -225,7 +227,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 
 <Base analyticsZone={activeTab === "manage" ? "staff" : activeTab === "plans" ? "conversion" : isMember ? "member" : "public"} analyticsSurface={activeTab === "community" || activeTab === "none" ? "community" : activeTab} analyticsViewerGroup={isMember ? viewerTier : "visitor"} title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url, Astro.url.origin) || null} favicon="community" robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
-  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={longBase} data-community-link-base={base}>
+  <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (
     <div class="cm__head">
       <a class="cm__identity" href={homeHref} aria-label={`${community.name} home`}>
@@ -568,8 +570,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   // Tahap 2.5 shell (Skool pattern): bell dropdown, settings/invite
   // search/plans; /pay stays a page (payment plugin boundary).
   const bell = document.querySelector<HTMLElement>(".cm__bell-wrap");
+  // Pola C: "" on the community hostname, long path elsewhere —
+  // every client-built URL below (modal fetch/history, invite,
+  // leave, bell fallback) is short where the hostname is short.
   const communityBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? COMMUNITY_PATH;
-  const communityLinkBase = document.querySelector<HTMLElement>(".cm")?.dataset.communityLinkBase ?? communityBase;
   // LT-13 bell: prefetch (idle when unread, hover/focus/touch intent)
   // + in-memory cache per page, stale-while-revalidate. A failed
   // fetch is an error with retry, never "No notifications yet", and
@@ -644,7 +648,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         li.dataset.unreadCount = String(row.unreadCount);
         const a = document.createElement("a");
         a.className = "nlist__link";
-        a.href = row.href || communityBase;
+        a.href = row.href || communityBase || "/";
         const dot = document.createElement("span");
         dot.className = "nlist__dot";
         dot.setAttribute("aria-hidden", "true");
@@ -980,7 +984,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (hit && Date.now() - hit.at < POST_CACHE_TTL) return hit.promise;
     const entry: { at: number; promise: Promise<string>; html?: string } = {
       at: Date.now(),
-      promise: fetch(`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`,
+      promise: fetch(`${communityBase || "/"}?post=${encodeURIComponent(slug)}&partial=1${extra}`,
         { headers: { "X-Partial": "post" } }).then((r) => {
           if (!r.ok) throw new Error("partial failed");
           return r.text();
@@ -1227,7 +1231,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       history.back();
     } else if (directPost) {
       directPost = false;
-      replaceUrl(communityBase);
+      replaceUrl(communityBase || "/");
     }
   });
   // Layer traversal handler, delegated by the Base popstate guard
@@ -1327,7 +1331,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const directEdit = directParams.get("edit") === "1";
     openDialog(postModal, { returnFocus: false, onRequestClose: postCloseVeto });
     directPost = true;
-    if (slug) { currentPostHref = `${communityLinkBase}/feed/${slug}`; replaceUrl(currentPostHref); }
+    if (slug) { currentPostHref = `${communityBase}/feed/${slug}`; replaceUrl(currentPostHref); }
     if (directEdit) document.dispatchEvent(new CustomEvent("cm:edit-post", { detail: { href: currentPostHref } }));
   }
   // Rich-content tables scroll inside a wrapper instead of stretching

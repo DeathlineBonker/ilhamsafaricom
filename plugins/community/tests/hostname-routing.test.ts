@@ -5,7 +5,7 @@ import {
   COMMUNITY_PATH, COMMUNITY_PRODUCTION_HOSTNAME,
   COMMUNITY_STAGING_HOSTNAME, communityHostRoute, communityLinkBase,
   communityOrigin, isCommunityHostname, legacyCommunityRedirect,
-  shortPath,
+  shortPath, shortenCommunityLocation,
 } from "../src/constants";
 
 /** Fase 1 hostname door: sdq-dev.nulis.in short paths rewrite to
@@ -87,6 +87,35 @@ describe("brand hostname (Fase 1B)", () => {
     expect(communityOrigin("ilhamsafari.com")).toBe(PROD);
     expect(communityLinkBase(COMMUNITY_PRODUCTION_HOSTNAME)).toBe("");
     expect(communityLinkBase("dev.ilhamsafari.com")).toBe(COMMUNITY_PATH);
+  });
+});
+
+describe("redirect Location shortening (Pola C)", () => {
+  const req = `${HOST}/manage`;
+  test("guest /manage: one hop, short sign-in + short returnTo", () => {
+    expect(shortenCommunityLocation(
+      `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/manage`)}`,
+      req,
+    )).toBe("/sign-in?returnTo=%2Fmanage");
+  });
+  test("absolute own-host and bare community path shorten", () => {
+    expect(shortenCommunityLocation(`${HOST}${COMMUNITY_PATH}/about`, req))
+      .toBe("/about");
+    expect(shortenCommunityLocation(`${COMMUNITY_PATH}?notice=manage-staff`, req))
+      .toBe("/?notice=manage-staff");
+    expect(shortenCommunityLocation(
+      `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests?x=1`)}`,
+      req,
+    )).toBe("/sign-in?returnTo=%2Fquests%3Fx%3D1");
+  });
+  test("external and non-community Locations pass through untouched", () => {
+    const google = "https://accounts.google.com/o/oauth2/v2/auth"
+      + "?redirect_uri=https%3A%2F%2Fsdq-dev.nulis.in%2Fapi%2Fauth%2Fcallback%2Fgoogle";
+    expect(shortenCommunityLocation(google, req)).toBe(google);
+    expect(shortenCommunityLocation("/terms", req)).toBe("/terms");
+    expect(shortenCommunityLocation("/community/other/sign-in", req))
+      .toBe("/community/other/sign-in");
+    expect(shortenCommunityLocation("not a url ::", req)).toBe("not a url ::");
   });
 });
 

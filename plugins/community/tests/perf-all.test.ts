@@ -26,7 +26,11 @@ describe("perf contract A-D", () => {
     expect(layout).toContain('document.addEventListener("cm:open-post"');
   });
   test("A: partial always canonical feed endpoint", () => {
-    expect(layout).toContain("`${communityBase}?post=${encodeURIComponent(slug)}&partial=1${extra}`");
+    // Pola C: communityBase is "" on the community hostname, so
+    // the modal fetch is born short (/?post=), long elsewhere.
+    expect(layout).toContain('`${communityBase || "/"}?post=${encodeURIComponent(slug)}&partial=1${extra}`');
+    expect(layout).toContain("data-community-base={base}");
+    expect(layout).not.toContain("data-community-link-base");
     expect(layout).not.toContain("`${location.pathname}?post=");
   });
   test("A: edit intent only from the Edit item, one click (behaviour)", () => {

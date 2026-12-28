@@ -152,4 +152,15 @@ describe("LT-17 pending + tab paths", () => {
       expect(isTabPath(path, base)).toBe(false);
   });
 
+  test("community hostname: empty base matches short tab paths", () => {
+    // Pola C: dataset.communityBase is "" on sdq/sdq-dev; tab
+    // warm/pending must stay alive there, not disable itself.
+    for (const path of ["/", "/classroom", "/calendar", "/members",
+      "/quests", "/leaderboard", "/about", "/plans"])
+      expect(isTabPath(path, "")).toBe(true);
+    for (const path of ["/manage", "/checkout", "/feed/abc",
+      "/classroom/course-1", "/community/sdq/quests"])
+      expect(isTabPath(path, "")).toBe(false);
+  });
+
 });
