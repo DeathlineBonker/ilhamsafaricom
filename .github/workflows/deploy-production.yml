@@ -2,11 +2,6 @@ name: Deploy Production
 
 on:
   workflow_dispatch:
-    inputs:
-      promote_personal:
-        description: "Salin isi website pribadi staging ke production exact 1:1"
-        type: boolean
-        default: false
 
 concurrency:
   group: deploy-production
@@ -38,8 +33,8 @@ jobs:
       # (the one declared place, rewritten per copy by
       # scripts/setup-copy.mjs) — never hardcoded in this workflow.
       # Fase 2C-3: SDQ production route only sdq.nulis.in.
-      # Website apex lives on personal-production env; TEAM_DOMAIN
-      # is that apex, read from its first route.
+      # Website apex lives on personal-staging env (Henry
+      # 2026-12-28); TEAM_DOMAIN is that apex route.
       - name: Read environment config from wrangler.jsonc
         run: |
           node <<'EOF'
@@ -49,7 +44,7 @@ jobs:
           const env = cfg.env["production"];
           const db = env.d1_databases.find((d) => d.binding === "DB");
           const host = env.routes[0].pattern;
-          const team = cfg.env["personal-production"].routes[0].pattern;
+          const team = cfg.env["personal-staging"].routes.find((r) => r.pattern === "ilhamsafari.com").pattern;
           const origin = env.vars.BETTER_AUTH_URL;
           if (!db || !host || !team || origin !== `https://${host}`)
             throw new Error("wrangler.jsonc env.production incomplete or BETTER_AUTH_URL != https://<route>");
@@ -183,11 +178,12 @@ jobs:
           echo "worker secrets: all present"
 
   deploy-personal:
-    # Fase 2C-3: website pribadi production, EmDash saja.
-    # Environment personal-production; secret kosong = merah jujur
-    # sebelum deploy, SDQ staging job di atas tidak terpengaruh.
+    # Henry 2026-12-28: apex + www dilayani deployment
+    # personal-staging yang terbukti jalan (pemisahan staging-
+    # production website pribadi dikorbankan). Job ini deploy
+    # deployment yang sama dan verify apex.
     runs-on: ubuntu-latest
-    environment: personal-production
+    environment: personal-staging
     permissions:
       contents: read
     env:
@@ -218,17 +214,13 @@ jobs:
           exit $missing
       - name: Test suite
         run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
-      # Promote exact 1:1 hanya bila dispatch menyalakannya.
-      - name: Promote personal staging to production
-        if: inputs.promote_personal
-        run: node scripts/promote-personal.mjs
       - name: Typecheck + build (personal)
         run: |
           npm run typecheck
           npm run build
         env:
-          CLOUDFLARE_ENV: personal-production
-          SITE_ENV: personal-production
+          CLOUDFLARE_ENV: personal-staging
+          SITE_ENV: personal-staging
       - name: Deploy Worker (personal)
         env:
           EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
@@ -248,7 +240,7 @@ jobs:
             for (const k of keys) out[k] = process.env[k];
             require("fs").writeFileSync("/tmp/secrets-personal.json", JSON.stringify(out));
           '
-          npx wrangler deploy --env=personal-production --secrets-file /tmp/secrets-personal.json
+          npx wrangler deploy --env=personal-staging --secrets-file /tmp/secrets-personal.json
       - name: Verify personal surfaces
         run: |
           HOST=ilhamsafari.com
