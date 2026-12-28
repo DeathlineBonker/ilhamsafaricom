@@ -44,6 +44,62 @@ export function isOAuthProviderRoute(pathname: string): boolean {
     || pathname === REGISTER_ROUTE
     || pathname.startsWith("/.well-known/oauth-");
 }
+
+/** Registration normalization door (2026-12-28): automatic MCP
+ *  clients send richer metadata than the provider library accepts
+ *  (our own metadata advertises private_key_jwt, which the
+ *  registration validator rejects). Normalize only client
+ *  metadata; redirect URIs, PKCE, consent, and live role stay
+ *  strict. Returns a new request, or the original when the body
+ *  is not a JSON object. */
+export async function normalizeClientRegistration(
+  request: Request,
+): Promise<Request> {
+  let body: unknown;
+  try { body = await request.clone().json(); } catch { return request; }
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return request;
+  const meta = { ...(body as Record<string, unknown>) };
+  if (Array.isArray(meta.response_types))
+    meta.response_types = ["code"];
+  const accepted = ["client_secret_basic", "client_secret_post", "none"];
+  if (typeof meta.token_endpoint_auth_method === "string"
+    && !accepted.includes(meta.token_endpoint_auth_method))
+    meta.token_endpoint_auth_method = "none";
+  if (Array.isArray(meta.token_endpoint_auth_methods_supported)) {
+    const kept = meta.token_endpoint_auth_methods_supported
+      .filter((m) => typeof m === "string" && accepted.includes(m));
+    if (kept.length) meta.token_endpoint_auth_methods_supported = kept;
+    else delete meta.token_endpoint_auth_methods_supported;
+    if (typeof meta.token_endpoint_auth_method === "string"
+      && Array.isArray(meta.token_endpoint_auth_methods_supported)
+      && !meta.token_endpoint_auth_methods_supported
+        .includes(meta.token_endpoint_auth_method))
+      meta.token_endpoint_auth_method =
+        meta.token_endpoint_auth_methods_supported[0];
+  }
+  for (const field of ["logo_uri", "client_uri", "policy_uri",
+    "tos_uri", "jwks_uri"]) {
+    const value = meta[field];
+    if (value === undefined) continue;
+    let ok = false;
+    if (typeof value === "string") {
+      try { ok = ["http:", "https:"].includes(new URL(value).protocol); }
+      catch { ok = false; }
+    }
+    if (!ok) delete meta[field];
+  }
+  if (typeof meta.contacts === "string") meta.contacts = [meta.contacts];
+  else if (meta.contacts !== undefined && !Array.isArray(meta.contacts))
+    delete meta.contacts;
+  const headers = new Headers(request.headers);
+  headers.set("content-type", "application/json");
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method, headers, body: JSON.stringify(meta),
+  });
+}
+
 export const TOKEN_ROUTE = "/oauth/token";
 export const REGISTER_ROUTE = "/oauth/register";
 const RETURN_COOKIE = "sdq_mcp_authorize";
@@ -80,6 +136,12 @@ export function oauthProviderOptions(
     tokenEndpoint: TOKEN_ROUTE,
     clientRegistrationEndpoint: REGISTER_ROUTE,
     clientIdMetadataDocumentEnabled: true,
+    onError: ({ code, description, status, internal }: any) => {
+      console.warn("oauth_error", JSON.stringify({
+        code, description, status,
+        category: internal?.category, reason: internal?.reason,
+      }));
+    },
     scopesSupported: [...MCP_SCOPES],
     requiredScopes: ["mcp:read"],
     resourceMetadata: {
