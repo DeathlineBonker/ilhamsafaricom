@@ -11,6 +11,7 @@ import Base from "./Base.astro";
 import type { Community } from "../../plugins/community/src/rules";
 import { listOffers, listTiers, type GateContext } from "../../plugins/community/src/tiers";
 import { actionLevelAllowed, canReadInside, isPrivateCommunity, joinPricePromise, parseCommunityLinks, soldPlanSlots } from "../../plugins/community/src/rules";
+import { checkoutPath } from "../../plugins/community/src/intent";
 import { makeDefer, railData, type ViewerBundle } from "../../plugins/community/src/store";
 import { gateOfferTruth, leaderboard, upgradeTargetTier } from "../../plugins/community/src/gamification";
 import { absoluteSeoUrl, indexableForTab, robotsFor } from "../../plugins/community/src/seo";
@@ -241,8 +242,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       </form>
       <div class="cm__head-right">
       <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community" data-tooltip="Search" data-search-toggle><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
-      {showUpgrade && <a class="cm__head-cta" href={`${base}/plans`} aria-label={upgradeLabel}>Upgrade</a>}
-      {!isMember && !isBanned && activeTab !== "plans" && <a class="cm__head-cta cm__head-cta--guest" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>}
+      {showUpgrade && <a class="cm__head-cta" href={viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" && upgradeTarget === "vip" ? true : undefined} aria-label={upgradeLabel}>Upgrade</a>}
+      {!isMember && !isBanned && activeTab !== "plans" && (hasLeft
+        ? <a class="cm__head-cta cm__head-cta--guest" href={`${base}/join`} data-astro-reload>Rejoin</a>
+        : <a class="cm__head-cta cm__head-cta--guest" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{joinLabel}</a>)}
       {isMember && (
         <span class="cm__bell-wrap">
           <button type="button" class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-tooltip="Notifications" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-bell-pop" popovertarget="cm-bell-pop">
