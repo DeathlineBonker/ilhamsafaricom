@@ -5,7 +5,7 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { longDate } from "../../../lib/format";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
-import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
+import { TIER_LABELS, avatarUrlFromIdentity, isPaidTier, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
 import { countMembers } from "../../../../plugins/community/src/store";
 
@@ -43,7 +43,7 @@ const joinedLabel = viewer?.joined_at
       <span style={`width:${level.pct}%`}></span>
     </div>
     <dl class="profile-card__facts">
-      {isActiveMember ? <div><dt>Plan</dt><dd>{tier === "premium" || tier === "vip" ? <span class="plan-badge">{TIER_LABELS[tier as TierSlot]}</span> : TIER_LABELS[tier as TierSlot]}</dd></div> : <div><dt>Membership</dt><dd>Not a member yet</dd></div>}
+      {isActiveMember ? <div><dt>Plan</dt><dd>{isPaidTier(tier) ? <span class="plan-badge">{TIER_LABELS[tier as TierSlot]}</span> : TIER_LABELS[tier as TierSlot]}</dd></div> : <div><dt>Membership</dt><dd>Not a member yet</dd></div>}
       {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
       <div><dt>Posts</dt><dd>{activity ? activity.posts : "—"}</dd></div>
       <div><dt>Comments</dt><dd>{activity ? activity.comments : "—"}</dd></div>

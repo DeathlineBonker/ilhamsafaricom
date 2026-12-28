@@ -11,7 +11,7 @@ import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { directoryCounts, gateOfferTruth, listDirectory, type DirectoryFilter } from "../../../../plugins/community/src/gamification";
 import {
-  TIER_LABELS, directoryRoleLabel, levelForPoints, levelTitle, parseLevelConfig, pointsToNextLevel,
+  TIER_LABELS, directoryRoleLabel, isPaidTier, levelForPoints, levelTitle, parseLevelConfig, pointsToNextLevel,
   type TierSlot } from "../../../../plugins/community/src/rules";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 
@@ -93,7 +93,7 @@ const levelConfig = parseLevelConfig(community.level_config);
               <span class="row__name">
                 <strong>{m.display_name || "Member"}</strong>
                 {label && m.is_owner !== 1 && <span class="role">{label}</span>}
-                {(m.tier === "premium" || m.tier === "vip") && <span class="tier-badge">{TIER_LABELS[m.tier as TierSlot]}</span>}
+                {isPaidTier(m.tier) && <span class="tier-badge">{TIER_LABELS[m.tier as TierSlot]}</span>}
                 {m.is_owner === 1 && <span class="crown" title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}
               </span>
               {m.bio && <span class="row__bio">{m.bio}</span>}
@@ -127,7 +127,7 @@ const levelConfig = parseLevelConfig(community.level_config);
         <form method="dialog"><button class="profile__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
         <span class="profile__avatar"><Avatar name={m.display_name} avatarUrl={m.avatar_url} size={72} level={level} /></span>
         <h2>{m.display_name || "Member"}{m.is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</h2>
-        {((label && m.is_owner !== 1) || m.tier === "premium" || m.tier === "vip") && <p class="role">{label && m.is_owner !== 1 ? label : ""}{(m.tier === "premium" || m.tier === "vip") && <> <span class="tier-badge">{TIER_LABELS[m.tier as TierSlot]}</span></>}</p>}
+        {((label && m.is_owner !== 1) || isPaidTier(m.tier)) && <p class="role">{label && m.is_owner !== 1 ? label : ""}{isPaidTier(m.tier) && <> <span class="tier-badge">{TIER_LABELS[m.tier as TierSlot]}</span></>}</p>}
         <p class="profile__level">Level {level} - {levelTitle(level, levelConfig)}</p>
         <p class="profile__meta">
           {m.points} points{toNext !== null && <> · {toNext} {toNext === 1 ? "point" : "points"} to level up</>}
