@@ -117,8 +117,8 @@ export const siteConfig = {
     themeColor: "#3F5244",
     websiteIcon: "/brand/is-icon-2026-12-27-512.png",
     websiteFavicon: "/brand/is-icon-2026-12-27-favicon-32.png",
-    communityIcon: "/brand/sdq-icon-2026-12-27-512.png",
-    communityFavicon: "/brand/sdq-icon-2026-12-27-favicon-32.png",
+    communityIcon: "/brand/sdq-icon-2026-12-28-512.png",
+    communityFavicon: "/brand/sdq-icon-2026-12-28-favicon-32.png",
   },
   mcpUrl: "https://mcp.ilhamsafari.com",
 };

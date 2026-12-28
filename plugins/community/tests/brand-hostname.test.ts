@@ -24,7 +24,7 @@ describe("brand hostname surfaces", () => {
     const community = JSON.parse(manifestForHostname("sdq-dev.nulis.in"));
     expect(community.name).toBe("Self Dev Quest");
     expect(community.start_url).toBe("/");
-    expect(community.icons[0].src).toBe("/brand/sdq-icon-2026-12-27-512.png");
+    expect(community.icons[0].src).toBe("/brand/sdq-icon-2026-12-28-512.png");
     const website = JSON.parse(manifestForHostname("dev.ilhamsafari.com"));
     expect(website.name).toBe("Ilham Safari");
     expect(website.icons[0].src).toBe("/brand/is-icon-2026-12-27-512.png");
