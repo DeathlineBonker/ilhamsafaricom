@@ -25,6 +25,7 @@ import {
 } from "../plugins/community/src/intent";
 import { resolveViewer } from "./lib/identity";
 import { decideLocale, SITE_LANG_COOKIE } from "./utils/locale";
+import { personalDeployment } from "../site.config";
 
 const ADMIN_HTML = /^\/_emdash\/admin(\/|$)/;
 const AUTH_PAGES = /^\/_emdash\/admin\/(login|signup)(\/|$)/;
@@ -54,7 +55,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   // Fase 2C-2: hostname pribadi staging hanya permukaan website
   // pribadi + locale; tidak ada viewer/intent komunitas di sini.
-  const isPersonalHost = context.url.hostname === "personal-dev.ilhamsafari.com";
+  const isPersonalHost = context.url.hostname === personalDeployment.stagingHostname;
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
   const secure = context.url.protocol === "https:";
   // EmDash territory gate: everything under /_emdash/ passes through

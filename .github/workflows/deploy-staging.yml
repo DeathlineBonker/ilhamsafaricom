@@ -254,7 +254,7 @@ jobs:
             for (const k of keys) out[k] = process.env[k];
             require("fs").writeFileSync("/tmp/secrets-personal.json", JSON.stringify(out));
           '
-          npx wrangler deploy --env personal-staging --secrets-file /tmp/secrets-personal.json
+          npx wrangler deploy --env=personal-staging --secrets-file /tmp/secrets-personal.json
       - name: Verify personal surfaces
         run: |
           HOST=personal-dev.ilhamsafari.com
