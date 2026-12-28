@@ -160,7 +160,7 @@ const seoUrl = (value: string, origin?: string | null): string =>
 // fall back cover -> community banner, website pages hero -> website
 // banner. Logo stays logo/favicon only.
 export const OG_WEBSITE_IMAGE = "/brand/og-website-2026-12-27-1200x630.jpg";
-export const OG_COMMUNITY_IMAGE = "/brand/og-community-2026-12-27-1200x630.jpg";
+export const OG_COMMUNITY_IMAGE = "/brand/og-community-2026-12-28-1200x630.jpg";
 export const WEBSITE_ICON = "/brand/is-icon-2026-12-27-favicon-32.png";
 export const WEBSITE_APPLE_ICON = "/brand/is-icon-2026-12-27-apple-touch-180.png";
 export const COMMUNITY_ICON = "/brand/sdq-icon-2026-12-28-favicon-32.png";
