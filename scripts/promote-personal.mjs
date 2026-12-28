@@ -196,7 +196,17 @@ console.log(`media tersalin: ${copied} objek`);
 
 // 4. Cermin tabel dalam satu file SQL: hapus isi tujuan,
 // sisip isi sumber persis.
-const lines = ["PRAGMA foreign_keys=OFF;", ...missingDdl];
+// Trigger EmDash (mis. media usage capture) menolak salin
+// langsung; trigger tujuan dilepas selama cermin, dipasang
+// lagi persis sesudahnya dalam file SQL yang sama.
+const triggerTables = [...plan.map((p) => p.table), "options", "users"];
+const triggers = query(dst.db, DST_ENV,
+  `SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN (${
+    triggerTables.map(literal).join(",")}) AND sql IS NOT NULL`);
+if (triggers.length)
+  console.log(`trigger dilepas sementara: ${triggers.map((t) => t.name).join(", ")}`);
+const lines = ["PRAGMA foreign_keys=OFF;", ...missingDdl,
+  ...triggers.map((t) => `DROP TRIGGER IF EXISTS ${q(t.name)};`)];
 for (const p of plan) lines.push(`DELETE FROM ${q(p.table)};`);
 if (optionsPlan)
   lines.push("DELETE FROM options WHERE name LIKE 'site:%';");
@@ -212,6 +222,7 @@ if (usersPlan) insert("users", usersPlan.cols, usersPlan.rows);
 for (const p of [...plan].reverse()) insert(p.table, p.cols, p.rows);
 if (optionsPlan) insert("options", optionsPlan.cols, optionsPlan.rows);
 
+for (const t of triggers) lines.push(t.sql + ";");
 const sqlFile = join(tmp, "promote.sql");
 writeFileSync(sqlFile, lines.join("\n") + "\n");
 wrangler(["d1", "execute", dst.db, "--remote",
