@@ -7,9 +7,7 @@ import {
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { ingestEmail, type IncomingEmailMessage } from "./lib/email-inbox-store";
 import {
-	isOAuthProviderRoute, normalizeClientRegistration,
-	normalizeTokenRequest,
-	oauthProviderOptions, type McpEnv,
+	isOAuthProviderRoute, oauthProviderOptions, type McpEnv,
 } from "../plugins/community/src/mcp/authorize";
 import {
 	communityHostRoute, faviconPathForHostname, isCommunityHostname,
@@ -110,12 +108,6 @@ export default class extends EmDashWorker {
 			}
 			return response;
 		}
-		if (url.pathname === "/oauth/register"
-			&& request.method === "POST")
-			request = await normalizeClientRegistration(request);
-		if (url.pathname === "/oauth/token"
-			&& request.method === "POST")
-			request = await normalizeTokenRequest(request);
 		const env = this.env as unknown as McpEnv;
 		const provider = new OAuthProvider<McpEnv>(
 			oauthProviderOptions(env, (req) =>

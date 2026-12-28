@@ -71,7 +71,7 @@ RL_CHECK_ORDER/RL_CREATE_ORDER/RL_WEBHOOK/RL_ANALYTICS`, cache,
 observability. Community MCP: agents connect to
 `<BETTER_AUTH_URL>/api/community/mcp` (that exact URL is the OAuth
 resource/audience), sign in with Better Auth, approve consent;
-revoke in Profile → Connect your AI. No personal tokens.
+revoke in Profile → Connect your AI. No personal tokens. Pintu MCP/OAuth pola resmi Cloudflare apa adanya (2026-12-28): tanpa normalisasi payload client; bukti connect = grant lahir di OAUTH_KV + profil terbaca + log token 200, staging dan production sama persis. Register+authorize saja bukan bukti.
 Env blocks do not inherit `durable_objects`/`exports`/`triggers`, so
 each environment declares them explicitly — the parity test compares
 the two blocks key by key.
