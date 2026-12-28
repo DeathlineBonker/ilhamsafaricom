@@ -36,7 +36,8 @@ mock.module("@cloudflare/workers-oauth-provider", () => {
   return { AuthorizationError, CimdFetchError,
     getOAuthApi: () => { throw new Error("no provider in tests"); } };
 });
-const { handleAuthorize, isOAuthProviderRoute } =
+const { handleAuthorize, isOAuthProviderRoute,
+  normalizeClientRegistration, oauthProviderOptions } =
   await import("../src/mcp/authorize");
 const { AuthorizationError } = await import(
   "@cloudflare/workers-oauth-provider");
@@ -275,6 +276,54 @@ describe("fase2 cloudflare oauth foundation", () => {
     const worker = readFileSync("src/worker.ts", "utf8");
     expect(worker).toContain("isOAuthProviderRoute(url.pathname)");
     expect(worker).toContain("return super.fetch(request)");
+  });
+
+
+  test("muse-like registration metadata is normalized, redirects stay strict", async () => {
+    const payload = {
+      client_name: "Muse",
+      redirect_uris: ["https://agent.meta.ai/api/hatch/oauth/callback"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code", "token"],
+      token_endpoint_auth_method: "private_key_jwt",
+      token_endpoint_auth_methods_supported: ["private_key_jwt"],
+      logo_uri: "/logo.png", client_uri: "data:text/plain,x",
+      contacts: "support@example.com",
+      scope: "mcp:read mcp:write offline_access",
+    };
+    const req = new Request("https://sdq-dev.nulis.in/oauth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const out = await (await normalizeClientRegistration(req)).json() as any;
+    expect(out.response_types).toEqual(["code"]);
+    expect(out.token_endpoint_auth_method).toBe("none");
+    expect(out.token_endpoint_auth_methods_supported).toBeUndefined();
+    expect(out.logo_uri).toBeUndefined();
+    expect(out.client_uri).toBeUndefined();
+    expect(out.contacts).toEqual(["support@example.com"]);
+    expect(out.redirect_uris).toEqual(payload.redirect_uris);
+    const worker = readFileSync("src/worker.ts", "utf8");
+    expect(worker).toContain("normalizeClientRegistration(request)");
+    expect(worker).toContain('url.pathname === "/oauth/register"');
+  });
+
+  test("oauth options log registration errors without payload", () => {
+    const options: any = oauthProviderOptions(
+      { BETTER_AUTH_URL: "https://sdq-dev.nulis.in" } as never,
+      async () => new Response("x"));
+    expect(typeof options.onError).toBe("function");
+    const lines: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => lines.push(args.join(" "));
+    try {
+      options.onError({ code: "invalid_client_metadata",
+        description: "rejected", status: 400,
+        internal: { category: "client-registration",
+          reason: "unsupported_token_auth_method" } });
+    } finally { console.warn = original; }
+    expect(lines.join(" ")).toContain("client-registration");
+    expect(lines.join(" ")).toContain("invalid_client_metadata");
   });
 
   test("visible tools: read scope member reads only; editor no owner tools; owner all", async () => {
