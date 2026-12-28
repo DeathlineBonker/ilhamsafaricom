@@ -116,17 +116,15 @@ describe("batch 5 label dedup", () => {
   const about = read("../../../src/pages/community/[slug]/about.astro");
   const profile = read("../../../src/pages/community/[slug]/profile.astro");
 
-  test("Pola A: one CTA door — header Join/Upgrade, rail/menu copies dead", () => {
+  test("rail Skool: Join/Upgrade/Invite/Settings in rail, header no CTA", () => {
     expect(layout).not.toContain("cm__card-name");
-    // Rail INVITE/SETTINGS/Join/Upgrade and menu Upgrade copies deleted;
-    // Settings lives in the account menu, Invite on Members.
-    expect(layout).not.toContain("INVITE MEMBERS");
-    expect(layout).not.toContain('>SETTINGS</button>');
-    expect(layout).not.toContain("Upgrade plan</a>");
-    expect(layout).not.toContain("cm__upgrade--join");
-    expect(layout.split('data-settings-open="notifications"').length - 1).toBe(1);
-    // Phone guest: sticky bar only, header Join hidden <=640.
-    expect(layout).toContain(".cm__head-cta--guest{display:none}");
+    expect(layout).toContain("INVITE MEMBERS");
+    expect(layout).toContain('>SETTINGS</button>');
+    expect(layout).toContain("Upgrade plan</a>");
+    expect(layout).toContain("cm__upgrade--join");
+    expect(layout).not.toContain("cm__head-cta");
+    // Guest mobile: sticky Join only on tabs without a rail.
+    expect(layout).toContain("(!rail || hideRailMobile)");
     // Footer Admin is staff-only; Back always names the website.
     expect(layout).toContain("{canManage && <> · <a href=\"/_emdash/admin\"");
     expect(layout).not.toContain("Back to {onCommunityHost ? community.name");
@@ -149,8 +147,9 @@ describe("batch 5 label dedup", () => {
     expect(about).not.toContain('class="join"');
     expect(about).not.toContain("Manage settings");
     expect(about).not.toContain("Visibility is");
-    // Rail repeats none of banner/description/links on About.
-    expect(layout).toContain('activeTab !== "about" && community.cover_url');
+    // Rail About shows cover/description/links like Skool.
+    expect(layout).toContain("{!railPrivate && community.cover_url");
+    expect(layout).not.toContain('activeTab !== "about" && community.cover_url');
   });
   test("profile: no Upgrade/Invite copy, MCP behind details", () => {
     expect(profile).not.toContain("Invite friends");
@@ -187,7 +186,7 @@ describe("batch D data konsisten", () => {
     expect(course.indexOf("previewPaidTier"))
       .toBeLessThan(course.indexOf("Join free to continue"));
   });
-  test("about: banner above every text, Join owned by layout", () => {
+  test("about: banner above every text, Join owned by rail", () => {
     expect(about.indexOf("about-cover")).toBeLessThan(about.indexOf("<h1>"));
     expect(about).not.toContain("joinLabel");
     expect(about).not.toContain('priceLine === "Paid" ? "Join"');

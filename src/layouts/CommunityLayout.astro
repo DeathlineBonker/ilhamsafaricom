@@ -194,12 +194,9 @@ const joinLabel = joinPrice === "Free" ? "Join free"
 const railPrivate = isPrivate && !canInside;
 const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
 const upgradeTarget = upgradeTargetTier(viewerTier, offerTruth);
-// Pola A: ONE CTA per viewport, owned by the header — guest Join
-// on desktop (phone gets the sticky bar below), member Upgrade at
-// every width. Rail/menu/body copies are deleted; Plans is the
-// exception because its cards are the CTA.
-const showUpgrade = !!isMember && !!upgradeTarget && viewer?.is_owner !== 1
-  && activeTab !== "plans";
+// Rail Skool pattern: guest Join and member Upgrade/Invite/Settings
+// live in the rail; the header carries no CTA.
+const showUpgrade = !!isMember && !!upgradeTarget && viewer?.is_owner !== 1;
 const upgradeLabel = upgradeTarget
   ? `UPGRADE TO ${TIER_LABELS[upgradeTarget].toUpperCase()}` : "";
 // P1-10 truthful UI: a signed-in account that left (or was banned) is
@@ -213,6 +210,7 @@ const isBanned = !isMember && viewerStatus === "banned";
 // layout -- path guard is belt-and-braces), and focus surfaces.
 const joinBarPath = Astro.url.pathname;
 const showJoinBar = !isMember && !isBanned && !focus && activeTab !== "plans"
+  && (!rail || hideRailMobile)
   && !/\/(plans|checkout|join|sign-in)\/?$/.test(joinBarPath);
 const NOTICES: Record<string,string> = {
   "manage-staff": "Manage is for community staff only, so we brought you back here.",
@@ -244,10 +242,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       </form>
       <div class="cm__head-right">
       <a class="cm__search-icon" href={`${base}/search`} aria-label="Search community" data-tooltip="Search" data-search-toggle><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
-      {showUpgrade && <a class="cm__head-cta" href={viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" && upgradeTarget === "vip" ? true : undefined} aria-label={upgradeLabel}>Upgrade</a>}
-      {!isMember && !isBanned && activeTab !== "plans" && (hasLeft
-        ? <a class="cm__head-cta cm__head-cta--guest" href={`${base}/join`} data-astro-reload>Rejoin</a>
-        : <a class="cm__head-cta cm__head-cta--guest" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{joinLabel}</a>)}
       {isMember && (
         <span class="cm__bell-wrap">
           <button type="button" class="cm__bell" aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"} data-tooltip="Notifications" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-bell-pop" popovertarget="cm-bell-pop">
@@ -268,6 +262,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             <a href={`${base}/profile`}>Profile</a>
             {isMember && <button type="button" data-settings-open="notifications">Settings</button>}
             {isMember && <a href={`${base}/leaderboard`}>Your level & points</a>}
+            {showUpgrade && <a href={`${base}/plans`}>Upgrade plan</a>}
             {canManage && <a href={`${base}/manage`} data-astro-reload>Manage{(pending.moderation + pending.quests) > 0 && <span class="cm__tab-badge" aria-label={`${pending.moderation + pending.quests} waiting for the team`}>{pending.moderation + pending.quests}</span>}</a>}
             <a href={onCommunityHost ? `https://${siteConfig.domain}` : "/"} data-astro-reload>Back to {siteConfig.domain}</a>
             <div class="cm__me-foot">
@@ -290,6 +285,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {hasLeft && (
       <div class="cm__rejoin" role="status">
         <p>You left {community.name}. Your posts and progress are kept.</p>
+        <a class="cm__join" href={`${base}/join`} data-astro-reload>Rejoin</a>
       </div>
     )}
     {isBanned && (
@@ -316,13 +312,11 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
-            {/* About owns the banner/description/links in its body;
-                the rail never repeats them there (Pola A). */}
-            {!railPrivate && activeTab !== "about" && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" onerror="this.remove()" />}
+            {!railPrivate && community.cover_url && <img class="cm__cover" src={community.cover_url} alt="" width="640" height="360" loading="lazy" decoding="async" onerror="this.remove()" />}
             <div class="cm__card-body">
             <p class="cm__card-url">{addressLabel}</p>
-            {!railPrivate && activeTab !== "about" && <p class="cm__card-desc">{community.tagline || community.description}</p>}
-            {!railPrivate && activeTab !== "about" && parseCommunityLinks(community.links_json).length > 0 && (
+            {!railPrivate && <p class="cm__card-desc">{community.tagline || community.description}</p>}
+            {!railPrivate && parseCommunityLinks(community.links_json).length > 0 && (
               <p class="cm__links">
                 {parseCommunityLinks(community.links_json).map((link) => (
                   <a href={link.url} target="_blank" rel="noopener noreferrer">{link.label}</a>
@@ -339,6 +333,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
                 {railInfo.avatars.map((a) => <Avatar name={a.display_name} avatarUrl={a.avatar_url} size={30} title={a.display_name} />)}
               </a>
             )}
+            {showUpgrade && upgradeTarget && <a class="cm__upgrade cm__upgrade--member" href={viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip") : `${base}/plans`} data-astro-reload={viewerTier === "premium" && upgradeTarget === "vip" ? true : undefined}>{upgradeLabel}</a>}
+            {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>}
+            {isMember && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
+            {isMember && <button type="button" class="cm__settings-btn" data-settings-open="notifications">SETTINGS</button>}
             </div>
           </div>
           {railBoardAllowed && railBoard.length > 0 && (
@@ -1413,10 +1411,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      at every width; identity truncates on phones, label never hides). */
   .cm__persona{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 14px;flex:none;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;font-size:14px;font-weight:600;white-space:nowrap;text-decoration:none;box-sizing:border-box}
   .cm__persona:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
-  /* Pola A header CTA: the one Join (desktop guest) / Upgrade
-     (member) door. Phone guest uses the sticky join bar instead. */
-  .cm__head-cta{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 16px;flex:none;border-radius:999px;background:var(--color-highlight);color:var(--color-on-highlight);font-size:14px;font-weight:750;white-space:nowrap;text-decoration:none;box-sizing:border-box}
-  @media (max-width:640px){.cm__head-cta--guest{display:none}.cm__head-cta{padding:0 12px}}
+  .cm__join { padding: 8px 18px; border-radius: 8px; background:var(--color-toggle); text-decoration: none; font-weight: 600; font-size: 14px; }
+  a.cm__join { color:var(--color-on-toggle); }
   .cm__persona:focus-visible{outline:2px solid var(--color-highlight);outline-offset:2px}
   .cm__head-right{display:flex;align-items:center;gap:12px;margin-left:auto}
   .cm__search{flex:1 1 auto;min-width:0;display:flex;justify-content:center} .cm__search input { width: min(520px,100%); padding: 9px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: 14px; }
@@ -1476,6 +1472,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__links{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 0;font-size:13.5px;font-weight:600} .cm__links a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;min-height:44px} .cm__links a:hover{text-decoration:underline}
   .cm__card-desc { margin: 6px 0 0; font-size: 13.5px; opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 
+  .cm__upgrade { display: block; margin-top: 12px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: var(--color-on-highlight); }
   .cm__bell-wrap{position:relative;flex:none}
   .cm__bell-pop{width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16)}
   /* Batch B bell <=480px: the popover itself stops scrolling; the
@@ -1485,6 +1482,8 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__bell-pop{display:flex;flex-direction:column;overflow:hidden}
     .cm__bell-pop[hidden]{display:none}
   }
+  .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
+  button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
   .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:var(--color-text)}
   .cm__settings::backdrop,.cm__post-modal::backdrop{background:var(--scrim)}
   .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
@@ -1545,6 +1544,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__stats a{min-height:44px}
     .cm table{max-width:100%}
     .cm pre{overflow-x:auto;max-width:100%}
+    .cm__upgrade{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
     .cm__card-body{padding:16px}
   }
 
@@ -1689,6 +1689,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__me-menu a,.cm__me-menu button{min-height:44px}
     .cm__dialog-x{width:44px;height:44px}
     :global(dialog .profile__close){width:44px;height:44px}
+    .cm__join{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
     .cm__stats-row a,.cm__board-all,.cm__board-row{min-height:44px}
     .cm__invite-row input{font-size:16px}
   }

@@ -27,18 +27,17 @@ describe("phase1 shell 1:1 Skool frame", () => {
     expect(layout).not.toContain("Courses</a>");
     expect(layout).not.toContain("Online</a>");
     expect(layout).toContain("Join · ${joinPrice}");
-    // Pola A: rail carries no CTA copy — header owns guest Join /
-    // member Upgrade, phone guest gets the sticky join bar (header
-    // guest CTA hidden there), Invite opens only from Members,
-    // About rail never repeats banner/description, and the footer
-    // Admin link renders for staff (canManage) only.
-    expect(layout).not.toContain("INVITE MEMBERS");
-    expect(layout).toContain('class="cm__head-cta cm__head-cta--guest"');
+    // Rail Skool: guest Join and member Invite/Settings live in
+    // the rail, header carries no CTA, sticky Join mobile only on
+    // tabs without a rail, About rail shows cover, footer Admin
+    // renders for staff (canManage) only.
+    expect(layout).toContain("INVITE MEMBERS");
+    expect(layout).toContain('class="cm__upgrade cm__upgrade--join"');
     expect(layout).toContain('class="cm__join-bar-btn"');
-    expect(layout).toContain(
-      "@media (max-width:640px){.cm__head-cta--guest{display:none}");
-    expect(layout).not.toContain('data-settings-open="invite"');
-    expect(layout).toContain('activeTab !== "about" && community.cover_url');
+    expect(layout).toContain("(!rail || hideRailMobile)");
+    expect(layout).not.toContain("cm__head-cta");
+    expect(layout).toContain('data-settings-open="invite"');
+    expect(layout).toContain("{!railPrivate && community.cover_url");
     expect(layout).toContain(
       '{canManage && <> · <a href="/_emdash/admin"');
     expect(layout).toContain("upgradeLabel");
