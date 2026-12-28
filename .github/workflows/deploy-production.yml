@@ -244,7 +244,12 @@ jobs:
         run: |
           HOST=ilhamsafari.com
           for path in / /contact /terms; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
+            code=000
+            for attempt in $(seq 1 12); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path" || echo 000)
+              [ "$code" = "200" ] && break
+              sleep 5
+            done
             echo "$path: $code"; [ "$code" = "200" ]
           done
           # /id is the Indonesian root: an English device is
@@ -260,7 +265,7 @@ jobs:
           echo "legacy redirect: $loc"; [ "$loc" = "301 https://sdq.nulis.in/join?ref=VERIFY" ]
           # Brand pribadi dibuktikan title+manifest, bukan nol
           # SDQ: kartu/section community homepage memang
-          # mengantar ke sdq-dev.nulis.in (pola Henry 2026-12-28).
+          # mengantar ke sdq.nulis.in (pola Henry 2026-12-28).
           html=$(curl -s "https://$HOST/")
           echo "$html" | grep -q "<title>ILHAMSAFARI</title>" || { echo "title pribadi salah"; exit 1; }
           curl -s "https://$HOST/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
