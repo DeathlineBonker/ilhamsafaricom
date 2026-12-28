@@ -156,8 +156,15 @@ if (authorIds.size && srcTables.includes("users") && dstTables.has("users")) {
         if (/password|secret|token|credential/i.test(c)) clean[c] = null;
       return clean;
     });
-  usersPlan = { cols, rows };
-  console.log(`users author: ${rows.length} baris`);
+  // Email yang sudah ada di production (admin) tidak ditimpa
+  // dan tidak diduplikat; byline tetap yang tampil di konten.
+  const dstUsers = query(dst.db, DST_ENV, "SELECT id, email FROM users");
+  const kept = rows.filter((r) =>
+    !dstUsers.some((d) => d.email === r.email && d.id !== r.id));
+  if (kept.length !== rows.length)
+    console.log("users author: email sudah ada di production, dilewati");
+  usersPlan = { cols, rows: kept };
+  console.log(`users author: ${kept.length} baris`);
 }
 
 // 2. Bookmark cadangan production sebelum menulis.
