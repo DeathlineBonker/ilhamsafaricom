@@ -105,6 +105,14 @@ describe("Fase 2C-2 personal deployment brand", () => {
     expect(workflow).toContain("<title>ILHAMSAFARI</title>");
     expect(workflow).not.toContain("nol brand SDQ");
   });
+  test("workflow verifier tidak silang staging/production", () => {
+    const production = read("../../../.github/workflows/deploy-production.yml");
+    expect(production).toContain('href="https://sdq.nulis.in/"');
+    expect(production).not.toContain("sdq-dev.nulis.in");
+    const staging = read("../../../.github/workflows/deploy-staging.yml");
+    expect(staging).toContain('href="https://sdq-dev.nulis.in/"');
+    expect(staging).not.toContain('href="https://sdq.nulis.in/"');
+  });
   test("personal build loads email-inbox only", () => {
     const astro = read("../../../astro.config.mjs");
     expect(astro).toContain("isPersonalDeployment");

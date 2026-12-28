@@ -2,6 +2,11 @@ name: Deploy Production
 
 on:
   workflow_dispatch:
+    inputs:
+      promote_personal:
+        description: "Salin isi website pribadi staging ke production exact 1:1"
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-production
@@ -213,6 +218,10 @@ jobs:
           exit $missing
       - name: Test suite
         run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
+      # Promote exact 1:1 hanya bila dispatch menyalakannya.
+      - name: Promote personal staging to production
+        if: inputs.promote_personal
+        run: node scripts/promote-personal.mjs
       - name: Typecheck + build (personal)
         run: |
           npm run typecheck
@@ -269,7 +278,7 @@ jobs:
           html=$(curl -s "https://$HOST/")
           echo "$html" | grep -q "<title>ILHAMSAFARI</title>" || { echo "title pribadi salah"; exit 1; }
           curl -s "https://$HOST/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
-          echo "$html" | grep -q 'href="https://sdq-dev.nulis.in/"' || { echo "kartu community tidak ke sdq"; exit 1; }
+          echo "$html" | grep -q 'href="https://sdq.nulis.in/"' || { echo "kartu community tidak ke sdq"; exit 1; }
           if echo "$html" | grep -q 'href="/community/'; then
             echo "link komunitas lokal mati di homepage pribadi"; exit 1
           fi
