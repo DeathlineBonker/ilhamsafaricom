@@ -37,7 +37,8 @@ mock.module("@cloudflare/workers-oauth-provider", () => {
     getOAuthApi: () => { throw new Error("no provider in tests"); } };
 });
 const { handleAuthorize, isOAuthProviderRoute,
-  normalizeClientRegistration, oauthProviderOptions } =
+  normalizeClientRegistration, normalizeTokenRequest,
+  oauthProviderOptions } =
   await import("../src/mcp/authorize");
 const { AuthorizationError } = await import(
   "@cloudflare/workers-oauth-provider");
@@ -306,6 +307,68 @@ describe("fase2 cloudflare oauth foundation", () => {
     const worker = readFileSync("src/worker.ts", "utf8");
     expect(worker).toContain("normalizeClientRegistration(request)");
     expect(worker).toContain('url.pathname === "/oauth/register"');
+  });
+
+  test("any-agent token JSON and registration variations normalize safely", async () => {
+    // Muse shape: JSON token exchange.
+    const muse = new Request("https://sdq-dev.nulis.in/oauth/token", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ grant_type: "authorization_code",
+        code: "abc", client_id: "https://agent.example/client.json",
+        redirect_uri: "https://agent.example/callback",
+        code_verifier: "verifier", resource: "https://sdq-dev.nulis.in/api/community/mcp" }),
+    });
+    const museOut = await normalizeTokenRequest(muse);
+    expect(museOut.headers.get("content-type"))
+      .toContain("application/x-www-form-urlencoded");
+    const museForm = new URLSearchParams(await museOut.text());
+    expect(museForm.get("grant_type")).toBe("authorization_code");
+    expect(museForm.get("code_verifier")).toBe("verifier");
+    // Other agents: charset, scope array, repeated resource, scalars.
+    const other = new Request("https://sdq-dev.nulis.in/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ grant_type: "refresh_token",
+        refresh_token: "r", scope: ["mcp:read", "mcp:write"],
+        resource: ["https://a.example/mcp", "https://b.example/mcp"],
+        client_id: 123, extra: null }),
+    });
+    const otherForm = new URLSearchParams(
+      await (await normalizeTokenRequest(other)).text());
+    expect(otherForm.get("scope")).toBe("mcp:read mcp:write");
+    expect(otherForm.getAll("resource")).toHaveLength(2);
+    expect(otherForm.get("client_id")).toBe("123");
+    expect(otherForm.has("extra")).toBe(false);
+    // Form body and broken JSON pass through untouched.
+    const formReq = new Request("https://sdq-dev.nulis.in/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_type=refresh_token&refresh_token=r",
+    });
+    expect(await (await normalizeTokenRequest(formReq)).text())
+      .toBe("grant_type=refresh_token&refresh_token=r");
+    const broken = new Request("https://sdq-dev.nulis.in/oauth/token", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: "{broken",
+    });
+    expect(await (await normalizeTokenRequest(broken)).text()).toBe("{broken");
+    // Registration variations from other agents.
+    const reg = new Request("https://sdq-dev.nulis.in/oauth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "Other Agent",
+        redirect_uris: "https://agent.example/callback",
+        grant_types: ["authorization_code", "urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+        response_types: ["code"], token_endpoint_auth_method: "none",
+        scope: ["mcp:read", "offline_access"], contacts: ["a@example.com", 7] }),
+    });
+    const regOut = await (await normalizeClientRegistration(reg)).json() as any;
+    expect(regOut.redirect_uris).toEqual(["https://agent.example/callback"]);
+    expect(regOut.grant_types).toEqual(["authorization_code", "refresh_token"]);
+    expect(regOut.scope).toBe("mcp:read offline_access");
+    expect(regOut.contacts).toEqual(["a@example.com"]);
+    const worker = readFileSync("src/worker.ts", "utf8");
+    expect(worker).toContain("normalizeTokenRequest(request)");
+    expect(worker).toContain('url.pathname === "/oauth/token"');
   });
 
   test("oauth options log registration errors without payload", () => {
