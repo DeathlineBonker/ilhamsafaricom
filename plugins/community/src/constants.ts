@@ -63,6 +63,43 @@ export function shortPath(path: string): string {
  *  community hostname, the long community path everywhere else. */
 export const communityLinkBase = (hostname: string): string =>
   isCommunityHostname(hostname) ? "" : COMMUNITY_PATH;
+/** Pola C one door: any origin this copy serves (website or
+ *  community, either environment) -> the community origin of the
+ *  SAME environment. Email/invite links always carry the community
+ *  hostname, never the personal domain. Unknown origin names the
+ *  production community origin. */
+export function communityOriginFor(origin?: string | null): string {
+  let host = "";
+  try { host = new URL(origin ?? "").hostname.toLowerCase(); }
+  catch { host = (origin ?? "").trim().toLowerCase(); }
+  return host === COMMUNITY_STAGING_HOSTNAME
+      || host === `dev.${siteConfig.domain}`
+    ? `https://${COMMUNITY_STAGING_HOSTNAME}`
+    : `https://${COMMUNITY_PRODUCTION_HOSTNAME}`;
+}
+/** Pola C one door: a community path or absolute own-host URL ->
+ *  absolute short link on the community hostname of its
+ *  environment. External URLs pass through untouched. */
+export function communityAbsoluteUrl(
+  pathOrUrl: string, origin?: string | null,
+): string {
+  const raw = pathOrUrl.trim();
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      const own = [...COMMUNITY_HOSTNAMES, siteConfig.domain,
+        `www.${siteConfig.domain}`, `dev.${siteConfig.domain}`];
+      if (own.includes(u.hostname.toLowerCase())
+          && (u.pathname === COMMUNITY_PATH
+            || u.pathname.startsWith(`${COMMUNITY_PATH}/`)))
+        return `${communityOriginFor(u.origin)}`
+          + `${shortPath(u.pathname)}${u.search}${u.hash}`;
+    } catch { /* unparsable: return as given */ }
+    return raw;
+  }
+  const path = raw.startsWith("/") ? raw : `/${raw}`;
+  return `${communityOriginFor(origin)}${shortPath(path)}`;
+}
 // Global routes that already live at root on every host and must
 // never be prefixed with the community path.
 const COMMUNITY_HOST_PASSTHROUGH = [

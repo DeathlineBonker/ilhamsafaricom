@@ -18,7 +18,7 @@ import {
   footNoteClass, formGridClass, formatNumber, mutedClass, pagerClass,
   statusVariant, tierVariant,
 } from "./window";
-import { COMMUNITY_PATH } from "../constants";
+import { communityLinkBase } from "../constants";
 
 // One save model: offer price/active edits are a local draft, applied
 // only by the footer Save together with benefits. Closing without Save
@@ -512,7 +512,8 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
         {!invites && !error && <Skeleton label="Loading invites…" />}
         {invites && invites.invites.length === 0 && <EmptyState>No invites match.</EmptyState>}
         {invites?.invites.map((inv) => {
-          const link = `${window.location.origin}${COMMUNITY_PATH}/join?invite=${inv.code}`;
+          // Pola C: invite link short on the community hostname.
+          const link = `${window.location.origin}${communityLinkBase(window.location.hostname)}/join?invite=${inv.code}`;
           const expired = inv.expires_at && new Date(inv.expires_at) <= new Date();
           const status = expired && inv.status === "active" ? "expired" : inv.status;
           return (

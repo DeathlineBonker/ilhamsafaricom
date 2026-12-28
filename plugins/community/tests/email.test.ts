@@ -42,12 +42,20 @@ describe("renderEmail", () => {
     const out = renderEmail(content, "https://dev.ilhamsafari.com", "https://dev.ilhamsafari.com/community/sdq/unsubscribe?token=x&category=announcements");
     expect(out.html).not.toContain("<script>alert(1)</script>");
     expect(out.html).toContain("&lt;script&gt;");
-    expect(out.html).toContain("https://dev.ilhamsafari.com/community/sdq");
+    // Pola C: staging renders short links on sdq-dev, never the
+    // personal domain or the long community path.
+    expect(out.html).toContain("https://sdq-dev.nulis.in/");
+    expect(out.html).toContain("https://sdq-dev.nulis.in/unsubscribe?");
+    expect(out.html).not.toContain("ilhamsafari.com/community");
+    expect(out.html).not.toContain("/community/sdq");
+    expect(out.text).toContain("https://sdq-dev.nulis.in/");
     expect(out.html).toContain("Unsubscribe");
     expect(out.text).toContain("Unsubscribe:");
   });
   test("transactional render has no unsubscribe", () => {
     const out = renderEmail(content, "https://ilhamsafari.com", null);
+    expect(out.html).toContain("https://sdq.nulis.in/");
+    expect(out.html).not.toContain("/community/sdq");
     expect(out.html).not.toContain("Unsubscribe");
     expect(out.text).not.toContain("Unsubscribe:");
   });
@@ -354,5 +362,51 @@ describe("Batch K link guard (community)", () => {
     expect(() => renderEmail(
       { ...content, ctaPath: "https://ilhamsafari.com/community/sdq" },
       "https://dev.ilhamsafari.com", null)).toThrow(/wrong-environment/);
+  });
+});
+
+describe("Pola C: link hostname komunitas + sender per kategori", () => {
+  test("canonical origins memuat sdq/sdq-dev (pin BETTER_AUTH_URL sah)", async () => {
+    const { canonicalOrigins } = await import("../src/email");
+    expect(canonicalOrigins()).toContain("https://sdq.nulis.in");
+    expect(canonicalOrigins()).toContain("https://sdq-dev.nulis.in");
+  });
+  test("communityAbsoluteUrl: pendek, satu rumah per environment", async () => {
+    const { communityAbsoluteUrl } = await import("../src/constants");
+    expect(communityAbsoluteUrl("/community/sdq/plans", "https://sdq.nulis.in"))
+      .toBe("https://sdq.nulis.in/plans");
+    expect(communityAbsoluteUrl("/community/sdq/join?invite=ABC", "https://dev.ilhamsafari.com"))
+      .toBe("https://sdq-dev.nulis.in/join?invite=ABC");
+    expect(communityAbsoluteUrl("https://ilhamsafari.com/community/sdq/feed/x", "https://sdq-dev.nulis.in"))
+      .toBe("https://sdq.nulis.in/feed/x");
+    expect(communityAbsoluteUrl("https://example.com/community/sdq", "https://sdq.nulis.in"))
+      .toBe("https://example.com/community/sdq");
+  });
+  test("sender: announcements news@, mandatory/summary team@", async () => {
+    const { senderForCategory } =
+      await import("../../mailketing/src/door");
+    expect(senderForCategory("announcements")).toBe("news@sdq.nulis.in");
+    expect(senderForCategory("transactional")).toBe("team@sdq.nulis.in");
+    expect(senderForCategory("daily_summary")).toBe("team@sdq.nulis.in");
+    expect(senderForCategory(undefined)).toBeUndefined();
+  });
+  test("drain meneruskan kategori + fromEmail per baris", async () => {
+    const { db, insert } = outboxDb();
+    insert("bcast", { kind: "announcement", category: "announcements",
+      priority: 3, email: "b@example.com" });
+    insert("mand", { kind: "invite", category: "transactional",
+      priority: 0, email: "t@example.com" });
+    const seen: { to: string; category?: string; fromEmail?: string }[] = [];
+    const out = await drainOutbox(async (m) => {
+      seen.push({ to: m.to, category: m.category, fromEmail: m.fromEmail });
+      return { messageId: "m" };
+    }, 5, { db });
+    expect(out.sent).toBe(2);
+    expect(seen).toEqual([
+      { to: "t@example.com", category: "transactional",
+        fromEmail: "team@sdq.nulis.in" },
+      { to: "b@example.com", category: "announcements",
+        fromEmail: "news@sdq.nulis.in" },
+    ]);
   });
 });
