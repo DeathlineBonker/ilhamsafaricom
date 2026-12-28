@@ -28,9 +28,9 @@ import { readFileSync } from "node:fs";
 function siteUrlForEnv() {
 	const env = process.env.SITE_ENV;
 	if (!env) return undefined;
-	if (env !== "staging" && env !== "production")
+	if (env !== "staging" && env !== "production" && env !== "personal-staging")
 		throw new Error(
-			`Unknown SITE_ENV "${env}": expected "staging" or "production" (unset = local dev).`,
+			`Unknown SITE_ENV "${env}": expected "staging", "production" or "personal-staging" (unset = local dev).`,
 		);
 	const raw = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
 	const cfg = JSON.parse(
@@ -44,6 +44,10 @@ function siteUrlForEnv() {
 	return url;
 }
 const siteUrl = siteUrlForEnv();
+// Fase 2C-2: deployment pribadi = EmDash CMS saja. Plugin
+// komunitas/payment/analytics/mailketing/connected-apps tidak
+// dimuat; email-inbox tetap milik website pribadi.
+const isPersonalDeployment = process.env.SITE_ENV === "personal-staging";
 
 export default defineConfig({
 	output: "server",
@@ -207,7 +211,9 @@ export default defineConfig({
 			...(siteUrl ? { siteUrl } : {}),
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
-			plugins: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor, analyticsDescriptor],
+			plugins: isPersonalDeployment
+				? [emailInboxDescriptor]
+				: [connectedAppsDescriptor, mailketingDescriptor, emailInboxDescriptor, communityDescriptor, paymentDescriptor, analyticsDescriptor],
 			authProviders: [google()],
 			toolbar: "client",
 		}),

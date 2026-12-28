@@ -1,6 +1,7 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
 import { previewImageFor, OG_WEBSITE_IMAGE, OG_COMMUNITY_IMAGE, robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
+import { manifestForHostname } from "../src/constants";
 
 describe("seo visibility", () => {
   test("public indexable has no robots restriction", () => {
@@ -433,5 +434,13 @@ describe("brand hostname seo (Fase 1B)", () => {
     expect(absoluteSeoUrl("/brand/og-website-2026-12-27-1200x630.jpg",
       "https://dev.ilhamsafari.com"))
       .toBe("https://ilhamsafari.com/brand/og-website-2026-12-27-1200x630.jpg");
+  });
+});
+
+describe("Fase 2C-2 personal deployment seo", () => {
+  test("personal manifest is website brand, never SDQ", () => {
+    const manifest = JSON.parse(manifestForHostname("personal-dev.ilhamsafari.com"));
+    expect(manifest.name).toBe("Ilham Safari");
+    expect(JSON.stringify(manifest)).not.toContain("Self Dev Quest");
   });
 });

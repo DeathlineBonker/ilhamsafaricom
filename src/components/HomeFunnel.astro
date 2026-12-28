@@ -11,7 +11,15 @@ import NumberTicker from "./home21/NumberTicker";
 // courses, next event) supporting the ask below it. All numbers/titles are live from D1 -- nothing static to go
 // stale or fake. Fail-open: homepage never breaks on community data.
 const id = Astro.currentLocale === "id";
-const communityName = (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
+// Fase 2C-2: deployment pribadi tidak membaca data komunitas.
+// Funnel tetap mengantar ke komunitas di hostname-nya sendiri.
+const isPersonalHost = Astro.url.hostname === "personal-dev.ilhamsafari.com";
+const communityName = isPersonalHost
+  ? siteConfig.community.name
+  : (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
+const communityHref = isPersonalHost
+  ? `https://${siteConfig.community.stagingHostname}/`
+  : COMMUNITY_PATH;
 const t = id ? {
   eyebrow: `Komunitas ${communityName}`,
   headline: "Hemat berjam-jam tiap minggu dengan sistem yang bisa kamu jalankan.",
@@ -28,7 +36,7 @@ const t = id ? {
   inside: "Classroom",
 };
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
-try { proof = await communityProof(); } catch {}
+try { if (!isPersonalHost) proof = await communityProof(); } catch {}
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 const nextEventAt = proof.nextEvent ? new Date(proof.nextEvent.starts_at) : null;
 const eventDate = nextEventAt && !Number.isNaN(nextEventAt.getTime())
@@ -43,7 +51,7 @@ const eventDate = nextEventAt && !Number.isNaN(nextEventAt.getTime())
 
     {/* M5: CTA after the lead; proof supports it below, not before. */}
     <div class="actions funnel__actions">
-      <a href={COMMUNITY_PATH} class="btn btn-light btn-lg">{t.open}</a>
+      <a href={communityHref} class="btn btn-light btn-lg">{t.open}</a>
       <a href={localizePath("/contact", Astro.currentLocale)} class="btn btn-glass btn-lg">{t.discuss}</a>
     </div>
 

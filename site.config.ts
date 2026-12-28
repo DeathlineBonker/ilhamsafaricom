@@ -12,6 +12,14 @@ export interface SiteSocialLink {
   icon: string;
 }
 
+// Fase 2C-2: deployment pribadi staging (EmDash saja) vs
+// deployment komunitas. Satu pintu identitas per deployment;
+// brand rumah sebelah tidak bocor ke deployment pribadi.
+export const personalDeployment = {
+  stagingHostname: "personal-dev.ilhamsafari.com",
+  websiteStagingHostname: "dev.ilhamsafari.com",
+};
+
 export const siteConfig = {
   siteName: "Ilham Safari",
   legalName: "PT. ILHAM POLYMATH ORCHESTRA",
