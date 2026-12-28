@@ -1,7 +1,9 @@
-// Promote website pribadi staging -> production, exact 1:1.
+// Promote website pribadi staging -> production: clone utuh.
 // Jalan hanya di GitHub Actions (step promote_personal).
-// SDQ/member/demo tidak disentuh: hanya tabel isi website
-// pribadi di bawah yang disalin.
+// Database pribadi staging di-export utuh lalu di-import ke
+// database pribadi production. SDQ databasenya terpisah dan
+// tidak disentuh. Salin tabel isi satu-satu sudah terbukti
+// gagal (users.email, trigger media usage), jadi jangan balik.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,44 +12,10 @@ import { join } from "node:path";
 const SRC_ENV = "personal-staging";
 const DST_ENV = "personal-production";
 
-// Tabel isi EmDash website pribadi. ec_* = tabel konten per
-// koleksi (ec_pages, ec_posts, ...). Di luar daftar ini tidak
-// disalin: community_*, ba_*, payment_*, analytics_*,
-// auth/session/oauth/credentials, email inbox, plugin secret.
-const TABLES = new Set([
-  "_emdash_collections", "_emdash_fields", "_emdash_sections",
-  "revisions", "_emdash_revisions",
-  "media", "_emdash_media", "_emdash_media_usage",
-  "byline", "_emdash_bylines",
-  "content_bylines", "_emdash_content_bylines",
-  "taxonomies", "_emdash_taxonomy_defs", "content_taxonomies",
-  "content_seo", "_emdash_content_seo",
-  "redirects", "_emdash_redirects",
-]);
-const isContentTable = (name) =>
-  name.startsWith("ec_") || TABLES.has(name);
-
-// Urutan hapus: relasi dulu, induk terakhir. Sisip kebalikannya.
-const DELETE_ORDER = [
-  "content_bylines", "_emdash_content_bylines", "content_taxonomies",
-  "content_seo", "_emdash_content_seo",
-  "revisions", "_emdash_revisions", "_emdash_media_usage",
-];
-const rank = (name) => {
-  const i = DELETE_ORDER.indexOf(name);
-  if (i >= 0) return i;
-  if (name.startsWith("ec_")) return 20;
-  if (name === "media" || name === "_emdash_media") return 30;
-  if (name.includes("byline")) return 31;
-  if (name.includes("taxonom")) return 32;
-  return 40; // collections/fields/sections/redirects
-};
-
-function wrangler(args, opts = {}) {
+function wrangler(args) {
   return execFileSync("npx", ["wrangler", ...args], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    ...opts,
   });
 }
 
@@ -83,101 +51,103 @@ const envCfg = (env) => {
 };
 const src = envCfg(SRC_ENV);
 const dst = envCfg(DST_ENV);
-console.log(`promote ${src.db} -> ${dst.db}`);
+console.log(`clone utuh ${src.db} -> ${dst.db}`);
 
-// 1. Periksa dulu: bisa baca staging, skema cocok. Gagal di
-// sini = berhenti sebelum menulis apa pun.
-const tableRows = (db, env) =>
-  query(db, env,
-    "SELECT name, sql FROM sqlite_master WHERE type='table'");
-const srcTableRows = tableRows(src.db, SRC_ENV);
-const srcTables = srcTableRows.map((r) => r.name);
-const dstTables = new Set(tableRows(dst.db, DST_ENV).map((r) => r.name));
-const tables = srcTables.filter(isContentTable).sort(
-  (a, b) => rank(a) - rank(b) || a.localeCompare(b),
-);
-if (!tables.includes("ec_pages"))
+// 1. Inventaris kedua database. Gagal di sini = belum menulis.
+const inventory = (db, env) => ({
+  plain: query(db, env,
+    "SELECT name FROM pragma_table_list WHERE schema='main' " +
+    "AND type='table' ORDER BY name").map((r) => r.name),
+  virtual: query(db, env,
+    "SELECT l.name AS name, m.sql AS sql FROM pragma_table_list l " +
+    "JOIN sqlite_master m ON m.name=l.name WHERE l.schema='main' " +
+    "AND l.type='virtual' ORDER BY l.name"),
+  objects: query(db, env,
+    "SELECT type, name, tbl_name, sql FROM sqlite_master " +
+    "WHERE type IN ('index','trigger','view') AND sql IS NOT NULL " +
+    "ORDER BY type, name"),
+});
+const srcInv = inventory(src.db, SRC_ENV);
+const dstInv = inventory(dst.db, DST_ENV);
+// _cf_KV milik D1 sendiri, sqlite_sequence internal SQLite:
+// tidak di-export, tidak dihapus di tujuan.
+const INTERNAL = new Set(["_cf_KV", "sqlite_sequence"]);
+const srcTables = srcInv.plain.filter((t) => !INTERNAL.has(t));
+if (!srcTables.includes("ec_pages"))
   throw new Error("ec_pages tidak ada di staging pribadi");
-// Tabel isi yang belum ada di production dibuat persis dari
-// DDL staging (mis. content_taxonomies di database baru).
-const missingDdl = [];
-for (const t of tables) {
-  if (dstTables.has(t)) continue;
-  const ddl = srcTableRows.find((r) => r.name === t)?.sql;
-  if (!ddl) throw new Error(`DDL tabel ${t} tidak terbaca dari staging`);
-  missingDdl.push(ddl + ";");
-  const indexes = query(src.db, SRC_ENV,
-    `SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=${literal(t)} AND sql IS NOT NULL`);
-  for (const i of indexes) missingDdl.push(i.sql + ";");
-  console.log(`tabel ${t} belum ada di production, dibuat dari DDL staging`);
-}
+console.log(`tabel staging: ${srcTables.length}, ` +
+  `virtual/FTS: ${srcInv.virtual.map((v) => v.name).join(", ") || "tidak ada"}`);
 
-const columns = (db, env, t) =>
-  query(db, env, `PRAGMA table_info(${q(t)})`).map((r) => r.name);
-const plan = [];
-for (const t of tables) {
-  const cols = columns(src.db, SRC_ENV, t);
-  const dstCols = dstTables.has(t) ? columns(dst.db, DST_ENV, t) : cols;
-  if (JSON.stringify(cols) !== JSON.stringify(dstCols))
-    throw new Error(`skema ${t} beda staging vs production`);
-  const rows = query(src.db, SRC_ENV, `SELECT * FROM ${q(t)}`);
-  plan.push({ table: t, cols, rows });
-  console.log(`${t}: ${rows.length} baris`);
-}
+// Jumlah baris sumber, untuk bukti sesudah import.
+const counts = (db, env, tables) => Object.fromEntries(
+  query(db, env, tables.map((t) =>
+    `SELECT ${literal(t)} AS t, count(*) AS n FROM ${q(t)}`)
+    .join(" UNION ALL ")).map((r) => [r.t, r.n]));
+const srcCounts = counts(src.db, SRC_ENV, srcTables);
 
-// options: hanya pengaturan situs (site:), bukan secret plugin.
-let optionsPlan = null;
-if (srcTables.includes("options") && dstTables.has("options")) {
-  const cols = columns(src.db, SRC_ENV, "options");
-  if (!cols.includes("name"))
-    throw new Error("options tanpa kolom name, berhenti");
-  const rows = query(src.db, SRC_ENV,
-    "SELECT * FROM options WHERE name LIKE 'site:%'");
-  optionsPlan = { cols, rows };
-  console.log(`options site:*: ${rows.length} baris`);
-}
+// Media yang dirujuk baris media staging.
+const mediaTable = ["media", "_emdash_media"]
+  .find((t) => srcTables.includes(t));
+const mediaRows = mediaTable
+  ? query(src.db, SRC_ENV, `SELECT * FROM ${q(mediaTable)}`) : [];
 
-// users: hanya author yang dirujuk konten, tanpa kredensial.
-let usersPlan = null;
-const authorIds = new Set();
-for (const p of plan)
-  for (const r of p.rows) {
-    if (r.author_id) authorIds.add(r.author_id);
-    if (r.user_id) authorIds.add(r.user_id);
-  }
-if (authorIds.size && srcTables.includes("users") && dstTables.has("users")) {
-  const cols = columns(src.db, SRC_ENV, "users");
-  const ids = [...authorIds].map(literal).join(",");
-  const rows = query(src.db, SRC_ENV,
-    `SELECT * FROM users WHERE id IN (${ids})`)
-    .map((r) => {
-      const clean = { ...r };
-      for (const c of cols)
-        if (/password|secret|token|credential/i.test(c)) clean[c] = null;
-      return clean;
-    });
-  // Email yang sudah ada di production (admin) tidak ditimpa
-  // dan tidak diduplikat; byline tetap yang tampil di konten.
-  const dstUsers = query(dst.db, DST_ENV, "SELECT id, email FROM users");
-  const kept = rows.filter((r) =>
-    !dstUsers.some((d) => d.email === r.email && d.id !== r.id));
-  if (kept.length !== rows.length)
-    console.log("users author: email sudah ada di production, dilewati");
-  usersPlan = { cols, rows: kept };
-  console.log(`users author: ${kept.length} baris`);
-}
-
-// 2. Bookmark cadangan production sebelum menulis.
+// 2. Bookmark cadangan production sebelum menulis apa pun.
 console.log("bookmark production sebelum menulis:");
 console.log(wrangler([
   "d1", "time-travel", "info", dst.db, `--env=${DST_ENV}`,
 ]));
 
-// 3. File media yang dirujuk disalin dulu; gagal = DB utuh.
-const mediaRows = plan
-  .filter((p) => p.table === "media" || p.table === "_emdash_media")
-  .flatMap((p) => p.rows);
+// 3. Export utuh tiap tabel biasa staging (skema + data).
+// Export satu database penuh ditolak D1 bila ada virtual
+// table/FTS, jadi tabel biasa di-export satu per satu dan
+// virtual table dibuat ulang sesudah import. Index, trigger,
+// dan view dipasang sesudah data masuk, supaya trigger
+// EmDash tidak menolak import seperti cara lama.
 const tmp = mkdtempSync(join(tmpdir(), "promote-personal-"));
+const parts = ["PRAGMA foreign_keys=OFF;"];
+
+// Bersihkan skema tujuan di file yang sama, kecuali _cf_KV.
+for (const o of dstInv.objects.filter((o) => o.type !== "index"))
+  parts.push(`DROP ${o.type.toUpperCase()} IF EXISTS ${q(o.name)};`);
+for (const v of dstInv.virtual)
+  parts.push(`DROP TABLE IF EXISTS ${q(v.name)};`);
+for (const t of dstInv.plain.filter((t) => !INTERNAL.has(t)))
+  parts.push(`DROP TABLE IF EXISTS ${q(t)};`);
+
+for (const t of srcTables) {
+  const file = join(tmp, `export-${t}.sql`);
+  wrangler([
+    "d1", "export", src.db, "--remote", `--env=${SRC_ENV}`,
+    `--table=${t}`, `--output=${file}`,
+  ]);
+  const sql = readFileSync(file, "utf8")
+    .replace(/PRAGMA foreign_keys=ON;/gi, "")
+    .replace(/^\s*(BEGIN TRANSACTION|COMMIT);?\s*$/gim, "");
+  parts.push(sql);
+  console.log(`export ${t}: ${srcCounts[t]} baris`);
+}
+
+// Virtual table/FTS dibuat ulang dari DDL staging persis.
+for (const v of srcInv.virtual) {
+  if (!v.sql) throw new Error(`DDL virtual ${v.name} tidak terbaca`);
+  parts.push(v.sql.replace(/;\s*$/, "") + ";");
+}
+// Index, trigger, view sesudah data. Objek milik virtual/
+// shadow table dibuat otomatis oleh DDL virtual, dilewati.
+const virtualNames = new Set(srcInv.virtual.map((v) => v.name));
+for (const o of srcInv.objects) {
+  if (virtualNames.has(o.tbl_name)) continue;
+  if (srcInv.virtual.some((v) => o.tbl_name.startsWith(v.name + "_")))
+    continue;
+  parts.push(o.sql
+    .replace(/^CREATE (UNIQUE )?INDEX /i, "CREATE $1INDEX IF NOT EXISTS ")
+    .replace(/^CREATE TRIGGER /i, "CREATE TRIGGER IF NOT EXISTS ")
+    .replace(/^CREATE VIEW /i, "CREATE VIEW IF NOT EXISTS ")
+    .replace(/;\s*$/, "") + ";");
+}
+parts.push("PRAGMA foreign_keys=ON;");
+
+// 4. File media disalin sebelum database ditimpa.
 let copied = 0;
 for (const r of mediaRows) {
   const key = r.storage_key ?? r.key ?? r.path;
@@ -194,35 +164,43 @@ for (const r of mediaRows) {
 }
 console.log(`media tersalin: ${copied} objek`);
 
-// 4. Cermin tabel dalam satu file SQL: hapus isi tujuan,
-// sisip isi sumber persis.
-const lines = ["PRAGMA foreign_keys=OFF;", ...missingDdl];
-for (const p of plan) lines.push(`DELETE FROM ${q(p.table)};`);
-if (optionsPlan)
-  lines.push("DELETE FROM options WHERE name LIKE 'site:%';");
-if (usersPlan && usersPlan.rows.length)
-  lines.push(`DELETE FROM users WHERE id IN (${
-    usersPlan.rows.map((r) => literal(r.id)).join(",")});`);
-const insert = (table, cols, rows) => {
-  for (const r of rows)
-    lines.push(`INSERT INTO ${q(table)} (${cols.map(q).join(",")}) VALUES (${
-      cols.map((c) => literal(r[c])).join(",")});`);
-};
-if (usersPlan) insert("users", usersPlan.cols, usersPlan.rows);
-for (const p of [...plan].reverse()) insert(p.table, p.cols, p.rows);
-if (optionsPlan) insert("options", optionsPlan.cols, optionsPlan.rows);
-
-const sqlFile = join(tmp, "promote.sql");
-writeFileSync(sqlFile, lines.join("\n") + "\n");
+// 5. Satu import utuh ke production.
+const sqlFile = join(tmp, "clone.sql");
+writeFileSync(sqlFile, parts.join("\n") + "\n");
 wrangler(["d1", "execute", dst.db, "--remote",
   `--env=${DST_ENV}`, "--file", sqlFile]);
+console.log("import utuh selesai");
 
-// 5. Jumlah baris sumber dan tujuan harus sama.
-for (const p of plan) {
-  const n = query(dst.db, DST_ENV,
-    `SELECT count(*) AS n FROM ${q(p.table)}`)[0].n;
-  console.log(`${p.table}: sumber ${p.rows.length} = tujuan ${n}`);
-  if (n !== p.rows.length)
-    throw new Error(`jumlah baris ${p.table} beda sesudah salin`);
+// 6. Isi FTS: external-content cukup rebuild dari tabel
+// induknya; FTS biasa disalin barisnya dari staging.
+for (const v of srcInv.virtual) {
+  if (!/fts5/i.test(v.sql)) continue;
+  if (/content\s*=/i.test(v.sql)) {
+    query(dst.db, DST_ENV,
+      `INSERT INTO ${q(v.name)}(${q(v.name)}) VALUES('rebuild')`);
+    console.log(`FTS ${v.name}: rebuild`);
+    continue;
+  }
+  const cols = query(src.db, SRC_ENV, `PRAGMA table_info(${q(v.name)})`)
+    .map((r) => r.name).filter((c) => !c.startsWith(v.name));
+  const rows = query(src.db, SRC_ENV,
+    `SELECT ${cols.map(q).join(",")} FROM ${q(v.name)}`);
+  if (rows.length) {
+    const file = join(tmp, `fts-${v.name}.sql`);
+    writeFileSync(file, rows.map((r) =>
+      `INSERT INTO ${q(v.name)} (${cols.map(q).join(",")}) VALUES (${
+        cols.map((c) => literal(r[c])).join(",")});`).join("\n") + "\n");
+    wrangler(["d1", "execute", dst.db, "--remote",
+      `--env=${DST_ENV}`, "--file", file]);
+  }
+  console.log(`FTS ${v.name}: ${rows.length} baris disalin`);
 }
-console.log("promote exact 1:1 selesai");
+
+// 7. Bukti: jumlah baris tiap tabel tujuan = sumber.
+const dstCounts = counts(dst.db, DST_ENV, srcTables);
+for (const t of srcTables) {
+  console.log(`${t}: sumber ${srcCounts[t]} = tujuan ${dstCounts[t]}`);
+  if (dstCounts[t] !== srcCounts[t])
+    throw new Error(`jumlah baris ${t} beda sesudah clone`);
+}
+console.log("clone utuh exact 1:1 selesai");
