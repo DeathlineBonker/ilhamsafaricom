@@ -6,7 +6,6 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { gateOfferTruth, listQuestsPage, listQuestTopics, listSubmissionsPage, normalizeQuestStatusFilter, questForViewer } from "../../../../plugins/community/src/gamification";
-import { TIER_LABELS } from "../../../../plugins/community/src/rules";
 import { bloomBand, gateForResource, gateLabel, isPaidTier, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
 import { countMembers } from "../../../../plugins/community/src/store";
@@ -44,8 +43,6 @@ const statusOptions = [
   { value: "rejected", label: "Needs work" },
 ];
 const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
-const joinQuestLabel = offerTruth.freeJoin ? "Join free to start"
-  : offerTruth.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]} to start` : "Join to start";
 const quests = questPage.quests;
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
@@ -155,9 +152,11 @@ const statusLabel: Record<string, string> = {
         )}
         {q.my_status === "rejected" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
         {q.my_status === "approved" && q.my_note && <p class="quest__note">Mentor: {q.my_note}</p>}
-        {!user ? (
-          <a class="quest__cta" href={`${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}`} data-astro-reload>{joinQuestLabel}</a>
-        ) : !unlocked[i] ? (
+        {/* Pola A: guest gets ONE shell CTA per viewport (header
+            desktop, sticky bar mobile); the per-quest Join copy
+            duplicated it on every card. Gate label in the meta
+            line above stays. Signed-in locked keeps its Unlock. */}
+        {user && (!unlocked[i] ? (
           <a class="quest__cta quest__cta--locked" href={`${COMMUNITY_PATH}/plans`}>
             {isPaidTier(gateOf(q).tier) && offerTruth.buyable.includes(gateOf(q).tier as "premium" | "vip")
               ? `Unlock with ${gateLabel(gateOf(q))}` : "See plans"}
@@ -174,7 +173,7 @@ const statusLabel: Record<string, string> = {
               <span class="form-msg" role="status"></span>
             </form>
           </details>
-        )}
+        ))}
       </article>
     ))}
   </div>

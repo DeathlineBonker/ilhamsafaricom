@@ -205,6 +205,37 @@ export function shortenCommunityHrefs(html: string): string {
     .replaceAll("%2Fcommunity%2Fsdq", "%2F");
 }
 
+/** Pola C boundary: a redirect Location leaving this Worker on
+ *  the community hostname carries the short path, never the long
+ *  COMMUNITY_PATH prefix — guest /manage lands on
+ *  /sign-in?returnTo=%2Fmanage in ONE hop instead of bouncing
+ *  through the long prefix. Only same-origin community paths are
+ *  shortened (path + path-valued query params like returnTo);
+ *  external Locations (OAuth providers) pass through untouched. */
+export function shortenCommunityLocation(
+  location: string, requestUrl: string,
+): string {
+  let target: URL;
+  let request: URL;
+  try {
+    request = new URL(requestUrl);
+    target = new URL(location, request);
+  } catch { return location; }
+  if (target.origin !== request.origin) return location;
+  if (target.pathname !== COMMUNITY_PATH
+    && !target.pathname.startsWith(`${COMMUNITY_PATH}/`))
+    return location;
+  target.pathname = shortPath(target.pathname);
+  for (const [key, value] of [...target.searchParams]) {
+    if (value === COMMUNITY_PATH
+      || value.startsWith(`${COMMUNITY_PATH}/`)
+      || value.startsWith(`${COMMUNITY_PATH}?`)
+      || value.startsWith(`${COMMUNITY_PATH}#`))
+      target.searchParams.set(key, shortPath(value));
+  }
+  return `${target.pathname}${target.search}${target.hash}`;
+}
+
 /** One door for the web app manifest per hostname. Served by the
  *  worker, never a static public file (assets run before the
  *  worker, so a static manifest cannot vary by hostname).

@@ -12,6 +12,7 @@ import {
 import {
 	communityHostRoute, faviconPathForHostname, isCommunityHostname,
 	legacyCommunityRedirect, manifestForHostname, shortenCommunityHrefs,
+	shortenCommunityLocation,
 } from "../plugins/community/src/constants";
 
 export { EmDashRoom, EmDashRoomSite, PluginBridge };
@@ -80,6 +81,21 @@ export default class extends EmDashWorker {
 			if (!isCommunityHostname(url.hostname))
 				return super.fetch(request);
 			const response = await super.fetch(request);
+			// Pola C: community hostname redirects carry the short
+			// path in Location too (guest /manage -> one hop to
+			// /sign-in?returnTo=%2Fmanage, never the long prefix).
+			const location = response.headers.get("location");
+			if (location) {
+				const short = shortenCommunityLocation(location, request.url);
+				if (short !== location) {
+					const headers = new Headers(response.headers);
+					headers.set("location", short);
+					return new Response(response.body, {
+						status: response.status,
+						statusText: response.statusText, headers,
+					});
+				}
+			}
 			// Fase 1C: community hostname HTML carries short hrefs.
 			if (isCommunityHostname(url.hostname)
 				&& response.headers.get("content-type")?.includes("text/html")) {

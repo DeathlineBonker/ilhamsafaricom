@@ -123,9 +123,11 @@ const TAB_SUFFIXES = [
   "/quests", "/leaderboard", "/about", "/plans",
 ];
 
-/** Exact tab path under the community base (no query: cache key). */
+/** Exact tab path under the community base (no query: cache key).
+ *  Base "" (community hostname): home tab is "/", tabs are short. */
 export function isTabPath(pathname: string, base: string): boolean {
-  return TAB_SUFFIXES.some((s) => pathname === base + s);
+  if (pathname === (base || "/")) return true;
+  return TAB_SUFFIXES.some((s) => s !== "" && pathname === base + s);
 }
 
 interface PrepEvent extends Event {
@@ -143,9 +145,12 @@ export function installTabNav(): void {
   if (typeof document === "undefined") return;
   if (!document.querySelector('meta[name="astro-view-transitions-enabled"]'))
     return; // Manage/checkout/auth: full reload, no tab feedback.
-  const base =
-    document.querySelector<HTMLElement>(".cm")?.dataset.communityBase ?? "";
-  if (!base) return;
+  const cm = document.querySelector<HTMLElement>(".cm");
+  if (!cm) return;
+  // Pola C: base is "" on the community hostname (short tab
+  // paths), the long community path elsewhere. Empty is a real
+  // base, never "no shell" — isTabPath matches both shapes.
+  const base = cm.dataset.communityBase ?? "";
 
   if (!installed) {
     installed = true;

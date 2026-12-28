@@ -132,6 +132,11 @@ describe("Batch M gate honesty", () => {
     const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
     const quests = read("../../../src/pages/community/[slug]/quests.astro");
     expect(quests).not.toContain(">Join free to start<");
+    // Pola A: guest Join lives once in the shell per viewport;
+    // a per-quest Join CTA duplicated it on every card.
+    expect(quests).not.toContain("Join free to start");
+    expect(quests).not.toContain("joinQuestLabel");
+    expect(quests).not.toContain("to start</a>");
     const layout = read("../../../src/layouts/CommunityLayout.astro");
     expect(layout).not.toContain("isMember && !showUpgrade");
     const members = read("../../../src/pages/community/[slug]/members.astro");
