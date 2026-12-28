@@ -6,18 +6,14 @@ import { longDate } from "../../../lib/format";
 import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
-import { gateOfferTruth, memberActivityCounts, upgradeTargetTier } from "../../../../plugins/community/src/gamification";
+import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
 import { countMembers } from "../../../../plugins/community/src/store";
-import { referralStats } from "../../../../plugins/community/src/referral";
-import { checkoutPath } from "../../../../plugins/community/src/intent";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}` });
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, memberStatus, isActiveMember, isOwner, bundle: viewer, gateCtx } = pageCtx;
 const user = pageCtx.user!;
-const referral = isActiveMember ? await referralStats(user.id).catch(() => null) : null;
-const referralLink = referral?.code ? `${Astro.url.origin}${COMMUNITY_PATH}/join?ref=${referral.code}` : "";
 const [memberCount, activity] = await Promise.all([
   countMembers(community.id),
   // Error is unknown, never a fake 0 (Batch O).
@@ -27,10 +23,9 @@ const mcpEndpoint = `${Astro.url.origin}/api/community/mcp`;
 // Level + tier from the bundle (layout gate materializes the plan).
 const level = levelProgress(viewer?.status === "active" ? viewer.points : 0, parseLevelConfig(community.level_config));
 const tier = viewer?.tier ?? "standard";
-const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
-const upgradeTarget = isActiveMember ? upgradeTargetTier(tier, offerTruth) : null;
-const joinLabel = offerTruth.freeJoin ? "Join free"
-  : offerTruth.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]}` : "Join";
+// Pola A: no Upgrade/Invite copy here — header Upgrade and the
+// Members INVITE door (invite link + referral stats in Settings)
+// are the single doors.
 const name = user.name || user.email || "Member";
 const joinedLabel = viewer?.joined_at
   ? longDate(viewer.joined_at)
@@ -48,23 +43,12 @@ const joinedLabel = viewer?.joined_at
       <span style={`width:${level.pct}%`}></span>
     </div>
     <dl class="profile-card__facts">
-      {isActiveMember ? <div><dt>Plan</dt><dd>{TIER_LABELS[tier as TierSlot]}</dd></div> : <div><dt>Membership</dt><dd>Not a member yet</dd></div>}
+      {isActiveMember ? <div><dt>Plan</dt><dd>{tier === "premium" || tier === "vip" ? <span class="plan-badge">{TIER_LABELS[tier as TierSlot]}</span> : TIER_LABELS[tier as TierSlot]}</dd></div> : <div><dt>Membership</dt><dd>Not a member yet</dd></div>}
       {joinedLabel && <div><dt>Member since</dt><dd>{joinedLabel}</dd></div>}
       <div><dt>Posts</dt><dd>{activity ? activity.posts : "—"}</dd></div>
       <div><dt>Comments</dt><dd>{activity ? activity.comments : "—"}</dd></div>
       {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
     </dl>
-    {referral?.enabled && referralLink && offerTruth.buyable.length > 0 && (
-      <section class="referral" aria-label="Invite friends">
-        <h2>Invite friends</h2>
-        <p>Friend pays {offerTruth.buyable.map((t) => TIER_LABELS[t]).join("/")} first time → you get <strong>{referral.rewardDays} days</strong> of the same plan.</p>
-        <div class="referral__row">
-          <input id="referral-link" readonly value={referralLink} aria-label="Your invite link" />
-          <button type="button" id="referral-copy">Copy</button>
-        </div>
-        <p class="referral__stats">{referral.joined} joined · {referral.paying} paying · {referral.daysEarned} days earned</p>
-      </section>
-    )}
     {isActiveMember && (
       <section class="mcp-tokens" aria-label="Connect your AI">
         <h2>Connect your AI</h2>
@@ -79,13 +63,6 @@ const joinedLabel = viewer?.joined_at
         <p id="mcp-status" role="status"></p>
       </section>
     )}
-    <nav class="profile-card__links" aria-label="Profile">
-      {!isActiveMember
-        ? <a href={`${COMMUNITY_PATH}/join`} data-astro-reload>{joinLabel}</a>
-        : tier === "premium" && upgradeTarget === "vip"
-          ? <a href={checkoutPath("vip")} data-astro-reload>Upgrade to {TIER_LABELS.vip}</a>
-          : <a href={`${COMMUNITY_PATH}/plans`}>{upgradeTarget ? `Upgrade to ${TIER_LABELS[upgradeTarget]}` : "Your plan"}</a>}
-    </nav>
   </section>
 </CommunityLayout>
 <script>
@@ -140,11 +117,6 @@ const joinedLabel = viewer?.joined_at
     });
     load();
   })();
-  document.getElementById("referral-copy")?.addEventListener("click", async (e) => {
-    const input = document.getElementById("referral-link");
-    try { await navigator.clipboard.writeText(input.value); e.target.textContent = "Copied"; }
-    catch { input.select(); document.execCommand("copy"); e.target.textContent = "Copied"; }
-  });
   });
 </script>
 
@@ -161,15 +133,7 @@ const joinedLabel = viewer?.joined_at
   .profile-card__facts { width: 100%; margin: 24px 0 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 12px; text-align: left; }
   .profile-card__facts dt { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color:var(--color-muted); }
   .profile-card__facts dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-  .referral { width: 100%; margin-top: 28px; padding-top: 24px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); text-align: left; }
-  .referral h2 { font-size: 17px; margin: 0 0 6px; }
-  .referral p { font-size: 14px; line-height: 1.5; margin: 0 0 12px; }
-  .referral__row { display: flex; gap: 8px; }
-  .referral__row input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 10px;
-    border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font-size: 16px; } /* N4: 13px zoomed iOS on focus */
-  .referral__row button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0;
-    background: var(--color-toggle); color: var(--color-on-toggle); font-weight: 700; cursor: pointer; }
-  .referral__stats { opacity: 0.72; margin-top: 10px !important; }
+  .plan-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--color-highlight); color: var(--color-on-highlight); font-size: 11px; font-weight: 750; letter-spacing: 0.02em; }
   .mcp-tokens { width: 100%; margin-top: 28px; padding-top: 24px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); text-align: left; }
   .mcp-advanced { margin: 0 0 12px; font-size: 14px; } .mcp-advanced summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
   .mcp-tokens h2 { font-size: 17px; margin: 0 0 6px; }
@@ -182,11 +146,6 @@ const joinedLabel = viewer?.joined_at
     background: var(--color-toggle); color: var(--color-on-toggle); font-weight: 700; cursor: pointer; }
   .mcp-tokens__list { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.6; }
   .mcp-tokens__list button { min-height: 32px; padding: 0 10px; font-size: 13px; }
-  .profile-card__links { width: 100%; margin-top: 28px; display: flex; flex-direction: column; }
-  .profile-card__links a { display: flex; align-items: center; justify-content: center; min-height: 48px;
-    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-    color: inherit; text-decoration: none; font-size: 15px; font-weight: 600; }
-  .profile-card__links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
   .profile-card__fact--wide { grid-column: 1 / -1; }
   @media (max-width: 640px) {
@@ -200,7 +159,5 @@ const joinedLabel = viewer?.joined_at
     .profile-card h1 { font-size: 20px; margin-top: 12px; }
     .profile-card__facts { gap: 12px 8px; margin-top: 16px; }
     .profile-card__facts dd { font-size: 14.5px; }
-    .profile-card__links { margin-top: 20px; }
-    .profile-card__links a { min-height: 48px; font-size: 14.5px; }
   }
 </style>
