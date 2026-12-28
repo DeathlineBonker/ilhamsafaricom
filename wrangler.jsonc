@@ -111,13 +111,15 @@
 			],
 		},
 		"personal-staging": {
-			// Fase 2C-2: website pribadi staging rumah sendiri.
-			// EmDash CMS saja, tanpa platform komunitas. Hostname
-			// dev.ilhamsafari.com satu-satunya hostname staging
-			// pribadi (Henry 2026-12-28). SDQ tidak disentuh.
+			// Henry 2026-12-28: korbankan pemisahan staging-
+			// production website pribadi. Deployment ini melayani
+			// dev + apex + www; isi production = isi staging
+			// karena rumah yang sama. SDQ tetap terpisah.
 			"name": "ilhamsafari-personal-staging",
 			"routes": [
 				{ "pattern": "dev.ilhamsafari.com", "custom_domain": true },
+				{ "pattern": "ilhamsafari.com", "custom_domain": true },
+				{ "pattern": "www.ilhamsafari.com", "custom_domain": true },
 			],
 			"workers_dev": false,
 			"durable_objects": {
@@ -226,14 +228,12 @@
 			],
 		},
 		"personal-production": {
-			// Fase 2C-3: website pribadi production rumah sendiri.
-			// EmDash CMS saja, tanpa platform komunitas, tanpa
-			// subdomain baru: apex + www (www 301 apex di worker).
+			// Henry 2026-12-28: pemisahan staging-production
+			// website pribadi dikorbankan; apex + www dilayani
+			// personal-staging di atas. Env ini dormant tanpa
+			// route, tidak melayani hostname apa pun.
 			"name": "ilhamsafari-personal-production",
-			"routes": [
-				{ "pattern": "ilhamsafari.com", "custom_domain": true },
-				{ "pattern": "www.ilhamsafari.com", "custom_domain": true },
-			],
+			"routes": [],
 			"workers_dev": false,
 			"durable_objects": {
 				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
