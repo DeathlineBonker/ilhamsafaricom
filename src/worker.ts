@@ -34,6 +34,12 @@ export default class extends EmDashWorker {
 		// Fase 2C-2: deployment pribadi tidak melayani komunitas.
 		// Route komunitas/member/payment/MCP jujur 404 di rumah
 		// pribadi; permukaan EmDash/website lewat seperti biasa.
+		// Legacy door (Fase 2B/2C-3): the old website address of the
+		// community 301s to the production community hostname,
+		// short path + query (referral ref) intact. Website
+		// staging host is never claimed.
+		const legacy = legacyCommunityRedirect(url);
+		if (legacy) return Response.redirect(legacy, 301);
 		const deployment = (this.env as { DEPLOYMENT?: string }).DEPLOYMENT;
 		if (deployment === "personal" && (
 			url.pathname === "/community" || url.pathname.startsWith("/community/")
@@ -53,12 +59,6 @@ export default class extends EmDashWorker {
 		if (url.pathname === "/favicon.ico")
 			return Response.redirect(
 				new URL(faviconPathForHostname(url.hostname), url).toString(), 302);
-		// Legacy door (Fase 2B): the old website address of the
-		// community 301s to the production community hostname,
-		// short path + query (referral ref) intact. Website
-		// staging host is never claimed.
-		const legacy = legacyCommunityRedirect(url);
-		if (legacy) return Response.redirect(legacy, 301);
 		// Community hostname door (Fase 1): community hostnames'
 		// short paths rewrite internally to the community routes;
 		// the long community prefix redirects to the short path

@@ -82,6 +82,8 @@ describe("Fase 2C-2 personal deployment brand", () => {
     expect(wrangler).toContain("ilhamsafari-personal-staging");
     expect(wrangler).toContain("sdq-dev.nulis.in");
     expect(wrangler).toContain("dev.ilhamsafari.com");
+    expect(wrangler).toContain('"personal-production"');
+    expect(wrangler).toContain("ilhamsafari-personal-production");
   });
   test("website community door: staging->sdq-dev, production->sdq", () => {
     const config = read("../../../site.config.ts");

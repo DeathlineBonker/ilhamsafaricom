@@ -55,7 +55,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
   // Fase 2C-2: hostname pribadi staging hanya permukaan website
   // pribadi + locale; tidak ada viewer/intent komunitas di sini.
-  const isPersonalHost = context.url.hostname === personalDeployment.stagingHostname;
+  const isPersonalHost =
+    context.url.hostname === personalDeployment.stagingHostname
+    || context.url.hostname === personalDeployment.productionHostname
+    || context.url.hostname === `www.${personalDeployment.productionHostname}`;
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
   const secure = context.url.protocol === "https:";
   // EmDash territory gate: everything under /_emdash/ passes through
