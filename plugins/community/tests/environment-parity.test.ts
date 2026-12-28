@@ -110,11 +110,10 @@ describe("environment parity (manifest)", () => {
 		// Website apex second, its www alias third.
 		expect(prod[2]).toBe(`www.${prod[1]}`);
 		const stag = staging.routes.map((r: any) => r.pattern);
-		expect(stag).toHaveLength(2);
+		expect(stag).toHaveLength(1); // website staging lives on personal-staging env
 		expect(staging.vars.BETTER_AUTH_URL).toBe(`https://${stag[0]}`);
 		expect(stag[0].startsWith("www.")).toBe(false);
 		expect(stag[0]).not.toBe(prod[0]);
-		expect(stag[1]).not.toBe(stag[0]);
 		// Community hostnames are the -dev / plain pair, never www.
 		expect(prod[0].startsWith("www.")).toBe(false);
 	});
