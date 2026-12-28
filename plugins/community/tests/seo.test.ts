@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { previewImageFor, OG_WEBSITE_IMAGE, OG_COMMUNITY_IMAGE, robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
+import { previewImageFor, OG_WEBSITE_IMAGE, OG_COMMUNITY_IMAGE, OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT, metaDescriptionFor, robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
 import { manifestForHostname } from "../src/constants";
 
 describe("seo visibility", () => {
@@ -352,10 +352,14 @@ describe("batch P auth/SEO honesty", () => {
 });
 
 describe("share preview image choice (OG/icon package)", () => {
-  test("community preview is banner, never logo", () => {
-    expect(previewImageFor({ surface: "community", cover: "/cover.jpg" })).toBe("/cover.jpg");
+  test("community preview is always the 1200x630 banner (Pola B)", () => {
+    // Cover (1600x900) / page image must not make tab shares a
+    // different image or ratio than Privacy/Terms.
+    expect(previewImageFor({ surface: "community", cover: "/cover.jpg" })).toBe(OG_COMMUNITY_IMAGE);
     expect(previewImageFor({ surface: "community" })).toBe(OG_COMMUNITY_IMAGE);
-    expect(previewImageFor({ surface: "community", image: "/course.jpg", cover: "/cover.jpg" })).toBe("/course.jpg");
+    expect(previewImageFor({ surface: "community", image: "/course.jpg", cover: "/cover.jpg" })).toBe(OG_COMMUNITY_IMAGE);
+    expect(OG_IMAGE_WIDTH).toBe(1200);
+    expect(OG_IMAGE_HEIGHT).toBe(630);
   });
   test("website preview falls back to website banner", () => {
     expect(previewImageFor({ surface: "website" })).toBe(OG_WEBSITE_IMAGE);
@@ -442,5 +446,35 @@ describe("Fase 2C-2 personal deployment seo", () => {
     const manifest = JSON.parse(manifestForHostname("dev.ilhamsafari.com"));
     expect(manifest.name).toBe("Ilham Safari");
     expect(JSON.stringify(manifest)).not.toContain("Self Dev Quest");
+  });
+});
+
+describe("Pola B meta: per-tab description + sign-in title", () => {
+  const base = { communitySurface: true, communityName: "Self Dev Quest",
+    description: "Small wins, steady growth.",
+    fallback: "A community for people building a normal, capable life." };
+  test("tab description beats the tagline", () => {
+    expect(metaDescriptionFor({ ...base, pathname: "/community/sdq/classroom" }))
+      .toContain("Courses and lessons in Self Dev Quest");
+    expect(metaDescriptionFor({ ...base, pathname: "/quests" }))
+      .toContain("Practice quests in Self Dev Quest");
+    expect(metaDescriptionFor({ ...base, pathname: "/calendar" }))
+      .toContain("Upcoming events in Self Dev Quest");
+  });
+  test("plans/feed keep their own, about uses community description, private stays", () => {
+    expect(metaDescriptionFor({ ...base, pathname: "/plans", description: "Plans from Rp100.000" }))
+      .toBe("Plans from Rp100.000");
+    expect(metaDescriptionFor({ ...base, pathname: "/about" })).toBe(base.fallback);
+    expect(metaDescriptionFor({ ...base, pathname: "/classroom", description: "Private community" }))
+      .toBe("Private community");
+    expect(metaDescriptionFor({ ...base, communitySurface: false, pathname: "/privacy" }))
+      .toBe(base.description);
+  });
+  test("sign-in title names the door", () => {
+    const t = { websiteSiteName: "ILHAMSAFARI", separator: "|", surface: "community" as const };
+    expect(fullTitleFor({ ...t, title: "Self Dev Quest", pathname: "/community/sdq/sign-in" }))
+      .toBe("Sign in | Self Dev Quest");
+    expect(fullTitleFor({ ...t, title: "Classroom", pathname: "/community/sdq/classroom" }))
+      .toBe("Classroom | Self Dev Quest");
   });
 });

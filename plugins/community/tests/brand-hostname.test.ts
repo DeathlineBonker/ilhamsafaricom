@@ -119,3 +119,19 @@ describe("Fase 2C-2 personal deployment brand", () => {
     expect(astro).toContain("? [emailInboxDescriptor]");
   });
 });
+
+describe("Pola B shell komunitas", () => {
+  test("website chrome mati di host komunitas, shell komunitas satu pintu di Base", () => {
+    const base = read("../../../src/layouts/Base.astro");
+    expect(base).toContain("const showWebsiteChrome = chrome && !communityHost");
+    expect(base).toContain("const showCommunityShell = chrome && communityHost");
+    expect(base).toContain('class="community-shell-header"');
+    expect(base).toContain('property="og:image:width"');
+    expect(base).toContain('property="og:image:alt"');
+    expect(read("../../../src/components/LegalPage.astro"))
+      .toContain('favicon={community ? "community" : "website"}');
+    const notFound = read("../../../src/pages/404.astro");
+    expect(notFound).toContain('favicon={community ? "community" : "website"}');
+    expect(notFound).toContain('href="/sign-in"');
+  });
+});

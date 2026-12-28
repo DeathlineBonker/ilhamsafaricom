@@ -36,11 +36,45 @@ export function siteNameForSurface(
 export function fullTitleFor(o: {
   title?: string | null; surface: BrandSurface;
   hostname?: string | null; websiteSiteName: string; separator: string;
+  pathname?: string | null;
 }): string {
   const brand = siteNameForSurface(o.surface, o.hostname, o.websiteSiteName);
-  if (!o.title) return brand;
-  return o.title.includes(brand)
-    ? o.title : `${o.title} ${o.separator} ${brand}`;
+  // Pola B: the sign-in door names itself. AuthCard passes the
+  // community name as title, so without this the tab reads only
+  // the brand and never says Sign in.
+  const pageTitle = o.pathname && shortPath(o.pathname) === "/sign-in"
+    && isCommunitySurface(o.surface, o.hostname)
+    ? "Sign in" : o.title;
+  if (!pageTitle) return brand;
+  return pageTitle.includes(brand)
+    ? pageTitle : `${pageTitle} ${o.separator} ${brand}`;
+}
+/** Pola B: per-tab meta description wins over the community
+ *  tagline CommunityLayout fills in when a tab passes none (or
+ *  passes tagline first). Plans/feed keep their own specific
+ *  description; About falls back to the community description,
+ *  never the tagline. Private stays private. */
+export function metaDescriptionFor(o: {
+  communitySurface: boolean; pathname: string;
+  description?: string | null; communityName: string;
+  fallback?: string | null;
+}): string | null {
+  const description = o.description?.trim() ? o.description : null;
+  if (!o.communitySurface) return description ?? o.fallback ?? null;
+  if (description === "Private community") return description;
+  const name = o.communityName;
+  const tab: Record<string, string> = {
+    "/classroom": `Courses and lessons in ${name}: learn in small steps, track your progress, keep growing.`,
+    "/quests": `Practice quests in ${name}: do real work, get mentor review, earn points.`,
+    "/calendar": `Upcoming events in ${name}: live sessions and community meetups.`,
+    "/members": `Meet the members of ${name}.`,
+    "/leaderboard": `Member rankings in ${name}: points from posts, lessons, and quests.`,
+    "/sign-in": `Sign in to ${name} with Google or an email link.`,
+  };
+  const path = shortPath(o.pathname);
+  if (tab[path]) return tab[path];
+  if (path === "/about") return o.fallback ?? description;
+  return description ?? o.fallback ?? null;
 }
 export function manifestHrefFor(
   surface: BrandSurface, hostname?: string | null,
@@ -131,13 +165,20 @@ export const WEBSITE_ICON = "/brand/is-icon-2026-12-27-favicon-32.png";
 export const WEBSITE_APPLE_ICON = "/brand/is-icon-2026-12-27-apple-touch-180.png";
 export const COMMUNITY_ICON = "/brand/sdq-icon-2026-12-27-favicon-32.png";
 export const COMMUNITY_APPLE_ICON = "/brand/sdq-icon-2026-12-27-apple-touch-180.png";
+export const OG_IMAGE_WIDTH = 1200;
+export const OG_IMAGE_HEIGHT = 630;
 export function previewImageFor(o: {
   surface: "website" | "community";
   image?: string | null;
   cover?: string | null;
 }): string {
+  // Pola B: community share preview is always the 1200x630 brand
+  // banner. The community cover (1600x900) made tab shares a
+  // different image/ratio than Privacy/Terms; one banner, one
+  // ratio, width/height/alt always true. Website keeps its own
+  // page image, banner only as fallback.
+  if (o.surface === "community") return OG_COMMUNITY_IMAGE;
   if (o.image?.trim()) return o.image;
-  if (o.surface === "community") return o.cover?.trim() ? o.cover : OG_COMMUNITY_IMAGE;
   return OG_WEBSITE_IMAGE;
 }
 
