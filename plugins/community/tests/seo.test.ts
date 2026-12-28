@@ -430,9 +430,9 @@ describe("brand hostname seo (Fase 1B)", () => {
     expect(robots).not.toContain("ilhamsafari.com");
   });
   test("og urls absolutize on the community host, short path", () => {
-    expect(absoluteSeoUrl("/brand/og-community-2026-12-27-1200x630.jpg",
+    expect(absoluteSeoUrl("/brand/og-community-2026-12-28-1200x630.jpg",
       "https://sdq-dev.nulis.in"))
-      .toBe("https://sdq-dev.nulis.in/brand/og-community-2026-12-27-1200x630.jpg");
+      .toBe("https://sdq-dev.nulis.in/brand/og-community-2026-12-28-1200x630.jpg");
     expect(absoluteSeoUrl("https://sdq-dev.nulis.in/community/sdq/about"))
       .toBe("https://sdq-dev.nulis.in/about");
     expect(absoluteSeoUrl("/brand/og-website-2026-12-27-1200x630.jpg",

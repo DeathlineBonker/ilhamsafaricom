@@ -45,7 +45,7 @@ export const siteConfig = {
     slug: "sdq",
     name: "Self Dev Quest",
     description:
-      "A community for people building a normal, capable life: clear mind, honest work, steady growth.",
+      "Self Dev Quest adalah komunitas untuk belajar membangun sistem digital menggunakan AI, sistem yang bekerja untukmu, bukan sekadar tools yang kamu coba lalu tinggalkan. Website, automation, internal tools, MVP, AI workspace, atau bentuk lain yang pekerjaanmu butuhkan. Kamu yang menentukan project-nya, kami bantu kamu menyelesaikannya.",
     // Pola baku client (Henry 2026-12-27): production
     // <nama>.nulis.in, staging <nama>-dev.nulis.in, dua deployment
     // sendiri per client. Fase 1 membuktikan staging; production
