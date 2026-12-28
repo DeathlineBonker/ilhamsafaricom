@@ -79,10 +79,15 @@ console.log(`tabel staging: ${srcTables.length}, ` +
   `virtual/FTS: ${srcInv.virtual.map((v) => v.name).join(", ") || "tidak ada"}`);
 
 // Jumlah baris sumber, untuk bukti sesudah import.
-const counts = (db, env, tables) => Object.fromEntries(
-  query(db, env, tables.map((t) =>
-    `SELECT ${literal(t)} AS t, count(*) AS n FROM ${q(t)}`)
-    .join(" UNION ALL ")).map((r) => [r.t, r.n]));
+const counts = (db, env, tables) => {
+  const out = {};
+  // UNION ALL dibatasi SQLite; hitung per 40 tabel.
+  for (let i = 0; i < tables.length; i += 40)
+    for (const r of query(db, env, tables.slice(i, i + 40).map((t) =>
+      `SELECT ${literal(t)} AS t, count(*) AS n FROM ${q(t)}`)
+      .join(" UNION ALL "))) out[r.t] = r.n;
+  return out;
+};
 const srcCounts = counts(src.db, SRC_ENV, srcTables);
 
 // Media yang dirujuk baris media staging.
