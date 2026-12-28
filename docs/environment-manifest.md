@@ -434,3 +434,5 @@ tidak disentuh/di-reset.
   deploy-personal di Deploy Production. Legacy
   `/community/sdq/*` 301 ke sdq.nulis.in query utuh; route
   komunitas/member/payment/MCP lain 404.
+
+- Icon/logo komunitas wajib varian kontras terbaca di 32px, bukan varian sewarna background.
