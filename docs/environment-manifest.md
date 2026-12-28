@@ -360,3 +360,28 @@ data SDQ tidak di-reset.
   `wrangler deploy --env personal-staging`. Plugin komunitas,
   payment, analytics, mailketing, connected-apps tidak dimuat;
   email-inbox tetap. Route komunitas/member/payment/MCP 404.
+
+## 10. Deployment pribadi production (Fase 2C-3, 2026-12-28)
+
+Website pribadi production rumah sendiri, EmDash CMS saja.
+SDQ production tetap Worker/D1 sekarang, data 20 member aktif
+tidak disentuh/di-reset.
+
+- Worker `ilhamsafari-personal-production`, hostname
+  `ilhamsafari.com` + `www.ilhamsafari.com` (www 301 apex).
+  Tanpa subdomain baru.
+- D1 `ilhamsafari-personal-production`
+  (`a076cdad-4eca-4c92-9d51-6a9a3e4fad82`), R2
+  `ilhamsafari-personal-production-media`, KV SESSION
+  `c53ce688e38b4579a3a9cca4f89c1701`, SEARCH_CACHE_KV
+  `670fbf199b024488b65deb2b4966e4ba`.
+- GitHub Environment `personal-production` (id 32353117212).
+  Secret names sama personal-staging; OAuth client Google
+  pribadi production lama, redirect apex
+  `/_emdash/api/auth/oauth/google/callback`; Turnstile widget
+  production izinkan ilhamsafari.com. Dipasang langsung lewat
+  Chrome owner, tidak lewat chat.
+- Build `SITE_ENV=personal-production`, deploy job
+  deploy-personal di Deploy Production. Legacy
+  `/community/sdq/*` 301 ke sdq.nulis.in query utuh; route
+  komunitas/member/payment/MCP lain 404.

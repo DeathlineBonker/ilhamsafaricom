@@ -102,13 +102,13 @@ describe("environment parity (manifest)", () => {
 		}
 	});
 
-	test("route shape: community canonical first, website second, www third", () => {
+	test("route shape: community canonical only, website personal env", () => {
 		const prod = production.routes.map((r: any) => r.pattern);
-		expect(prod).toHaveLength(3);
-		// Canonical first: it is the BETTER_AUTH_URL hostname.
+		expect(prod).toHaveLength(1); // website production lives on personal-production env
 		expect(production.vars.BETTER_AUTH_URL).toBe(`https://${prod[0]}`);
-		// Website apex second, its www alias third.
-		expect(prod[2]).toBe(`www.${prod[1]}`);
+		const personal = wrangler.env["personal-production"].routes.map((r: any) => r.pattern);
+		expect(personal).toHaveLength(2);
+		expect(personal[1]).toBe(`www.${personal[0]}`);
 		const stag = staging.routes.map((r: any) => r.pattern);
 		expect(stag).toHaveLength(1); // website staging lives on personal-staging env
 		expect(staging.vars.BETTER_AUTH_URL).toBe(`https://${stag[0]}`);

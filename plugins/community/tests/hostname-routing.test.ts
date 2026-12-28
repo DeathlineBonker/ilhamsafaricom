@@ -115,6 +115,7 @@ describe("legacy website address (Fase 2B)", () => {
 describe("Fase 2C-2 personal deployment routing", () => {
   test("personal hostname is never a community hostname", () => {
     expect(isCommunityHostname("dev.ilhamsafari.com")).toBe(false);
+    expect(isCommunityHostname("ilhamsafari.com")).toBe(false);
     expect(route("https://dev.ilhamsafari.com/")).toBeNull();
   });
   test("worker 404s community routes on personal deployment", () => {

@@ -28,9 +28,9 @@ import { readFileSync } from "node:fs";
 function siteUrlForEnv() {
 	const env = process.env.SITE_ENV;
 	if (!env) return undefined;
-	if (env !== "staging" && env !== "production" && env !== "personal-staging")
+	if (env !== "staging" && env !== "production" && env !== "personal-staging" && env !== "personal-production")
 		throw new Error(
-			`Unknown SITE_ENV "${env}": expected "staging", "production" or "personal-staging" (unset = local dev).`,
+			`Unknown SITE_ENV "${env}": expected "staging", "production", "personal-staging" or "personal-production" (unset = local dev).`,
 		);
 	const raw = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
 	const cfg = JSON.parse(
@@ -47,7 +47,9 @@ const siteUrl = siteUrlForEnv();
 // Fase 2C-2: deployment pribadi = EmDash CMS saja. Plugin
 // komunitas/payment/analytics/mailketing/connected-apps tidak
 // dimuat; email-inbox tetap milik website pribadi.
-const isPersonalDeployment = process.env.SITE_ENV === "personal-staging";
+const isPersonalDeployment =
+	process.env.SITE_ENV === "personal-staging"
+	|| process.env.SITE_ENV === "personal-production";
 
 export default defineConfig({
 	output: "server",

@@ -163,17 +163,11 @@
 		},
 		"production": {
 			"name": "ilhamsafaricom-production",
-			// Community hostname first (canonical production origin,
-			// BETTER_AUTH_URL, Fase 2B); website apex + www stay alive
-			// on the same Worker during the transition, www only so
-			// the Worker can 301 it to apex (src/worker.ts) — no
-			// manual zone rule. workers.dev stays off so the host-only
-			// session cookie can never be minted on a second hostname.
-			// Rollback = drop the first route + BETTER_AUTH_URL back.
+			// Fase 2C-3: SDQ production only. Website apex + www
+			// live on personal-production below; data SDQ tetap di
+			// Worker/D1 ini, tidak disentuh cutover pribadi.
 			"routes": [
 				{ "pattern": "sdq.nulis.in", "custom_domain": true },
-				{ "pattern": "ilhamsafari.com", "custom_domain": true },
-				{ "pattern": "www.ilhamsafari.com", "custom_domain": true },
 			],
 			"workers_dev": false,
 			// env blocks do not inherit durable_objects/exports/triggers
@@ -229,6 +223,57 @@
 				{ "binding": "SEARCH_CACHE_KV", "id": "dcb9dd7ec8f147c186fa522f4ffd8cdf" },
 				// Community MCP OAuth grants (Workers OAuth Provider).
 				{ "binding": "OAUTH_KV", "id": "554647593b644ff880c26dae30d10189" },
+			],
+		},
+		"personal-production": {
+			// Fase 2C-3: website pribadi production rumah sendiri.
+			// EmDash CMS saja, tanpa platform komunitas, tanpa
+			// subdomain baru: apex + www (www 301 apex di worker).
+			"name": "ilhamsafari-personal-production",
+			"routes": [
+				{ "pattern": "ilhamsafari.com", "custom_domain": true },
+				{ "pattern": "www.ilhamsafari.com", "custom_domain": true },
+			],
+			"workers_dev": false,
+			"durable_objects": {
+				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
+			},
+			"exports": {
+				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
+			},
+			"triggers": { "crons": ["* * * * *"] },
+			"vars": {
+				"DEPLOYMENT": "personal",
+				"BETTER_AUTH_URL": "https://ilhamsafari.com",
+			},
+			"cache": { "enabled": true },
+			"ratelimits": [
+				{ "name": "RL_WRITE", "namespace_id": "731301", "simple": { "limit": 30, "period": 60 } },
+				{ "name": "RL_LIKE", "namespace_id": "731302", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_UPLOAD", "namespace_id": "731303", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_SEARCH", "namespace_id": "731304", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_JOIN", "namespace_id": "731305", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_CHECK_ORDER", "namespace_id": "731306", "simple": { "limit": 6, "period": 60 } },
+				{ "name": "RL_CREATE_ORDER", "namespace_id": "731307", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_WEBHOOK", "namespace_id": "731308", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_ANALYTICS", "namespace_id": "731309", "simple": { "limit": 120, "period": 60 } },
+			],
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "ilhamsafari-personal-production",
+					"database_id": "a076cdad-4eca-4c92-9d51-6a9a3e4fad82",
+				},
+			],
+			"r2_buckets": [
+				{
+					"binding": "MEDIA",
+					"bucket_name": "ilhamsafari-personal-production-media",
+				},
+			],
+			"kv_namespaces": [
+				{ "binding": "SESSION", "id": "c53ce688e38b4579a3a9cca4f89c1701" },
+				{ "binding": "SEARCH_CACHE_KV", "id": "670fbf199b024488b65deb2b4966e4ba" },
 			],
 		},
 	},

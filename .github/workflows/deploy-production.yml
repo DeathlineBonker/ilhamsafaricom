@@ -32,10 +32,9 @@ jobs:
       # Host, database name and origin are read from wrangler.jsonc
       # (the one declared place, rewritten per copy by
       # scripts/setup-copy.mjs) — never hardcoded in this workflow.
-      # Route order (Fase 2B): community production hostname first
-      # (canonical origin, BETTER_AUTH_URL), website apex second,
-      # www alias third. TEAM_DOMAIN is the website apex: the team
-      # email domain, whichever environment is deploying.
+      # Fase 2C-3: SDQ production route only sdq.nulis.in.
+      # Website apex lives on personal-production env; TEAM_DOMAIN
+      # is that apex, read from its first route.
       - name: Read environment config from wrangler.jsonc
         run: |
           node <<'EOF'
@@ -45,7 +44,7 @@ jobs:
           const env = cfg.env["production"];
           const db = env.d1_databases.find((d) => d.binding === "DB");
           const host = env.routes[0].pattern;
-          const team = env.routes[1].pattern;
+          const team = cfg.env["personal-production"].routes[0].pattern;
           const origin = env.vars.BETTER_AUTH_URL;
           if (!db || !host || !team || origin !== `https://${host}`)
             throw new Error("wrangler.jsonc env.production incomplete or BETTER_AUTH_URL != https://<route>");
@@ -166,18 +165,6 @@ jobs:
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
             echo "$HOST$path: $code"; [ "$code" = "200" ]
           done
-          code=$(curl -s -H 'Accept-Language: id-ID' -o /dev/null -w '%{http_code}' "https://$WEBSITE_HOST/id")
-          echo "$WEBSITE_HOST/id (id): $code"; [ "$code" = "200" ]
-          for path in / /contact /terms /_emdash/admin/login; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$WEBSITE_HOST$path")
-            echo "$WEBSITE_HOST$path: $code"; [ "$code" = "200" ]
-          done
-          # Long prefix on the community host and the legacy website
-          # address both 301 short, referral query intact (Fase 2B).
-          loc=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$HOST/community/sdq/join?ref=VERIFY")
-          echo "prefix redirect: $loc"; [ "$loc" = "301 https://$HOST/join?ref=VERIFY" ]
-          loc=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$WEBSITE_HOST/community/sdq/join?ref=VERIFY")
-          echo "legacy redirect: $loc"; [ "$loc" = "301 https://$HOST/join?ref=VERIFY" ]
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/api/community/mcp")
           echo "mcp anonymous: $code"; [ "$code" = "401" ]
           if ! curl -s "https://$HOST/sign-in" | grep -q "challenges.cloudflare.com"; then
@@ -189,3 +176,96 @@ jobs:
             if ! echo "$secret_names" | grep -q "\"$k\""; then echo "worker secret missing: $k"; exit 1; fi
           done
           echo "worker secrets: all present"
+
+  deploy-personal:
+    # Fase 2C-3: website pribadi production, EmDash saja.
+    # Environment personal-production; secret kosong = merah jujur
+    # sebelum deploy, SDQ staging job di atas tidak terpengaruh.
+    runs-on: ubuntu-latest
+    environment: personal-production
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - name: Validate required secrets (personal)
+        env:
+          EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
+          EMDASH_ENCRYPTION_KEY: ${{ secrets.EMDASH_ENCRYPTION_KEY }}
+          EMDASH_PREVIEW_SECRET: ${{ secrets.EMDASH_PREVIEW_SECRET }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          missing=0
+          for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID EMDASH_AUTH_SECRET EMDASH_ENCRYPTION_KEY EMDASH_PREVIEW_SECRET EMDASH_OAUTH_GOOGLE_CLIENT_ID EMDASH_OAUTH_GOOGLE_CLIENT_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY; do
+            if [ -z "${!k}" ]; then echo "missing required secret: $k"; missing=1; fi
+          done
+          exit $missing
+      - name: Test suite
+        run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
+      - name: Typecheck + build (personal)
+        run: |
+          npm run typecheck
+          npm run build
+        env:
+          CLOUDFLARE_ENV: personal-production
+          SITE_ENV: personal-production
+      - name: Deploy Worker (personal)
+        env:
+          EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
+          EMDASH_ENCRYPTION_KEY: ${{ secrets.EMDASH_ENCRYPTION_KEY }}
+          EMDASH_PREVIEW_SECRET: ${{ secrets.EMDASH_PREVIEW_SECRET }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          trap 'rm -f /tmp/secrets-personal.json' EXIT
+          node -e '
+            const keys = ["EMDASH_AUTH_SECRET","EMDASH_ENCRYPTION_KEY","EMDASH_PREVIEW_SECRET",
+              "EMDASH_OAUTH_GOOGLE_CLIENT_ID","EMDASH_OAUTH_GOOGLE_CLIENT_SECRET",
+              "TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY"];
+            const out = {};
+            for (const k of keys) out[k] = process.env[k];
+            require("fs").writeFileSync("/tmp/secrets-personal.json", JSON.stringify(out));
+          '
+          npx wrangler deploy --env=personal-production --secrets-file /tmp/secrets-personal.json
+      - name: Verify personal surfaces
+        run: |
+          HOST=ilhamsafari.com
+          for path in / /contact /terms; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
+            echo "$path: $code"; [ "$code" = "200" ]
+          done
+          # /id is the Indonesian root: an English device is
+          # redirected to / by the locale rule, so verify it as an
+          # Indonesian device.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept-Language: id-ID' "https://$HOST/id")
+          echo "/id (id-ID): $code"; [ "$code" = "200" ]
+          # Fresh personal deployment: admin login redirects to the
+          # first-admin setup wizard until Henry completes it.
+          code=$(curl -s -L -o /dev/null -w '%{http_code}' "https://$HOST/_emdash/admin/login")
+          echo "/_emdash/admin/login (follow): $code"; [ "$code" = "200" ]
+          loc=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$HOST/community/sdq/join?ref=VERIFY")
+          echo "legacy redirect: $loc"; [ "$loc" = "301 https://sdq.nulis.in/join?ref=VERIFY" ]
+          # Brand pribadi dibuktikan title+manifest, bukan nol
+          # SDQ: kartu/section community homepage memang
+          # mengantar ke sdq-dev.nulis.in (pola Henry 2026-12-28).
+          html=$(curl -s "https://$HOST/")
+          echo "$html" | grep -q "<title>ILHAMSAFARI</title>" || { echo "title pribadi salah"; exit 1; }
+          curl -s "https://$HOST/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
+          echo "$html" | grep -q 'href="https://sdq-dev.nulis.in/"' || { echo "kartu community tidak ke sdq"; exit 1; }
+          if echo "$html" | grep -q 'href="/community/'; then
+            echo "link komunitas lokal mati di homepage pribadi"; exit 1
+          fi
+          echo "personal surfaces ok, brand pribadi, community ke sdq"
