@@ -273,7 +273,14 @@ jobs:
           echo "/_emdash/admin/login (follow): $code"; [ "$code" = "200" ]
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/community/sdq")
           echo "/community/sdq: $code"; [ "$code" = "404" ]
-          if curl -s "https://$HOST/" | grep -q "Self Dev Quest"; then
-            echo "brand SDQ bocor di homepage pribadi"; exit 1
+          # Brand pribadi dibuktikan title+manifest, bukan nol
+          # SDQ: kartu/section community homepage memang
+          # mengantar ke sdq-dev.nulis.in (pola Henry 2026-12-28).
+          html=$(curl -s "https://$HOST/")
+          echo "$html" | grep -q "<title>ILHAMSAFARI</title>" || { echo "title pribadi salah"; exit 1; }
+          curl -s "https://$HOST/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
+          echo "$html" | grep -q 'href="https://sdq-dev.nulis.in/"' || { echo "kartu community tidak ke sdq-dev"; exit 1; }
+          if echo "$html" | grep -q 'href="/community/'; then
+            echo "link komunitas lokal mati di homepage pribadi"; exit 1
           fi
-          echo "personal surfaces ok, nol brand SDQ"
+          echo "personal surfaces ok, brand pribadi, community ke sdq-dev"

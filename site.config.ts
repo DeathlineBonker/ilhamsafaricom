@@ -122,3 +122,15 @@ export const siteConfig = {
   },
   mcpUrl: "https://mcp.ilhamsafari.com",
 };
+
+// Pola community card/section homepage website (Henry 2026-12-28):
+// website staging -> komunitas staging, website production ->
+// komunitas production. Satu pintu; null = bukan hostname website.
+export function communityUrlForWebsiteHostname(hostname: string): string | null {
+  if (hostname === personalDeployment.stagingHostname
+    || hostname === personalDeployment.websiteStagingHostname)
+    return `https://${siteConfig.community.stagingHostname}/`;
+  if (hostname === siteConfig.domain || hostname === `www.${siteConfig.domain}`)
+    return `https://${siteConfig.community.productionHostname}/`;
+  return null;
+}

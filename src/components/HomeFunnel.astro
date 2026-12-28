@@ -1,5 +1,5 @@
 ---
-import { personalDeployment, siteConfig } from "../../site.config";
+import { communityUrlForWebsiteHostname, personalDeployment, siteConfig } from "../../site.config";
 import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
 import { communityProof, getCommunityBySlug } from "../../plugins/community/src/store";
 import { COMMUNITY_SLUG } from "../../plugins/community/src/constants";
@@ -17,9 +17,7 @@ const isPersonalHost = Astro.url.hostname === personalDeployment.stagingHostname
 const communityName = isPersonalHost
   ? siteConfig.community.name
   : (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
-const communityHref = isPersonalHost
-  ? `https://${siteConfig.community.stagingHostname}/`
-  : COMMUNITY_PATH;
+const communityHref = communityUrlForWebsiteHostname(Astro.url.hostname) ?? COMMUNITY_PATH;
 const t = id ? {
   eyebrow: `Komunitas ${communityName}`,
   headline: "Hemat berjam-jam tiap minggu dengan sistem yang bisa kamu jalankan.",

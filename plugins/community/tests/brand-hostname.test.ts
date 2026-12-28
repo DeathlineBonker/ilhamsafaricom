@@ -83,6 +83,18 @@ describe("Fase 2C-2 personal deployment brand", () => {
     expect(wrangler).toContain("sdq-dev.nulis.in");
     expect(wrangler).toContain("dev.ilhamsafari.com");
   });
+  test("website community door: staging->sdq-dev, production->sdq", () => {
+    const config = read("../../../site.config.ts");
+    expect(config).toContain("communityUrlForWebsiteHostname");
+    expect(config).toContain("siteConfig.community.stagingHostname");
+    expect(config).toContain("siteConfig.community.productionHostname");
+    expect(read("../../../src/layouts/Base.astro")).toContain("communityDoorHref");
+    expect(read("../../../src/components/HomeFunnel.astro"))
+      .toContain("communityUrlForWebsiteHostname(Astro.url.hostname)");
+    const workflow = read("../../../.github/workflows/deploy-staging.yml");
+    expect(workflow).toContain("<title>ILHAMSAFARI</title>");
+    expect(workflow).not.toContain("nol brand SDQ");
+  });
   test("personal build loads email-inbox only", () => {
     const astro = read("../../../astro.config.mjs");
     expect(astro).toContain("isPersonalDeployment");

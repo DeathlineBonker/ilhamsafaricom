@@ -15,7 +15,7 @@ import { createPublicPageContext } from "emdash/page";
 import { Font } from "astro:assets";
 import { ClientRouter } from "astro:transitions";
 import { localizePath } from "../utils/locale";
-import { siteConfig } from "../../site.config";
+import { communityUrlForWebsiteHostname, siteConfig } from "../../site.config";
 import { resolveSiteIdentity } from "../utils/site";
 import LocaleSwitch from "../components/LocaleSwitch.astro";
 import NavMenuItem from "../components/NavMenuItem.astro";
@@ -194,6 +194,13 @@ const pageCtx = createPublicPageContext({
 });
 
 const isLoggedIn = !!Astro.locals.viewer;
+// Community door: website hostnames link out to the community
+// hostname (staging->sdq-dev, production->sdq); other surfaces
+// keep the in-app community path.
+const communityDoorUrl = communityUrlForWebsiteHostname(Astro.url.hostname);
+const communityDoorHref = communityDoorUrl
+  ? (isLoggedIn ? communityDoorUrl : `${communityDoorUrl}sign-in`)
+  : (isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`);
 const hasMenuPanel =
 	siteLinks.length > 0 ||
 	navButtons.length > 0 ||
@@ -437,7 +444,7 @@ const wordmarkLength = [...siteTitle].length;
 											<li class="panel__item">
 												<a
 													class="panel__link"
-													href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`}
+													href={communityDoorHref}
 												>
 													{ui.door}
 												</a>
@@ -542,7 +549,7 @@ const wordmarkLength = [...siteTitle].length;
 					}
 					<div class="footer__column">
 						<h2 class="footer__heading">{ui.community}</h2>
-						<ul class="footer__links"><li><a href={isLoggedIn ? COMMUNITY_PATH : `${COMMUNITY_PATH}/sign-in`} class="footer__link">{ui.door}</a></li></ul>
+						<ul class="footer__links"><li><a href={communityDoorHref} class="footer__link">{ui.door}</a></li></ul>
 					</div>
 				</div>
 				<div class="footer__legal">
