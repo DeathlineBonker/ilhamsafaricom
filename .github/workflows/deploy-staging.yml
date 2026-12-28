@@ -258,10 +258,15 @@ jobs:
       - name: Verify personal surfaces
         run: |
           HOST=personal-dev.ilhamsafari.com
-          for path in / /id /contact /terms /_emdash/admin/login; do
+          for path in / /contact /terms /_emdash/admin/login; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
             echo "$path: $code"; [ "$code" = "200" ]
           done
+          # /id is the Indonesian root: an English device is
+          # redirected to / by the locale rule, so verify it as an
+          # Indonesian device.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept-Language: id-ID' "https://$HOST/id")
+          echo "/id (id-ID): $code"; [ "$code" = "200" ]
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/community/sdq")
           echo "/community/sdq: $code"; [ "$code" = "404" ]
           if curl -s "https://$HOST/" | grep -q "Self Dev Quest"; then
