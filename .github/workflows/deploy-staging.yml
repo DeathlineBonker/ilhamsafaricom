@@ -186,6 +186,14 @@ jobs:
             echo "turnstile widget: MISSING"; exit 1
           fi
           echo "turnstile widget: present"
+          # MCP OAuth pintu resmi Cloudflare (contract 2026-12-28):
+          # metadata 200, MCP anonim 401, register client uji 201.
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/.well-known/oauth-authorization-server")
+          echo "oauth metadata: $code"; [ "$code" = "200" ]
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/api/community/mcp")
+          echo "mcp anonymous: $code"; [ "$code" = "401" ]
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$HOST/oauth/register" -H 'content-type: application/json' -d '{"client_name":"deploy-verify","redirect_uris":["https://example.com/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","scope":"mcp:read"}')
+          echo "oauth register: $code"; [ "$code" = "201" ]
           secret_names=$(npx wrangler secret list --env staging)
           for k in EMDASH_AUTH_SECRET EMDASH_ENCRYPTION_KEY EMDASH_PREVIEW_SECRET EMDASH_OAUTH_GOOGLE_CLIENT_ID EMDASH_OAUTH_GOOGLE_CLIENT_SECRET BETTER_AUTH_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY COMMUNITY_HASH_SECRET; do
             if ! echo "$secret_names" | grep -q "\"$k\""; then echo "worker secret missing: $k"; exit 1; fi
