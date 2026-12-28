@@ -14,8 +14,15 @@ const { alternates, currentLocale } = Astro.props;
 const targetLocale = currentLocale === "id" ? "en" : "id";
 const alternate = alternates.find((a) => a.hreflang === targetLocale);
 // Same page in the other locale when a translation exists, otherwise that
-// locale's homepage.
-const href = alternate?.href ?? localizePath("/", targetLocale);
+// locale's homepage. Alternates carry the canonical production origin;
+// the switcher must stay on the current host (staging stays staging),
+// so only the path is used, with home entry paths normalized.
+const alternatePath = alternate
+	? new URL(alternate.href, Astro.url.origin).pathname
+			.replace(/\/id\/home$/, "/id")
+			.replace(/\/home$/, "/")
+	: null;
+const href = alternatePath ?? localizePath("/", targetLocale);
 const label = targetLocale.toUpperCase();
 const ariaLabel =
 	targetLocale === "id" ? "Baca dalam Bahasa Indonesia" : "Read in English";
