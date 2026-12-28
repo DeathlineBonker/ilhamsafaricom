@@ -16,8 +16,7 @@ export interface SiteSocialLink {
 // deployment komunitas. Satu pintu identitas per deployment;
 // brand rumah sebelah tidak bocor ke deployment pribadi.
 export const personalDeployment = {
-  stagingHostname: "personal-dev.ilhamsafari.com",
-  websiteStagingHostname: "dev.ilhamsafari.com",
+  stagingHostname: "dev.ilhamsafari.com",
 };
 
 export const siteConfig = {
@@ -127,8 +126,7 @@ export const siteConfig = {
 // website staging -> komunitas staging, website production ->
 // komunitas production. Satu pintu; null = bukan hostname website.
 export function communityUrlForWebsiteHostname(hostname: string): string | null {
-  if (hostname === personalDeployment.stagingHostname
-    || hostname === personalDeployment.websiteStagingHostname)
+  if (hostname === personalDeployment.stagingHostname)
     return `https://${siteConfig.community.stagingHostname}/`;
   if (hostname === siteConfig.domain || hostname === `www.${siteConfig.domain}`)
     return `https://${siteConfig.community.productionHostname}/`;
