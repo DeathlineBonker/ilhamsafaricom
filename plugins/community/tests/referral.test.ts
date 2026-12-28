@@ -46,7 +46,18 @@ describe("simple referral", () => {
     // business/operational split (admin-team), not a per-field check.
     expect(src("plugins/community/src/manage-routes.ts")).toContain("businessSettingChanges(");
     expect(src("plugins/community/src/admin-team.ts")).toContain('"referral_reward_days"');
-    expect(src("src/pages/community/[slug]/profile.astro")).toContain("Invite friends");
+    // Pola A: one Invite door — Members INVITE opens the layout
+    // Settings invite panel (link + referral stats); Profile
+    // carries no second Invite copy.
+    const profile = src("src/pages/community/[slug]/profile.astro");
+    expect(profile).not.toContain("Invite friends");
+    expect(profile).not.toContain('data-settings-open="invite"');
+    expect(src("src/pages/community/[slug]/members.astro"))
+      .toContain('data-settings-open="invite">INVITE</button>');
+    const layout = src("src/layouts/CommunityLayout.astro");
+    expect(layout).toContain('data-settings-panel="invite"');
+    expect(layout).toContain("data-invite-stats");
+    expect(layout).toContain("/join?ref=${ref.code}");
   });
 });
 

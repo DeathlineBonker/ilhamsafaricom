@@ -127,9 +127,15 @@ describe("tier-known entries skip Plans; generic entries choose there", () => {
     }
     const post = src("src/components/community/PostModal.astro");
     expect(post).toContain("checkoutPath(gateResult.denyReason");
-    // Rail UPGRADE TO VIP and profile Premium know the tier too.
-    expect(src("src/layouts/CommunityLayout.astro")).toContain('checkoutPath("vip")');
-    expect(src("src/pages/community/[slug]/profile.astro")).toContain('checkoutPath("vip")');
+    // Pola A: header Upgrade is the one tier-known door — Premium
+    // heading to VIP goes straight to VIP checkout; Profile
+    // carries no second Upgrade/checkout copy.
+    expect(src("src/layouts/CommunityLayout.astro")).toContain(
+      'viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip")');
+    const profile = src("src/pages/community/[slug]/profile.astro");
+    expect(profile).not.toContain('checkoutPath("vip")');
+    expect(profile).not.toContain(">Upgrade</a>");
+    expect(profile).not.toContain("Upgrade to VIP");
     // Generic choice stays on Plans (rail UPGRADE, composer upgrade).
     expect(src("src/layouts/CommunityLayout.astro")).toContain("`${base}/plans`");
     // Generic gate CTA contract: destination is Plans, label means
