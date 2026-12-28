@@ -60,6 +60,20 @@ export async function normalizeClientRegistration(
   if (!body || typeof body !== "object" || Array.isArray(body))
     return request;
   const meta = { ...(body as Record<string, unknown>) };
+  // Any-agent tolerance (Henry, 2026-12-28): every AI agent must
+  // be able to connect, not only Muse. Normalize safe metadata
+  // variations; redirect/PKCE/consent/role stay strict.
+  if (typeof meta.redirect_uris === "string")
+    meta.redirect_uris = [meta.redirect_uris];
+  if (Array.isArray(meta.grant_types)) {
+    const kept = meta.grant_types.filter((g) =>
+      g === "authorization_code" || g === "refresh_token");
+    if (kept.length) meta.grant_types = kept;
+  }
+  if (Array.isArray(meta.scope))
+    meta.scope = meta.scope.filter((v) => typeof v === "string").join(" ");
+  if (meta.client_name !== undefined && typeof meta.client_name !== "string")
+    delete meta.client_name;
   if (Array.isArray(meta.response_types))
     meta.response_types = ["code"];
   const accepted = ["client_secret_basic", "client_secret_post", "none"];
@@ -90,13 +104,54 @@ export async function normalizeClientRegistration(
     if (!ok) delete meta[field];
   }
   if (typeof meta.contacts === "string") meta.contacts = [meta.contacts];
-  else if (meta.contacts !== undefined && !Array.isArray(meta.contacts))
-    delete meta.contacts;
+  else if (Array.isArray(meta.contacts))
+    meta.contacts = meta.contacts.filter((c) => typeof c === "string");
+  else if (meta.contacts !== undefined) delete meta.contacts;
   const headers = new Headers(request.headers);
   headers.set("content-type", "application/json");
   headers.delete("content-length");
   return new Request(request.url, {
     method: request.method, headers, body: JSON.stringify(meta),
+  });
+}
+
+/** Token request normalization door (2026-12-28): Muse and
+ *  other agents POST /oauth/token as JSON; the provider library
+ *  only accepts form-urlencoded. Accept both: JSON object body
+ *  becomes form (arrays repeated, scope array space-joined,
+ *  scalars stringified, null/undefined dropped). Form bodies and
+ *  broken JSON pass through untouched for the library to judge. */
+export async function normalizeTokenRequest(
+  request: Request,
+): Promise<Request> {
+  const type = request.headers.get("content-type") ?? "";
+  if (!type.toLowerCase().includes("application/json")) return request;
+  let body: unknown;
+  try { body = await request.clone().json(); } catch { return request; }
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return request;
+  const form = new URLSearchParams();
+  for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+    if (value === null || value === undefined) continue;
+    if (Array.isArray(value)) {
+      if (key === "scope") {
+        form.set(key, value.filter((v) => typeof v === "string").join(" "));
+      } else {
+        for (const item of value)
+          if (item !== null && item !== undefined)
+            form.append(key, typeof item === "object"
+              ? JSON.stringify(item) : String(item));
+      }
+    } else {
+      form.set(key, typeof value === "object"
+        ? JSON.stringify(value) : String(value));
+    }
+  }
+  const headers = new Headers(request.headers);
+  headers.set("content-type", "application/x-www-form-urlencoded");
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method, headers, body: form.toString(),
   });
 }
 
