@@ -116,28 +116,47 @@ describe("batch 5 label dedup", () => {
   const about = read("../../../src/pages/community/[slug]/about.astro");
   const profile = read("../../../src/pages/community/[slug]/profile.astro");
 
-  test("rail: name once in header, SETTINGS opens its own tab", () => {
+  test("Pola A: one CTA door — header Join/Upgrade, rail/menu copies dead", () => {
     expect(layout).not.toContain("cm__card-name");
-    expect(layout.includes('data-settings-open="notifications">SETTINGS')).toBe(true);
-    expect(layout.includes('data-settings-open="invite">INVITE MEMBERS')).toBe(true);
+    // Rail INVITE/SETTINGS/Join/Upgrade and menu Upgrade copies deleted;
+    // Settings lives in the account menu, Invite on Members.
+    expect(layout).not.toContain("INVITE MEMBERS");
+    expect(layout).not.toContain('>SETTINGS</button>');
+    expect(layout).not.toContain("Upgrade plan</a>");
+    expect(layout).not.toContain("cm__upgrade--join");
+    expect(layout.split('data-settings-open="notifications"').length - 1).toBe(1);
+    // Phone guest: sticky bar only, header Join hidden <=640.
+    expect(layout).toContain(".cm__head-cta--guest{display:none}");
+    // Footer Admin is staff-only; Back always names the website.
+    expect(layout).toContain("{canManage && <> · <a href=\"/_emdash/admin\"");
+    expect(layout).not.toContain("Back to {onCommunityHost ? community.name");
   });
   test("classroom/calendar: count and start time stated once", () => {
     expect(classroom).not.toContain('class="count"');
     expect(calendar.includes('<p class="event__when">{fmtDay(e.starts_at, e.timezone)}</p>')).toBe(true);
   });
+  test("plans: Edit plans only for business.decide (owner)", () => {
+    expect(plans).toContain('"business.decide"');
+    expect(plans).not.toContain('"gate.view"');
+  });
   test("plans: prepaid fact once, in the answer line", () => {
     expect(plans).not.toContain("plan__prepaid");
     expect(plans.split("no auto-renew").length - 1).toBe(1);
   });
-  test("about: join CTA before description, review count once", () => {
-    expect(about.indexOf('class="join"')).toBeLessThan(about.indexOf('body={community.description}'));
+  test("about: banner first, all text below, no Join/Manage copy", () => {
+    expect(about.indexOf("about-cover")).toBeLessThan(about.indexOf("<h1>"));
+    expect(about.indexOf("<h1>")).toBeLessThan(about.indexOf('body={community.description}'));
+    expect(about).not.toContain('class="join"');
+    expect(about).not.toContain("Manage settings");
     expect(about).not.toContain("Visibility is");
+    // Rail repeats none of banner/description/links on About.
+    expect(layout).toContain('activeTab !== "about" && community.cover_url');
   });
-  test("profile: sections separated, tier labels from owner, MCP behind details", () => {
-    expect(profile.includes("TIER_LABELS.vip")).toBe(true);
+  test("profile: no Upgrade/Invite copy, MCP behind details", () => {
+    expect(profile).not.toContain("Invite friends");
+    expect(profile).not.toContain("Upgrade to");
     expect(profile).not.toContain("AI access (MCP)");
     expect(profile.includes('class="mcp-advanced"')).toBe(true);
-    expect(profile.split("border-top: 1px solid").length - 1).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -168,10 +187,9 @@ describe("batch D data konsisten", () => {
     expect(course.indexOf("previewPaidTier"))
       .toBeLessThan(course.indexOf("Join free to continue"));
   });
-  test("about: Join above the cover, paid label names tier", () => {
-    expect(about.indexOf('class="join"')).toBeLessThan(about.indexOf("about-cover"));
-    expect(about.indexOf("joinTargetTier"))
-      .toBeLessThan(about.indexOf('class="join"'));
+  test("about: banner above every text, Join owned by layout", () => {
+    expect(about.indexOf("about-cover")).toBeLessThan(about.indexOf("<h1>"));
+    expect(about).not.toContain("joinLabel");
     expect(about).not.toContain('priceLine === "Paid" ? "Join"');
   });
   test("layout: Join free only when free; paid names target tier", () => {

@@ -181,7 +181,8 @@ const plansLd = !offersError && plansLdOffers.length ? plansJsonLd({
 >
   <div class="plans-head">
     <h1 class="plans-title">Plans</h1>
-    {canRoleNumber(user?.role, "gate.view", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`} data-astro-reload>Edit plans</a>}
+    {/* Edit plans = business.decide (owner only); gate.view gave Moderators an edit button into a view-only desk. */}
+    {canRoleNumber(user?.role, "business.decide", { isOwner: isOwner }) && <a class="staff-btn" href={`${COMMUNITY_PATH}/manage#plans`} data-astro-reload>Edit plans</a>}
   </div>
   {plansAnswer && <p class="plans-answer">{plansAnswer}</p>}
   {offersError ? (

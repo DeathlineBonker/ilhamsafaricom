@@ -519,7 +519,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                       });
                     }} />
                 </TableCell>
-                <TableCell data-label="Name">{m.display_name || "—"}{m.is_owner ? " 👑 Owner" : teamRoleLabel(m.role) ? ` (${teamRoleLabel(m.role)})` : ""}</TableCell>
+                <TableCell data-label="Name">{m.display_name || "—"}{m.is_owner ? <> <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" style={{ verticalAlign: "-2px" }}><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z" /><path d="M5 21h14" /></svg><span className="sr-only">Owner</span></span></> : teamRoleLabel(m.role) ? <> <Badge variant="muted">{teamRoleLabel(m.role)}</Badge></> : ""}</TableCell>
                 <TableCell data-label="Email">{m.email || "—"}</TableCell>
                 <TableCell data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></TableCell>
                 <TableCell data-label="Tier">
