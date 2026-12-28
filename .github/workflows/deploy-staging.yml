@@ -191,3 +191,80 @@ jobs:
             if ! echo "$secret_names" | grep -q "\"$k\""; then echo "worker secret missing: $k"; exit 1; fi
           done
           echo "worker secrets: all present"
+
+  deploy-personal:
+    # Fase 2C-2: website pribadi staging, EmDash saja.
+    # Environment personal-staging; secret kosong = merah jujur
+    # sebelum deploy, SDQ staging job di atas tidak terpengaruh.
+    runs-on: ubuntu-latest
+    environment: personal-staging
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - name: Validate required secrets (personal)
+        env:
+          EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
+          EMDASH_ENCRYPTION_KEY: ${{ secrets.EMDASH_ENCRYPTION_KEY }}
+          EMDASH_PREVIEW_SECRET: ${{ secrets.EMDASH_PREVIEW_SECRET }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          missing=0
+          for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID EMDASH_AUTH_SECRET EMDASH_ENCRYPTION_KEY EMDASH_PREVIEW_SECRET EMDASH_OAUTH_GOOGLE_CLIENT_ID EMDASH_OAUTH_GOOGLE_CLIENT_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY; do
+            if [ -z "${!k}" ]; then echo "missing required secret: $k"; missing=1; fi
+          done
+          exit $missing
+      - name: Test suite
+        run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
+      - name: Typecheck + build (personal)
+        run: |
+          npm run typecheck
+          npm run build
+        env:
+          CLOUDFLARE_ENV: personal-staging
+          SITE_ENV: personal-staging
+      - name: Deploy Worker (personal)
+        env:
+          EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
+          EMDASH_ENCRYPTION_KEY: ${{ secrets.EMDASH_ENCRYPTION_KEY }}
+          EMDASH_PREVIEW_SECRET: ${{ secrets.EMDASH_PREVIEW_SECRET }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          trap 'rm -f /tmp/secrets-personal.json' EXIT
+          node -e '
+            const keys = ["EMDASH_AUTH_SECRET","EMDASH_ENCRYPTION_KEY","EMDASH_PREVIEW_SECRET",
+              "EMDASH_OAUTH_GOOGLE_CLIENT_ID","EMDASH_OAUTH_GOOGLE_CLIENT_SECRET",
+              "TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY"];
+            const out = {};
+            for (const k of keys) out[k] = process.env[k];
+            require("fs").writeFileSync("/tmp/secrets-personal.json", JSON.stringify(out));
+          '
+          npx wrangler deploy --env personal-staging --secrets-file /tmp/secrets-personal.json
+      - name: Verify personal surfaces
+        run: |
+          HOST=personal-dev.ilhamsafari.com
+          for path in / /id /contact /terms /_emdash/admin/login; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
+            echo "$path: $code"; [ "$code" = "200" ]
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/community/sdq")
+          echo "/community/sdq: $code"; [ "$code" = "404" ]
+          if curl -s "https://$HOST/" | grep -q "Self Dev Quest"; then
+            echo "brand SDQ bocor di homepage pribadi"; exit 1
+          fi
+          echo "personal surfaces ok, nol brand SDQ"

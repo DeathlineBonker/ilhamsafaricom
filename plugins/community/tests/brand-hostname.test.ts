@@ -73,3 +73,19 @@ describe("Fase 1C legal + short hrefs", () => {
       .toContain("shortenCommunityHrefs");
   });
 });
+
+describe("Fase 2C-2 personal deployment brand", () => {
+  test("personal staging env exists, SDQ staging route untouched", () => {
+    const wrangler = read("../../../wrangler.jsonc");
+    expect(wrangler).toContain('"personal-staging"');
+    expect(wrangler).toContain("personal-dev.ilhamsafari.com");
+    expect(wrangler).toContain("ilhamsafari-personal-staging");
+    expect(wrangler).toContain("sdq-dev.nulis.in");
+    expect(wrangler).toContain("dev.ilhamsafari.com");
+  });
+  test("personal build loads email-inbox only", () => {
+    const astro = read("../../../astro.config.mjs");
+    expect(astro).toContain("isPersonalDeployment");
+    expect(astro).toContain("? [emailInboxDescriptor]");
+  });
+});

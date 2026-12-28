@@ -52,6 +52,9 @@ function isSsoLandingPage(pathname: string): boolean {
 // origin renders may be stored.
 export const onRequest = defineMiddleware(async (context, next) => {
   const { pathname } = context.url;
+  // Fase 2C-2: hostname pribadi staging hanya permukaan website
+  // pribadi + locale; tidak ada viewer/intent komunitas di sini.
+  const isPersonalHost = context.url.hostname === "personal-dev.ilhamsafari.com";
   const user = (context.locals as { user?: { role?: number; disabled?: boolean } }).user;
   const secure = context.url.protocol === "https:";
   // EmDash territory gate: everything under /_emdash/ passes through
@@ -149,7 +152,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Community viewer: Better Auth session only. EmDash session
   // alone never fills it.
   if (
-    context.request.headers.get("cookie")?.includes("better-auth.")
+    !isPersonalHost
+    && context.request.headers.get("cookie")?.includes("better-auth.")
     && !pathname.startsWith("/api/auth/")
   ) {
     try {

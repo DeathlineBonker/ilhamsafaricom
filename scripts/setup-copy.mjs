@@ -123,21 +123,22 @@ function ensureResources(envName, slug, found, dryRun) {
  * then env.staging, then env.production. Values are replaced in
  * document order; any unexpected count aborts before writing.
  */
-function rewriteConfig(text, staging, production, args) {
+function rewriteConfig(text, staging, personal, production, args) {
 	const plan = [
 		// worker names: top-level (local default) + staging + production
-		[/^(\t+"name":\s*")[^"]+(")/gm, [staging.worker, staging.worker, production.worker]],
+		[/^(\t+"name":\s*")[^"]+(")/gm, [staging.worker, staging.worker, personal.worker, production.worker]],
 		// routes: community staging, website staging, community
 		// production (<nama>.<domain>), website apex, www alias
-		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, `${args.name}.${args.domain}`, args.domain, `www.${args.domain}`]],
-		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://${args.name}.${args.domain}`]],
-		[/("database_name":\s*")[^"]+(")/g, [staging.dbName, production.dbName]],
-		[/("database_id":\s*")[^"]+(")/g, [staging.dbId, production.dbId]],
-		[/("bucket_name":\s*")[^"]+(")/g, [staging.bucket, production.bucket]],
+		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, `personal-dev.${args.domain}`, `${args.name}.${args.domain}`, args.domain, `www.${args.domain}`]],
+		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://personal-dev.${args.domain}`, `https://${args.name}.${args.domain}`]],
+		[/("database_name":\s*")[^"]+(")/g, [staging.dbName, personal.dbName, production.dbName]],
+		[/("database_id":\s*")[^"]+(")/g, [staging.dbId, personal.dbId, production.dbId]],
+		[/("bucket_name":\s*")[^"]+(")/g, [staging.bucket, personal.bucket, production.bucket]],
 		[
 			/("binding":\s*"(?:SESSION|MCP_SSO_KV|SEARCH_CACHE_KV|OAUTH_KV)",\s*"id":\s*")[^"]+(")/g,
 			[
 				staging.kvIds.SESSION, staging.kvIds.MCP_SSO_KV, staging.kvIds.SEARCH_CACHE_KV, staging.kvIds.OAUTH_KV,
+				personal.kvIds.SESSION, personal.kvIds.SEARCH_CACHE_KV,
 				production.kvIds.SESSION, production.kvIds.MCP_SSO_KV, production.kvIds.SEARCH_CACHE_KV, production.kvIds.OAUTH_KV,
 			],
 		],
@@ -156,7 +157,7 @@ function rewriteConfig(text, staging, production, args) {
 	// if staging and production namespace IDs collide, shift
 	// production's block until it is disjoint.
 	const ids = [...out.matchAll(/"namespace_id":\s*"(\d+)"/g)].map((m) => m[1]);
-	if (ids.length !== 18) throw new Error(`expected 18 ratelimit namespaces, found ${ids.length}. Aborting.`);
+	if (ids.length !== 27) throw new Error(`expected 27 ratelimit namespaces, found ${ids.length}. Aborting.`);
 	const stagingIds = new Set(ids.slice(0, 8));
 	if (ids.slice(8).some((id) => stagingIds.has(id))) {
 		let shift = 100;
@@ -220,8 +221,10 @@ function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const found = args.dryRun ? { d1: new Map(), kv: new Map(), r2: new Set() } : existing();
 	const staging = ensureResources("staging", args.name, found, args.dryRun);
+	// Fase 2C-2: deployment pribadi staging, EmDash saja.
+	const personal = ensureResources("personal-staging", args.name.replace(/com$/, ""), found, args.dryRun);
 	const production = ensureResources("production", args.name, found, args.dryRun);
-	const next = rewriteConfig(readFileSync(WRANGLER, "utf8"), staging, production, args);
+	const next = rewriteConfig(readFileSync(WRANGLER, "utf8"), staging, personal, production, args);
 	if (args.dryRun) {
 		console.log("[dry-run] wrangler.jsonc would be rewritten with the names/IDs above; nothing written.");
 	} else {

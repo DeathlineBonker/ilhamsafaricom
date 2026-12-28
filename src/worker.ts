@@ -31,6 +31,18 @@ export { EmDashRoom, EmDashRoomSite, PluginBridge };
 export default class extends EmDashWorker {
 	override async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
+		// Fase 2C-2: deployment pribadi tidak melayani komunitas.
+		// Route komunitas/member/payment/MCP jujur 404 di rumah
+		// pribadi; permukaan EmDash/website lewat seperti biasa.
+		const deployment = (this.env as { DEPLOYMENT?: string }).DEPLOYMENT;
+		if (deployment === "personal" && (
+			url.pathname === "/community" || url.pathname.startsWith("/community/")
+			|| url.pathname.startsWith("/api/community/")
+			|| url.pathname.startsWith("/api/auth/")
+			|| url.pathname.startsWith("/pay/")
+			|| url.pathname.startsWith("/oauth/")
+			|| url.pathname.startsWith("/.well-known/oauth")
+		)) return new Response("Not found", { status: 404 });
 		// Manifest/favicon per hostname, one door in constants.
 		if (url.pathname === "/manifest.webmanifest"
 			|| url.pathname === "/manifest-community.webmanifest")

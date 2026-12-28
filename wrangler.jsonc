@@ -111,6 +111,58 @@
 				{ "binding": "OAUTH_KV", "id": "b4ac3034477b4421a5aa2e61c9c3dfb6" },
 			],
 		},
+		"personal-staging": {
+			// Fase 2C-2: website pribadi staging rumah sendiri.
+			// EmDash CMS saja, tanpa platform komunitas. Hostname
+			// sementara dulu; route dev.ilhamsafari.com pindah ke
+			// sini hanya sesudah bukti acceptance, rollback route
+			// kembali ke env staging. SDQ tidak disentuh.
+			"name": "ilhamsafari-personal-staging",
+			"routes": [
+				{ "pattern": "personal-dev.ilhamsafari.com", "custom_domain": true },
+			],
+			"workers_dev": false,
+			"durable_objects": {
+				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
+			},
+			"exports": {
+				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
+			},
+			"triggers": { "crons": ["* * * * *"] },
+			"vars": {
+				"DEPLOYMENT": "personal",
+				"BETTER_AUTH_URL": "https://personal-dev.ilhamsafari.com",
+			},
+			"cache": { "enabled": true },
+			"ratelimits": [
+				{ "name": "RL_WRITE", "namespace_id": "731201", "simple": { "limit": 30, "period": 60 } },
+				{ "name": "RL_LIKE", "namespace_id": "731202", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_UPLOAD", "namespace_id": "731203", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_SEARCH", "namespace_id": "731204", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_JOIN", "namespace_id": "731205", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_CHECK_ORDER", "namespace_id": "731206", "simple": { "limit": 6, "period": 60 } },
+				{ "name": "RL_CREATE_ORDER", "namespace_id": "731207", "simple": { "limit": 10, "period": 60 } },
+				{ "name": "RL_WEBHOOK", "namespace_id": "731208", "simple": { "limit": 60, "period": 60 } },
+				{ "name": "RL_ANALYTICS", "namespace_id": "731209", "simple": { "limit": 120, "period": 60 } },
+			],
+			"d1_databases": [
+				{
+					"binding": "DB",
+					"database_name": "ilhamsafari-personal-staging",
+					"database_id": "8039884c-fc35-4d4a-a844-e84b8cc7a49f",
+				},
+			],
+			"r2_buckets": [
+				{
+					"binding": "MEDIA",
+					"bucket_name": "ilhamsafari-personal-staging-media",
+				},
+			],
+			"kv_namespaces": [
+				{ "binding": "SESSION", "id": "48baf87905b3420d95211b672426c241" },
+				{ "binding": "SEARCH_CACHE_KV", "id": "aefa5b1253974d74bc9a4c0636873d25" },
+			],
+		},
 		"production": {
 			"name": "ilhamsafaricom-production",
 			// Community hostname first (canonical production origin,

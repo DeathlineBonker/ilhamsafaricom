@@ -1,5 +1,6 @@
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   COMMUNITY_PATH, COMMUNITY_PRODUCTION_HOSTNAME,
   COMMUNITY_STAGING_HOSTNAME, communityHostRoute, communityLinkBase,
@@ -108,5 +109,17 @@ describe("legacy website address (Fase 2B)", () => {
       `https://${COMMUNITY_STAGING_HOSTNAME}/community/sdq`,
       `https://${COMMUNITY_PRODUCTION_HOSTNAME}/community/sdq`,
     ]) expect(legacy(u)).toBeNull();
+  });
+});
+
+describe("Fase 2C-2 personal deployment routing", () => {
+  test("personal hostname is never a community hostname", () => {
+    expect(isCommunityHostname("personal-dev.ilhamsafari.com")).toBe(false);
+    expect(route("https://personal-dev.ilhamsafari.com/")).toBeNull();
+  });
+  test("worker 404s community routes on personal deployment", () => {
+    const worker = readFileSync(new URL("../../../src/worker.ts", import.meta.url), "utf8");
+    expect(worker).toContain('deployment === "personal"');
+    expect(worker).toContain('"/api/community/"');
   });
 });

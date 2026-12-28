@@ -333,3 +333,31 @@ TikTok test event codes or staging-specific IDs are filled. Verify
 domain ownership in Meta/TikTok/Google before relying on attribution,
 send test events, and have the privacy policy legally reviewed for
 your jurisdiction before production activation.
+
+## 9. Deployment pribadi staging (Fase 2C-2, 2026-12-28)
+
+Website pribadi staging punya rumah sendiri, EmDash CMS saja
+tanpa platform komunitas. SDQ staging/production tidak disentuh,
+data SDQ tidak di-reset.
+
+- Worker `ilhamsafari-personal-staging`, hostname sementara
+  `personal-dev.ilhamsafari.com`; route `dev.ilhamsafari.com`
+  pindah ke sini hanya sesudah acceptance, rollback route ke
+  Worker staging lama.
+- D1 `ilhamsafari-personal-staging`
+  (`8039884c-fc35-4d4a-a844-e84b8cc7a49f`), R2
+  `ilhamsafari-personal-staging-media`, KV SESSION
+  `48baf87905b3420d95211b672426c241`, SEARCH_CACHE_KV
+  `aefa5b1253974d74bc9a4c0636873d25`.
+- GitHub Environment `personal-staging` (id 32343713687).
+  Secret names: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
+  EMDASH_AUTH_SECRET, EMDASH_ENCRYPTION_KEY,
+  EMDASH_PREVIEW_SECRET, EMDASH_OAUTH_GOOGLE_CLIENT_ID,
+  EMDASH_OAUTH_GOOGLE_CLIENT_SECRET (client Google pribadi lama,
+  bukan proyek Self Dev Quest), TURNSTILE_SITE_KEY,
+  TURNSTILE_SECRET_KEY. Dipasang langsung lewat Chrome owner ke
+  environment secret, tidak lewat chat.
+- Build: `SITE_ENV=personal-staging`, deploy
+  `wrangler deploy --env personal-staging`. Plugin komunitas,
+  payment, analytics, mailketing, connected-apps tidak dimuat;
+  email-inbox tetap. Route komunitas/member/payment/MCP 404.
