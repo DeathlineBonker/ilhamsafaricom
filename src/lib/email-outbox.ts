@@ -36,6 +36,10 @@ export interface OutboxDb {
 
 export type EmailSendFn = (msg: {
   to: string; subject: string; html: string; text: string;
+  /** Row category + resolved sender (Pola C), when the outbox
+   *  configures senderForCategory. The pipeline passes the message
+   *  through to the transport hook, which honors fromEmail. */
+  category?: string; fromEmail?: string;
 }) => Promise<unknown>;
 
 export interface DrainResult {
@@ -126,7 +130,9 @@ export function emailLinkViolations(
   html: string, expectedOrigin?: string | null,
 ): string[] {
   const domain = siteConfig.domain.replace(/^www\./, "");
-  const canonical = new Set([domain, `www.${domain}`, `dev.${domain}`]);
+  const canonical = new Set([domain, `www.${domain}`, `dev.${domain}`,
+    siteConfig.community.stagingHostname,
+    siteConfig.community.productionHostname]);
   const norm = (host: string) => host.replace(/^www\./, "");
   let expectedHost = "";
   try {
@@ -322,6 +328,11 @@ export interface EmailOutboxConfig {
    *  (parked failed with the reason) instead of sent with dead
    *  relative / wrong-environment links. */
   expectedOrigin?: () => Promise<string | null>;
+  /** Sender per row category (Pola C: team@ mandatory, news@
+   *  broadcast). Set only by outboxes whose table has a category
+   *  column; the drain then selects it and forwards category +
+   *  fromEmail to the transport. */
+  senderForCategory?: (category: string) => string | undefined;
 }
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
@@ -439,7 +450,7 @@ export async function drainOutboxRows(
     await alertFailed(cfg, row, "stuck in sending; reclaimed as failed");
   }
   const rows = await db.prepare(
-    `SELECT id, ${recipient} AS recipient, subject, html, text, attempts, kind
+    `SELECT id, ${recipient} AS recipient, subject, html, text, attempts, kind${cfg.senderForCategory ? ", category" : ""}
        FROM ${table}
       WHERE ${scopeWhere(cfg)} AND status = 'pending' AND scheduled_at <= ?
       ORDER BY COALESCE(priority, 2) ASC, created_at ASC LIMIT ?`,
@@ -473,7 +484,9 @@ export async function drainOutboxRows(
     if (!claim.meta?.changes) continue;
     try {
       const result = await sendWithTimeout(
-        () => send({ to: row.recipient, subject: row.subject, html: row.html, text: row.text }),
+        () => send({ to: row.recipient, subject: row.subject, html: row.html, text: row.text,
+          category: row.category,
+          fromEmail: cfg.senderForCategory?.(row.category ?? "") }),
         sendTimeoutMs);
       await db.prepare(
         `UPDATE ${table}

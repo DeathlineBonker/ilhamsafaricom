@@ -7,6 +7,9 @@ import { bellNotifications } from "../../../../plugins/community/src/notificatio
 import { referralStats } from "../../../../plugins/community/src/referral";
 import { getPrefs } from "../../../../plugins/community/src/email";
 import { apiFail, apiOk } from "../../../lib/api";
+import {
+  isCommunityHostname, shortPath,
+} from "../../../../plugins/community/src/constants";
 
 export const prerender = false;
 
@@ -28,7 +31,11 @@ export const GET: APIRoute = async ({ locals, url }) => {
       // (icon tile, actor photo, time, day group) — same fields the
       // page rows carry, no second bell shape.
       return json({ items: items.map((n) => ({
-        id: n.id, kind: n.kind, href: n.href, actor_name: n.actor_name,
+        id: n.id, kind: n.kind,
+        // Pola C: bell hrefs are short on the community hostname;
+        // the stored long path stays correct on the website host.
+        href: isCommunityHostname(url.hostname) ? shortPath(n.href) : n.href,
+        actor_name: n.actor_name,
         actor_avatar_url: n.actor_avatar_url, actor_count: n.actor_count,
         text: n.text, read_at: n.read_at, created_at: n.created_at })) });
     } catch { return fail("Could not load notifications. Try again.", 500); }

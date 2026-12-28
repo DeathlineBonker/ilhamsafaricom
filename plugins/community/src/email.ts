@@ -5,7 +5,12 @@ import { dateTime, escapeHtml, fullDateTime, sha256, validTimeZone } from "../..
 // has no toggle. Mailketing sends ONE recipient per API call, so
 // every email is enqueued and drained by the cron hook.
 import { siteConfig } from "../../../site.config";
-import { COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH } from "./constants";
+import {
+  COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH,
+  COMMUNITY_PRODUCTION_HOSTNAME, COMMUNITY_STAGING_HOSTNAME,
+  communityAbsoluteUrl, communityOriginFor, shortenCommunityHrefs,
+} from "./constants";
+import { senderForCategory } from "../../mailketing/src/door";
 import { getDb, getLevelConfig } from "./store";
 import { effectiveTierSql } from "./schema";
 import { TIER_LABELS, effectiveGateAllows, gateForResource, levelForPoints, renderWelcomeMessage, type TierSlot } from "./rules";
@@ -105,14 +110,20 @@ const randomToken = () =>
 const nowIso = () => new Date().toISOString();
 
 /** Canonical email origins for THIS copy: the configured domain,
- *  its www, and the staging dev subdomain — https only. A request
- *  from any other host never becomes the domain of future email
- *  links and never writes the DB. When BETTER_AUTH_URL pins the
- *  environment origin, only that origin is accepted from requests
- *  (production cannot adopt the staging origin or vice versa). */
+ *  its www, the staging dev subdomain, and BOTH community
+ *  hostnames (Pola C: BETTER_AUTH_URL pins sdq/sdq-dev, so those
+ *  origins must be canonical or the pin is silently ignored and
+ *  email links fall back to the personal domain) — https only. A
+ *  request from any other host never becomes the domain of future
+ *  email links and never writes the DB. When BETTER_AUTH_URL pins
+ *  the environment origin, only that origin is accepted from
+ *  requests (production cannot adopt the staging origin or vice
+ *  versa). */
 export function canonicalOrigins(): string[] {
   const d = siteConfig.domain.replace(/^www\./, "");
-  return [`https://${d}`, `https://www.${d}`, `https://dev.${d}`];
+  return [`https://${d}`, `https://www.${d}`, `https://dev.${d}`,
+    `https://${COMMUNITY_STAGING_HOSTNAME}`,
+    `https://${COMMUNITY_PRODUCTION_HOSTNAME}`];
 }
 async function environmentOrigin(): Promise<string | null> {
   try {
@@ -140,7 +151,9 @@ export async function resolveOrigin(origin?: string): Promise<string> {
   const stored = (row?.site_origin ?? "").trim().replace(/\/$/, "");
   if (stored && canonicalOrigins().includes(stored)
       && (!pinned || stored === pinned)) return stored;
-  return pinned ?? `https://${siteConfig.domain.replace(/^www\./, "")}`;
+  // No pin (local/dev): the production community origin, never the
+  // personal domain (Pola C).
+  return pinned ?? `https://${COMMUNITY_PRODUCTION_HOSTNAME}`;
 }
 
 /** THE one brand reader (media contract 2026-12-22): community
@@ -330,8 +343,13 @@ function paragraphHtml(text: string): string {
 
 export function renderEmail(content: EmailContent, origin: string, unsubscribeUrl: string | null, brand: string = COMMUNITY_NAME, brandLogo = "", accentColor = "") {
   const subject = cleanEmailSubject(content.subject);
-  const cta = /^https?:\/\//i.test(content.ctaPath)
-    ? content.ctaPath : `${origin}${content.ctaPath}`;
+  // Pola C: every link this render emits is a short link on the
+  // community hostname of this environment, whatever origin or
+  // long path the producer handed in.
+  const home = communityOriginFor(origin);
+  const cta = communityAbsoluteUrl(content.ctaPath, origin);
+  const unsub = unsubscribeUrl
+    ? communityAbsoluteUrl(unsubscribeUrl, origin) : null;
   const firstName = (content.recipientName ?? "").trim().split(/\s+/)[0] ?? "";
   // Heading never repeats the subject verbatim: when a producer
   // passes the same line for both, the heading becomes the
@@ -346,7 +364,8 @@ export function renderEmail(content: EmailContent, origin: string, unsubscribeUr
   const paragraphs = content.body.split(/\n{2,}/).filter(Boolean);
   const pt = content.bodyPt ? parsePortableText(content.bodyPt) : null;
   const richHtml = pt?.length
-    ? renderPortableEmailHtml(truncatePortable(pt, 2000), origin)
+    ? shortenCommunityHrefs(
+        renderPortableEmailHtml(truncatePortable(pt, 2000), home))
     : "";
   const introHtml = content.intro
     ? `<p style="font-size:14px;line-height:1.6;color:#5e5953;margin:0 0 14px">${paragraphHtml(content.intro)}</p>`
@@ -356,7 +375,7 @@ export function renderEmail(content: EmailContent, origin: string, unsubscribeUr
     : "";
   const linksHtml = (content.links ?? [])
     .filter((l) => /^https?:\/\//i.test(l.url) && l.label.trim())
-    .map((l) => `<p style="font-size:16px;line-height:1.6;margin:0 0 10px"><a href="${escapeHtml(l.url)}" style="color:#3f5244;text-decoration:underline">${escapeHtml(l.label)}</a></p>`)
+    .map((l) => `<p style="font-size:16px;line-height:1.6;margin:0 0 10px"><a href="${escapeHtml(communityAbsoluteUrl(l.url, origin))}" style="color:#3f5244;text-decoration:underline">${escapeHtml(l.label)}</a></p>`)
     .join("");
   const bodyHtml = greetingHtml + introHtml + (content.bodyHtml || richHtml || paragraphs
     .map((p) => `<p style="font-size:16px;line-height:1.6;margin:0 0 14px">${paragraphHtml(p)}</p>`).join(""))
@@ -365,22 +384,22 @@ export function renderEmail(content: EmailContent, origin: string, unsubscribeUr
     ?? content.body.replace(/\s+/g, " ").trim().slice(0, 120)
     ?? subject;
   const html = renderEmailTemplate({
-    brand, brandLogo: absoluteBrandUrl(brandLogo, origin) || undefined,
-    brandUrl: `${origin}${COMMUNITY_PATH}`,
+    brand, brandLogo: absoluteBrandUrl(brandLogo, home) || undefined,
+    brandUrl: `${home}/`,
     accentColor: accentColor || undefined,
     heading, preheader: preheader || subject, bodyHtml,
     ctaLabel: content.ctaLabel, ctaUrl: cta,
     footerReason: content.footerReason
       ?? `You receive this because you are a member of ${brand}.`,
-    unsubscribeUrl,
+    unsubscribeUrl: unsub,
   });
   const textLinks = (content.links ?? [])
     .filter((l) => /^https?:\/\//i.test(l.url) && l.label.trim())
-    .map((l) => `${l.label}: ${l.url}`).join("\n");
+    .map((l) => `${l.label}: ${communityAbsoluteUrl(l.url, origin)}`).join("\n");
   const text = `${heading}\n\n${greeting ? `${greeting}\n\n` : ""}${content.intro ? `${content.intro}\n\n` : ""}${content.body}` +
     (textLinks ? `\n\n${textLinks}` : "") +
     `\n\n${content.ctaLabel}: ${cta}` +
-    (unsubscribeUrl ? `\n\nUnsubscribe: ${unsubscribeUrl}` : "");
+    (unsub ? `\n\nUnsubscribe: ${unsub}` : "");
   return { subject, html, text };
 }
 
@@ -394,7 +413,11 @@ const communityOutbox = (): EmailOutboxConfig => ({
   relevantOldWhere: "category = 'transactional'",
   onFailed: alertOutboxFailed,
   // Drain-time link guard expects this environment's origin.
-  expectedOrigin: () => resolveOrigin(),
+  expectedOrigin: async () => communityOriginFor(await resolveOrigin()),
+  // Pola C sender per category: team@ mandatory/summary, news@
+  // broadcast (door.ts owns the mapping, config owns addresses).
+  senderForCategory: (category) =>
+    senderForCategory(category) ?? siteConfig.community.supportEmail,
 });
 
 /** Stopped addresses (lowercased) among `emails`; empty when the
@@ -498,7 +521,7 @@ export async function enqueueEmails(opts: {
       // the link in the member's last summary/broadcast.
       const token = opts.transactional ? "" : (await ensurePrefs(r.user_id)).token;
       const unsub = opts.transactional ? null
-        : `${origin}${COMMUNITY_PATH}/unsubscribe?token=${token}&category=${opts.category}`;
+        : `${communityOriginFor(origin)}/unsubscribe?token=${token}&category=${opts.category}`;
       const rendered = renderEmail(
         { ...opts.content, recipientName: opts.content.recipientName ?? names.get(r.user_id) },
         origin, unsub, brand, brandInfo.logo, brandInfo.accent);
@@ -1062,9 +1085,9 @@ export async function sweepDailySummary(now = new Date()): Promise<number> {
         ? `${head} — “${item.title}”` : head;
     };
     const hrefOf = (href: string): string =>
-      href.startsWith("/") ? `${origin}${href}`
-      : /^https:\/\//i.test(href) ? href
-      : `${origin}${COMMUNITY_PATH}/notifications`;
+      href.startsWith("/") || /^https:\/\//i.test(href)
+        ? communityAbsoluteUrl(href, origin)
+        : `${communityOriginFor(origin)}/notifications`;
     const rowsHtml = items.map((item) =>
       `<tr><td style="padding:10px 0;border-bottom:1px solid #e3ddd3">` +
       `<a href="${escapeHtml(hrefOf(item.href))}" style="color:#1c1a18;text-decoration:underline;font-size:16px;line-height:1.5">${escapeHtml(label(item))}</a>` +
@@ -1072,7 +1095,7 @@ export async function sweepDailySummary(now = new Date()): Promise<number> {
       `</td></tr>`).join("");
     const remainder = total - items.length;
     const remainderHtml = remainder > 0
-      ? `<p style="font-size:15px;line-height:1.6;margin:14px 0 0">…and ${remainder} more update${remainder === 1 ? "" : "s"} waiting in <a href="${escapeHtml(`${origin}${COMMUNITY_PATH}/notifications`)}" style="color:#3f5244;text-decoration:underline">your notifications</a>.</p>`
+      ? `<p style="font-size:15px;line-height:1.6;margin:14px 0 0">…and ${remainder} more update${remainder === 1 ? "" : "s"} waiting in <a href="${escapeHtml(`${communityOriginFor(origin)}/notifications`)}" style="color:#3f5244;text-decoration:underline">your notifications</a>.</p>`
       : "";
     const lines = items.map((item) => `• ${label(item)} (${dateTime(item.created_at)})\n  ${hrefOf(item.href)}`);
     if (remainder > 0)

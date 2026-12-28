@@ -22,6 +22,28 @@ export interface SiteEmailMessage {
   subject: string;
   text: string;
   html?: string;
+  /** Explicit sender; wins over the category mapping below. The
+   *  EmDash pipeline passes the message object through to the
+   *  email:deliver hook, where the mailer honors fromEmail. */
+  fromEmail?: string;
+  /** Outbox category (transactional/daily_summary/announcements);
+   *  picks the sender when fromEmail is absent. */
+  category?: string;
+}
+
+/** Pola C sender door: broadcast (announcements) sends from the
+ *  broadcast address so its reputation never drags mandatory mail;
+ *  mandatory/summary send from the team address. Both live in
+ *  site.config (one owner). No category = no opinion: the saved
+ *  plugin sender / config default applies. */
+export function senderForCategory(
+  category?: string | null,
+): string | undefined {
+  if (category === "announcements")
+    return siteConfig.community.broadcastEmail;
+  if (category === "transactional" || category === "daily_summary")
+    return siteConfig.community.supportEmail;
+  return undefined;
 }
 
 /** Consume-once provider messageId seam for pipeline senders,
@@ -65,7 +87,12 @@ export async function sendSiteEmail(
   // Sanitize once at this door so the subject the pipeline delivers
   // is byte-identical to the one takeLastDeliveryMessageId matches
   // on; the mailer sanitizes again as the final gate (idempotent).
-  const cleanMessage: SiteEmailMessage = { ...message, subject: sanitizeSubject(message.subject) };
+  const chosenFromEmail = message.fromEmail?.trim()
+    || senderForCategory(message.category);
+  const cleanMessage: SiteEmailMessage = {
+    ...message, subject: sanitizeSubject(message.subject),
+    ...(chosenFromEmail ? { fromEmail: chosenFromEmail } : {}),
+  };
   const pipeline = (locals as { emdash?: { email?: EmailPipelineLike | null } } | null | undefined)
     ?.emdash?.email;
   if (pipeline && typeof pipeline.send === "function") {
@@ -94,11 +121,15 @@ export async function sendSiteEmail(
     getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.fromEmail),
     getPluginSetting(PLUGIN_ID, SETTINGS_KEYS.fromName),
   ]);
-  if (typeof apiToken !== "string" || !apiToken.trim() || typeof fromEmail !== "string" || !fromEmail.trim()) {
+  if (typeof apiToken !== "string" || !apiToken.trim()) {
     throw new SiteEmailNotConfiguredError(
-      "Mailketing is not configured. Set the API token and from email in the Mailketing dashboard in the admin.",
+      "Mailketing is not configured. Set the API token in the Mailketing dashboard in the admin.",
     );
   }
+  // Sender default from config (Pola C): an empty saved from-email
+  // never blocks sending while site.config names the sender.
+  const savedFromEmail = typeof fromEmail === "string" && fromEmail.trim()
+    ? fromEmail : siteConfig.mailFromEmail;
   // One sender identity (acceptance 13): the community brand name
   // members recognize wins when it can be read; the saved plugin
   // from-name and the site.config default are fallbacks only. The
@@ -110,7 +141,7 @@ export async function sendSiteEmail(
     .catch(() => "");
   const result = await sendViaMailketing(cleanMessage, {
     apiToken,
-    defaultFromEmail: fromEmail,
+    defaultFromEmail: cleanMessage.fromEmail ?? savedFromEmail,
     defaultFromName: brandName.trim()
       || (typeof fromName === "string" && fromName.trim() ? fromName : siteConfig.mailFromName),
   });
