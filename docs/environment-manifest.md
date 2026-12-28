@@ -340,10 +340,9 @@ Website pribadi staging punya rumah sendiri, EmDash CMS saja
 tanpa platform komunitas. SDQ staging/production tidak disentuh,
 data SDQ tidak di-reset.
 
-- Worker `ilhamsafari-personal-staging`, hostname sementara
-  `personal-dev.ilhamsafari.com`; route `dev.ilhamsafari.com`
-  pindah ke sini hanya sesudah acceptance, rollback route ke
-  Worker staging lama.
+- Worker `ilhamsafari-personal-staging`, hostname staging
+  pribadi satu-satunya `dev.ilhamsafari.com` (cutover
+  2026-12-28, hostname sementara dihapus).
 - D1 `ilhamsafari-personal-staging`
   (`8039884c-fc35-4d4a-a844-e84b8cc7a49f`), R2
   `ilhamsafari-personal-staging-media`, KV SESSION

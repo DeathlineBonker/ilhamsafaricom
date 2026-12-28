@@ -257,7 +257,7 @@ jobs:
           npx wrangler deploy --env=personal-staging --secrets-file /tmp/secrets-personal.json
       - name: Verify personal surfaces
         run: |
-          HOST=personal-dev.ilhamsafari.com
+          HOST=dev.ilhamsafari.com
           for path in / /contact /terms; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
             echo "$path: $code"; [ "$code" = "200" ]

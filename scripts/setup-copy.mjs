@@ -129,8 +129,8 @@ function rewriteConfig(text, staging, personal, production, args) {
 		[/^(\t+"name":\s*")[^"]+(")/gm, [staging.worker, staging.worker, personal.worker, production.worker]],
 		// routes: community staging, website staging, community
 		// production (<nama>.<domain>), website apex, www alias
-		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, `personal-dev.${args.domain}`, `${args.name}.${args.domain}`, args.domain, `www.${args.domain}`]],
-		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://personal-dev.${args.domain}`, `https://${args.name}.${args.domain}`]],
+		[/("pattern":\s*")[^"]+(")/g, [args.stagingDomain, `dev.${args.domain}`, `${args.name}.${args.domain}`, args.domain, `www.${args.domain}`]],
+		[/("BETTER_AUTH_URL":\s*")[^"]+(")/g, [`https://${args.stagingDomain}`, `https://dev.${args.domain}`, `https://${args.name}.${args.domain}`]],
 		[/("database_name":\s*")[^"]+(")/g, [staging.dbName, personal.dbName, production.dbName]],
 		[/("database_id":\s*")[^"]+(")/g, [staging.dbId, personal.dbId, production.dbId]],
 		[/("bucket_name":\s*")[^"]+(")/g, [staging.bucket, personal.bucket, production.bucket]],

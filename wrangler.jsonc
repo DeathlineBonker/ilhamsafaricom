@@ -50,7 +50,6 @@
 			// the transition. Rollback = drop the first route.
 			"routes": [
 				{ "pattern": "sdq-dev.nulis.in", "custom_domain": true },
-				{ "pattern": "dev.ilhamsafari.com", "custom_domain": true },
 			],
 			"workers_dev": false,
 			// env blocks do not inherit durable_objects/exports/triggers:
@@ -114,12 +113,11 @@
 		"personal-staging": {
 			// Fase 2C-2: website pribadi staging rumah sendiri.
 			// EmDash CMS saja, tanpa platform komunitas. Hostname
-			// sementara dulu; route dev.ilhamsafari.com pindah ke
-			// sini hanya sesudah bukti acceptance, rollback route
-			// kembali ke env staging. SDQ tidak disentuh.
+			// dev.ilhamsafari.com satu-satunya hostname staging
+			// pribadi (Henry 2026-12-28). SDQ tidak disentuh.
 			"name": "ilhamsafari-personal-staging",
 			"routes": [
-				{ "pattern": "personal-dev.ilhamsafari.com", "custom_domain": true },
+				{ "pattern": "dev.ilhamsafari.com", "custom_domain": true },
 			],
 			"workers_dev": false,
 			"durable_objects": {
@@ -131,7 +129,7 @@
 			"triggers": { "crons": ["* * * * *"] },
 			"vars": {
 				"DEPLOYMENT": "personal",
-				"BETTER_AUTH_URL": "https://personal-dev.ilhamsafari.com",
+				"BETTER_AUTH_URL": "https://dev.ilhamsafari.com",
 			},
 			"cache": { "enabled": true },
 			"ratelimits": [

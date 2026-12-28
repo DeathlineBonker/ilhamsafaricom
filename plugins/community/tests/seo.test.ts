@@ -439,7 +439,7 @@ describe("brand hostname seo (Fase 1B)", () => {
 
 describe("Fase 2C-2 personal deployment seo", () => {
   test("personal manifest is website brand, never SDQ", () => {
-    const manifest = JSON.parse(manifestForHostname("personal-dev.ilhamsafari.com"));
+    const manifest = JSON.parse(manifestForHostname("dev.ilhamsafari.com"));
     expect(manifest.name).toBe("Ilham Safari");
     expect(JSON.stringify(manifest)).not.toContain("Self Dev Quest");
   });
