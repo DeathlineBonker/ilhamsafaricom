@@ -91,6 +91,14 @@ describe("Fase 2C-2 personal deployment brand", () => {
     expect(read("../../../src/layouts/Base.astro")).toContain("communityDoorHref");
     expect(read("../../../src/components/HomeFunnel.astro"))
       .toContain("communityUrlForWebsiteHostname(Astro.url.hostname)");
+    for (const f of ["../../../src/components/PostArticle.astro",
+      "../../../src/pages/llms.txt.ts",
+      "../../../src/pages/sitemap.xml.ts"]) {
+      const src = read(f);
+      expect(src).toContain("communityUrlForWebsiteHostname");
+      expect(src).not.toContain("href={COMMUNITY_PATH}");
+      expect(src).not.toContain("${url.origin}${COMMUNITY_PATH}/");
+    }
     const workflow = read("../../../.github/workflows/deploy-staging.yml");
     expect(workflow).toContain("<title>ILHAMSAFARI</title>");
     expect(workflow).not.toContain("nol brand SDQ");
