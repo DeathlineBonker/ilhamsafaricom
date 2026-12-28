@@ -97,8 +97,12 @@ describe("S2 one sign-in door sweep", () => {
     // not) — the gate modal is no longer the only door.
     const catalog = src("src/pages/community/[slug]/classroom/index.astro");
     expect(catalog).not.toContain("GateModal");
+    // Pola A: Quests carries no sign-in door of its own either —
+    // the per-quest Join CTA duplicated the shell; header
+    // (desktop) / sticky bar (phone) personaHref below routes
+    // anon to sign-in with returnTo back to /quests.
     expect(src("src/pages/community/[slug]/quests.astro"))
-      .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}");
+      .not.toContain("/sign-in?returnTo=");
     // Pola A: About carries no Join/sign-in door of its own —
     // banner first, H1 and text below it, and the layout header
     // (desktop) / sticky bar (phone) routes anon to sign-in via
