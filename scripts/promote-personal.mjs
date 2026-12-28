@@ -87,27 +87,37 @@ console.log(`promote ${src.db} -> ${dst.db}`);
 
 // 1. Periksa dulu: bisa baca staging, skema cocok. Gagal di
 // sini = berhenti sebelum menulis apa pun.
-const tableNames = (db, env) =>
+const tableRows = (db, env) =>
   query(db, env,
-    "SELECT name FROM sqlite_master WHERE type='table'")
-    .map((r) => r.name);
-const srcTables = tableNames(src.db, SRC_ENV);
-const dstTables = new Set(tableNames(dst.db, DST_ENV));
+    "SELECT name, sql FROM sqlite_master WHERE type='table'");
+const srcTableRows = tableRows(src.db, SRC_ENV);
+const srcTables = srcTableRows.map((r) => r.name);
+const dstTables = new Set(tableRows(dst.db, DST_ENV).map((r) => r.name));
 const tables = srcTables.filter(isContentTable).sort(
   (a, b) => rank(a) - rank(b) || a.localeCompare(b),
 );
 if (!tables.includes("ec_pages"))
   throw new Error("ec_pages tidak ada di staging pribadi");
-for (const t of tables)
-  if (!dstTables.has(t))
-    throw new Error(`tabel ${t} ada di staging, tidak ada di production`);
+// Tabel isi yang belum ada di production dibuat persis dari
+// DDL staging (mis. content_taxonomies di database baru).
+const missingDdl = [];
+for (const t of tables) {
+  if (dstTables.has(t)) continue;
+  const ddl = srcTableRows.find((r) => r.name === t)?.sql;
+  if (!ddl) throw new Error(`DDL tabel ${t} tidak terbaca dari staging`);
+  missingDdl.push(ddl + ";");
+  const indexes = query(src.db, SRC_ENV,
+    `SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=${literal(t)} AND sql IS NOT NULL`);
+  for (const i of indexes) missingDdl.push(i.sql + ";");
+  console.log(`tabel ${t} belum ada di production, dibuat dari DDL staging`);
+}
 
 const columns = (db, env, t) =>
   query(db, env, `PRAGMA table_info(${q(t)})`).map((r) => r.name);
 const plan = [];
 for (const t of tables) {
   const cols = columns(src.db, SRC_ENV, t);
-  const dstCols = columns(dst.db, DST_ENV, t);
+  const dstCols = dstTables.has(t) ? columns(dst.db, DST_ENV, t) : cols;
   if (JSON.stringify(cols) !== JSON.stringify(dstCols))
     throw new Error(`skema ${t} beda staging vs production`);
   const rows = query(src.db, SRC_ENV, `SELECT * FROM ${q(t)}`);
@@ -179,7 +189,7 @@ console.log(`media tersalin: ${copied} objek`);
 
 // 4. Cermin tabel dalam satu file SQL: hapus isi tujuan,
 // sisip isi sumber persis.
-const lines = ["PRAGMA foreign_keys=OFF;"];
+const lines = ["PRAGMA foreign_keys=OFF;", ...missingDdl];
 for (const p of plan) lines.push(`DELETE FROM ${q(p.table)};`);
 if (optionsPlan)
   lines.push("DELETE FROM options WHERE name LIKE 'site:%';");
