@@ -103,12 +103,17 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(tabs).toEqual(new Set(["invite", "notifications", "membership"]));
     const openers = new Set([...layout.matchAll(/data-settings-open="([^"]+)"/g)]
       .map((m) => m[1]));
-    expect(openers.has("invite")).toBe(true);
+    // Pola A: the layout menu opens Settings only — the one
+    // Invite opener is Members INVITE (asserted below), never a
+    // second layout/rail/menu door.
+    expect(openers.has("invite")).toBe(false);
+    expect(openers).toEqual(new Set(["notifications"]));
     // Role labels exist (wording free): settings, leave, change plan.
     for (const label of [/settings/i, /leave group/i, /change plan/i])
       expect(label.test(layout)).toBe(true);
     // Members INVITE opens the same modal (Skool one component)
     expect(/data-settings-open="invite"/.test(members)).toBe(true);
+    expect(members.match(/data-settings-open="invite"/g)).toHaveLength(1);
     expect(members).not.toContain("data-invite");
   });
 

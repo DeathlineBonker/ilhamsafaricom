@@ -99,8 +99,19 @@ describe("S2 one sign-in door sweep", () => {
     expect(catalog).not.toContain("GateModal");
     expect(src("src/pages/community/[slug]/quests.astro"))
       .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/quests`)}");
-    expect(src("src/pages/community/[slug]/about.astro"))
-      .toContain("user ? `${COMMUNITY_PATH}/join` : `${COMMUNITY_PATH}/sign-in?returnTo=");
+    // Pola A: About carries no Join/sign-in door of its own —
+    // banner first, H1 and text below it, and the layout header
+    // (desktop) / sticky bar (phone) routes anon to sign-in via
+    // personaHref while signed-in non-members go via /join.
+    const about = src("src/pages/community/[slug]/about.astro");
+    expect(about).not.toContain("`${COMMUNITY_PATH}/join`");
+    expect(about).not.toContain("`${COMMUNITY_PATH}/sign-in");
+    expect(about.indexOf('class="about-cover"')).toBeGreaterThan(-1);
+    expect(about.indexOf('class="about-cover"'))
+      .toBeLessThan(about.indexOf("<h1>"));
+    const layout = src("src/layouts/CommunityLayout.astro");
+    expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
+    expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
     expect(src("src/pages/community/[slug]/leaderboard.astro"))
       .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`} data-astro-reload>Sign in</a>");
     const plans = src("src/pages/community/[slug]/plans.astro");
