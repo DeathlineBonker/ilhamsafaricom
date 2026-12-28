@@ -135,3 +135,14 @@ describe("Pola B shell komunitas", () => {
     expect(notFound).toContain('href="/sign-in"');
   });
 });
+
+describe("label website tanpa Back to", () => {
+  test("menu akun dan sign-in label domain saja", () => {
+    const layout = read("../../../src/layouts/CommunityLayout.astro");
+    expect(layout).toContain(">{siteConfig.domain}</a>");
+    expect(layout).not.toContain("Back to {siteConfig.domain}");
+    const card = read("../../../src/components/community/AuthCard.astro");
+    expect(card).toContain("label={siteConfig.domain}");
+    expect(card).not.toContain("Back to ${");
+  });
+});

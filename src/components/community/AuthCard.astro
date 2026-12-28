@@ -31,7 +31,7 @@ const onCommunityHost = isCommunityHostname(Astro.url.hostname);
 const callbackURL = onCommunityHost ? "/sign-in" : `${COMMUNITY_PATH}/sign-in`;
 ---
 <Base analyticsZone="auth" analyticsSurface="auth" title={community.name} description={community.tagline || community.description} image={community.cover_url || undefined} favicon="community" chrome={false} robots="noindex, nofollow">
-  <p class="auth__back"><BackButton href="/" label={`Back to ${onCommunityHost ? community.name : siteConfig.domain}`} /></p>
+  <p class="auth__back"><BackButton href="/" label={siteConfig.domain} /></p>
   <section class="auth" style={brandStyleVars(community.accent_color)}>
     <div class="auth__card">
       {community.cover_url && <img class="auth__cover" src={community.cover_url} alt="" width="800" height="450" onerror="this.remove()" />}
