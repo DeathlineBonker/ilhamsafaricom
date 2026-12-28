@@ -258,7 +258,7 @@ jobs:
       - name: Verify personal surfaces
         run: |
           HOST=personal-dev.ilhamsafari.com
-          for path in / /contact /terms /_emdash/admin/login; do
+          for path in / /contact /terms; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path")
             echo "$path: $code"; [ "$code" = "200" ]
           done
@@ -267,6 +267,10 @@ jobs:
           # Indonesian device.
           code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept-Language: id-ID' "https://$HOST/id")
           echo "/id (id-ID): $code"; [ "$code" = "200" ]
+          # Fresh personal deployment: admin login redirects to the
+          # first-admin setup wizard until Henry completes it.
+          code=$(curl -s -L -o /dev/null -w '%{http_code}' "https://$HOST/_emdash/admin/login")
+          echo "/_emdash/admin/login (follow): $code"; [ "$code" = "200" ]
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/community/sdq")
           echo "/community/sdq: $code"; [ "$code" = "404" ]
           if curl -s "https://$HOST/" | grep -q "Self Dev Quest"; then
