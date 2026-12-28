@@ -59,6 +59,9 @@ describe("S2 one sign-in door sweep", () => {
     // LT-08: header door carries a visible Sign in label, not icon-only.
     expect(layout).toContain("<span>Sign in</span>");
     expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
+    expect(layout).toContain('class="cm__upgrade cm__upgrade--join"');
+    expect(layout).not.toContain("cm__head-cta");
+    expect(layout).toContain("(!rail || hideRailMobile)");
     // H1 labels: rail + join-bar = joinLabel (Join free only when
     // joining is actually free, else honest price), REJOIN kept.
     expect(layout).toContain('hasLeft ? "Rejoin" : joinLabel');
@@ -97,15 +100,15 @@ describe("S2 one sign-in door sweep", () => {
     // not) — the gate modal is no longer the only door.
     const catalog = src("src/pages/community/[slug]/classroom/index.astro");
     expect(catalog).not.toContain("GateModal");
-    // Pola A: Quests carries no sign-in door of its own either —
-    // the per-quest Join CTA duplicated the shell; header
-    // (desktop) / sticky bar (phone) personaHref below routes
+    // Quests carries no sign-in door of its own either —
+    // the per-quest Join CTA duplicated the shell; rail Join /
+    // sticky bar (phone, no-rail tabs) personaHref below routes
     // anon to sign-in with returnTo back to /quests.
     expect(src("src/pages/community/[slug]/quests.astro"))
       .not.toContain("/sign-in?returnTo=");
-    // Pola A: About carries no Join/sign-in door of its own —
-    // banner first, H1 and text below it, and the layout header
-    // (desktop) / sticky bar (phone) routes anon to sign-in via
+    // About carries no Join/sign-in door of its own —
+    // banner first, H1 and text below it, and the layout rail
+    // Join routes anon to sign-in via
     // personaHref while signed-in non-members go via /join.
     const about = src("src/pages/community/[slug]/about.astro");
     expect(about).not.toContain("`${COMMUNITY_PATH}/join`");
@@ -116,6 +119,9 @@ describe("S2 one sign-in door sweep", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
     expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
     expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
+    expect(layout).toContain('class="cm__upgrade cm__upgrade--join"');
+    expect(layout).not.toContain("cm__head-cta");
+    expect(layout).toContain("(!rail || hideRailMobile)");
     expect(src("src/pages/community/[slug]/leaderboard.astro"))
       .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`} data-astro-reload>Sign in</a>");
     const plans = src("src/pages/community/[slug]/plans.astro");
