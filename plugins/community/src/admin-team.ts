@@ -7,7 +7,7 @@ import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { can, canRoleNumber, capabilityActorFromLegacy, isOwnerPerson } from "./capability";
 import { membershipRoleNumber, membershipStaffPersonIds } from "./identity";
 import { currentOwnerId, getDb, logAdmin } from "./store";
-import { communityLinksJson, levelConfigJson } from "./rules";
+import { communityLinksJson, levelConfigJson, parseAboutMedia, serializeAboutMedia } from "./rules";
 import { emailForUser, notifyEvent } from "./email";
 import { fullDateTime } from "../../../src/lib/format";
 
@@ -86,7 +86,7 @@ export function capabilitiesFor(a: ActorContext) {
  *  (raid mode, watched words, AutoMod). */
 export const BUSINESS_SETTING_FIELDS = [
   "name", "description", "description_pt", "cover_url", "logo_url", "tagline", "accent_color",
-  "links", "rules_pt", "welcome_message",
+  "links", "about_media", "rules_pt", "welcome_message",
   "visibility", "join_mode", "posting_gate",
   "comment_min_level", "leaderboard_min_level",
   "quota_standard", "quota_premium", "quota_vip",
@@ -106,6 +106,7 @@ export function businessSettingChanges(
   // Stored-null defaults the settings form resends as concrete values.
   const defaults: Record<string, unknown> = {
     cover_url: "", logo_url: "", tagline: "", accent_color: "", description_pt: "", posting_gate: "first-post",
+    about_media: [],
     rules_pt: "", welcome_message: "",
     comment_min_level: 0, leaderboard_min_level: 0,
     quota_standard: 0, quota_premium: 0, quota_vip: 0,
@@ -123,6 +124,12 @@ export function businessSettingChanges(
     // Links submit as an array; stored form is links_json text.
     if (field === "links")
       return communityLinksJson(current.links_json) !== communityLinksJson(next);
+    // About gallery submits as an array; stored form is
+    // about_media_json text (empty = no gallery). Canonical JSON
+    // compare, so resending the saved gallery is not a change.
+    if (field === "about_media")
+      return serializeAboutMedia(parseAboutMedia(current.about_media_json))
+        !== serializeAboutMedia(parseAboutMedia(next));
     const cur = boolFields.has(field)
       ? current[field] !== 0
       : current[field] ?? defaults[field] ?? "";

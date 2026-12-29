@@ -9,10 +9,10 @@ import { communityOwner, countMembers } from "../../../../plugins/community/src/
 import { listOffers, listTiers } from "../../../../plugins/community/src/tiers";
 import { listReviewsCursor, type ReviewSort } from "../../../../plugins/community/src/reviews";
 import { absoluteSeoUrl, communityJsonLd, videoObjectJsonLd } from "../../../../plugins/community/src/seo";
-import { isPrivateCommunity, isPublicCommunity, joinPricePromise, parseCommunityLinks } from "../../../../plugins/community/src/rules";
+import { isPrivateCommunity, isPublicCommunity, joinPricePromise, levelForPoints, parseAboutMedia, parseCommunityLinks, parseLevelConfig, type AboutMediaItem } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt, parsePortableText } from "../../../../plugins/community/src/portable";
-import { legacyToMedia } from "../../../../plugins/community/src/media/model";
-import { embedCategory, embedSrc, embedThumbnail, isSafeMediaSrc } from "../../../../plugins/community/src/media/registry";
+import { legacyToMedia, type EmbedProvider } from "../../../../plugins/community/src/media/model";
+import { embedCategory, embedSrc, embedThumbnail, isSafeMediaSrc, renderMediaHtml } from "../../../../plugins/community/src/media/registry";
 import RichBody from "../../../components/community/RichBody.astro";
 
 // Sign-in IS joining: landing on About first still auto-joins a
@@ -33,24 +33,39 @@ const starSvg = (filled: boolean) =>
 const stars = (n: number) =>
   Array.from({ length: 5 }, (_, i) => starSvg(i < n)).join("");
 const priceLine = joinPricePromise(tiers, offers);
+// About gallery: owner-curated slides (max 6, rules.ts owns the
+// shape). Empty gallery = the existing cover as one slide, so the
+// banner Henry already has never disappears. Private gate hides
+// the gallery exactly like it hid the cover.
+const aboutMedia = privateGate ? [] : parseAboutMedia(community.about_media_json);
+const slides: AboutMediaItem[] = aboutMedia.length > 0 ? aboutMedia
+  : (!privateGate && community.cover_url
+    ? [{ kind: "image", src: community.cover_url }] : []);
+const levelConfig = parseLevelConfig(community.level_config);
 const communityLinks = parseCommunityLinks(community.links_json);
 const hasRules = !!community.rules_pt && community.rules_pt.trim() !== "[]";
 // Pola A: About carries no Join copy — the layout header (desktop)
 // / sticky bar (phone) is the one Join door on every tab.
-// Phase H2: VideoObject from the first video block the owner put in
-// the visible description (uploaded video or video embed; slides/
-// canva presentations are not videos). Nothing is invented: name is
-// the block caption or the community name, thumbnail the poster/
-// embed thumb/cover already on the page. Private gate: no JSON-LD.
-// One absolutize door (seo.ts -> absoluteBrandUrl): OG/JSON-LD
-// values leave absolute https or not at all.
+// Phase H2: VideoObject from the first video/embed slide of the
+// About gallery, falling back to the first video block the owner
+// put in the visible description (uploaded video or video embed;
+// slides/canva presentations are not videos). Nothing is invented:
+// name is the block caption or the community name, thumbnail the
+// poster/embed thumb/cover already on the page. Private gate: no
+// JSON-LD. One absolutize door (seo.ts -> absoluteBrandUrl):
+// OG/JSON-LD values leave absolute https or not at all.
 const absUrl = (u: string) => absoluteSeoUrl(u, Astro.url.origin);
+const carouselVideo = slides.find((m) => m.kind === "video" || m.kind === "embed");
 const firstVideo = privateGate ? null
-  : (parsePortableText(community.description_pt) ?? [])
-      .map((b) => legacyToMedia(b))
-      .find((m) => m && ((m.kind === "video" && !!m.src && isSafeMediaSrc(m.src))
-        || (m.kind === "embed" && !!m.provider && !!m.providerId
-          && embedCategory(m.provider) === "video"))) ?? null;
+  : carouselVideo
+    ? (carouselVideo.kind === "video"
+      ? { _type: "media" as const, _key: "about-gallery", kind: "video" as const, src: carouselVideo.src, caption: undefined, poster: undefined }
+      : { _type: "media" as const, _key: "about-gallery", kind: "embed" as const, provider: carouselVideo.provider as EmbedProvider, providerId: carouselVideo.providerId, caption: undefined, poster: undefined })
+    : (parsePortableText(community.description_pt) ?? [])
+        .map((b) => legacyToMedia(b))
+        .find((m) => m && ((m.kind === "video" && !!m.src && isSafeMediaSrc(m.src))
+          || (m.kind === "embed" && !!m.provider && !!m.providerId
+            && embedCategory(m.provider) === "video"))) ?? null;
 const aboutJsonLd = privateGate ? null : {
   "@context": "https://schema.org",
   "@graph": [
@@ -96,9 +111,53 @@ const aboutJsonLd = privateGate ? null : {
 >
   <div class="cm-card about-card">
     <div class="about-body">
-    {/* Pola A (Henry): banner alone at the very top, every text
-        below it. No Join/Manage copy here — layout owns those doors. */}
-    {!privateGate && community.cover_url && <img class="about-cover" src={community.cover_url} alt="" width="1200" height="675" decoding="async" fetchpriority="high" onerror="this.remove()" />}
+    {/* Pola A (Henry): media alone at the very top, every text
+        below it. No Join/Manage copy here — layout owns those doors.
+        Gallery carousel: scroll-snap swipe, arrows/dots/counter only
+        when more than one slide; embed slides are the registry
+        facade (figure data-media-*) so the media viewer lifecycle
+        (click-to-play, stopMediaIn on slide change) applies. */}
+    {slides.length > 0 && (
+      <section class="about-cover" data-about-carousel aria-roledescription="carousel" aria-label={`${community.name} media`}>
+        <div class="about-carousel__viewport">
+          <div class="about-carousel__track" data-about-track tabindex={slides.length > 1 ? 0 : undefined} aria-label="Media gallery, use left and right arrow keys to browse">
+            {slides.map((item, i) => (
+              <div class="about-slide" data-about-slide role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${slides.length}`}>
+                {item.kind === "image" && <img class="about-slide__img" src={item.src} alt="" width="1200" height="675" decoding="async" loading={i === 0 ? "eager" : "lazy"} fetchpriority={i === 0 ? "high" : undefined} onerror="this.remove()" />}
+                {item.kind === "video" && (
+                  <figure class="media media--video about-slide__media" data-media-kind="video">
+                    <video class="media__video" data-media-video src={item.src} controls playsinline preload="metadata"></video>
+                  </figure>
+                )}
+                {item.kind === "embed" && (
+                  <div class="about-slide__media" set:html={renderMediaHtml({ _type: "media", _key: `about-gallery-${i}`, kind: "embed", provider: item.provider as EmbedProvider, providerId: item.providerId })} />
+                )}
+              </div>
+            ))}
+          </div>
+          {slides.length > 1 && (
+            <>
+              <button type="button" class="about-carousel__arrow about-carousel__arrow--prev" data-about-prev aria-label="Previous media">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+              </button>
+              <button type="button" class="about-carousel__arrow about-carousel__arrow--next" data-about-next aria-label="Next media">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+              </button>
+            </>
+          )}
+        </div>
+        {slides.length > 1 && (
+          <div class="about-carousel__bar">
+            <div class="about-carousel__dots">
+              {slides.map((_, i) => (
+                <button type="button" class:list={["about-dot", { "is-active": i === 0 }]} data-about-dot={i} aria-label={`Go to media ${i + 1}`} aria-current={i === 0 ? "true" : undefined}></button>
+              ))}
+            </div>
+            <p class="about-carousel__counter" data-about-counter aria-live="polite">1 / {slides.length}</p>
+          </div>
+        )}
+      </section>
+    )}
     <h1>{community.name}</h1>
     {!privateGate && reviewData.count > 0 && (
       <p class="about-rating"><span aria-hidden="true" set:html={stars(Math.round(reviewData.average))}></span> {reviewData.average.toFixed(1)} average</p>
@@ -109,7 +168,7 @@ const aboutJsonLd = privateGate ? null : {
     {memberStatus === "banned" && (
       <p class="about-meta">Your membership is suspended. Contact the admin if you think this is a mistake.</p>
     )}
-    {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={24} /> By {owner.display_name} <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span></p>}
+    {!privateGate && owner?.display_name && <p class="about-owner"><Avatar name={owner.display_name} avatarUrl={owner.avatar_url} size={44} level={levelForPoints(owner.points_total ?? 0, levelConfig)} /> <span>By {owner.display_name} <span title="Owner"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span></span></p>}
     {!privateGate && <RichBody class="about" body={community.description} pt={community.description_pt} />}
     {!privateGate && communityLinks.length > 0 && (
       <p class="about-links">
@@ -184,6 +243,7 @@ const aboutJsonLd = privateGate ? null : {
     import { api, readEnvelope } from "../../../../plugins/community/src/member-api";
     import { onPageLoad } from "../../../../plugins/community/src/page-init";
     import { replaceUrl } from "../../../../plugins/community/src/url-state";
+    import { stopMediaIn } from "../../../../plugins/community/src/media/viewer";
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
     onPageLoad(() => {
@@ -196,6 +256,65 @@ const aboutJsonLd = privateGate ? null : {
       root.setAttribute(attr.name, attr.value);
       root.querySelectorAll("*").forEach((el) => el.setAttribute(attr.name, attr.value));
     };
+    // About gallery carousel: one index owner for swipe (scroll-snap),
+    // arrows, dots and keyboard. Leaving a slide stops its media
+    // through the one lifecycle door (viewer.stopMediaIn) — embed
+    // unloads back to its facade, native video pauses in place.
+    document.querySelectorAll<HTMLElement>("[data-about-carousel]").forEach((root) => {
+      const track = root.querySelector<HTMLElement>("[data-about-track]");
+      const slideEls = [...root.querySelectorAll<HTMLElement>("[data-about-slide]")];
+      if (!track || slideEls.length < 2) return;
+      const dots = [...root.querySelectorAll<HTMLButtonElement>("[data-about-dot]")];
+      const counter = root.querySelector<HTMLElement>("[data-about-counter]");
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+      let index = 0;
+      const paint = () => {
+        dots.forEach((dot, i) => {
+          dot.classList.toggle("is-active", i === index);
+          if (i === index) dot.setAttribute("aria-current", "true");
+          else dot.removeAttribute("aria-current");
+        });
+        if (counter) counter.textContent = `${index + 1} / ${slideEls.length}`;
+        slideEls.forEach((slide, i) => { slide.inert = i !== index; });
+      };
+      const goTo = (next: number) => {
+        const target = ((next % slideEls.length) + slideEls.length) % slideEls.length;
+        if (target !== index) stopMediaIn(slideEls[index]);
+        index = target;
+        paint();
+        track.scrollTo({
+          left: index * track.clientWidth,
+          behavior: reducedMotion.matches ? "auto" : "smooth",
+        });
+      };
+      paint();
+      root.querySelector("[data-about-prev]")?.addEventListener("click", () => goTo(index - 1));
+      root.querySelector("[data-about-next]")?.addEventListener("click", () => goTo(index + 1));
+      dots.forEach((dot, i) => dot.addEventListener("click", () => goTo(i)));
+      track.addEventListener("keydown", (e) => {
+        // Native video controls keep their arrow-key seek.
+        if ((e.target as HTMLElement).closest("video, input, textarea, select")) return;
+        if (e.key === "ArrowLeft") { e.preventDefault(); goTo(index - 1); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); goTo(index + 1); }
+        else if (e.key === "Home") { e.preventDefault(); goTo(0); }
+        else if (e.key === "End") { e.preventDefault(); goTo(slideEls.length - 1); }
+      });
+      // Swipe: settle, then adopt the snapped slide as the index —
+      // the slide we left stops playing, same as arrow navigation.
+      let settle: ReturnType<typeof setTimeout> | undefined;
+      track.addEventListener("scroll", () => {
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          if (!track.clientWidth) return;
+          const snapped = Math.max(0, Math.min(slideEls.length - 1,
+            Math.round(track.scrollLeft / track.clientWidth)));
+          if (snapped === index) return;
+          stopMediaIn(slideEls[index]);
+          index = snapped;
+          paint();
+        }, 120);
+      }, { passive: true });
+    });
     document.getElementById("write-review-open")?.addEventListener("click", (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
       const form = document.getElementById("review-form") as HTMLFormElement;
@@ -340,41 +459,67 @@ const aboutJsonLd = privateGate ? null : {
 </CommunityLayout>
 
 <style>
-  /* card border/radius: .cm-card primitive (D4) */
-  .about-body { padding: 22px; }
-  .about-cover { width: 100%; max-width: none; aspect-ratio: 16/9; object-fit: cover; object-position: center; display: block; border-radius: 12px; margin: 0 0 16px; }
-  .about-rating { margin: 6px 0 0; font-size: 14.5px; font-weight: 600; }
+  /* Spacing: shell tokens only (--card-pad / --spacing-*), the same
+     rhythm as the rail cards beside this page. Card border/radius:
+     .cm-card primitive (D4). */
+  .about-body { padding: var(--card-pad); }
+  .about-cover { margin: 0 0 var(--spacing-6); }
+  .about-carousel__viewport { position: relative; }
+  .about-carousel__track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: var(--radius-card); }
+  .about-carousel__track::-webkit-scrollbar { display: none; }
+  .about-carousel__track:focus-visible { outline: 2px solid var(--color-brand); outline-offset: var(--spacing-0-5); }
+  .about-slide { flex: 0 0 100%; min-width: 0; aspect-ratio: 16/9; scroll-snap-align: start; position: relative; overflow: hidden; background: color-mix(in srgb, currentColor 6%, transparent); }
+  .about-slide__img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
+  .about-slide__media { height: 100%; }
+  .about-slide :global(.media) { margin: 0; width: 100%; height: 100%; }
+  .about-slide :global(.media__facade), .about-slide :global(.media__frame), .about-slide :global(.media__video), .about-slide :global(.media__stage) { border-radius: 0; }
+  .about-carousel__arrow { position: absolute; top: 50%; translate: 0 -50%; z-index: 2; width: var(--tap-target); height: var(--tap-target); display: grid; place-items: center; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: var(--radius-full); background: color-mix(in srgb, var(--color-surface) 88%, transparent); color: inherit; cursor: pointer; padding: 0; }
+  .about-carousel__arrow--prev { left: var(--spacing-2); }
+  .about-carousel__arrow--next { right: var(--spacing-2); }
+  .about-carousel__arrow:focus-visible, .about-dot:focus-visible { outline: 2px solid var(--color-brand); outline-offset: var(--spacing-0-5); }
+  .about-carousel__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); margin-top: var(--spacing-2); }
+  .about-carousel__dots { display: flex; align-items: center; }
+  .about-dot { position: relative; width: var(--tap-target); height: var(--tap-target); border: 0; background: none; padding: 0; cursor: pointer; }
+  .about-dot::after { content: ""; position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: var(--spacing-2); height: var(--spacing-2); border-radius: var(--radius-full); background: color-mix(in srgb, currentColor 28%, transparent); transition: width 0.2s ease, background 0.2s ease; }
+  .about-dot.is-active::after { width: var(--spacing-5); background: currentColor; }
+  .about-carousel__counter { margin: 0; font-size: var(--font-size-ui); font-weight: 600; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+  .about-card h1 { margin: 0; font-size: var(--font-size-ui); }
+  .about-rating { margin: var(--spacing-2) 0 0; font-size: var(--font-size-ui); font-weight: 600; }
   .about-rating span { color: var(--color-highlight); letter-spacing: 2px; }
-  .about-card h1 { margin: 0; font-size: 24px; }
-  .about-meta { margin: 8px 0 0; font-size: 14px; opacity: 0.7; }
-  .about-owner { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
-  .about { font-size: 16px; line-height: 1.65; max-width: 62ch; }
-  .about-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 16px 0 0; font-weight: 650; }
-  .about-links a { color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
-  .about-rules { margin-top: 22px; }
-  .about-rules h2 { margin: 0 0 8px; font-size: 18px; }
-  .reviews { margin-top: 18px; padding: 22px; } /* border/radius: .cm-card primitive */
-  .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
-  .reviews h3 { margin: 0; font-size: 18px; }
-  .reviews-sort { display: flex; gap: 6px; }
-  .reviews-sort a { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
+  .about-meta { margin: var(--spacing-2) 0 0; font-size: var(--font-size-ui); color: var(--color-muted); }
+  .about-owner { display: flex; align-items: center; gap: var(--spacing-3); margin: var(--spacing-4) 0 0; font-size: var(--font-size-ui); font-weight: 600; }
+  .about { margin-top: var(--spacing-4); font-size: var(--font-size-ui); line-height: 1.65; max-width: 62ch; }
+  .about-links { display: flex; flex-wrap: wrap; gap: var(--spacing-2) var(--spacing-4); margin: var(--spacing-4) 0 0; font-weight: 650; }
+  .about-links a { color: inherit; display: inline-flex; align-items: center; min-height: var(--tap-target); }
+  .about-rules { margin-top: var(--spacing-6); }
+  .about-rules h2 { margin: 0 0 var(--spacing-2); font-size: var(--font-size-ui); }
+  .about-rules .about { margin-top: 0; }
+  .reviews { margin-top: var(--card-gap); padding: var(--card-pad); }
+  .reviews-head { display: flex; justify-content: space-between; align-items: center; gap: var(--spacing-3); margin-bottom: var(--spacing-3); }
+  .reviews h3 { margin: 0; font-size: var(--font-size-ui); }
+  .reviews-sort { display: flex; gap: var(--spacing-1-5); }
+  .reviews-sort a { display: inline-flex; align-items: center; min-height: var(--tap-target); box-sizing: border-box; padding: var(--spacing-1-5) var(--spacing-3-5); border-radius: var(--radius-full); font-size: var(--font-size-ui); font-weight: 600; color: inherit; text-decoration: none; background: color-mix(in srgb, currentColor 7%, transparent); }
   .reviews-sort a.is-active { background: var(--color-toggle); color: var(--color-on-toggle); }
-  .write-prompt { display: flex; align-items: center; min-height: 48px; box-sizing: border-box; width: 100%; text-align: left; padding: 12px 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; opacity: 0.75; font: inherit; font-size: 14.5px; cursor: pointer; margin-bottom: 8px; }
-  .review { display: flex; gap: 12px; }
+  .write-prompt { display: flex; align-items: center; min-height: var(--spacing-12); box-sizing: border-box; width: 100%; text-align: left; padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-full); border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: var(--font-size-ui); cursor: pointer; margin-bottom: var(--spacing-2); }
+  .review { display: flex; gap: var(--spacing-3); padding: var(--spacing-2-5) 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
   .review > div { flex: 1; min-width: 0; }
   .review[hidden] { display: none; }
-  .about-owner { display: flex; align-items: center; gap: 8px; }
-  .review-date { margin: 4px 0 0; font-size: 12.5px; color:var(--color-muted); }
-  .see-more { display: flex; align-items: center; justify-content: center; min-height: 48px; box-sizing: border-box; width: 100%; margin-top: 14px; padding: 10px; border-radius: 8px; border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+  .review-head { margin: 0; font-size: var(--font-size-ui); }
+  .review-body { margin: var(--spacing-1) 0 0; font-size: var(--font-size-ui); line-height: 1.55; overflow-wrap: anywhere; }
+  .review-date { margin: var(--spacing-1) 0 0; font-size: var(--font-size-ui); color: var(--color-muted); }
+  .review-empty { color: var(--color-muted); font-size: var(--font-size-ui); }
+  .see-more { display: flex; align-items: center; justify-content: center; min-height: var(--spacing-12); box-sizing: border-box; width: 100%; margin-top: var(--spacing-3-5); padding: var(--spacing-2-5); border-radius: var(--radius-sm); border: 0; background: color-mix(in srgb, currentColor 9%, transparent); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
   #review-form[hidden] { display: none; }
-  .avg { font-size: 14px; opacity: 0.75; font-weight: 600; }
-  .review { padding: 10px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
-  .review-head { margin: 0; font-size: 14px; }
-  .review-body { margin: 4px 0 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
-  .review-empty { color:var(--color-muted);; font-size: 14px; }
-  #review-form { display: grid; gap: 10px; margin-top: 16px; }
-  #review-form select, #review-form textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; }
-  #review-form button { justify-self: start; min-height: 44px; display: inline-flex; align-items: center; box-sizing: border-box; padding: 10px 18px; border-radius: 8px; border: 0; background: var(--color-brand); color: var(--color-on-brand); font-weight: 700; cursor: pointer; }
-@media(max-width:640px){.about-body,.reviews{padding:16px}.reviews-head{flex-wrap:wrap}.review{min-width:0}.review-body{overflow-wrap:anywhere}}
-@media(max-width:1024px){.reviews-sort a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}}
+  #review-form { display: grid; gap: var(--spacing-2-5); margin-top: var(--spacing-4); }
+  #review-form select, #review-form textarea { width: 100%; box-sizing: border-box; padding: var(--spacing-2-5); border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; }
+  #review-form button { justify-self: start; min-height: var(--tap-target); display: inline-flex; align-items: center; box-sizing: border-box; padding: var(--spacing-2-5) var(--spacing-4-5); border-radius: var(--radius-sm); border: 0; background: var(--color-brand); color: var(--color-on-brand); font-weight: 700; cursor: pointer; }
+  @media (max-width: 640px) {
+    .about-cover { margin-bottom: var(--spacing-5); }
+    .reviews-head { flex-wrap: wrap; }
+    .review { min-width: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .about-carousel__track { scroll-behavior: auto; }
+    .about-dot::after { transition: none; }
+  }
 </style>

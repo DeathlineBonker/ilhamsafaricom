@@ -43,6 +43,28 @@ describe("phase1 shell 1:1 Skool frame", () => {
     expect(layout).toContain("upgradeLabel");
   });
 
+  test("footer nav is last: after the grid (main + rail), never inside main", () => {
+    // One footer for every layout variant (rail / no rail / focus):
+    // it lives after cm__grid closes, so DOM order is main, rail,
+    // footer at desktop, tablet and mobile alike.
+    expect(layout.split('<footer class="cm__legal">')).toHaveLength(2);
+    const main = layout.indexOf('class="cm__main"');
+    const rail = layout.indexOf('class="cm__rail"');
+    const railClose = layout.indexOf("</aside>");
+    const footer = layout.indexOf('<footer class="cm__legal">');
+    const joinBar = layout.indexOf('class="cm__join-bar"');
+    expect(main).toBeGreaterThan(-1);
+    expect(rail).toBeGreaterThan(main);
+    expect(footer).toBeGreaterThan(railClose);
+    // The grid itself closes between the rail and the footer.
+    expect(layout.slice(railClose, footer).indexOf("</div>")).toBeGreaterThan(-1);
+    expect(footer).toBeLessThan(joinBar);
+    // Full-width below the grid, spacing-8 above it.
+    expect(layout.indexOf(
+      ".cm__legal{width:100%;box-sizing:border-box;margin:var(--spacing-8) 0 var(--spacing-2)"))
+      .toBeGreaterThan(-1);
+  });
+
   test("rail fits without hidden scroll, one responsive pattern, clickable rows", () => {
     expect(layout).not.toContain("max-height:calc(100dvh - 36px);overflow-y:auto");
     expect(layout).not.toContain(".cm__rail{order:-1"); // single column: rail below posts (M1)

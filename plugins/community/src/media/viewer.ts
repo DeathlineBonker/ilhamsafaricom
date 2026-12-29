@@ -1,7 +1,7 @@
 // Media viewer client (R2): ONE handler reading data-media-* markup.
 // Images open the viewer (zoom/pan/swipe gallery); video/embed play
 // INLINE everywhere with player controls — no forced fullscreen/landscape.
-import { embedCategory, embedSrc } from "./registry";
+import { embedCategory, embedPageUrl, embedSrc, embedThumbnail } from "./registry";
 import type { EmbedProvider } from "./model";
 import { closeDialog, openDialog } from "../dialog";
 
@@ -47,6 +47,9 @@ function ensureWatermarkTimer() {
     }
     if (!wmStages.size && wmTimer) { clearInterval(wmTimer); wmTimer = null; }
   }, WM_CYCLE_MS);
+  // Node/Bun test runtimes: the watermark tick must not hold the
+  // process open. Browsers return a number without unref.
+  (wmTimer as { unref?: () => void }).unref?.();
 }
 
 // Fullscreen native elemen (tombol bawaan Safari untuk <video>,
@@ -55,15 +58,15 @@ function ensureWatermarkTimer() {
 // fullscreen sama sekali (lihat handler facade), jadi jalurnya
 // tombol fullscreen kita.
 let fsGuardInstalled = false;
-function installFullscreenGuard() {
+function installFullscreenGuard(root: Document) {
   if (fsGuardInstalled) return;
   fsGuardInstalled = true;
-  document.addEventListener("fullscreenchange", () => {
-    const el = document.fullscreenElement as HTMLElement | null;
+  root.addEventListener("fullscreenchange", () => {
+    const el = root.fullscreenElement as HTMLElement | null;
     if (!el || el.classList.contains("media__stage")) return;
     const stage = el.closest<HTMLElement>(".media__stage");
     if (!stage) return;
-    void document.exitFullscreen()
+    void root.exitFullscreen()
       .then(() => stage.requestFullscreen())
       .catch(() => { /* aktivasi habis: member tetap bisa pakai tombol kita */ });
   });
@@ -79,31 +82,32 @@ function enhanceVideoFigure(fig: HTMLElement, root: Document) {
     ":scope > .media__facade, :scope > .media__video, :scope > .media__frame");
   if (!player) return;
   fig.dataset.wmStage = "1";
-  const stage = document.createElement("div");
+  const stage = root.createElement("div");
   stage.className = "media__stage";
   stage.dataset.wmOffset = String(wmOffsetSeq++ % WM_POSITIONS.length);
   player.replaceWith(stage);
   stage.appendChild(player);
-  if (player instanceof HTMLVideoElement) {
+  if (player.tagName === "VIDEO") {
     // Tanpa tombol unduh dan tanpa fullscreen elemen (watermark
     // hilang di sana); PiP dan remote playback juga melewati
     // lapisan, jadi dimatikan untuk video komunitas.
-    (player as HTMLVideoElement & { controlsList?: { add: (...t: string[]) => void } }).controlsList?.add("nodownload", "nofullscreen");
-    player.disablePictureInPicture = true;
-    player.disableRemotePlayback = true;
+    const native = player as HTMLVideoElement & { controlsList?: { add: (...t: string[]) => void } };
+    native.controlsList?.add("nodownload", "nofullscreen");
+    native.disablePictureInPicture = true;
+    native.disableRemotePlayback = true;
   }
-  const mark = document.createElement("span");
+  const mark = root.createElement("span");
   mark.className = "media__watermark";
   mark.setAttribute("aria-hidden", "true");
   stage.appendChild(mark);
-  const fs = document.createElement("button");
+  const fs = root.createElement("button");
   fs.type = "button";
   fs.className = "media__fs";
   fs.setAttribute("aria-label", "Fullscreen");
   fs.title = "Fullscreen";
   fs.innerHTML = FS_ICON;
   fs.addEventListener("click", () => {
-    if (document.fullscreenElement) { void document.exitFullscreen().catch(() => {}); return; }
+    if (root.fullscreenElement) { void root.exitFullscreen().catch(() => {}); return; }
     // iPhone Safari tidak punya fullscreen elemen: satu-satunya
     // jalan video native, watermark tidak ikut (batas jujur).
     const video = stage.querySelector<HTMLVideoElement>("video.media__video");
@@ -119,7 +123,7 @@ function enhanceVideoFigure(fig: HTMLElement, root: Document) {
   wmStages.add(stage);
   placeWatermark(stage);
   ensureWatermarkTimer();
-  installFullscreenGuard();
+  installFullscreenGuard(root);
   void resolveViewerName(root).then((name) => {
     if (name && stage.isConnected) mark.textContent = name;
   });
@@ -140,7 +144,7 @@ function enhanceVideoFigures(scope: ParentNode, root: Document) {
 let stageObserver: MutationObserver | null = null;
 function observeVideoFigures(root: Document) {
   stageObserver?.disconnect();
-  if (!root.body) return;
+  if (!root.body || typeof MutationObserver === "undefined") return;
   stageObserver = new MutationObserver((records) => {
     for (const record of records) {
       record.addedNodes.forEach((node) => {
@@ -153,7 +157,350 @@ function observeVideoFigures(root: Document) {
   stageObserver.observe(root.body, { childList: true, subtree: true });
 }
 
+// ── Lifecycle media (contract 2026-12-29 §4.1): viewer.ts pemilik
+// tunggal play/stop semua surface. Close/hide/navigasi/play-lain
+// menghentikan media di containernya; surface hanya memanggil
+// stopMediaIn(root), tidak menulis logika stop sendiri.
+// Cara berhenti yang mustahil gagal per jenis:
+// - embed video (YouTube/Vimeo/Loom): iframe di-unload dan facade
+//   thumbnail dikembalikan persis markup registry renderMediaHtml
+//   (href/thumbnail dari helper registry yang sama; posisi reset,
+//   klik play mulai dari awal — pause-API per provider tidak
+//   andal, terutama Loom, jadi tidak dijanjikan).
+// - native video/audio: pause() saja, posisi dipertahankan.
+// - presentasi Slides/Canva + PDF: iframe di-unload di tempat
+//   (src disimpan), dimuat ulang saat container terlihat lagi —
+//   bukan facade video, reopen kembali seperti semula.
+// Semua helper di bawah struktural (querySelectorAll/dataset/
+// pause/replaceWith) supaya test perilaku bisa pakai fake DOM;
+// repo tidak punya jsdom/happy-dom.
+type MediaEl = {
+  tagName?: string;
+  className?: string;
+  dataset?: Record<string, string | undefined>;
+  src?: string;
+  hidden?: boolean;
+  open?: boolean;
+  parentElement?: MediaEl | null;
+  ownerDocument?: Document | null;
+  querySelectorAll?: (selector: string) => Iterable<unknown>;
+  querySelector?: (selector: string) => unknown;
+  closest?: (selector: string) => unknown;
+  contains?: (node: unknown) => boolean;
+  replaceWith?: (node: unknown) => void;
+  pause?: () => void;
+  getAttribute?: (name: string) => string | null;
+  setAttribute?: (name: string, value: string) => void;
+  appendChild?: (node: unknown) => unknown;
+};
+const asMediaEl = (v: unknown): MediaEl | null =>
+  v && typeof v === "object" ? (v as MediaEl) : null;
+const MEDIA_FRAME_SELECTOR =
+  "figure[data-media-kind='embed'] iframe.media__frame, " +
+  "figure[data-media-kind='file'] iframe.media__frame, " +
+  "figure.media iframe.media__frame";
+
+/** Kumpulkan keturunan yang cocok, plus root sendiri bila root
+ *  adalah elemen medianya (caller boleh menyerahkan figure,
+ *  dialog, panel, slide, atau elemen video itu sendiri). */
+function collectMedia(
+  root: MediaEl, selector: string, isSelf: (el: MediaEl) => boolean,
+): MediaEl[] {
+  const found: MediaEl[] = [];
+  for (const node of root.querySelectorAll?.(selector) ?? []) {
+    const el = asMediaEl(node);
+    if (el && !found.includes(el)) found.push(el);
+  }
+  if (isSelf(root) && !found.includes(root)) found.unshift(root);
+  return found;
+}
+const isExcepted = (el: MediaEl, except: MediaEl | null): boolean =>
+  !!except && (el === except || !!except.contains?.(el) || !!el.contains?.(except));
+
+export type MediaFrameKind = "video-embed" | "presentation" | "pdf" | "unknown";
+const STOP_KNOWN_PROVIDERS: readonly string[] = ["youtube", "vimeo", "loom", "slides", "canva"];
+/** Klasifikasi satu iframe media dari figure pemiliknya
+ *  (data-media-provider/-id yang dirender registry). */
+export function classifyMediaFrame(frame: unknown): {
+  kind: MediaFrameKind; provider?: EmbedProvider; providerId?: string; figure: MediaEl | null;
+} {
+  const el = asMediaEl(frame);
+  const figure = asMediaEl(el?.closest?.("figure"));
+  const rawProvider = figure?.dataset?.mediaProvider;
+  const provider = rawProvider && STOP_KNOWN_PROVIDERS.includes(rawProvider)
+    ? (rawProvider as EmbedProvider) : undefined;
+  const providerId = figure?.dataset?.mediaProviderId;
+  if (figure?.dataset?.mediaKind === "file"
+    || (el?.className ?? "").split(/\s+/).includes("media__pdf"))
+    return { kind: "pdf", provider, providerId, figure };
+  if (!provider || !providerId || !/^[\w-]{5,64}$/.test(providerId))
+    return { kind: "unknown", provider, providerId, figure };
+  return {
+    kind: embedCategory(provider) === "presentation" ? "presentation" : "video-embed",
+    provider, providerId, figure,
+  };
+}
+
+const PLAY_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>`;
+/** Facade yang dikembalikan sesudah embed di-unload: struktur,
+ *  class, dan data attr sama dengan facade registry
+ *  renderMediaHtml; href + thumbnail dari helper registry yang
+ *  sama (embedPageUrl/embedThumbnail), bukan salinan logika URL.
+ *  thumbnail eksplisit = poster khusus yang distash saat play. */
+export function buildMediaFacade(
+  doc: Document, provider: EmbedProvider, providerId: string,
+  thumbnail?: string | null,
+): HTMLAnchorElement {
+  const block = { _type: "media", _key: "", kind: "embed", provider, providerId } as const;
+  const thumb = thumbnail ?? embedThumbnail(block);
+  const facade = doc.createElement("a");
+  facade.className = "media__facade";
+  facade.setAttribute("data-media-facade", "");
+  facade.setAttribute("href", embedPageUrl(block));
+  facade.setAttribute("target", "_blank");
+  facade.setAttribute("rel", "noopener noreferrer");
+  facade.setAttribute("aria-label", "Play video");
+  if (thumb) {
+    const img = doc.createElement("img");
+    img.setAttribute("src", thumb);
+    img.setAttribute("alt", "");
+    img.setAttribute("loading", "lazy");
+    facade.appendChild(img);
+  } else {
+    const blank = doc.createElement("span");
+    blank.className = "media__facade-blank";
+    facade.appendChild(blank);
+  }
+  const play = doc.createElement("span");
+  play.className = "media__play";
+  play.setAttribute("aria-hidden", "true");
+  play.innerHTML = PLAY_ICON;
+  facade.appendChild(play);
+  return facade;
+}
+
+// Presentasi/PDF yang di-unload di tempat: src asli disimpan di
+// dataset, iframe diarahkan ke about:blank (dokumen lama benar-
+// benar dibongkar, tidak bisa bersuara/hidup diam-diam), lalu
+// dimuat ulang saat terlihat lagi. Reload hanya sesudah frame
+// pernah tidak terlihat (armed): stop saat masih terlihat —
+// misalnya slide carousel yang sedang bergeser keluar atau tab
+// Manage sesaat sebelum hidden — tidak boleh langsung reload.
+const stoppedFrames = new WeakMap<object, { armed: boolean }>();
+let stoppedObserver: IntersectionObserver | null = null;
+function watchStoppedFrame(frame: MediaEl) {
+  if (typeof IntersectionObserver === "undefined") return;
+  stoppedObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries)
+      noteStoppedFrameVisibility(entry.target, entry.isIntersecting);
+  });
+  stoppedObserver.observe(frame as unknown as Element);
+}
+/** Satu langkah state machine reload presentasi/PDF; dipanggil
+ *  IntersectionObserver, diekspor supaya test bisa menggerakkan
+ *  urutan terlihat → sembunyi → terlihat tanpa browser. */
+export function noteStoppedFrameVisibility(frame: unknown, isIntersecting: boolean): boolean {
+  const el = asMediaEl(frame);
+  const state = el ? stoppedFrames.get(el) : undefined;
+  if (!el || !state) return false;
+  if (!isIntersecting) { state.armed = true; return false; }
+  return state.armed ? reloadStoppedFrame(el) : false;
+}
+export function reloadStoppedFrame(frame: unknown): boolean {
+  const el = asMediaEl(frame);
+  const src = el?.dataset?.mediaStoppedSrc;
+  if (!el || !src) return false;
+  delete el.dataset!.mediaStoppedSrc;
+  stoppedFrames.delete(el);
+  stoppedObserver?.unobserve(el as unknown as Element);
+  el.src = src;
+  return true;
+}
+/** Frame masih di dalam container tertutup (dialog/details
+ *  tutup atau ancestor hidden): jangan dimuat ulang hanya
+ *  karena container luarnya tampil lagi. */
+function inClosedContainer(frame: MediaEl): boolean {
+  for (let node = frame.parentElement; node; node = node.parentElement) {
+    if (node.hidden === true) return true;
+    if ((node.tagName === "DIALOG" || node.tagName === "DETAILS")
+      && node.open === false) return true;
+  }
+  return false;
+}
+/** Muat ulang presentasi/PDF yang pernah di-stop di dalam root
+ *  (container dibuka/di-unhide lagi). Facade video tidak ikut:
+ *  video embed tetap menunggu klik play. */
+export function reloadStoppedFramesIn(
+  root: ParentNode | HTMLElement | Document,
+): void {
+  const rootEl = asMediaEl(root);
+  if (!rootEl) return;
+  for (const frame of collectMedia(rootEl, MEDIA_FRAME_SELECTOR,
+    (el) => el.tagName === "IFRAME"
+      && (el.className ?? "").split(/\s+/).includes("media__frame")))
+    if (!inClosedContainer(frame)) reloadStoppedFrame(frame);
+}
+function stopFrameInPlace(frame: MediaEl) {
+  const current = frame.getAttribute?.("src") ?? frame.src ?? "";
+  if (current && current !== "about:blank" && frame.dataset)
+    frame.dataset.mediaStoppedSrc = current;
+  frame.src = "about:blank";
+  if (!stoppedFrames.has(frame)) stoppedFrames.set(frame, { armed: false });
+  watchStoppedFrame(frame);
+}
+
+export interface StopMediaOptions {
+  /** Elemen yang sedang mulai main (figure facade / video native)
+   *  beserta isinya tidak ikut dihentikan. */
+  except?: unknown;
+  /** Hanya media bersuara (embed video + native); presentasi/PDF
+   *  yang terlihat tidak di-unload hanya karena video lain main. */
+  soundingOnly?: boolean;
+}
+/** Pintu tunggal berhenti: semua media di dalam root berhenti.
+ *  Idempoten — memanggilnya dua kali tidak menggandakan facade
+ *  dan tidak menimpa src presentasi/PDF yang tersimpan. */
+export function stopMediaIn(
+  root: ParentNode | HTMLElement | Document,
+  opts: StopMediaOptions = {},
+): void {
+  const rootEl = asMediaEl(root);
+  if (!rootEl) return;
+  const except = asMediaEl(opts.except);
+  const frames = collectMedia(rootEl, MEDIA_FRAME_SELECTOR,
+    (el) => el.tagName === "IFRAME"
+      && (el.className ?? "").split(/\s+/).includes("media__frame"));
+  for (const frame of frames) {
+    if (isExcepted(frame, except)) continue;
+    const { kind, provider, providerId, figure } = classifyMediaFrame(frame);
+    if (opts.soundingOnly && kind !== "video-embed") continue;
+    const doc = frame.ownerDocument ?? rootEl.ownerDocument
+      ?? (typeof document !== "undefined" ? document : undefined);
+    if (kind === "video-embed" && provider && providerId && doc && frame.replaceWith) {
+      frame.src = "about:blank";
+      frame.replaceWith(buildMediaFacade(
+        doc, provider, providerId, figure?.dataset?.mediaThumb));
+    } else {
+      stopFrameInPlace(frame);
+    }
+  }
+  const natives = collectMedia(rootEl, "video, audio",
+    (el) => el.tagName === "VIDEO" || el.tagName === "AUDIO");
+  for (const native of natives) {
+    if (isExcepted(native, except)) continue;
+    native.pause?.();
+  }
+}
+
+/** Reaksi observer hidden/details: container yang baru sembunyi
+ *  atau details yang baru tutup menghentikan isinya; yang baru
+ *  tampil memuat ulang presentasi/PDF yang pernah di-stop.
+ *  Dialog tidak punya event open; record open-nya dipakai hanya
+ *  untuk reload saat dibuka lagi — saat ditutup record yang sama
+ *  tidak boleh menghidupkan frame yang baru di-stop event close. */
+export function handleMediaVisibilityMutations(
+  records: Iterable<{ target: unknown; attributeName?: string | null }>,
+): void {
+  for (const record of records) {
+    const el = asMediaEl(record.target);
+    if (!el) continue;
+    const isDetails = el.tagName === "DETAILS";
+    if (record.attributeName === "open" && el.tagName === "DIALOG") {
+      if (el.open === true) reloadStoppedFramesIn(el as unknown as HTMLElement);
+      continue;
+    }
+    if (record.attributeName === "open" && !isDetails) continue;
+    if (el.hidden === true || (isDetails && el.open === false))
+      stopMediaIn(el as unknown as HTMLElement);
+    else if (el.hidden === false || (isDetails && el.open === true))
+      reloadStoppedFramesIn(el as unknown as HTMLElement);
+  }
+}
+
+const lifecycleDocs = new WeakSet<Document>();
+const visibilityObservers = new Set<MutationObserver>();
+/** Pasang semua pemicu stop sekali per document — idempoten
+ *  lintas router swap (listener di document bertahan, dataset
+ *  guard di documentElement juga menahan bundle duplikat).
+ *  Berjalan walau viewer gambar absen di halaman. */
+export function installMediaLifecycle(root: Document = document) {
+  const docEl = root.documentElement as HTMLElement | undefined;
+  if (docEl?.dataset.mediaLifecycle || lifecycleDocs.has(root)) return;
+  if (docEl) docEl.dataset.mediaLifecycle = "1";
+  lifecycleDocs.add(root);
+  // Semua cara dialog tutup — X/backdrop/Escape/Back lewat
+  // dialog.ts, form method="dialog", dlg.close() bypass —
+  // bermuara ke event close native. Event itu tidak bubble,
+  // jadi listener capture di document yang menangkap semuanya;
+  // surface tidak mendaftar sendiri-sendiri.
+  root.addEventListener("close", (e) => {
+    const target = asMediaEl(e.target);
+    if (target?.tagName === "DIALOG")
+      stopMediaIn(target as unknown as HTMLElement);
+  }, true);
+  // Satu video main, yang lain berhenti. Event play native juga
+  // tidak bubble; capture dari document menangkap semuanya.
+  root.addEventListener("play", (e) => {
+    const target = asMediaEl(e.target);
+    if (target?.tagName === "VIDEO" || target?.tagName === "AUDIO")
+      stopMediaIn(root, { except: target, soundingOnly: true });
+  }, true);
+  // Navigasi router: halaman lama berhenti sebelum swap, modal
+  // yang terbuka ikut (DOM-nya dibuang, player tidak boleh lolos).
+  root.addEventListener("astro:before-swap", () => stopMediaIn(root));
+  // Klik facade: media lain berhenti dulu, baru facade diganti
+  // iframe autoplay inline. Di sini, bukan di cabang viewer
+  // gambar, supaya facade hidup di halaman tanpa image viewer.
+  root.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const facade = t.closest?.("[data-media-facade]") as HTMLAnchorElement | null;
+    if (!facade) return;
+    const fig = facade.closest("[data-media-kind='embed']") as HTMLElement | null;
+    const provider = fig?.dataset.mediaProvider as EmbedProvider | undefined;
+    const providerId = fig?.dataset.mediaProviderId;
+    if (!fig || !provider || !providerId || embedCategory(provider) !== "video") return;
+    e.preventDefault();
+    stopMediaIn(root, { except: fig, soundingOnly: true });
+    // Poster khusus facade ini distash supaya facade yang
+    // dikembalikan saat stop nanti sama persis, bukan thumbnail
+    // default provider.
+    const thumb = facade.querySelector("img")?.getAttribute("src");
+    if (thumb) fig.dataset.mediaThumb = thumb;
+    // Stage harus ada sebelum facade diganti iframe, supaya
+    // watermark + tombol fullscreen wadah membungkus playernya.
+    enhanceVideoFigure(fig, root);
+    const frame = root.createElement("iframe");
+    frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
+    frame.title = "Video";
+    // Tanpa izin fullscreen iframe: fullscreen embed membuang
+    // watermark; jalurnya tombol fullscreen stage kita.
+    frame.allow = "accelerometer; autoplay; encrypted-media";
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    frame.className = "media__frame";
+    facade.replaceWith(frame);
+    // Play INLINE with the player's own controls (Henry
+    // 2026-12-17): never force fullscreen or landscape — the
+    // member chooses fullscreen from the player if they want it.
+  });
+  // Container hide tanpa close: tab keep-alive Manage, form edit
+  // yang di-hide, details yang ditutup. Carousel slide dan tab
+  // Manage juga memanggil stopMediaIn langsung dari pemiliknya.
+  if (typeof MutationObserver !== "undefined" && docEl) {
+    const observer = new MutationObserver((records) =>
+      handleMediaVisibilityMutations(records));
+    observer.observe(docEl, {
+      attributes: true, attributeFilter: ["hidden", "open"], subtree: true,
+    });
+    visibilityObservers.add(observer);
+  }
+}
+
 export function installMediaViewer(root: Document = document) {
+  // Lifecycle play/stop dipasang pertama dan tanpa syarat:
+  // early-return viewer gambar di bawah tidak boleh
+  // membatalkannya (halaman tanpa image viewer tetap harus
+  // menghentikan video saat dialog/container tutup).
+  installMediaLifecycle(root);
   // Stage watermark untuk semua player video di halaman, termasuk
   // yang masuk belakangan; berjalan walau viewer gambar absen.
   enhanceVideoFigures(root, root);
@@ -203,30 +550,9 @@ export function installMediaViewer(root: Document = document) {
     // dokumennya harus diam, viewer halaman baru yang bekerja.
     if (!viewer.isConnected) return;
     const t = e.target as HTMLElement;
-    const facade = t.closest?.("[data-media-facade]") as HTMLAnchorElement | null;
-    if (facade) {
-      const fig = facade.closest("[data-media-kind='embed']") as HTMLElement | null;
-      const provider = fig?.dataset.mediaProvider as EmbedProvider | undefined;
-      const providerId = fig?.dataset.mediaProviderId;
-      if (!fig || !provider || !providerId) return;
-      e.preventDefault();
-      // Stage harus ada sebelum facade diganti iframe, supaya
-      // watermark + tombol fullscreen wadah membungkus playernya.
-      enhanceVideoFigure(fig, root);
-      const frame = document.createElement("iframe");
-      frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
-      frame.title = "Video";
-      // Tanpa izin fullscreen iframe: fullscreen embed membuang
-      // watermark; jalurnya tombol fullscreen stage kita.
-      frame.allow = "accelerometer; autoplay; encrypted-media";
-      frame.referrerPolicy = "strict-origin-when-cross-origin";
-      frame.className = "media__frame";
-      facade.replaceWith(frame);
-      // Play INLINE with the player's own controls (Henry
-      // 2026-12-17): never force fullscreen or landscape — the
-      // member chooses fullscreen from the player if they want it.
-      return;
-    }
+    // Klik facade [data-media-facade] milik installMediaLifecycle
+    // (berjalan juga tanpa viewer gambar); handler ini hanya
+    // membuka viewer gambar.
     const opener = t.closest?.("[data-media-open]") as HTMLImageElement | null;
     if (!opener || opener.closest("a")) return;
     const fig = opener.closest("[data-media-kind='image']") as HTMLElement | null;

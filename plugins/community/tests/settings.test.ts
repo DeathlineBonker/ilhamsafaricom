@@ -1,6 +1,8 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { inviteUsable, updateInputSchema } from "../src/rules";
+import {
+  inviteUsable, parseAboutMedia, serializeAboutMedia, updateInputSchema,
+} from "../src/rules";
 
 describe("settings validation", () => {
   test("accepts visibility, join mode, moderation", () => {
@@ -33,6 +35,64 @@ describe("settings validation", () => {
   });
   test("rejects unknown visibility", () => {
     expect(() => updateInputSchema.parse({ name: "SDQ", description: "", visibility: "secret" })).toThrow();
+  });
+});
+
+describe("about gallery media (contract 2026-12-29)", () => {
+  const image = { kind: "image", src: "/api/community/media/community/abc-123.webp" } as const;
+  const video = { kind: "video", src: "/api/community/media/community/def-456.mp4" } as const;
+  const embed = { kind: "embed", provider: "youtube", providerId: "dQw4w9WgXcQ" } as const;
+  const parse = (about_media: unknown) =>
+    updateInputSchema.parse({ name: "SDQ", description: "", about_media });
+
+  test("accepts image, video and embed slides in order, max 6", () => {
+    expect(parse([embed, image, video]).about_media)
+      .toEqual([embed, image, video]);
+    expect(parse(Array(6).fill(image)).about_media).toHaveLength(6);
+    expect(() => parse(Array(7).fill(image))).toThrow();
+    // Empty array clears the gallery (cover fallback); omitted
+    // keeps the saved gallery.
+    expect(parse([]).about_media).toEqual([]);
+    expect(updateInputSchema.parse({ name: "SDQ", description: "" })
+      .about_media).toBeUndefined();
+  });
+
+  test("rejects external media, wrong extensions, unknown embeds", () => {
+    for (const bad of [
+      [{ kind: "image", src: "https://cdn.example/cover.jpg" }],
+      [{ kind: "image", src: "/api/community/media/community/x.gif" }],
+      [{ kind: "image", src: "/api/community/media/community/x.mp4" }],
+      [{ kind: "video", src: "https://cdn.example/clip.mp4" }],
+      [{ kind: "video", src: "/api/community/media/community/x.mov" }],
+      [{ kind: "embed", provider: "wistia", providerId: "abc12345" }],
+      [{ kind: "embed", provider: "youtube", providerId: "x" }],
+      [{ kind: "embed", provider: "youtube", providerId: "bad id!" }],
+      [{ kind: "image", src: image.src, provider: "youtube" }],
+      [{ kind: "audio", src: "/api/community/media/community/x.mp3" }],
+    ]) expect(() => parse(bad), JSON.stringify(bad)).toThrow();
+  });
+
+  test("parseAboutMedia drops corrupt/foreign entries, caps at 6", () => {
+    expect(parseAboutMedia("")).toEqual([]);
+    expect(parseAboutMedia("not json")).toEqual([]);
+    expect(parseAboutMedia(null)).toEqual([]);
+    expect(parseAboutMedia(JSON.stringify([
+      image,
+      { kind: "image", src: "https://evil.example/x.png" },
+      { kind: "embed", provider: "vimeo", providerId: "123456789", extra: 1 },
+      "junk", null, { kind: "video" },
+    ]))).toEqual([
+      image,
+      { kind: "embed", provider: "vimeo", providerId: "123456789" },
+    ]);
+    expect(parseAboutMedia(Array(9).fill(video))).toHaveLength(6);
+  });
+
+  test("serialize/parse round-trips canonically", () => {
+    const items = [embed, image, video] as const;
+    expect(parseAboutMedia(serializeAboutMedia([...items])))
+      .toEqual([...items]);
+    expect(serializeAboutMedia([])).toBe("[]");
   });
 });
 

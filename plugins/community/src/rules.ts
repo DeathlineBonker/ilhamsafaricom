@@ -108,6 +108,10 @@ export interface Community {
   tagline?: string;
   accent_color?: string;
   links_json?: string;
+  // v56 About gallery: JSON array of AboutMediaItem (max 6);
+  // empty = not set, About falls back to cover_url as one slide.
+  /** v56; optional so pre-v56 rows/fixtures typecheck — parseAboutMedia treats missing as empty. */
+  about_media_json?: string;
   rules_pt?: string;
   welcome_message?: string;
   join_mode: string;
@@ -328,6 +332,78 @@ export function parseCommunityLinks(raw: unknown): CommunityLink[] {
 export function communityLinksJson(raw: unknown): string {
   return JSON.stringify(parseCommunityLinks(raw));
 }
+/** About gallery (contract 2026-12-29): up to 6 slides on the
+ *  About page, array order = slide order. Image/video items are
+ *  uploads through the one media door (`/api/community/media/...`,
+ *  never external/hotlinked); embed items store provider + id only
+ *  (from recognizeVideoEmbed at save time in Manage), the embed src
+ *  is built by media/registry at render. Stored as JSON text in
+ *  community.about_media_json; empty = fall back to cover_url. */
+export type AboutMediaItem =
+  | { kind: "image"; src: string }
+  | { kind: "video"; src: string }
+  | { kind: "embed"; provider: "youtube" | "vimeo" | "loom"; providerId: string };
+export const ABOUT_MEDIA_MAX = 6;
+const ABOUT_MEDIA_IMAGE_SRC =
+  /^\/api\/community\/media\/[\w-]+(?:\/[\w-]+)*\.(?:png|jpg|webp)$/;
+const ABOUT_MEDIA_VIDEO_SRC =
+  /^\/api\/community\/media\/[\w-]+(?:\/[\w-]+)*\.(?:mp4|webm)$/;
+const ABOUT_MEDIA_PROVIDER_ID = /^[\w-]{5,64}$/;
+/** Lenient read of stored gallery JSON: corrupt/foreign entries
+ *  drop, never crash a render. Save-time validation is strict
+ *  (aboutMediaItemSchema in updateInputSchema). */
+export function parseAboutMedia(json: unknown): AboutMediaItem[] {
+  let value: unknown = json;
+  if (typeof json === "string") {
+    if (!json.trim()) return [];
+    try { value = JSON.parse(json); } catch { return []; }
+  }
+  if (!Array.isArray(value)) return [];
+  const out: AboutMediaItem[] = [];
+  for (const item of value) {
+    if (out.length >= ABOUT_MEDIA_MAX) break;
+    if (!item || typeof item !== "object") continue;
+    const { kind, src, provider, providerId } = item as {
+      kind?: unknown; src?: unknown; provider?: unknown; providerId?: unknown;
+    };
+    if (kind === "image" && typeof src === "string"
+      && ABOUT_MEDIA_IMAGE_SRC.test(src.trim()))
+      out.push({ kind, src: src.trim() });
+    else if (kind === "video" && typeof src === "string"
+      && ABOUT_MEDIA_VIDEO_SRC.test(src.trim()))
+      out.push({ kind, src: src.trim() });
+    else if (kind === "embed"
+      && (provider === "youtube" || provider === "vimeo" || provider === "loom")
+      && typeof providerId === "string"
+      && ABOUT_MEDIA_PROVIDER_ID.test(providerId.trim()))
+      out.push({ kind, provider, providerId: providerId.trim() });
+  }
+  return out;
+}
+/** Canonical stored form: only valid items, capped, known keys
+ *  only — the one comparison/serialization door for Manage, MCP
+ *  and the business-settings change check. */
+export function serializeAboutMedia(items: readonly AboutMediaItem[]): string {
+  return JSON.stringify(parseAboutMedia(items));
+}
+export const aboutMediaItemSchema = z.union([
+  z.object({
+    kind: z.literal("image"),
+    src: z.string().trim().max(500).regex(ABOUT_MEDIA_IMAGE_SRC,
+      "About gallery image must be an uploaded PNG, JPG or WebP file"),
+  }).strict(),
+  z.object({
+    kind: z.literal("video"),
+    src: z.string().trim().max(500).regex(ABOUT_MEDIA_VIDEO_SRC,
+      "About gallery video must be an uploaded MP4 or WebM file"),
+  }).strict(),
+  z.object({
+    kind: z.literal("embed"),
+    provider: z.enum(["youtube", "vimeo", "loom"]),
+    providerId: z.string().trim().regex(ABOUT_MEDIA_PROVIDER_ID,
+      "About gallery embed needs a YouTube, Vimeo or Loom video id"),
+  }).strict(),
+]);
 /** Owner welcome template: {name}/{community} plus Skool-style
  *  #NAME#/#GROUPNAME#. Empty template = caller default copy. */
 export function renderWelcomeMessage(template: string, name: string, community: string): string {
@@ -393,6 +469,9 @@ export const updateInputSchema = z.object({
     label: z.string().trim().min(1).max(40),
     url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Link must start with https://"),
   })).max(COMMUNITY_LINKS_MAX).optional(),
+  // About gallery slides (max 6); omitted = keep current gallery,
+  // [] = clear it (About falls back to cover_url).
+  about_media: z.array(aboutMediaItemSchema).max(ABOUT_MEDIA_MAX).optional(),
   rules_pt: z.string().max(120000).optional(),
   welcome_message: z.string().trim().max(2000).optional(),
   join_mode: z.enum(["open", "invite"]).optional(),

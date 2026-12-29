@@ -16,7 +16,7 @@ import {
   toggleProgress, updateCourse, updateLesson,
 } from "../classroom";
 import { normalizeRichBody } from "../portable";
-import { effectiveGate, normalizeGateInput } from "../rules";
+import { effectiveGate, normalizeGateInput, parseAboutMedia } from "../rules";
 import { updatePrefs } from "../email";
 import { setRsvp } from "../events";
 import {
@@ -1013,6 +1013,10 @@ export const staffWriteHandlers = {
     const merged = {
       name: cur.name, description: cur.description ?? "",
       cover_url: cur.cover_url ?? "", logo_url: cur.logo_url ?? "",
+      // Resend the saved gallery when the call omits it, so a
+      // partial update can never clear it (canonical compare in
+      // businessSettingChanges treats the resend as no change).
+      about_media: input.about_media ?? parseAboutMedia(cur.about_media_json),
       ...fields,
     };
     const out = await handleManageRoute("update",
