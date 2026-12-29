@@ -177,7 +177,11 @@ class FakeEl {
       newState: e.newState, __cmOverlaySynced: e.__cmOverlaySynced,
     });
   }
-  focus() { this.focused = true; }
+  focus() {
+    this.focused = true;
+    const doc = (globalThis as any).document;
+    if (doc) doc.activeElement = this;
+  }
   getBoundingClientRect() { return this.rect; }
 }
 
@@ -330,6 +334,79 @@ describe("overlay menus (popover top layer)", () => {
     doc.dispatch("pointerdown", { target: body });
     expect(ctl.isOpen()).toBe(false);
     expect(menu.hidden).toBe(true);
+    ctl.destroy();
+  });
+});
+
+describe("overlay menu keyboard (Fase 3A)", () => {
+  function makeMenu() {
+    installOverlay();
+    const { trigger, menu } = makePair();
+    const items = ["One", "Two", "Three"].map((label) => {
+      const item = new FakeEl("button");
+      item.textContent = label;
+      menu.appendChild(item);
+      return item;
+    });
+    const hiddenItem = new FakeEl("button");
+    hiddenItem.hidden = true;
+    menu.appendChild(hiddenItem);
+    const disabledItem = new FakeEl("button");
+    (disabledItem as any).disabled = true;
+    menu.appendChild(disabledItem);
+    const ctl = attachMenu(trigger as any, menu as any, { align: "end" });
+    return { trigger, menu, items, ctl };
+  }
+  const key = (el: FakeEl, k: string) => el.dispatch("keydown", { key: k });
+
+  test("trigger ArrowDown opens + focuses first; arrows wrap; Home/End jump", async () => {
+    const { trigger, items, ctl } = makeMenu();
+    key(trigger, "ArrowDown");
+    await tick();
+    expect(ctl.isOpen()).toBe(true);
+    expect(doc.activeElement).toBe(items[0]);
+    key(items[0], "ArrowDown");
+    expect(doc.activeElement).toBe(items[1]);
+    key(items[1], "ArrowDown");
+    expect(doc.activeElement).toBe(items[2]);
+    key(items[2], "ArrowDown"); // wraps, skipping hidden/disabled
+    expect(doc.activeElement).toBe(items[0]);
+    key(items[0], "ArrowUp"); // wraps backwards
+    expect(doc.activeElement).toBe(items[2]);
+    key(items[2], "Home");
+    expect(doc.activeElement).toBe(items[0]);
+    key(items[0], "End");
+    expect(doc.activeElement).toBe(items[2]);
+    ctl.destroy();
+  });
+
+  test("trigger ArrowUp opens + focuses last item", async () => {
+    const { trigger, items, ctl } = makeMenu();
+    key(trigger, "ArrowUp");
+    await tick();
+    expect(ctl.isOpen()).toBe(true);
+    expect(doc.activeElement).toBe(items[2]);
+    ctl.destroy();
+  });
+
+  test("Tab closes without preventDefault; Escape closes one layer only", async () => {
+    const { trigger, items, ctl } = makeMenu();
+    let dialogEscapes = 0;
+    const popDialog = registerOverlayLayer(() => { dialogEscapes++; });
+    key(trigger, "ArrowDown");
+    await tick();
+    const tabEvent = key(items[0], "Tab");
+    expect(tabEvent.defaultPrevented).toBeFalsy();
+    expect(ctl.isOpen()).toBe(false);
+    key(trigger, "ArrowDown");
+    await tick();
+    expect(ctl.isOpen()).toBe(true);
+    escape();
+    expect(ctl.isOpen()).toBe(false);
+    expect(dialogEscapes).toBe(0);
+    escape();
+    expect(dialogEscapes).toBe(1);
+    popDialog();
     ctl.destroy();
   });
 });
