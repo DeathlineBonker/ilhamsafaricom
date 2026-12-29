@@ -25,9 +25,9 @@ describe("levels", () => {
     expect(pointsToNextLevel(33015)).toBeNull();
   });
   test("level titles", () => {
-    expect(levelTitle(1)).toBe("Footnote");
-    expect(levelTitle(9)).toBe("Canon");
-    expect(levelTitle(99)).toBe("Canon");
+    expect(levelTitle(1)).toBe("Initiate");
+    expect(levelTitle(9)).toBe("Grand Architect");
+    expect(levelTitle(99)).toBe("Grand Architect");
   });
   test("quest input validates points bounds", () => {
     expect(questInputSchema.parse({ action: "create", title: "Q", points: 10 }).points).toBe(10);

@@ -1482,7 +1482,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__bell-pop{display:flex;flex-direction:column;overflow:hidden}
     .cm__bell-pop[hidden]{display:none}
   }
-  .cm__settings-btn{display:block;width:100%;margin-top:8px;padding:10px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:8px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:750;letter-spacing:.04em;cursor:pointer}
+  .cm__settings-btn{display:block;width:100%;margin-top:6px;padding:10px;border:0;border-radius:0;background:none;color:var(--color-muted);font:inherit;font-size:13px;font-weight:700;letter-spacing:.04em;cursor:pointer;min-height:44px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}.cm__settings-btn:hover{color:inherit;text-decoration-color:currentColor}.cm__settings-btn:focus-visible{outline:2px solid var(--color-brand);outline-offset:2px}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
   .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:var(--color-text)}
   .cm__settings::backdrop,.cm__post-modal::backdrop{background:var(--scrim)}

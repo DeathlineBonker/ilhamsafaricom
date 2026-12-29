@@ -10,6 +10,7 @@ import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   gateForResource, normalizeBloom,
   isSafeUrl,
+  levelEmblem,
   levelForPoints,
   levelTitle,
   resolveEffectiveGate,
@@ -24,7 +25,7 @@ import {
 } from "./rules";
 // levelForPoints (rules.ts, pure) is the single level source; re-exported
 // here so gamification surfaces import level math from one door.
-export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
+export { levelEmblem, levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, currentOwnerId, getDb, getLevelConfig } from "./store";
 import { assertPlanCanWrite, gateContext, listOffers, listTiers } from "./tiers";
 import { emailForUser, notifyEvent } from "./email";
@@ -235,6 +236,17 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
   return sharedCached(`board:${period}:${size}`,
     () => loadLeaderboard(period, size));
 }
+// Gelar + emblem per row from lifetime points (level never drops
+// with the period window). One config read per board.
+async function enrichBoard(rows: LeaderboardRow[]): Promise<LeaderboardRow[]> {
+  const cfg = await getLevelConfig();
+  for (const r of rows) {
+    r.level = levelForPoints(r.total_points, cfg);
+    r.level_title = levelTitle(r.level, cfg);
+    r.level_emblem = levelEmblem(r.level);
+  }
+  return rows;
+}
 async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<LeaderboardRow[]> {
   const db = await getDb();
   if (period === "all") {
@@ -249,7 +261,7 @@ async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<L
        WHERE m.community_id = ? AND m.status = 'active'
        ORDER BY m.points_total DESC, m.joined_at ASC, m.user_id ASC LIMIT ?`,
     ).bind(COMMUNITY_ID, limit).all<LeaderboardRow>();
-    return rows.results ?? [];
+    return enrichBoard(rows.results ?? []);
   }
   const since = new Date(Date.now() - (period === "7d" ? 7 : 30) * 86400000).toISOString();
   const rows = await db.prepare(
@@ -266,7 +278,7 @@ async function loadLeaderboard(period: LeaderboardPeriod, limit = 50): Promise<L
      WHERE m.community_id = ? AND m.status = 'active'
      ORDER BY points DESC, total_points DESC, m.joined_at ASC, m.user_id ASC LIMIT ?`,
   ).bind(COMMUNITY_ID, since, COMMUNITY_ID, limit).all<LeaderboardRow>();
-  return rows.results ?? [];
+  return enrichBoard(rows.results ?? []);
 }
 
 /** The viewer's own honest rank (pagination phase 2): 1 + the count

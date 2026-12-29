@@ -19,9 +19,23 @@ import { z } from "astro/zod";
 export interface LevelConfig { titles: string[]; thresholds: number[] }
 export const LEVEL_THRESHOLDS = [0, 5, 20, 65, 155, 515, 2015, 8015, 33015] as const;
 export const LEVEL_TITLES = [
-  "Footnote", "Margin", "Draft", "Bookmark", "Chapter",
-  "Index", "Volume", "Archive", "Canon",
+  "Initiate", "Promptsmith", "Context Weaver", "Agent Operator",
+  "Orchestrator", "Systems Architect", "Principal", "Sovereign",
+  "Grand Architect",
 ] as const;
+// One emblem system (opsi C): small in avatar/leaderboard/profile,
+// large as the classroom TITLE UNLOCK banner. Same visual language
+// as the SDQ mark — monoline paper/sage on a dark tile, no emoji.
+export const LEVEL_EMBLEMS = [
+  "/brand/levels/level-1.svg", "/brand/levels/level-2.svg",
+  "/brand/levels/level-3.svg", "/brand/levels/level-4.svg",
+  "/brand/levels/level-5.svg", "/brand/levels/level-6.svg",
+  "/brand/levels/level-7.svg", "/brand/levels/level-8.svg",
+  "/brand/levels/level-9.svg",
+] as const;
+export function levelEmblem(level: number): string {
+  return LEVEL_EMBLEMS[Math.min(9, Math.max(1, level)) - 1];
+}
 export const DEFAULT_LEVEL_CONFIG: LevelConfig = {
   titles: [...LEVEL_TITLES], thresholds: [...LEVEL_THRESHOLDS],
 };
@@ -2044,6 +2058,7 @@ export function directoryRoleLabel(isOwner: number, liveRole: number): string | 
 export interface LeaderboardRow {
   user_id: string; display_name: string; avatar_url?: string; tier: string;
   points: number; total_points: number; is_owner: number;
+  level?: number; level_title?: string; level_emblem?: string;
 }
 export interface QuestRow {
   id: string; title: string; description: string; description_pt?: string; points: number;
