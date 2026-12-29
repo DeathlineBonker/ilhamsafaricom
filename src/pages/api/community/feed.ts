@@ -149,13 +149,22 @@ export const POST: APIRoute = async ({ locals, request }) => {
         { defer }));
     }
     if (body.action === "update-email-prefs") {
-      // Two toggles only. Every other key (legacy categories,
-      // admin routing, mandatory mail) is ignored here and in
-      // updatePrefs: mandatory email cannot be turned off.
+      // Recap toggle + category checklist + announcements only.
+      // Every other key is ignored here and in updatePrefs;
+      // checklist ids are validated against feed categories there.
       const b = body as Record<string, unknown>;
-      const patch: { daily_summary?: boolean; announcements?: boolean } = {};
-      for (const k of ["daily_summary", "announcements"] as const)
+      const patch: {
+        recap_enabled?: boolean; announcements?: boolean;
+        recap_excluded_category_ids?: string[];
+      } = {};
+      for (const k of ["recap_enabled", "announcements"] as const)
         if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
+      if (Array.isArray(b.recap_excluded_category_ids)
+          && b.recap_excluded_category_ids.every(
+            (x) => typeof x === "string" && x.length <= 80)
+          && b.recap_excluded_category_ids.length <= 100)
+        patch.recap_excluded_category_ids =
+          b.recap_excluded_category_ids as string[];
       return json({ prefs: await updatePrefs(user.id, patch) });
     }
     if (body.action === "edit-post") {

@@ -249,10 +249,10 @@ hostname.
    no reply-to, so replies land on the From address itself; both
    senders are real routed inboxes on the community production
    hostname, the same addresses in staging and production:
-   `team@<production-hostname>` for mandatory/transactional mail
-   and the Google consent support email, `news@<production-
-   hostname>` for broadcast only (its reputation must never drag
-   magic links). Declared in `site.config.ts`
+   `team@<production-hostname>` for transactional mail and the
+   Google consent support email, `news@<production-hostname>`
+   for the plan recap + broadcast (their reputation must never
+   drag magic links). Declared in `site.config.ts`
    (`mailFromEmail`, `community.supportEmail`,
    `community.broadcastEmail`). Mailketing account for the copy;
    verify the sender domain in Mailketing and add the

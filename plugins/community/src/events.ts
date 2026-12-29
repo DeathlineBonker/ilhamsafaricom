@@ -1,6 +1,6 @@
 // Calendar (Slice 6): events + RSVPs. One file, one job; SQL only here.
-// Reminders ride the daily summary (email.ts sweep); a cancelled or
-// changed published event is mandatory email to RSVP-going members.
+// Reminders are bell-only; a cancelled or changed published
+// event is transactional email to RSVP-going members.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { notifyEvent } from "./email";
 import { canRoleNumber } from "./capability";
@@ -167,7 +167,7 @@ async function goingRecipients(id: string) {
   ).bind(COMMUNITY_ID, id).all<{ user_id: string; email: string }>();
   return rows.results ?? [];
 }
-/** Cancelled/changed published event: bell + mandatory email to
+/** Cancelled/changed published event: bell + transactional email to
  *  every RSVP-going member (matrix). Dedupe carries the new start
  *  so a second real change notifies again, a replay does not. */
 async function notifyEventChange(

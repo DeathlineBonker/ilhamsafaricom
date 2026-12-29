@@ -26,22 +26,22 @@ export interface SiteEmailMessage {
    *  EmDash pipeline passes the message object through to the
    *  email:deliver hook, where the mailer honors fromEmail. */
   fromEmail?: string;
-  /** Outbox category (transactional/daily_summary/announcements);
+  /** Outbox category (transactional/recap/announcements);
    *  picks the sender when fromEmail is absent. */
   category?: string;
 }
 
-/** Pola C sender door: broadcast (announcements) sends from the
- *  broadcast address so its reputation never drags mandatory mail;
- *  mandatory/summary send from the team address. Both live in
- *  site.config (one owner). No category = no opinion: the saved
- *  plugin sender / config default applies. */
+/** Pola C sender door: recap + broadcast (announcements) send
+ *  from the broadcast address so their reputation never drags
+ *  transactional mail; transactional sends from the team address.
+ *  Both live in site.config (one owner). No category = no
+ *  opinion: the saved plugin sender / config default applies. */
 export function senderForCategory(
   category?: string | null,
 ): string | undefined {
-  if (category === "announcements")
+  if (category === "announcements" || category === "recap")
     return siteConfig.community.broadcastEmail;
-  if (category === "transactional" || category === "daily_summary")
+  if (category === "transactional")
     return siteConfig.community.supportEmail;
   return undefined;
 }

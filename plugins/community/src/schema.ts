@@ -299,7 +299,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 53;
+export const SCHEMA_VERSION = 54;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1748,6 +1748,39 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
           "INSERT OR IGNORE INTO community_categories (id, community_id, slug, label, sort_order, kind) VALUES (?, ?, ?, ?, ?, 'course')",
         ).bind(`${COMMUNITY_ID}-topic-${slug}`, COMMUNITY_ID, slug, label, i + 1).run()));
     }
+    // v54 (Tahap 1 recap): plan cadence + member recap prefs replace
+    // the daily summary. Seed cadence only when the column is new, so
+    // an owner change made before a retry is never reset. A member
+    // who had the summary off keeps recap off; everyone else defaults
+    // subscribed to every category (empty exclusion list).
+    const recapCadenceNew = !(await hasColumn("community_tiers", "recap_cadence"));
+    await addColumn("community_tiers", "recap_cadence",
+      "recap_cadence TEXT NOT NULL DEFAULT 'none'");
+    if (recapCadenceNew) {
+      await db.prepare(
+        `UPDATE community_tiers SET recap_cadence = CASE slot
+           WHEN 'premium' THEN 'weekly' WHEN 'vip' THEN 'daily'
+           ELSE 'none' END WHERE community_id = ?`,
+      ).bind(COMMUNITY_ID).run();
+    }
+    await addColumn("community_notification_prefs", "recap_enabled",
+      "recap_enabled INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community_notification_prefs", "recap_excluded_category_ids",
+      "recap_excluded_category_ids TEXT NOT NULL DEFAULT '[]'");
+    if (await hasColumn("community_notification_prefs", "daily_summary")) {
+      await db.prepare(
+        "UPDATE community_notification_prefs SET recap_enabled = 0 WHERE daily_summary = 0",
+      ).run();
+      await db.prepare(
+        "ALTER TABLE community_notification_prefs DROP COLUMN daily_summary",
+      ).run();
+    }
+    // Weekly recap schedule (Makassar): Monday (1) 07:00 by default;
+    // the same hour is the daily recap hour. Owner-editable.
+    await addColumn("community", "recap_weekly_day",
+      "recap_weekly_day INTEGER NOT NULL DEFAULT 1");
+    await addColumn("community", "recap_weekly_hour",
+      "recap_weekly_hour INTEGER NOT NULL DEFAULT 7");
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

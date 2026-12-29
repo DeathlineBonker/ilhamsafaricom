@@ -1061,17 +1061,19 @@ describe("mcp classroom Editor tools (P0-C)", () => {
   });
 });
 
-describe("batch2 email preferences: two toggles only", () => {
+describe("email preferences: recap + announcements only", () => {
   const schema = writeSchemas.update_email_preferences;
   const toolsSrc = () => src("plugins/community/src/mcp/tools.ts");
   const readSrc = () => src("plugins/community/src/mcp/member-read.ts");
 
-  test("schema accepts daily_summary/announcements, rejects legacy+admin", () => {
-    expect(schema.safeParse({ daily_summary: false }).success).toBe(true);
+  test("schema accepts recap/announcements/checklist, rejects legacy+admin", () => {
+    expect(schema.safeParse({ recap_enabled: false }).success).toBe(true);
     expect(schema.safeParse({ announcements: false }).success).toBe(true);
-    expect(schema.safeParse({ daily_summary: true, announcements: false }).success).toBe(true);
-    // Mandatory email has no off switch: every legacy/admin/
-    // mandatory-shaped key is rejected by strict(), not stripped.
+    expect(schema.safeParse({ recap_enabled: true, announcements: false }).success).toBe(true);
+    expect(schema.safeParse({ recap_excluded_category_ids: ["cat-1"] }).success).toBe(true);
+    expect(schema.safeParse({ recap_excluded_category_ids: [] }).success).toBe(true);
+    // Every legacy/admin/transactional-shaped key is rejected by
+    // strict(), not stripped.
     for (const bad of [
       { admin_alerts: false }, { admin_reports: false },
       { admin_queue: false }, { admin_payments: false },
@@ -1080,12 +1082,13 @@ describe("batch2 email preferences: two toggles only", () => {
       { quests: false }, { events: false }, { comments: false },
       { level_up: false }, { welcome: false },
       { mandatory: false }, { transactional: false },
-      { daily_summary: false, admin_alerts: false },
+      { daily_summary: false },
+      { recap_enabled: false, admin_alerts: false },
       { reason: "only a reason" }, {},
     ]) expect(schema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });
 
-  test("no admin strip left; handlers return the two toggles as-is", () => {
+  test("no admin strip left; handlers pass recap prefs as-is", () => {
     for (const [name, text] of [["tools", toolsSrc()], ["read", readSrc()],
       ["write", writeSrc()]] as const)
       for (const k of ["admin_alerts", "admin_reports", "admin_queue",
@@ -1093,17 +1096,19 @@ describe("batch2 email preferences: two toggles only", () => {
         "category_subs", "email_all"])
         expect(text, `${name}:${k}`).not.toContain(k);
     const w = writeSrc();
-    expect(w).toContain("patch.daily_summary = input.daily_summary");
+    expect(w).toContain("patch.recap_enabled = input.recap_enabled");
+    expect(w).toContain("patch.recap_excluded_category_ids = input.recap_excluded_category_ids");
     expect(w).toContain("patch.announcements = input.announcements");
     expect(w).not.toContain('startsWith("admin_")');
     expect(readSrc()).toContain("email_preferences: prefs");
-    // Descriptions name the two toggles + locked mandatory mail.
+    // Descriptions name the recap prefs, no mandatory-mail text.
     const byName = new Map(communityTools().map((t) => [t.name, t]));
     for (const name of ["get_email_preferences", "update_email_preferences"]) {
       const d = byName.get(name)?.description ?? "";
-      expect(d, name).toContain("daily_summary");
+      expect(d, name).toContain("recap_enabled");
+      expect(d, name).toContain("recap_excluded_category_ids");
       expect(d, name).toContain("announcements");
-      expect(d, name).toContain("cannot be turned off");
+      expect(d, name).not.toContain("mandatory");
     }
   });
 });

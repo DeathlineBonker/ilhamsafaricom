@@ -196,8 +196,8 @@ Remaining manual steps (once per copy — docs/environment-manifest.md §5):
    (a missing hostname silently kills magic link). Keys go into
    the GitHub Environments; prove magic-link send+sign-in.
 5. Email: replyable senders, never noreply — team@${args.name}.${args.domain}
-   (mandatory + consent support) and news@${args.name}.${args.domain}
-   (broadcast only), same addresses staging+production, declared
+   (transactional + consent support) and news@${args.name}.${args.domain}
+   (recap + broadcast), same addresses staging+production, declared
    in site.config.ts. Mailketing sender domain verified
    (SPF/DKIM/DMARC records); Email Routing for the community
    subdomain routes team@/news@ to the owner's monitored inbox.

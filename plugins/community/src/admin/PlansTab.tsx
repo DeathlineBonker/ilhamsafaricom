@@ -179,6 +179,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
           action: "update", slot: tier.slot,
           benefits: tier.benefits, active: tier.active === 1,
           benefit_hidden: parseBenefitHidden(tier.benefit_hidden),
+          recap_cadence: tier.recap_cadence,
         });
         // Merge only the saved tier; keep other cards' unsaved edits (audit M6).
         const fresh = rows.find((t) => t.slot === tier.slot);
@@ -335,6 +336,15 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                     </label>
                   );
                 })}
+                <p className="mt-4 text-sm font-medium">Email recap</p>
+                <Label htmlFor="plans-recap-cadence">Recap cadence</Label>
+                <NativeSelect id="plans-recap-cadence" value={tier.recap_cadence ?? "none"}
+                  onChange={(e) => patch(tier.slot, { recap_cadence: e.target.value as TierRow["recap_cadence"] })}>
+                  <option value="none">None</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="daily">Daily</option>
+                </NativeSelect>
+                <p className={mutedClass}>Writing recap by category. Members choose their categories in Settings.</p>
                 <p className="mt-4 text-sm font-medium">Additional benefits</p>
                 {benefits.map((line, i) => (
                   <div key={i} className="flex items-center gap-2">
@@ -408,7 +418,7 @@ export function PlansTab({ notify, onDirtyChange, params, isOwner = false }: {
                 <strong>{TIER_LABELS[tier.slot]}</strong>
                 <p className="mt-1 text-lg font-semibold">{offerSummary(tier.slot, draftOffers)}</p>
                 <ul>
-                  {planBenefitLines(tier.slot, derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers, [...offers.filter((o) => o.tier !== tier.slot), ...draftOffers.map((o) => ({ ...o, tier: tier.slot }))]) })
+                  {planBenefitLines(tier.slot, derived ? { ...derived, [tier.slot]: { ...derived[tier.slot], recapCadence: tier.recap_cadence } } : derived, { hidden: tier.benefit_hidden, manual: tier.benefits, soldSlots: soldPlanSlots(tiers, [...offers.filter((o) => o.tier !== tier.slot), ...draftOffers.map((o) => ({ ...o, tier: tier.slot }))]) })
                     .map((line, i) => <li key={`${line}-${i}`}>✓ {line}</li>)}
                 </ul>
                 {!tier.active && <p className={mutedClass}>Hidden from plans page</p>}

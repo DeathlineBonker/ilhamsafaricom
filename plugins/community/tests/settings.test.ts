@@ -19,6 +19,18 @@ describe("settings validation", () => {
 
     expect(() => updateInputSchema.parse({ name: "SDQ", description: "", comment_min_level: -1 })).toThrow();
   });
+  test("recap schedule day/hour validated (Mon 07:00 default shape)", () => {
+    const parsed = updateInputSchema.parse({
+      name: "SDQ", description: "",
+      recap_weekly_day: 1, recap_weekly_hour: 7,
+    });
+    expect(parsed.recap_weekly_day).toBe(1);
+    expect(parsed.recap_weekly_hour).toBe(7);
+    expect(() => updateInputSchema.parse({ name: "SDQ", description: "",
+      recap_weekly_day: 7 })).toThrow();
+    expect(() => updateInputSchema.parse({ name: "SDQ", description: "",
+      recap_weekly_hour: 24 })).toThrow();
+  });
   test("rejects unknown visibility", () => {
     expect(() => updateInputSchema.parse({ name: "SDQ", description: "", visibility: "secret" })).toThrow();
   });

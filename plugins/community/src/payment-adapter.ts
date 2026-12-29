@@ -475,7 +475,7 @@ export async function rejectCommunityProof(order: ConfirmedOrder): Promise<void>
  * community plugin activation (plugin.ts createPlugin). No route,
  * page or isolate registers handlers anywhere else.
  */
-/** Team bell only (summary lane reads the bell): the proof-alert
+/** Team bell only: the proof-alert
  *  email is payment's door, always — email stays undefined here. */
 export async function proofSubmittedCommunity(order: ConfirmedOrder): Promise<void> {
   const eventKey = order.proof?.submittedAt ?? "";

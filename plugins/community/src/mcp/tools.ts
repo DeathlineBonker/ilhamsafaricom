@@ -148,7 +148,7 @@ const DESCRIPTIONS: Record<MemberReadTool, string> = {
   list_connected_agents:
     "List the signed-in person's own connected AI agents (OAuth grants for this community MCP): id, client name, scopes, created date. Same list as Profile; revoke one with revoke_connected_agent.",
   get_email_preferences:
-    "Read the signed-in user's email notification preferences: two toggles only, daily_summary and announcements. Mandatory email (payments, security, ban, plan expiry) always sends and cannot be turned off.",
+    "Read the signed-in user's email preferences: recap_enabled, recap_excluded_category_ids (feed categories left out of the recap; empty = all subscribed), announcements, plus recap_status (plan cadence none/weekly/daily and schedule).",
   get_share_link:
     "Get a share URL and title for a post, course, module (id + course_id), lesson, or the community itself (no id needed). Read-only; nothing is recorded.",
 };
@@ -300,13 +300,15 @@ export const writeSchemas: Record<WriteTool, z.ZodTypeAny> = {
     reason,
   }).strict(),
   update_email_preferences: z.object({
-    // Two toggles only; strict() rejects every legacy/admin key,
-    // so mandatory email can never be turned off through MCP.
-    daily_summary: prefBool,
+    // Recap + announcements only; strict() rejects every other key.
+    recap_enabled: prefBool,
     announcements: prefBool,
+    recap_excluded_category_ids: z.array(
+      z.string().min(1).max(80)).max(100).optional(),
     reason,
   }).strict().refine(
-    (v) => v.daily_summary !== undefined || v.announcements !== undefined,
+    (v) => v.recap_enabled !== undefined || v.announcements !== undefined
+      || v.recap_excluded_category_ids !== undefined,
     "at least one preference is required"),
   // Stage 2: staff writes.
   moderate: z.object({
@@ -1020,7 +1022,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   mark_lesson_done:
     "Mark a lesson done (default) or not done (done=false) for the signed-in member. Idempotent; gate enforced when marking done. Returns course progress.",
   update_email_preferences:
-    "Update the signed-in member's own email preferences: daily_summary (one 07:00 email with unread notifications) and/or announcements. Mandatory email (payments, security, ban, plan expiry) always sends and cannot be turned off.",
+    "Update the signed-in member's own email preferences: recap_enabled, recap_excluded_category_ids (feed category ids to leave out of the recap; empty array subscribes to all), and/or announcements. Recap cadence comes from the member's plan.",
   moderate:
     "Moderation: approve, hide, dismiss reports on, or restore a post/comment, or trust a member (target_type member, approves their queued content). Staff/owner act globally; assigned moderators only inside their category (global moderators everywhere). Same category scope and audit as Manage.",
   pin_post:
@@ -1145,7 +1147,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   reinstate_member:
     "Team and moderators: bring a banned member back to active (unban) through the same Manage status door. The member is emailed; paid access follows their stored plan state. A removed member has no membership row left and rejoins as a new Standard member instead.",
   list_plans_admin:
-    "Team: the Manage Plans admin read — every tier slot (standard/premium/vip) with benefits, benefit_hidden categories, active flag and member_count, plus every offer including inactive ones (id, tier, duration_days, price_idr, active). Member list_plans shows active offers only. Changing benefits/active is owner-only via preview_sensitive_action update_plan_tier; deactivating an offer is delete_plan_offer.",
+    "Team: the Manage Plans admin read — every tier slot (standard/premium/vip) with benefits, benefit_hidden categories, recap_cadence, active flag and member_count, plus every offer including inactive ones (id, tier, duration_days, price_idr, active). Member list_plans shows active offers only. Changing benefits/active/recap_cadence is owner-only via preview_sensitive_action update_plan_tier; deactivating an offer is delete_plan_offer.",
   list_invites:
     "Team: the Manage invites list, 25 per page (page + total/pages/page_size), newest first, with id, code, tier, bound email, max_uses, uses, status, expiry and granted duration_days. Optional status active/revoked, tier, and search (email or code). Invite codes are access credentials: never share them outside the intended invitee.",
   create_invite:
@@ -1189,7 +1191,7 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   payment_order_action:
     "Staff: payment desk action on one order: mark-paid, reject-proof, cancel, or retry-fulfillment, inside your desk role (moderators may mark paid). Refund is not here: owner-only via preview_sensitive_action refund_order with confirm.",
   preview_sensitive_action:
-    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/update_plan_tier/delete_plan_offer/set_member_override/create_paid_invite/bulk_set_resource_gate/export_members/set_member_role/refund_order/transfer_owner and bulk_members tier are owner-only: staff are rejected. ban_member/mute_member/remove_member/sanction_member/lift_sanction/bulk_members (trust/untrust/ban/remove)/bulk_revoke_invites/set_category_moderator (editor+owner)/broadcast_announcement inside your capability execute immediately (staff ban/remove permanent + broadcast, moderators ban up to 7 days / mute / warn / timeout, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, search?, trusted?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}; remove_member {user_id, hide_content?, reason}; bulk_members {ids[1-500 explicit], bulk_action tier|trust|untrust|ban|remove, slot?, duration_days?, hide_content?, ban_days?, reason} (no all-filtered); transfer_owner {user_id, reason}; set_category_moderator {user_id, category_id? (omit = global), assign, reason}; sanction_member {user_id, kind warn|mute|timeout, duration_hours 1|24|168 (warn: none), reason}; lift_sanction {sanction_id, reason?}; update_plan_tier {slot standard|premium|vip, benefits? (max 8 lines), active?, benefit_hidden? [courses|categories|quests|events|feed|quota_priority], reason} (Standard cannot be turned off); delete_plan_offer {offer_id, reason} deactivates the offer, it is not a hard delete; set_member_override {user_id, resource_type course|lesson|post|event|quest, resource_id, grant, reason} grants/revokes one member's access to one gated resource and notifies them; create_paid_invite {tier premium|vip, email?, max_uses?, expires_days?, duration_days (days or null=lifetime, required), reason} (email = email-bound single-use + invite email sent on confirm); bulk_revoke_invites {ids[1-500 explicit], reason}; bulk_set_resource_gate {items[{kind quest|event|category|post, id} 1-500 explicit], gate_tier, gate_level, gate_read_only? (category items only), reason} (course/module/lesson refused, use the classroom gate tools). user_id is the target member, never the actor.",
+    "Sensitive action in the connected person's role; there is no approval queue. grant_tier/revoke_tier/upsert_plan_offer/update_plan_tier/delete_plan_offer/set_member_override/create_paid_invite/bulk_set_resource_gate/export_members/set_member_role/refund_order/transfer_owner and bulk_members tier are owner-only: staff are rejected. ban_member/mute_member/remove_member/sanction_member/lift_sanction/bulk_members (trust/untrust/ban/remove)/bulk_revoke_invites/set_category_moderator (editor+owner)/broadcast_announcement inside your capability execute immediately (staff ban/remove permanent + broadcast, moderators ban up to 7 days / mute / warn / timeout, members only, never team or the owner; broadcast staff+ only). The owner instead gets a summary + single-use confirm_token (10 minutes) for confirm_sensitive_action and nothing executes yet. action + payload: grant_tier {user_id, tier, duration_days (days or null=lifetime, required for paid), mode?, reason?}; revoke_tier {user_id, reason?}; ban_member {user_id, ban_days?, hide_content?, reason}; mute_member {user_id, duration_hours 1|24|168, reason}; broadcast_announcement {post_id} or {title, body, category_slug?}; upsert_plan_offer {tier premium|vip, duration_days 30|365|null, price_idr, active?, reason?}; export_members {status?, tier?, search?, trusted?, reason} returns CSV with emails; set_member_role {user_id, role member|moderator|editor, reason}; refund_order {order_id, amount_idr? (omit = full), reason}; remove_member {user_id, hide_content?, reason}; bulk_members {ids[1-500 explicit], bulk_action tier|trust|untrust|ban|remove, slot?, duration_days?, hide_content?, ban_days?, reason} (no all-filtered); transfer_owner {user_id, reason}; set_category_moderator {user_id, category_id? (omit = global), assign, reason}; sanction_member {user_id, kind warn|mute|timeout, duration_hours 1|24|168 (warn: none), reason}; lift_sanction {sanction_id, reason?}; update_plan_tier {slot standard|premium|vip, benefits? (max 8 lines), active?, benefit_hidden? [courses|categories|quests|events|feed|quota_priority|recap], recap_cadence? none|weekly|daily, reason} (Standard cannot be turned off); delete_plan_offer {offer_id, reason} deactivates the offer, it is not a hard delete; set_member_override {user_id, resource_type course|lesson|post|event|quest, resource_id, grant, reason} grants/revokes one member's access to one gated resource and notifies them; create_paid_invite {tier premium|vip, email?, max_uses?, expires_days?, duration_days (days or null=lifetime, required), reason} (email = email-bound single-use + invite email sent on confirm); bulk_revoke_invites {ids[1-500 explicit], reason}; bulk_set_resource_gate {items[{kind quest|event|category|post, id} 1-500 explicit], gate_tier, gate_level, gate_read_only? (category items only), reason} (course/module/lesson refused, use the classroom gate tools). user_id is the target member, never the actor.",
   confirm_sensitive_action:
     "Owner only, step 2 of 2: execute the sensitive action bound to confirm_token from preview_sensitive_action. Single-use, expires in 10 minutes, bound to the same owner and payload; a failed execution consumes the token, preview again. Staff cannot confirm.",
 };

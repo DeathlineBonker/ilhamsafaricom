@@ -18,34 +18,34 @@ export type NotificationKind =
   | "system" | "comment" | "like" | "mention" | "quest_review"
   | "moderation" | "plan" | "event" | "level_up" | "team" | "announcement";
 
-export type EmailLane = "mandatory" | "summary" | "broadcast" | "none";
+export type EmailLane = "mandatory" | "broadcast" | "none";
 export type AudienceScope = "self" | "team" | "moderators" | "owner";
 
 /** The one rule table. mandatory = realtime email, locked, never
- *  batched; summary = daily-summary lane (Batch 3 engine; until
- *  then gated by the daily_summary toggle); broadcast = manual
- *  announcement with the 72h brake; none = bell only. */
+ *  batched; broadcast = manual announcement with the 72h brake;
+ *  none = bell only (social/team alerts never email per event;
+ *  the plan recap is a separate producer in recap.ts). */
 export const NOTIFICATION_REGISTRY: Record<NotificationKind, {
   bell: true; lane: EmailLane; audience: AudienceScope;
 }> = {
   system: { bell: true, lane: "none", audience: "self" },
-  comment: { bell: true, lane: "summary", audience: "self" },
-  like: { bell: true, lane: "summary", audience: "self" },
-  mention: { bell: true, lane: "summary", audience: "self" },
-  quest_review: { bell: true, lane: "summary", audience: "self" },
+  comment: { bell: true, lane: "none", audience: "self" },
+  like: { bell: true, lane: "none", audience: "self" },
+  mention: { bell: true, lane: "none", audience: "self" },
+  quest_review: { bell: true, lane: "none", audience: "self" },
   moderation: { bell: true, lane: "mandatory", audience: "self" },
   plan: { bell: true, lane: "mandatory", audience: "self" },
-  event: { bell: true, lane: "summary", audience: "self" },
-  level_up: { bell: true, lane: "summary", audience: "self" },
-  team: { bell: true, lane: "summary", audience: "team" },
+  event: { bell: true, lane: "none", audience: "self" },
+  level_up: { bell: true, lane: "none", audience: "self" },
+  team: { bell: true, lane: "none", audience: "team" },
   announcement: { bell: true, lane: "broadcast", audience: "self" },
 };
 
 export interface Recipient { user_id: string; email: string }
 
 /** Actor display name for notification/email copy (subject/body name
- *  the actor; bell text is a fragment the UI/summary prefixes with
- *  this name). Lives here with the other actor/summary data. */
+ *  the actor; bell text is a fragment the UI prefixes with this
+ *  name). */
 export async function displayNameOf(userId: string): Promise<string> {
   const db = await getDb();
   const row = await db.prepare(
@@ -138,73 +138,6 @@ export async function audience(
   }
   return dedupeStaffRecipients(
     rows.filter((r) => r.user_id !== opts.excludeUserId), ownerId);
-}
-
-export interface SummaryItem {
-  id: string; kind: string; text: string; href: string;
-  created_at: string; actor_count: number;
-  /** Display name of the actor; "" for system rows. */
-  actor_name: string;
-  /** Title of the post the href points at, when it resolves. */
-  title: string;
-}
-
-/** Daily-summary data door: exact total plus the newest `limit`
- *  unread, not-yet-emailed summary-lane items WITH the actor name,
- *  target post title, href, kind and time the bell row already
- *  knows — the summary email renders these, never bare bell
- *  fragments. Total is a real COUNT so "…and N more" is exact. */
-export async function summaryNotificationItems(
-  userId: string, sinceIso: string, kinds: readonly string[], limit = 20,
-): Promise<{ total: number; items: SummaryItem[] }> {
-  const db = await getDb();
-  const marks = kinds.map(() => "?").join(",");
-  const binds = [COMMUNITY_ID, userId, sinceIso, ...kinds];
-  const count = await db.prepare(
-    `SELECT COUNT(*) AS n FROM community_notifications
-      WHERE community_id = ? AND user_id = ? AND read_at IS NULL
-        AND emailed_at IS NULL AND created_at >= ? AND kind IN (${marks})`,
-  ).bind(...binds).first<{ n: number }>().catch(() => null);
-  const rows = await db.prepare(
-    `SELECT n.id, n.kind, n.text, n.href, n.created_at, n.actor_count,
-            COALESCE(p.display_name, '') AS actor_name
-       FROM community_notifications n
-       LEFT JOIN community_profiles p ON p.user_id = n.actor_id
-      WHERE n.community_id = ? AND n.user_id = ? AND n.read_at IS NULL
-        AND n.emailed_at IS NULL AND n.created_at >= ?
-        AND n.kind IN (${marks})
-      ORDER BY n.created_at DESC, n.id DESC LIMIT ?`,
-  ).bind(...binds, Math.max(1, limit))
-    .all<Omit<SummaryItem, "title">>()
-    .catch(() => ({ results: [] as Omit<SummaryItem, "title">[] }));
-  const items: SummaryItem[] = (rows.results ?? []).map((r) => ({ ...r, title: "" }));
-  // Resolve post titles for feed hrefs in one bounded query.
-  const slugs = [...new Set(items.flatMap((i) => {
-    const m = i.href.match(/\/feed\/([^/?#]+)/);
-    if (!m) return [];
-    try { return [decodeURIComponent(m[1])]; } catch { return [m[1]]; }
-  }))].slice(0, 50);
-  if (slugs.length) {
-    const posts = await db.prepare(
-      `SELECT id, slug, title FROM community_posts
-        WHERE community_id = ? AND (slug IN (${slugs.map(() => "?").join(",")})
-          OR id IN (${slugs.map(() => "?").join(",")}))`,
-    ).bind(COMMUNITY_ID, ...slugs, ...slugs)
-      .all<{ id: string; slug: string; title: string }>()
-      .catch(() => ({ results: [] as { id: string; slug: string; title: string }[] }));
-    const byKey = new Map<string, string>();
-    for (const post of posts.results ?? []) {
-      if (post.title) { byKey.set(post.slug, post.title); byKey.set(post.id, post.title); }
-    }
-    for (const item of items) {
-      const m = item.href.match(/\/feed\/([^/?#]+)/);
-      if (!m) continue;
-      let key = m[1];
-      try { key = decodeURIComponent(key); } catch { /* raw key */ }
-      item.title = byKey.get(key) ?? "";
-    }
-  }
-  return { total: Number(count?.n ?? items.length), items };
 }
 
 /** Bell insert. dedupeKey: replay = no-op. groupKey: aggregate into
@@ -378,16 +311,17 @@ export async function markAllRead(userId: string): Promise<{ ok: true }> {
   return { ok: true };
 }
 
-/** Email prefs door (Batch D): the two optional toggles
- *  (daily_summary, announcements) read/write through here so
- *  notification surfaces have one named door. The implementation
- *  stays in email.ts (the one prefs owner — token rotation,
- *  mandatory-mail rules); dynamic import because email.ts reads
- *  the registry above, so a static import back would cycle.
- *  Mandatory email has no toggle anywhere. */
+/** Email prefs door (Batch D): the optional toggles
+ *  (recap_enabled, announcements, recap category checklist)
+ *  read/write through here so notification surfaces have one
+ *  named door. The implementation stays in email.ts (the one
+ *  prefs owner — token rotation); dynamic import because
+ *  email.ts reads the registry above, so a static import back
+ *  would cycle. Transactional email has no toggle anywhere. */
 export interface NotificationPrefs {
-  daily_summary: boolean;
+  recap_enabled: boolean;
   announcements: boolean;
+  recap_excluded_category_ids: string[];
 }
 export async function getNotificationPrefs(
   userId: string,

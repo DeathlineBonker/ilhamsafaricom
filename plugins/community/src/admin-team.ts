@@ -82,7 +82,7 @@ export function capabilitiesFor(a: ActorContext) {
 /** Henry decision: business settings are owner-only; operational
  *  settings are team (staff) work. Business = identity/brand,
  *  visibility/joining, gates, money promises (quota/referral),
- *  broadcast cadence. Operational = moderation machinery
+ *  broadcast/recap cadence. Operational = moderation machinery
  *  (raid mode, watched words, AutoMod). */
 export const BUSINESS_SETTING_FIELDS = [
   "name", "description", "description_pt", "cover_url", "logo_url", "tagline", "accent_color",
@@ -91,7 +91,7 @@ export const BUSINESS_SETTING_FIELDS = [
   "comment_min_level", "leaderboard_min_level",
   "quota_standard", "quota_premium", "quota_vip",
   "referral_enabled", "referral_reward_days",
-  "broadcast_min_interval_hours",
+  "broadcast_min_interval_hours", "recap_weekly_day", "recap_weekly_hour",
   // Stage 8 slice 2: level names/thresholds are an owner decision.
   "level_config",
 ] as const;
@@ -110,6 +110,7 @@ export function businessSettingChanges(
     comment_min_level: 0, leaderboard_min_level: 0,
     quota_standard: 0, quota_premium: 0, quota_vip: 0,
     referral_reward_days: 30, broadcast_min_interval_hours: 72,
+    recap_weekly_day: 1, recap_weekly_hour: 7,
   };
   return BUSINESS_SETTING_FIELDS.filter((field) => {
     const next = update[field];

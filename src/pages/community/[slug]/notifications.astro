@@ -4,6 +4,7 @@ import NotificationList from "../../../components/community/NotificationList.ast
 import { communityPageContext } from "../../../../plugins/community/src/page-context";
 import { isMember } from "../../../../plugins/community/src/store";
 import { getNotificationPrefs, listNotifications } from "../../../../plugins/community/src/notifications";
+import { recapStatusForUser } from "../../../../plugins/community/src/recap";
 import { buildNotificationGroups } from "../../../../plugins/community/src/notification-row";
 export const prerender = false;
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { slug: "fallback", snapshot: false, requireUser: (c) => `/community/${c.slug}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}` });
@@ -21,13 +22,14 @@ const user = pageCtx.user!;
 const cursor = Astro.url.searchParams.get("cursor");
 const filter = Astro.url.searchParams.get("filter") === "unread" ? "unread" : "all";
 // Kontrak B: one parallel wave instead of 4 sequential round trips.
-const [member, notif, prefs] = await Promise.all([
+const [member, notif, prefs, recap] = await Promise.all([
   isMember(community.id, user.id),
   listNotifications(user.id, 1, { unreadOnly: filter === "unread", cursor }),
   // Batch D: real saved prefs state on this page; the toggles
   // themselves live in the one Settings surface (layout dialog),
   // opened by the button below — no second prefs system.
   getNotificationPrefs(user.id).catch(() => null),
+  recapStatusForUser(user.id).catch(() => null),
 ]);
 if (!member) return Astro.redirect(`/community/${community.slug}`);
 const { items, total, hasMore, nextCursor, capReached, shownBefore } = notif;
@@ -41,7 +43,9 @@ const olderHref = nextCursor
   <h1 class="sr-only">Notifications</h1>
   <div class="nt-prefs">
     <p class="nt-prefs__state">
-      Email: daily summary {prefs ? (prefs.daily_summary ? "on" : "off") : "—"}
+      Email recap: {recap && recap.cadence !== "none"
+        ? `${recap.cadence}${prefs ? (prefs.recap_enabled ? " · on" : " · off") : ""}`
+        : "not included in your plan"}
       · announcements {prefs ? (prefs.announcements ? "on" : "off") : "—"}
     </p>
     <button type="button" class="nt-prefs__open" data-settings-open="notifications">Email settings</button>

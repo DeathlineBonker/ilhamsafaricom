@@ -126,6 +126,8 @@ export interface Community {
   quota_standard?: number; quota_premium?: number; quota_vip?: number;
   referral_enabled?: number; referral_reward_days?: number;
   watched_words?: string; broadcast_min_interval_hours?: number;
+  // v54 recap schedule (Makassar): weekly day 0=Sun..6=Sat, hour 0-23.
+  recap_weekly_day?: number; recap_weekly_hour?: number;
   automod_enabled?: number; automod_blocked_domains?: string;
   automod_hold_shorteners?: number; automod_mention_limit?: number;
   // Stage 8 slice 2: owner level config JSON text; empty = defaults.
@@ -414,6 +416,8 @@ export const updateInputSchema = z.object({
   automod_hold_shorteners: z.boolean().optional(),
   automod_mention_limit: z.number().int().min(0).max(50).optional(),
   broadcast_min_interval_hours: z.union([z.literal(24), z.literal(72), z.literal(168)]).optional(),
+  recap_weekly_day: z.number().int().min(0).max(6).optional(),
+  recap_weekly_hour: z.number().int().min(0).max(23).optional(),
   // Stage 8 slice 2: owner-only level names/thresholds (business field).
   level_config: levelConfigSchema.optional(),
 });
@@ -1262,9 +1266,16 @@ export function inviteGrantNeeded(
     return false;
   return true;
 }
+/** Email recap cadence per plan (v54): none | weekly | daily. */
+export const RECAP_CADENCES = ["none", "weekly", "daily"] as const;
+export type RecapCadence = typeof RECAP_CADENCES[number];
+export const parseRecapCadence = (v: unknown): RecapCadence =>
+  (RECAP_CADENCES as readonly string[]).includes(v as string)
+    ? (v as RecapCadence) : "none";
 export interface TierRow {
   slot: TierSlot;
   benefits: string;
+  recap_cadence: RecapCadence;
   /** JSON array of hidden system-benefit categories (owner-selected). */
   benefit_hidden: string;
   active: number;
@@ -1281,7 +1292,8 @@ export const tierInputSchema = z.object({
       && v.split("\n").every((l) => l.trim().length <= 120),
     "max 8 benefit lines, 120 characters each").optional(),
   active: z.boolean().optional(),
-  benefit_hidden: z.array(z.enum(["courses", "categories", "quests", "events", "feed", "quota_priority"])).max(6).optional(),
+  benefit_hidden: z.array(z.enum(["courses", "categories", "quests", "events", "feed", "quota_priority", "recap"])).max(7).optional(),
+  recap_cadence: z.enum(["none", "weekly", "daily"]).optional(),
   user_id: z.string().max(80).optional(),
   resource_type: z.string().trim().max(40).optional(),
   resource_id: z.string().trim().max(80).optional(),
@@ -1515,6 +1527,8 @@ export interface DerivedBenefits {
   levelGated?: Record<ResourceKind, boolean>;
   /** Quota/priority lines from real config (tier-experience). */
   experience?: string[];
+  /** Email recap cadence from the tier row (v54). */
+  recapCadence?: RecapCadence;
 }
 const BENEFIT_LABEL: Record<ResourceKind, [string, string]> = {
   course: ["course", "courses"], module: ["module", "modules"], lesson: ["lesson", "lessons"],
@@ -1557,11 +1571,12 @@ export function derivedBenefits(
 // "+N courses" and never a name list that breaks at scale. The owner
 // selects which categories show; manual lines are additional, below
 // the selected system lines, never a replacement.
-export const BENEFIT_CATEGORIES = ["courses", "categories", "quests", "events", "feed", "quota_priority"] as const;
+export const BENEFIT_CATEGORIES = ["courses", "categories", "quests", "events", "feed", "quota_priority", "recap"] as const;
 export type BenefitCategory = typeof BENEFIT_CATEGORIES[number];
 export const BENEFIT_CATEGORY_LABELS: Record<BenefitCategory, string> = {
   courses: "Courses", categories: "Categories", quests: "Quests",
   events: "Events", feed: "Feed access", quota_priority: "Quota & priority",
+  recap: "Email recap",
 };
 export function parseBenefitHidden(raw: string | string[] | null | undefined): BenefitCategory[] {
   let v: unknown = raw;
@@ -1603,6 +1618,12 @@ export function planBenefitLines(
   if (slot === "standard" && !hidden.has("feed")) lines.push("Feed access");
   if (!hidden.has("quota_priority"))
     lines.push(...(derived?.[slot]?.experience ?? []));
+  const recapCadence = derived?.[slot]?.recapCadence;
+  const belowCadence = below ? derived?.[below]?.recapCadence : undefined;
+  if (!hidden.has("recap") && recapCadence && recapCadence !== "none"
+      && recapCadence !== belowCadence)
+    lines.push(recapCadence === "daily"
+      ? "Daily email recap" : "Weekly email recap");
   // Manual = additional, below the selected system lines — but never a
   // repeat of one. Exact repeats dedupe via supplementaryBenefits;
   // the common legacy manual lines that restate a system line in other

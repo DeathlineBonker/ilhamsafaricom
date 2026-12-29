@@ -11,20 +11,19 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, bundle, gateCtx } = pageCtx;
 const token = Astro.url.searchParams.get("token") ?? "";
 const category = Astro.url.searchParams.get("category") ?? "all";
-// Two toggles only (daily_summary, announcements). Legacy scopes
-// from old email footers map onto them: social categories become
-// the daily summary, all turns both off. Mandatory email
-// (money, security, ban, plan expiry) has no unsubscribe scope.
+// Scopes: recap, announcements, all (both off). Legacy scopes
+// from old summary-email footers map onto the recap toggle.
 const labels: Record<string, string> = {
-  all: "daily summary and announcement email",
-  daily_summary: "daily summary email",
+  all: "recap and announcement email",
+  recap: "recap email",
   announcements: "announcement email",
-  quests: "daily summary email",
-  events: "daily summary email",
-  comments: "daily summary email",
-  level_up: "daily summary email",
-  welcome: "daily summary email",
-  admin_alerts: "daily summary email",
+  daily_summary: "recap email",
+  quests: "recap email",
+  events: "recap email",
+  comments: "recap email",
+  level_up: "recap email",
+  welcome: "recap email",
+  admin_alerts: "recap email",
 };
 const label = labels[category] ?? labels.all;
 let done = false;
@@ -41,7 +40,7 @@ if (Astro.request.method === "POST") {
   <section class="unsub">
     <h2>Unsubscribe</h2>
     {done ? (
-      <p>Done — {label} email is off. Mandatory email still sends.</p>
+      <p>Done — {label} is off.</p>
     ) : (
       <>
         <p>Stop receiving {label} from {community.name}?</p>
