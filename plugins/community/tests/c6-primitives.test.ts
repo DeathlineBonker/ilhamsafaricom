@@ -246,6 +246,16 @@ describe("level frame primitive (public assets)", () => {
     for (let lvl = 1; lvl <= 9; lvl++) {
       const svg = read(`../../../public/brand/levels/frame-${lvl}.svg`);
       expect(svg).toContain("<svg");
+      // Frames render as <img>: unbound Inkscape prefixes
+      // (sodipodi:/inkscape:) make the SVG invalid XML and the
+      // browser drops the whole frame (levels 3/8/9, 2026-12-29).
+      expect(svg).not.toContain("sodipodi:");
+      expect(svg).not.toContain("inkscape:");
     }
+  });
+  test("stacking: photo below frame below badge, frame never clipped or faded out", () => {
+    expect(avatar).toContain("overflow: visible");
+    expect(avatar).toContain("z-index: 2");
+    expect(avatar).toContain(".cavatar.frame-locked { opacity: 1; }");
   });
 });

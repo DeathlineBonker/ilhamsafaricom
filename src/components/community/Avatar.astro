@@ -72,6 +72,8 @@ const frameLevel = level === null || level === undefined
     line-height: 1;
     background: color-mix(in srgb, currentColor 12%, transparent);
     flex: none;
+    overflow: visible;
+    isolation: isolate;
     margin-left: var(--avatar-overlap, 0);
     border: var(--avatar-ring, 0);
     box-sizing: border-box;
@@ -86,7 +88,11 @@ const frameLevel = level === null || level === undefined
     border-radius: 50%;
     object-fit: cover;
     display: block;
+    z-index: 0;
   }
+  /* Locked specimen: grayscale is fine, but opacity must never
+     erase the frame shape itself. */
+  .cavatar.frame-locked { opacity: 1; }
   /* Level frame overlay: shape itself changes per level, centered on
      the avatar, larger than the box so crown/wings/laurel read; the
      avatar box never grows (zero layout shift). */
@@ -101,7 +107,7 @@ const frameLevel = level === null || level === undefined
     object-fit: contain;
     transform: translate(-50%, -50%);
     pointer-events: none;
-    z-index: 1;
+    z-index: 2;
   }
   @media (prefers-reduced-motion: reduce) {
     .cavatar img.cavatar-frame { animation: none; transition: none; }
