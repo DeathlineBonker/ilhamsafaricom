@@ -13,7 +13,7 @@ describe("C6 safe core primitives", () => {
     for (const cls of ["cm-btn", "cm-card", "cm-input", "cm-pill", "cm-empty"]) {
       expect(layout).toContain(`.cm .${cls}:not(.cm-root *)`);
     }
-    for (const z of ["--cm-z-sticky:var(--z-sticky,30)", "--cm-z-menu:var(--z-menu,40)", "--cm-z-popover:var(--z-popover,50)", "--cm-z-toast:var(--z-toast,60)"]) {
+    for (const z of ["--cm-z-sticky:var(--z-sticky)", "--cm-z-menu:var(--z-menu)", "--cm-z-popover:var(--z-popover)", "--cm-z-toast:var(--z-toast)"]) {
       expect(layout).toContain(z);
     }
   });
@@ -26,7 +26,7 @@ describe("C6 safe core primitives", () => {
       expect(page(p)).not.toContain('class="empty"');
       expect(page(p)).toContain("cm-empty");
     }
-    expect(page("calendar.astro")).toContain(".cm-empty { margin: 18px 2px 4px; }");
+    expect(page("calendar.astro")).toContain(".cm-empty { margin: var(--spacing-4-5) var(--spacing-0-5) var(--spacing-1); }");
   });
 
   test("profile dialog base is not duplicated in index/members", () => {
@@ -156,7 +156,7 @@ describe("batch 3 P1 functional, one owner each", () => {
       ".course__upgrade { position: relative; z-index: 1;");
     has(read("../../../src/styles/post-modal.css"), "width: min(100%, var(--max-width)); margin-inline: auto");
     has(read("../../../src/components/community/PostCard.astro"),
-      ".post--pinned .post__head{padding-right:88px}");
+      ".post--pinned .post__head{padding-right:var(--spacing-22)}");
     has(read("../../../src/layouts/Base.astro"),
       ".nav__logo { flex: 1 1 auto; font-size: 22px; }");
   });

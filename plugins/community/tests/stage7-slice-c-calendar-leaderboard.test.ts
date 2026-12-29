@@ -139,7 +139,7 @@ describe("level frame UI guards", () => {
   });
   test("rail Settings text-only clickable", () => {
     const s = read("src/layouts/CommunityLayout.astro");
-    expect(s).toContain(".cm__settings-btn{display:block;width:100%;margin-top:6px;padding:10px;border:0;");
+    expect(s).toContain(".cm__settings-btn{display:block;width:100%;margin-top:var(--spacing-1-5);padding:var(--spacing-2-5);border:0;");
     expect(s).toContain("text-decoration:underline");
     // Header + rail board avatars carry the level frame.
     expect(s).toContain("level={isMember ? gateCtx.level : null}");

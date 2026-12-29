@@ -1494,66 +1494,66 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 <style>
   /* ED-34: un-initialized editor placeholder (before lazy chunk loads)
      must look like the editor box so layout does not jump on init. */
-  :global([data-wys]:not(.wys)) { display:block; padding:12px 14px; border-radius:12px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); font-size:16px; line-height:1.55; min-height:48px; box-sizing:border-box; cursor:text; overflow-wrap:anywhere; white-space:pre-wrap; }
+  :global([data-wys]:not(.wys)) { display:block; padding:var(--spacing-3) var(--spacing-3-5); border-radius:var(--radius); border:1px solid color-mix(in srgb,currentColor 20%,transparent); font-size:var(--font-size-base); line-height:1.55; min-height:48px; box-sizing:border-box; cursor:text; overflow-wrap:anywhere; white-space:pre-wrap; }
   :global([data-wys]:not(.wys):empty::before) { content:attr(data-placeholder); opacity:.5; }
-  :global([data-wys]:not(.wys):focus-visible) { outline:2px solid color-mix(in srgb,currentColor 45%,transparent); outline-offset:1px; }
-  .cm--focus { padding-top: 28px; max-width: 1480px; } .cm--focus .cm__grid { margin-top: 0; }
-  .cm { max-width: 1280px; margin: 0 auto; padding: 18px var(--gutter,20px) 96px; box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { max-width: 100%; }
+  :global([data-wys]:not(.wys):focus-visible) { outline:2px solid color-mix(in srgb,currentColor 45%,transparent); outline-offset:var(--spacing-px); }
+  .cm--focus { padding-top: var(--spacing-7); max-width: 1480px; } .cm--focus .cm__grid { margin-top: 0; }
+  .cm { max-width: 1280px; margin: 0 auto; padding: var(--spacing-4-5) var(--gutter) var(--spacing-24); box-sizing: border-box; overflow-x: clip; } .cm img, .cm video, .cm iframe { max-width: 100%; } .cm table { max-width: 100%; }
   
-  .cm__head{display:flex;align-items:center;gap:16px}
-  .cm__identity{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;min-width:0;flex:none}
-  .cm__logo{width:40px;height:40px;border-radius:10px;object-fit:cover;flex:none}
-  .cm__logo--initials{position:relative;display:grid;place-items:center;background:color-mix(in srgb,currentColor 12%,transparent);font-size:13px;font-weight:750;overflow:hidden}
+  .cm__head{display:flex;align-items:center;gap:var(--spacing-4)}
+  .cm__identity{display:flex;align-items:center;gap:var(--spacing-2-5);color:inherit;text-decoration:none;min-width:0;flex:none}
+  .cm__logo{width:40px;height:40px;border-radius:var(--radius-input);object-fit:cover;flex:none}
+  .cm__logo--initials{position:relative;display:grid;place-items:center;background:color-mix(in srgb,currentColor 12%,transparent);font-size:var(--font-size-ui-sm);font-weight:750;overflow:hidden}
   .cm__logo-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   .cm__identity-text{display:flex;flex-direction:column;min-width:0}
   .cm__name{font-size:19px;font-weight:700;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .cm__identity:hover .cm__name{text-decoration:underline}
-  .cm__identity-level{font-size:12px;color:var(--color-muted);white-space:nowrap}
+  .cm__identity-level{font-size:var(--font-size-xs);color:var(--color-muted);white-space:nowrap}
   .cm__me{position:relative;flex:none}
   /* LT-13: avatar door is a fixed 44px box at every width so it can
      never be overlapped by the bell/badge or squeezed by the header. */
-  .cm__me-btn{cursor:pointer;display:grid;place-items:center;width:44px;height:44px;box-sizing:border-box;border:0;background:none;padding:0;color:inherit;font:inherit;border-radius:999px}
-  .cm__me-menu{min-width:min(230px,calc(100vw - 28px));max-width:calc(100vw - 28px);box-sizing:border-box;padding:8px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
-  .cm__signout-note{margin:4px 10px;font-size:13px;color:var(--color-danger)} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
+  .cm__me-btn{cursor:pointer;display:grid;place-items:center;width:var(--tap-target);height:var(--tap-target);box-sizing:border-box;border:0;background:none;padding:0;color:inherit;font:inherit;border-radius:var(--radius-full)}
+  .cm__me-menu{min-width:min(230px,calc(100vw - 28px));max-width:calc(100vw - 28px);box-sizing:border-box;padding:var(--spacing-2);border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:var(--radius-card);background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16);display:flex;flex-direction:column}
+  .cm__signout-note{margin:var(--spacing-1) var(--spacing-2-5);font-size:var(--font-size-ui-sm);color:var(--color-danger)} .cm__me-menu a,.cm__me-menu button{display:flex;align-items:center;min-height:40px;padding:0 var(--spacing-2-5);border:0;border-radius:var(--radius-sm);background:none;color:inherit;font:inherit;font-size:var(--font-size-sm);font-weight:550;text-align:left;text-decoration:none;cursor:pointer;width:100%;box-sizing:border-box}
   .cm__me-menu a:hover,.cm__me-menu button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
   .cm__me-menu[hidden],.cm__bell-pop[hidden]{display:none}
-  .cm__me-foot{display:flex;align-items:center;gap:4px;margin-top:4px;padding-top:4px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent)}
+  .cm__me-foot{display:flex;align-items:center;gap:var(--spacing-1);margin-top:var(--spacing-1);padding-top:var(--spacing-1);border-top:1px solid color-mix(in srgb,currentColor 12%,transparent)}
   .cm__me-foot form{flex:1;min-width:0}
-  .cm__me-menu .cm__theme-cycle{flex:none;width:36px;height:36px;min-height:36px;padding:0;justify-content:center;border-radius:999px;color:var(--color-muted)}
+  .cm__me-menu .cm__theme-cycle{flex:none;width:36px;height:36px;min-height:36px;padding:0;justify-content:center;border-radius:var(--radius-full);color:var(--color-muted)}
   .cm__me-menu .cm__theme-cycle:hover{color:var(--color-text)}
-  .cm__theme-cycle:focus-visible{outline:2px solid var(--color-highlight);outline-offset:2px}
+  .cm__theme-cycle:focus-visible{outline:2px solid var(--color-highlight);outline-offset:var(--spacing-0-5)}
   .cm__theme-icon{display:none}
   .cm__theme-cycle[data-theme-current="light"] .cm__theme-icon--light,.cm__theme-cycle[data-theme-current="dark"] .cm__theme-icon--dark,.cm__theme-cycle[data-theme-current="system"] .cm__theme-icon--system{display:block}
-  @media (max-width:1024px){.cm__me-menu .cm__theme-cycle{width:44px;height:44px;min-height:44px}}
-  .cm__stats-line{display:flex;gap:7px;align-items:baseline;margin:14px 0 0;font-size:13.5px;opacity:.85}
-  .cm__stats-line strong{font-size:15px}
+  @media (max-width:1024px){.cm__me-menu .cm__theme-cycle{width:var(--tap-target);height:var(--tap-target);min-height:var(--tap-target)}}
+  .cm__stats-line{display:flex;gap:var(--spacing-1-75);align-items:baseline;margin:var(--spacing-3-5) 0 0;font-size:var(--font-size-sm);opacity:.85}
+  .cm__stats-line strong{font-size:var(--font-size-ui)}
   
-  .cm__manage { margin-left: 10px; font-size: 13px;  color:var(--color-muted);; }
+  .cm__manage { margin-left: var(--spacing-2-5); font-size: var(--font-size-ui-sm);  color:var(--color-muted);; }
   /* LT-08: visible "Sign in" label beside the icon (pill, 44px tall
      at every width; identity truncates on phones, label never hides). */
-  .cm__persona{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0 14px;flex:none;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;font-size:14px;font-weight:600;white-space:nowrap;text-decoration:none;box-sizing:border-box}
+  .cm__persona{display:inline-flex;align-items:center;justify-content:center;gap:var(--spacing-1-5);height:var(--tap-target);padding:0 var(--spacing-3-5);flex:none;border-radius:var(--radius-full);border:1px solid color-mix(in srgb,currentColor 22%,transparent);color:inherit;font-size:var(--font-size-sm);font-weight:600;white-space:nowrap;text-decoration:none;box-sizing:border-box}
   .cm__persona:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
-  .cm__join { padding: 8px 18px; border-radius: 8px; background:var(--color-toggle); text-decoration: none; font-weight: 600; font-size: 14px; }
+  .cm__join { padding: var(--spacing-2) var(--spacing-4-5); border-radius: var(--radius-sm); background:var(--color-toggle); text-decoration: none; font-weight: 600; font-size: var(--font-size-sm); }
   a.cm__join { color:var(--color-on-toggle); }
-  .cm__persona:focus-visible{outline:2px solid var(--color-highlight);outline-offset:2px}
-  .cm__head-right{display:flex;align-items:center;gap:12px;margin-left:auto}
-  .cm__search{flex:1 1 auto;min-width:0;display:flex;justify-content:center} .cm__search input { width: min(520px,100%); padding: 9px 14px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: 14px; }
+  .cm__persona:focus-visible{outline:2px solid var(--color-highlight);outline-offset:var(--spacing-0-5)}
+  .cm__head-right{display:flex;align-items:center;gap:var(--spacing-3);margin-left:auto}
+  .cm__search{flex:1 1 auto;min-width:0;display:flex;justify-content:center} .cm__search input { width: min(520px,100%); padding: var(--spacing-2-25) var(--spacing-3-5); border-radius: var(--radius-full); border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); color: inherit; font: inherit; font-size: var(--font-size-sm); }
   @media (max-width: 640px) { .cm__search { display: none; } }
   /* LT-13: bell is a fixed 44x44 box at every width (desktop had no
      size, so the badge hung 12px past the bell and reached
      into the avatar). Badge now sits inside the bell box. */
-  .cm__bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; box-sizing: border-box; color: inherit; text-decoration: none; border: 0; background: none; padding: 0; font: inherit; cursor: pointer; border-radius: 999px; }
-  .cm__bell .cm__tab-badge { position: absolute; top: 2px; right: 2px; margin: 0; box-sizing: border-box; }
+  .cm__bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: var(--tap-target); height: var(--tap-target); flex: none; box-sizing: border-box; color: inherit; text-decoration: none; border: 0; background: none; padding: 0; font: inherit; cursor: pointer; border-radius: var(--radius-full); }
+  .cm__bell .cm__tab-badge { position: absolute; top: var(--spacing-0-5); right: var(--spacing-0-5); margin: 0; box-sizing: border-box; }
   .cm__bell .cm__tab-badge[hidden] { display: none; }
-  .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--color-danger-solid); color: var(--color-on-danger); font-size: 11px; font-weight: 750; vertical-align: 2px; }
-  .cm__rejoin { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 18px; padding: 14px 18px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; }
-  .cm__rejoin p { margin: 0; font-size: 14.5px; }
-  .cm__tabs { display: flex; gap: 22px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; margin-top: 22px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+  .cm__tab-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 var(--spacing-1-25); margin-left: var(--spacing-1-5); border-radius: var(--radius-full); background: var(--color-danger-solid); color: var(--color-on-danger); font-size: var(--font-size-2xs); font-weight: 750; vertical-align: 2px; }
+  .cm__rejoin { display: flex; gap: var(--spacing-4); align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: var(--spacing-4-5); padding: var(--spacing-3-5) var(--spacing-4-5); border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: var(--radius); }
+  .cm__rejoin p { margin: 0; font-size: var(--font-size-ui); }
+  .cm__tabs { display: flex; gap: var(--spacing-5-5); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; margin-top: var(--spacing-5-5); border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
   .cm__tabs::-webkit-scrollbar{display:none}
   .cm__tabs--fade-r{mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
   .cm__tabs--fade-l{mask-image:linear-gradient(to right,transparent,#000 32px);-webkit-mask-image:linear-gradient(to right,transparent,#000 32px)}
   .cm__tabs--fade-l.cm__tabs--fade-r{mask-image:linear-gradient(to right,transparent,#000 32px,#000 calc(100% - 32px),transparent);-webkit-mask-image:linear-gradient(to right,transparent,#000 32px,#000 calc(100% - 32px),transparent)}
-  .cm__tab { padding: 8px 2px; white-space: nowrap; flex: none; scroll-snap-align: start;  color:var(--color-muted); text-decoration: none; font-size: 15px; font-weight: 550; }
+  .cm__tab { padding: var(--spacing-2) var(--spacing-0-5); white-space: nowrap; flex: none; scroll-snap-align: start;  color:var(--color-muted); text-decoration: none; font-size: var(--font-size-ui); font-weight: 550; }
   .cm__tab--active { color: var(--color-text); opacity: 1; font-weight: 700; box-shadow: inset 0 -3px 0 currentColor; }
   /* LT-17 pending: feedback seketika saat klik tab (tab-nav.ts
      memasang .cm__tab--pending + html.cm-nav-pending sampai
@@ -1570,7 +1570,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     :global(html.cm-nav-pending)::before { animation: none; width: 100%; }
     .cm__main { transition: none; }
   }
-  .cm__grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; margin-top: 24px; align-items: start; }
+  .cm__grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--spacing-8); margin-top: var(--spacing-6); align-items: start; }
   .cm__grid--full { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 1024px) {
     .cm__grid { grid-template-columns: minmax(0, 1fr); }
@@ -1582,48 +1582,48 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__grid--focus .cm__rail { display: none; }
   }
   @media (max-width: 640px) {
-    .cm { padding: 20px 14px 64px; }
+    .cm { padding: var(--spacing-5) var(--spacing-3-5) var(--spacing-16); }
     .cm__tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
     .cm__tab { white-space: nowrap; }
     .cm__name { font-size: 17px; } .cm__identity-level{display:none}
   }
-  .cm__rail{position:static;display:flex;flex-direction:column;gap:var(--card-gap,12px)} @media(max-width:1024px){.cm__rail{position:static}} .cm__card-url{margin:2px 0 0;font-size:13px;color:var(--color-muted);} .cm__stats-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0 0;font-size:13px;opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:var(--card-pad,20px)} .cm__board-title{margin:0 0 10px;font-weight:700;font-size:14.5px} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px} .cm__board li{font-size:14px} .cm__board-row{display:flex;gap:10px;align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:8px;padding-inline:4px} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;color:var(--color-muted);} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:12px;font-size:13.5px;font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
-  .cm__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; overflow: hidden; }
-  .cm__card-body { padding: var(--card-pad,20px); }
+  .cm__rail{position:static;display:flex;flex-direction:column;gap:var(--card-gap)} @media(max-width:1024px){.cm__rail{position:static}} .cm__card-url{margin:var(--spacing-0-5) 0 0;font-size:var(--font-size-ui-sm);color:var(--color-muted);} .cm__stats-row{display:flex;gap:var(--spacing-2);align-items:baseline;flex-wrap:wrap;margin:var(--spacing-3-5) 0 0;font-size:var(--font-size-ui-sm);opacity:.9} .cm__stats-row a{color:inherit;text-decoration:none} .cm__stats-row a:hover{text-decoration:underline} .cm__board{padding:var(--card-pad)} .cm__board-title{margin:0 0 var(--spacing-2-5);font-weight:700;font-size:var(--font-size-ui)} .cm__board ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--spacing-2)} .cm__board li{font-size:var(--font-size-sm)} .cm__board-row{display:flex;gap:var(--spacing-2-5);align-items:center;color:inherit;text-decoration:none;min-height:40px;border-radius:var(--radius-sm);padding-inline:var(--spacing-1)} .cm__board-row:hover{background:color-mix(in srgb,currentColor 6%,transparent)} .cm__board-rank{width:20px;text-align:center;font-weight:700;color:var(--color-muted);} .cm__board-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .cm__board-pts{font-weight:650;opacity:.75} .cm__board-all{display:inline-block;margin-top:var(--spacing-3);font-size:var(--font-size-sm);font-weight:650;color:inherit;opacity:.75;text-decoration:none} .cm__board-all:hover{opacity:1;text-decoration:underline}
+  .cm__card { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: var(--radius-card); overflow: hidden; }
+  .cm__card-body { padding: var(--card-pad); }
   .cm__cover { width: 100%; max-width: none; height: 110px; object-fit: cover; object-position: center; display: block; }
-  .cm__avatars { display: flex; margin-top: 10px; text-decoration:none; width:max-content; max-width:100%; --avatar-overlap: -7px; --avatar-ring: 2px solid var(--color-bg); }
-  .cm__links{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 0;font-size:13.5px;font-weight:600} .cm__links a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;min-height:44px} .cm__links a:hover{text-decoration:underline}
-  .cm__card-desc { margin: 6px 0 0; font-size: 13.5px; opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .cm__avatars { display: flex; margin-top: var(--spacing-2-5); text-decoration:none; width:max-content; max-width:100%; --avatar-overlap: calc(-1 * var(--spacing-1-75)); --avatar-ring: 2px solid var(--color-bg); }
+  .cm__links{display:flex;flex-wrap:wrap;gap:var(--spacing-1-5) var(--spacing-3-5);margin:var(--spacing-2-5) 0 0;font-size:var(--font-size-sm);font-weight:600} .cm__links a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;min-height:var(--tap-target)} .cm__links a:hover{text-decoration:underline}
+  .cm__card-desc { margin: var(--spacing-1-5) 0 0; font-size: var(--font-size-sm); opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 
-  .cm__upgrade { display: block; margin-top: 12px; text-align: center; padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: var(--color-on-highlight); }
+  .cm__upgrade { display: block; margin-top: var(--spacing-3); text-align: center; padding: var(--spacing-2-5); border-radius: var(--radius-sm); font-size: var(--font-size-ui-sm); font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: var(--color-on-highlight); }
   .cm__bell-wrap{position:relative;flex:none}
-  .cm__bell-pop{width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16)}
-  /* Batch B bell <=480px: the popover itself stops scrolling; the
+  .cm__bell-pop{width:min(380px,calc(100vw - 28px));max-height:min(calc(var(--vvh,100dvh)*.7),560px);overflow:auto;box-sizing:border-box;padding:var(--spacing-2-5);border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:var(--radius-card);background:var(--color-surface);color:var(--color-text);box-shadow:0 16px 40px rgb(0 0 0/.16)}
+  /* Batch B bell <=640px (Fase 3C: raised to canonical 640): the popover itself stops scrolling; the
      compact list scrolls on its own so the header (mark all read)
      and the See-all footer stay visible at every scroll position. */
-  @media (max-width:480px){
+  @media (max-width:640px){
     .cm__bell-pop{display:flex;flex-direction:column;overflow:hidden}
     .cm__bell-pop[hidden]{display:none}
   }
-  .cm__settings-btn{display:block;width:100%;margin-top:6px;padding:10px;border:0;border-radius:0;background:none;color:var(--color-muted);font:inherit;font-size:13px;font-weight:700;letter-spacing:.04em;cursor:pointer;min-height:44px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}.cm__settings-btn:hover{color:inherit;text-decoration-color:currentColor}.cm__settings-btn:focus-visible{outline:2px solid var(--color-brand);outline-offset:2px}
+  .cm__settings-btn{display:block;width:100%;margin-top:var(--spacing-1-5);padding:var(--spacing-2-5);border:0;border-radius:0;background:none;color:var(--color-muted);font:inherit;font-size:var(--font-size-ui-sm);font-weight:700;letter-spacing:.04em;cursor:pointer;min-height:var(--tap-target);text-decoration:underline;text-underline-offset:var(--spacing-1);text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}.cm__settings-btn:hover{color:inherit;text-decoration-color:currentColor}.cm__settings-btn:focus-visible{outline:2px solid var(--color-brand);outline-offset:var(--spacing-0-5)}
   button.cm__upgrade{width:100%;border:0;font:inherit;cursor:pointer}
-  .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:16px;background:var(--color-surface);color:var(--color-text)}
+  .cm__settings{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);width:min(680px,calc(100vw - 24px));padding:0;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:var(--radius-card-lg);background:var(--color-surface);color:var(--color-text)}
   .cm__settings::backdrop,.cm__post-modal::backdrop{background:var(--scrim)}
-  .cm__dialog-x{position:absolute;top:10px;right:12px;z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
-  .cm__settings-nav{display:flex;gap:6px;padding:18px 56px 0 18px;flex-wrap:wrap}
-  .cm__settings-nav button{padding:9px 16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:999px;background:none;color:inherit;font:inherit;font-size:14px;font-weight:650;cursor:pointer;min-height:44px}
+  .cm__dialog-x{position:absolute;top:var(--spacing-2-5);right:var(--spacing-3);z-index:2;width:40px;height:40px;border:0;border-radius:50%;background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;font-size:22px;line-height:1;cursor:pointer}
+  .cm__settings-nav{display:flex;gap:var(--spacing-1-5);padding:var(--spacing-4-5) var(--spacing-14) 0 var(--spacing-4-5);flex-wrap:wrap}
+  .cm__settings-nav button{padding:var(--spacing-2-25) var(--spacing-4);border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:var(--radius-full);background:none;color:inherit;font:inherit;font-size:var(--font-size-sm);font-weight:650;cursor:pointer;min-height:var(--tap-target)}
   .cm__settings-nav button[aria-pressed="true"]{background:var(--color-toggle);color:var(--color-on-toggle);border-color:var(--color-toggle)}
-  .cm__settings-body{padding:8px 22px 24px;max-height:min(calc(var(--vvh,100dvh)*.72),640px);overflow:auto}
-  .cm__settings-body h2{font-size:19px;margin:14px 0 10px}
-  .cm__invite-row{display:flex;gap:8px}
-  .cm__invite-row input{flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:13px}
-  .cm__invite-row button{min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--color-highlight);color:var(--color-on-highlight);font-weight:750;cursor:pointer}
-  .cm__settings-note{font-size:13.5px;opacity:.75;line-height:1.5}
-  .cm__pref{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;cursor:pointer;margin-top:10px}
+  .cm__settings-body{padding:var(--spacing-2) var(--spacing-5-5) var(--spacing-6);max-height:min(calc(var(--vvh,100dvh)*.72),640px);overflow:auto}
+  .cm__settings-body h2{font-size:19px;margin:var(--spacing-3-5) 0 var(--spacing-2-5)}
+  .cm__invite-row{display:flex;gap:var(--spacing-2)}
+  .cm__invite-row input{flex:1;min-width:0;min-height:var(--tap-target);padding:0 var(--spacing-3);border-radius:var(--radius-input);border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;font-size:var(--font-size-ui-sm)}
+  .cm__invite-row button{min-height:var(--tap-target);padding:0 var(--spacing-5);border-radius:var(--radius-input);border:0;background:var(--color-highlight);color:var(--color-on-highlight);font-weight:750;cursor:pointer}
+  .cm__settings-note{font-size:var(--font-size-sm);opacity:.75;line-height:1.5}
+  .cm__pref{display:flex;gap:var(--spacing-2-5);align-items:center;min-height:var(--tap-target);font-size:var(--font-size-ui);cursor:pointer;margin-top:var(--spacing-2-5)}
   .cm__pref input{width:20px;height:20px;flex:none}
-  .cm__pref small{display:block;font-size:13px;color:var(--color-muted)}
-  [data-pref-retry]{border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:13px;font-weight:650;border-radius:8px;padding:6px 12px;cursor:pointer;min-height:44px}
-  .cm__leave{border:0;background:none;color:var(--color-danger);font:inherit;font-weight:700;cursor:pointer;padding:8px 0}
+  .cm__pref small{display:block;font-size:var(--font-size-ui-sm);color:var(--color-muted)}
+  [data-pref-retry]{border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:none;color:inherit;font:inherit;font-size:var(--font-size-ui-sm);font-weight:650;border-radius:var(--radius-sm);padding:var(--spacing-1-5) var(--spacing-3);cursor:pointer;min-height:var(--tap-target)}
+  .cm__leave{border:0;background:none;color:var(--color-danger);font:inherit;font-weight:700;cursor:pointer;padding:var(--spacing-2) 0}
   /* Post modal (Henry 2026-12-17; Batch J 2026-12-23): full
      height, Skool column — 960px wide around the 800px content
      column (--max-width), viewport-tall, square corners, backdrop
@@ -1634,86 +1634,86 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   /* Cold-click skeleton (contract A): fixed height, neutral bars,
      no hero/excerpt — the fragment swaps in exactly once. Warm
      (prefetched) clicks never see this. */
-  :global(#cm-post-content .cm-post-skeleton){padding:28px max(36px,calc((100% - var(--max-width)) / 2)) 40px;box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:14px}
-  :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent)}
-  :global(#cm-post-content .cm-post-skeleton__bar--meta){width:220px;height:14px;margin-top:8px}
-  :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:6px}
+  :global(#cm-post-content .cm-post-skeleton){padding:var(--spacing-7) max(var(--spacing-9),calc((100% - var(--max-width)) / 2)) var(--spacing-10);box-sizing:border-box;min-height:min(560px,80dvh);display:flex;flex-direction:column;gap:var(--spacing-3-5)}
+  :global(#cm-post-content .cm-post-skeleton__bar){display:block;height:16px;border-radius:var(--radius-xs);background:color-mix(in srgb,currentColor 10%,transparent)}
+  :global(#cm-post-content .cm-post-skeleton__bar--meta){width:220px;height:14px;margin-top:var(--spacing-2)}
+  :global(#cm-post-content .cm-post-skeleton__bar--title){width:min(520px,90%);height:30px;margin-top:var(--spacing-1-5)}
   :global(#cm-post-content .cm-post-skeleton__bar--short){width:45%}
-  :global(#cm-post-content .cm-post-skeleton__label){margin:10px 0 0;font-size:14px;opacity:.6}
+  :global(#cm-post-content .cm-post-skeleton__label){margin:var(--spacing-2-5) 0 0;font-size:var(--font-size-sm);opacity:.6}
   @media(min-width:641px) and (max-width:1024px){
     /* Match the tablet content padding (post-modal.css) so the
        skeleton-to-fragment swap does not shift. */
-    :global(#cm-post-content .cm-post-skeleton){padding:24px max(24px,calc((100% - var(--max-width)) / 2)) 32px}
+    :global(#cm-post-content .cm-post-skeleton){padding:var(--spacing-6) max(var(--spacing-6),calc((100% - var(--max-width)) / 2)) var(--spacing-8)}
   }
   @media(max-width:640px){
-    :global(#cm-post-content .cm-post-skeleton){padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+    :global(#cm-post-content .cm-post-skeleton){padding:var(--spacing-5) var(--spacing-4) calc(var(--spacing-6) + env(safe-area-inset-bottom,0))}
   }
-  .cm__dialog-x--outside{top:10px;right:22px;left:auto;z-index:3;background:var(--color-surface);box-shadow:0 2px 10px rgb(0 0 0/.18)}
-  @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:10px;top:10px}}
+  .cm__dialog-x--outside{top:var(--spacing-2-5);right:var(--spacing-5-5);left:auto;z-index:3;background:var(--color-surface);box-shadow:0 2px 10px rgb(0 0 0/.18)}
+  @media (max-width:1024px){.cm__dialog-x--outside{left:auto;right:var(--spacing-2-5);top:var(--spacing-2-5)}}
      owner at the end of the next style block (M1) — no second
 </style>
 
 <style>
   /* Mobile all-surfaces layer (360/390/768 audit) */
   .cm__search-icon{display:none}
-  @media (max-width:1024px){ .cm__grid{gap:20px} }
+  @media (max-width:1024px){ .cm__grid{gap:var(--spacing-5)} }
   @media (max-width:640px){
-    .cm__search-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;color:inherit}
-    .cm__head-right{gap:8px}
-    .cm__tab{padding:12px 2px;min-height:44px;box-sizing:border-box}
-    .cm__tabs{gap:18px;-webkit-overflow-scrolling:touch}
-    .cm button:not(.post__author),.cm summary{min-height:var(--control-h-sm,44px)}
-    .cm input:not([type=checkbox]):not([type=radio]),.cm select,.cm textarea{font-size:16px;min-height:44px;box-sizing:border-box;max-width:100%}
-    .cm__stats a{min-height:44px}
+    .cm__search-icon{display:inline-flex;align-items:center;justify-content:center;width:var(--tap-target);height:var(--tap-target);color:inherit}
+    .cm__head-right{gap:var(--spacing-2)}
+    .cm__tab{padding:var(--spacing-3) var(--spacing-0-5);min-height:var(--tap-target);box-sizing:border-box}
+    .cm__tabs{gap:var(--spacing-4-5);-webkit-overflow-scrolling:touch}
+    .cm button:not(.post__author),.cm summary{min-height:var(--control-h-sm)}
+    .cm input:not([type=checkbox]):not([type=radio]),.cm select,.cm textarea{font-size:var(--font-size-base);min-height:var(--tap-target);box-sizing:border-box;max-width:100%}
+    .cm__stats a{min-height:var(--tap-target)}
     .cm table{max-width:100%}
     .cm pre{overflow-x:auto;max-width:100%}
-    .cm__upgrade{min-height:44px;display:flex;align-items:center;justify-content:center;box-sizing:border-box}
-    .cm__card-body{padding:16px}
+    .cm__upgrade{min-height:var(--tap-target);display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+    .cm__card-body{padding:var(--spacing-4)}
   }
 
   /* Responsive contract: tablet single column, global tap targets.
      Slotted page content does not carry this layout's Astro scope id,
      so cross-surface rules must be :global() under .cm. */
-  :global(.rich-table-wrap){overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;margin:12px 0}
+  :global(.rich-table-wrap){overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;margin:var(--spacing-3) 0}
   :global(.rich-table-wrap table){width:max-content;min-width:100%;border-collapse:collapse}
   @media (min-width:641px) and (max-width:1024px){
-    .cm__grid{grid-template-columns:minmax(0,1fr);gap:20px}
+    .cm__grid{grid-template-columns:minmax(0,1fr);gap:var(--spacing-5)}
     .cm__grid--focus .cm__rail{display:none}
     .cm__rail{position:static}
   }
   @media (max-width:640px){
     /* Header: identity shrinks/truncates, actions never wrap or clip. */
-    .cm__head{gap:8px;max-width:100%}
-    .cm__identity{flex:1 1 auto;min-width:0;gap:8px}
+    .cm__head{gap:var(--spacing-2);max-width:100%}
+    .cm__identity{flex:1 1 auto;min-width:0;gap:var(--spacing-2)}
     .cm__logo{width:36px;height:36px}
     .cm__identity-text{flex:1 1 auto;min-width:0}
     .cm__name{display:block;max-width:100%}
     .cm__head-right{flex:none;min-width:0}
     .cm__search{display:none}
     .cm__search-icon{flex:none}
-    .cm__me-btn{min-width:44px;min-height:44px;display:grid;place-items:center}
-    .cm__me-menu a,.cm__me-menu button{min-height:44px}
-    :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm,44px);box-sizing:border-box}
+    .cm__me-btn{min-width:var(--tap-target);min-height:var(--tap-target);display:grid;place-items:center}
+    .cm__me-menu a,.cm__me-menu button{min-height:var(--tap-target)}
+    :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm);box-sizing:border-box}
     :global(.cm .body a),:global(.cm .post__body a),:global(.cm .review-body a),
     :global(.cm .event-modal__desc a),:global(.cm .quest__desc a),:global(.cm .review__body a),
     :global(.cm .pending__excerpt a),:global(.cm .prose a),:global(.cm .legal a),
     :global(.cm a.cal-chip),:global(.cm button.cal-chip){min-height:0}
     :global(.cm .sort-menu__btn),:global(.cm button[aria-label="Close"]),
-    :global(.cm .cm__search-icon),:global(.cm .cm__bell){min-width:44px;min-height:44px}
-    :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px);box-sizing:border-box;max-width:100%}
+    :global(.cm .cm__search-icon),:global(.cm .cm__bell){min-width:var(--tap-target);min-height:var(--tap-target)}
+    :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:var(--font-size-base);min-height:var(--control-h-sm);box-sizing:border-box;max-width:100%}
   }
   @media (max-width:360px){
-    .cm__name{font-size:15px}
+    .cm__name{font-size:var(--font-size-ui)}
     /* M1: search icon stays reachable at 360; identity truncates. */
   }
 
   /* Responsive pass: search shrink, stat/board targets, dialogs, sticky tabs. */
   .cm__stats-row a,.cm__board-all{display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box}
   /* gap: inline-flex trims the space between <strong> count and its label */
-  .cm__stats-row a{padding-inline:2px;gap:.35em}
-  .cm__board-all{margin-top:4px;padding-inline:2px}
+  .cm__stats-row a{padding-inline:var(--spacing-0-5);gap:.35em}
+  .cm__board-all{margin-top:var(--spacing-1);padding-inline:var(--spacing-0-5)}
   @media (max-width:1024px){
-    .cm__head{gap:10px}
+    .cm__head{gap:var(--spacing-2-5)}
     .cm__identity{flex:1 1 auto;min-width:0}
     .cm__head-right{flex:0 1 auto;min-width:0}
     .cm__identity{flex:0 1 auto}
@@ -1721,32 +1721,32 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     .cm__search input{width:100%;max-width:520px;box-sizing:border-box}
   }
   @media (max-width:640px){
-    .cm__tabs{position:sticky;top:0;z-index:var(--cm-z-sticky);background:var(--color-bg);margin-inline:calc(-1 * var(--gutter,16px));padding-inline:var(--gutter,16px);scroll-padding-inline:var(--gutter,16px)}
-    .cm__stats-row a,.cm__board-all{min-height:44px}
+    .cm__tabs{position:sticky;top:0;z-index:var(--cm-z-sticky);background:var(--color-bg);margin-inline:calc(-1 * var(--gutter));padding-inline:var(--gutter);scroll-padding-inline:var(--gutter)}
+    .cm__stats-row a,.cm__board-all{min-height:var(--tap-target)}
   }
   @media (max-width:360px){
-    .cm{padding-inline:12px}
-    .cm__head{gap:6px}
-    .cm__identity{gap:7px}
-    .cm__logo{width:32px;height:32px;border-radius:8px}
-    .cm__name{font-size:14px}
-    .cm__head-right{gap:6px}
-    .cm__tabs{margin-inline:calc(-1 * var(--gutter,12px));padding-inline:var(--gutter,12px);scroll-padding-inline:var(--gutter,12px);gap:16px}
+    .cm{padding-inline:var(--spacing-3)}
+    .cm__head{gap:var(--spacing-1-5)}
+    .cm__identity{gap:var(--spacing-1-75)}
+    .cm__logo{width:32px;height:32px;border-radius:var(--radius-sm)}
+    .cm__name{font-size:var(--font-size-sm)}
+    .cm__head-right{gap:var(--spacing-1-5)}
+    .cm__tabs{margin-inline:calc(-1 * var(--gutter));padding-inline:var(--gutter);scroll-padding-inline:var(--gutter);gap:var(--spacing-4)}
   }
   @media (orientation:landscape) and (max-height:500px){
-    .cm{padding-top:10px;padding-bottom:40px}
-    .cm--focus{padding-top:14px}
-    .cm__head{gap:10px}
+    .cm{padding-top:var(--spacing-2-5);padding-bottom:var(--spacing-10)}
+    .cm--focus{padding-top:var(--spacing-3-5)}
+    .cm__head{gap:var(--spacing-2-5)}
     .cm__logo{width:34px;height:34px}
-    .cm__name{font-size:16px}
+    .cm__name{font-size:var(--font-size-base)}
     .cm__identity-level{display:none}
-    .cm__tabs{margin-top:10px}
-    .cm__tab{padding-block:8px;min-height:40px;box-sizing:border-box}
-    .cm__grid{margin-top:14px}
-    .cm__rail{gap:10px}
+    .cm__tabs{margin-top:var(--spacing-2-5)}
+    .cm__tab{padding-block:var(--spacing-2);min-height:40px;box-sizing:border-box}
+    .cm__grid{margin-top:var(--spacing-3-5)}
+    .cm__rail{gap:var(--spacing-2-5)}
     .cm__cover{height:120px;aspect-ratio:auto}
-    .cm__card-body{padding:12px 16px}
-    .cm__rejoin{margin-top:10px;padding:10px 14px}
+    .cm__card-body{padding:var(--spacing-3) var(--spacing-4)}
+    .cm__rejoin{margin-top:var(--spacing-2-5);padding:var(--spacing-2-5) var(--spacing-3-5)}
   }
   /* C6 safe core: canonical member primitives + scales. Adoption by a
      surface is a visual-contract change; defining them here changes no
@@ -1756,22 +1756,22 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      Breakpoint/token scale: canonical owner is src/styles/tokens.css
      (three width breakpoints only: 360/640/1024). Aliases below
      keep the --cm-* names existing rules use, values identical. */
-  .cm{--cm-z-sticky:var(--z-sticky,30);--cm-z-menu:var(--z-menu,40);--cm-z-popover:var(--z-popover,50);--cm-z-toast:var(--z-toast,60)}
+  .cm{--cm-z-sticky:var(--z-sticky);--cm-z-menu:var(--z-menu);--cm-z-popover:var(--z-popover);--cm-z-toast:var(--z-toast)}
   /* U0 density tokens (uncrowded contract): one owner, scoped to the
      community shell so the marketing site's --gutter is untouched.
      44px is for controls only; inline text links share their row. */
-  .cm{--gutter:20px;--card-pad:20px;--card-gap:12px;--control-h:48px;--control-h-sm:44px;--pill-h:40px}
-  @media (max-width:640px){.cm{--gutter:16px;--card-pad:16px}}
-  @media (max-width:360px){.cm{--gutter:12px;--card-pad:12px}}
-  :global(.cm .cm-pill:not(.cm-root *)::after){content:"";position:absolute;inset:-2px 0}
-  :global(.cm .cm-btn:not(.cm-root *)){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--control-h-sm,44px);padding:9px 18px;border:0;border-radius:var(--radius-btn,8px);background:var(--color-brand);color:var(--color-on-brand);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;box-sizing:border-box}
+  .cm{--gutter:var(--spacing-5);--card-pad:var(--spacing-5);--card-gap:var(--spacing-3);--control-h:var(--spacing-12);--control-h-sm:var(--tap-target);--pill-h:var(--spacing-10)}
+  @media (max-width:640px){.cm{--gutter:var(--spacing-4);--card-pad:var(--spacing-4)}}
+  @media (max-width:360px){.cm{--gutter:var(--spacing-3);--card-pad:var(--spacing-3)}}
+  :global(.cm .cm-pill:not(.cm-root *)::after){content:"";position:absolute;inset:calc(-1 * var(--spacing-0-5)) 0}
+  :global(.cm .cm-btn:not(.cm-root *)){display:inline-flex;align-items:center;justify-content:center;gap:var(--spacing-2);min-height:var(--control-h-sm);padding:var(--spacing-2-25) var(--spacing-4-5);border:0;border-radius:var(--radius-btn);background:var(--color-brand);color:var(--color-on-brand);font:inherit;font-weight:650;text-decoration:none;cursor:pointer;box-sizing:border-box}
   :global(.cm .cm-btn:not(.cm-root *):disabled){opacity:.55;cursor:not-allowed}
-  :global(.cm .cm-btn:not(.cm-root *):focus-visible),:global(.cm .cm-input:not(.cm-root *):focus-visible),:global(.cm .cm-pill:not(.cm-root *):focus-visible){outline:2px solid var(--color-brand);outline-offset:2px}
-  :global(.cm .cm-card:not(.cm-root *)){border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:var(--radius-card,14px);overflow:hidden}
-  :global(.cm .cm-input:not(.cm-root *)){min-height:var(--control-h,48px);padding:10px 14px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-input,10px);background:transparent;color:inherit;font:inherit;box-sizing:border-box;max-width:100%}
-  :global(.cm .cm-pill:not(.cm-root *)){position:relative;display:inline-flex;align-items:center;min-height:var(--pill-h,40px);padding:6px 14px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font-size:13px;font-weight:550;text-decoration:none;white-space:nowrap;box-sizing:border-box}
+  :global(.cm .cm-btn:not(.cm-root *):focus-visible),:global(.cm .cm-input:not(.cm-root *):focus-visible),:global(.cm .cm-pill:not(.cm-root *):focus-visible){outline:2px solid var(--color-brand);outline-offset:var(--spacing-0-5)}
+  :global(.cm .cm-card:not(.cm-root *)){border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:var(--radius-card);overflow:hidden}
+  :global(.cm .cm-input:not(.cm-root *)){min-height:var(--control-h);padding:var(--spacing-2-5) var(--spacing-3-5);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-input);background:transparent;color:inherit;font:inherit;box-sizing:border-box;max-width:100%}
+  :global(.cm .cm-pill:not(.cm-root *)){position:relative;display:inline-flex;align-items:center;min-height:var(--pill-h);padding:var(--spacing-1-5) var(--spacing-3-5);border-radius:var(--radius-full);background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font-size:var(--font-size-ui-sm);font-weight:550;text-decoration:none;white-space:nowrap;box-sizing:border-box}
   :global(.cm .cm-pill--active:not(.cm-root *)){background:var(--color-text);color:var(--color-bg)}
-  :global(.cm .cm-empty:not(.cm-root *)){color:var(--color-muted);border:1px dashed color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-card,14px);padding:var(--card-pad,20px);text-align:center}
+  :global(.cm .cm-empty:not(.cm-root *)){color:var(--color-muted);border:1px dashed color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-card);padding:var(--card-pad);text-align:center}
   /* Modal system: this global rule is the ONLY dialog centering
      owner. Per-surface/inline rules must never set position, inset,
      margin, left/top, or translate on a dialog — inset:0+margin:auto
@@ -1787,71 +1787,71 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      Selectors stay below Astro-scoped specificity so local overrides
      (e.g. index 44px close) still win; placed after the modal block so
      equal-specificity dialog rules here win max-height/mobile width. */
-  :global(dialog.profile){box-sizing:border-box;background:var(--color-bg);color:inherit;border:0;border-radius:16px;padding:30px 28px;width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);overflow-y:auto;text-align:center}
+  :global(dialog.profile){box-sizing:border-box;background:var(--color-bg);color:inherit;border:0;border-radius:var(--radius-card-lg);padding:var(--spacing-7-5) var(--spacing-7);width:min(420px,calc(100vw - 32px));height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);overflow-y:auto;text-align:center}
   :global(.profile::backdrop){background:var(--scrim)}
-  :global(.profile h2){margin:14px 0 2px;font-size:21px;overflow-wrap:anywhere}
-  :global(.profile__level){margin:6px 0 0;color:var(--color-points);font-weight:650;font-size:14.5px}
-  :global(.profile__meta){margin:2px 0;font-size:13.5px;opacity:.72}
-  :global(.profile__bio){font-size:14.5px;line-height:1.55}
-  :global(dialog .profile__close){position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;border:0;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;cursor:pointer}
-  @media (max-width:640px){:global(dialog.profile){padding:24px 18px}:global(dialog .profile__close){width:44px;height:44px}}
+  :global(.profile h2){margin:var(--spacing-3-5) 0 var(--spacing-0-5);font-size:21px;overflow-wrap:anywhere}
+  :global(.profile__level){margin:var(--spacing-1-5) 0 0;color:var(--color-points);font-weight:650;font-size:var(--font-size-ui)}
+  :global(.profile__meta){margin:var(--spacing-0-5) 0;font-size:var(--font-size-sm);opacity:.72}
+  :global(.profile__bio){font-size:var(--font-size-ui);line-height:1.55}
+  :global(dialog .profile__close){position:absolute;top:var(--spacing-3);right:var(--spacing-3);width:34px;height:34px;border-radius:50%;border:0;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;cursor:pointer}
+  @media (max-width:640px){:global(dialog.profile){padding:var(--spacing-6) var(--spacing-4-5)}:global(dialog .profile__close){width:var(--tap-target);height:var(--tap-target)}}
 
   /* Stage 7: tablet ceiling -- the phone 44px/16px contract extends
      to <=1024 (was <=640 only, so 641-1024 kept desktop-small targets
      and iOS-zooming 14px inputs). Same exclusions as the phone layer:
      inline prose links and calendar chips keep text height. */
   @media (max-width:1024px){
-    :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm,44px);box-sizing:border-box}
+    :global(.cm button:not(.post__author):not(.event__title):not(.course__title--btn):not(.cal-chip):not(.help)),:global(.cm summary),:global(.cm [role="menuitem"]),:global(.cm a.cm-btn),:global(.cm a.cm-pill),:global(.cm a[class*="__btn"]),:global(.cm a[class*="-btn"]),:global(.cm a[class*="__cta"]),:global(.cm a[class*="-cta"]),:global(.cm a[class*="__row"]),:global(.cm a[class*="__item"]){min-height:var(--control-h-sm);box-sizing:border-box}
     :global(.cm .body a),:global(.cm .post__body a),:global(.cm .review-body a),
     :global(.cm .event-modal__desc a),:global(.cm .quest__desc a),:global(.cm .review__body a),
     :global(.cm .pending__excerpt a),:global(.cm .prose a),:global(.cm .legal a),
     :global(.cm a.cal-chip),:global(.cm button.cal-chip){min-height:0}
-    :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px);box-sizing:border-box;max-width:100%}
-    .cm__tab{padding-block:12px}
-    .cm__me-btn{min-width:44px;display:grid;place-items:center}
-    .cm__me-menu a,.cm__me-menu button{min-height:44px}
-    .cm__dialog-x{width:44px;height:44px}
-    :global(dialog .profile__close){width:44px;height:44px}
-    .cm__join{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
-    .cm__stats-row a,.cm__board-all,.cm__board-row{min-height:44px}
-    .cm__invite-row input{font-size:16px}
+    :global(.cm input:not([type=checkbox]):not([type=radio])),:global(.cm select),:global(.cm textarea){font-size:var(--font-size-base);min-height:var(--control-h-sm);box-sizing:border-box;max-width:100%}
+    .cm__tab{padding-block:var(--spacing-3)}
+    .cm__me-btn{min-width:var(--tap-target);display:grid;place-items:center}
+    .cm__me-menu a,.cm__me-menu button{min-height:var(--tap-target)}
+    .cm__dialog-x{width:var(--tap-target);height:var(--tap-target)}
+    :global(dialog .profile__close){width:var(--tap-target);height:var(--tap-target)}
+    .cm__join{display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap-target);box-sizing:border-box}
+    .cm__stats-row a,.cm__board-all,.cm__board-row{min-height:var(--tap-target)}
+    .cm__invite-row input{font-size:var(--font-size-base)}
   }
   /* Stage 7 safe-area (viewport-fit=cover in Base): env() is 0
      without a notch/home indicator, so desktop geometry is unchanged.
      Full-screen post/composer and the settings sheet keep their
      scrollable content clear of the home indicator. */
-  .cm{padding-top:max(18px,var(--safe-top,0px));padding-left:var(--gutter,20px);padding-right:var(--gutter,20px);padding-bottom:96px}
+  .cm{padding-top:max(var(--spacing-4-5),var(--safe-top));padding-left:var(--gutter);padding-right:var(--gutter);padding-bottom:var(--spacing-24)}
   @media (max-width:640px){
-    .cm{padding-top:max(20px,var(--safe-top,0px));padding-left:var(--gutter,16px);padding-right:var(--gutter,16px);padding-bottom:64px}
+    .cm{padding-top:max(var(--spacing-5),var(--safe-top));padding-left:var(--gutter);padding-right:var(--gutter);padding-bottom:var(--spacing-16)}
     /* No safe-bottom padding on #cm-post-content: the comment
        form (and the locked-post content padding) already carry
        it once — here it double-counted as an empty strip below
        the flush form. */
-    .cm__settings-body{padding-bottom:calc(24px + var(--safe-bottom,0px))}
+    .cm__settings-body{padding-bottom:calc(var(--spacing-6) + var(--safe-bottom))}
   }
   @media (max-width:360px){
-    .cm{padding-left:var(--gutter,12px);padding-right:var(--gutter,12px)}
+    .cm{padding-left:var(--gutter);padding-right:var(--gutter)}
   }
   /* Re-assert the tighter tops the safe-area shorthand above would
      otherwise flatten (focus pages, short landscape, sticky tabs). */
-  .cm--focus{padding-top:max(28px,var(--safe-top,0px))}
+  .cm--focus{padding-top:max(var(--spacing-7),var(--safe-top))}
   @media (orientation:landscape) and (max-height:500px){
-    .cm{padding-top:max(10px,var(--safe-top,0px));padding-bottom:40px}
-    .cm--focus{padding-top:max(14px,var(--safe-top,0px))}
+    .cm{padding-top:max(var(--spacing-2-5),var(--safe-top));padding-bottom:var(--spacing-10)}
+    .cm--focus{padding-top:max(var(--spacing-3-5),var(--safe-top))}
   }
-  @media (max-width:640px){.cm__tabs{top:var(--safe-top,0px)}:global(.cm [id]){scroll-margin-top:calc(56px + var(--safe-top,0px))}}
+  @media (max-width:640px){.cm__tabs{top:var(--safe-top)}:global(.cm [id]){scroll-margin-top:calc(var(--spacing-14) + var(--safe-top))}}
 
 
   /* N3 sticky join bar: visitor-only, phone-only (<=640). Slim
      bottom bar so the join door survives the rail moving below the
      feed; safe-area padded, content gets matching bottom room.
      Dialogs are top-layer and cover it; no bottom nav (not Skool). */
-  .cm__legal{margin:28px 0 8px;font-size:12px;color:var(--color-muted);}.cm__legal a{color:inherit;text-decoration:none}.cm__legal a:hover{text-decoration:underline}.cm__join-bar{display:none}
+  .cm__legal{margin:var(--spacing-7) 0 var(--spacing-2);font-size:var(--font-size-xs);color:var(--color-muted);}.cm__legal a{color:inherit;text-decoration:none}.cm__legal a:hover{text-decoration:underline}.cm__join-bar{display:none}
   @media (max-width:640px){
-    .cm--join-bar{padding-bottom:calc(144px + var(--safe-bottom,0px))}
-    .cm__join-bar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--cm-z-sticky,30) + 5);display:flex;align-items:center;gap:12px;padding:10px max(var(--gutter,16px),var(--safe-left,0px)) calc(10px + var(--safe-bottom,0px)) max(var(--gutter,16px),var(--safe-right,0px));background:var(--color-surface);border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 -6px 24px rgb(0 0 0/.10);box-sizing:border-box}
-    .cm__join-bar-text{flex:1;min-width:0;font-size:13.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .cm__join-bar-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 20px;border-radius:10px;background:var(--color-highlight);color:var(--color-on-highlight);font-size:13.5px;font-weight:800;letter-spacing:.03em;text-decoration:none;box-sizing:border-box}
+    .cm--join-bar{padding-bottom:calc(144px + var(--safe-bottom))}
+    .cm__join-bar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--cm-z-sticky) + 5);display:flex;align-items:center;gap:var(--spacing-3);padding:var(--spacing-2-5) max(var(--gutter),var(--safe-left)) calc(var(--spacing-2-5) + var(--safe-bottom)) max(var(--gutter),var(--safe-right));background:var(--color-surface);border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 -6px 24px rgb(0 0 0/.10);box-sizing:border-box}
+    .cm__join-bar-text{flex:1;min-width:0;font-size:var(--font-size-sm);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .cm__join-bar-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:var(--spacing-2-5) var(--spacing-5);border-radius:var(--radius-input);background:var(--color-highlight);color:var(--color-on-highlight);font-size:var(--font-size-sm);font-weight:800;letter-spacing:.03em;text-decoration:none;box-sizing:border-box}
   }
 
   /* N4 geometry polish (mobile-extra contract): landscape layer,
@@ -1862,9 +1862,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
        16px input rule on tablet; restate at the source scope.
        Account menu can never run past the viewport (Sign out
        was cut off in short landscape). */
-    .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);background:var(--color-bg)}
-    .cm__search input{font-size:16px}
-    .cm__search--open{display:block;position:absolute;left:14px;right:64px;top:50%;transform:translateY(-50%);z-index:60}
+    .cm__tabs{position:sticky;top:var(--safe-top);z-index:var(--cm-z-sticky);background:var(--color-bg)}
+    .cm__search input{font-size:var(--font-size-base)}
+    .cm__search--open{display:block;position:absolute;left:var(--spacing-3-5);right:var(--spacing-16);top:50%;transform:translateY(-50%);z-index:60}
     .cm__search--open input{width:100%;box-sizing:border-box}
     .cm__me-menu{max-height:calc(var(--vvh,100dvh) - 76px);overflow-y:auto;overscroll-behavior:contain}
   }
@@ -1883,17 +1883,17 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     /* Feed spacing: phone first viewport carried ~290px of
        desktop chrome before the first post. Tighten shell
        rhythm only; sticky tabs and safe areas unchanged. */
-    .cm{padding-top:max(12px,var(--safe-top,0px))}
-    .cm__tabs{margin-top:12px}
-    .cm__grid{margin-top:14px}
+    .cm{padding-top:max(var(--spacing-3),var(--safe-top))}
+    .cm__tabs{margin-top:var(--spacing-3)}
+    .cm__grid{margin-top:var(--spacing-3-5)}
   }
   @media (orientation:landscape) and (max-height:500px){
     /* Landscape phone (844x390) escaped the phone layer: tabs
        unstuck, targets shrank to 40px. Dialog two-class treatment
        is in the owner below; here sticky tabs + 44px targets. */
-    .cm__tabs{position:sticky;top:var(--safe-top,0px);z-index:var(--cm-z-sticky);
-      background:var(--color-bg);margin-inline:-20px;padding-inline:20px;scroll-padding-inline:20px}
-    .cm__tab{min-height:44px}
+    .cm__tabs{position:sticky;top:var(--safe-top);z-index:var(--cm-z-sticky);
+      background:var(--color-bg);margin-inline:calc(-1 * var(--spacing-5));padding-inline:var(--spacing-5);scroll-padding-inline:var(--spacing-5)}
+    .cm__tab{min-height:var(--tap-target)}
     .cm__me-menu{max-height:calc(var(--vvh,100dvh) - 64px)}
   }
 
@@ -1909,10 +1909,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
        dialog+content scrolling made touch scroll stick on phone). */
     #cm-post-content{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
     /* Settings fills the screen: nav pinned, body scrolls the rest. */
-    .cm__settings-nav{padding-top:max(18px,var(--safe-top,0px));flex:none}
+    .cm__settings-nav{padding-top:max(var(--spacing-4-5),var(--safe-top));flex:none}
     .cm__settings-body{flex:1 1 auto;min-height:0;max-height:none}
     /* Close X inside the fullscreen header area, clear of the notch. */
-    .cm__dialog-x{top:max(10px,var(--safe-top,0px));right:max(12px,var(--safe-right,0px))}
-    .cm__dialog-x--outside{top:max(10px,var(--safe-top,0px));right:max(10px,var(--safe-right,0px));box-shadow:none}
+    .cm__dialog-x{top:max(var(--spacing-2-5),var(--safe-top));right:max(var(--spacing-3),var(--safe-right))}
+    .cm__dialog-x--outside{top:max(var(--spacing-2-5),var(--safe-top));right:max(var(--spacing-2-5),var(--safe-right));box-shadow:none}
   }
 </style>

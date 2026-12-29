@@ -51,9 +51,9 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
     const viewport = base.match(/<meta name="viewport" content="([^"]+)"/)?.[1] ?? "";
     expect(new Set(viewport.split(",").map((s) => s.trim())).has("viewport-fit=cover")).toBe(true);
     expect(/padding-bottom:\s*var\(--safe-bottom\)/.test(base)).toBe(true);
-    expect(/padding-block-start:\s*max\(\d+px,\s*var\(--safe-top\)\)/.test(base)).toBe(true);
+    expect(/padding-block-start:\s*max\(var\(--spacing-[\d-]+\)(?:,\s*var\(--safe-top\))?\)/.test(base)).toBe(true);
     // Body carries the bottom inset once (no double inset).
-    expect(/padding-bottom:\s*64px/.test(layout)).toBe(true);
+    expect(/padding-bottom:\s*var\(--spacing-16\)/.test(layout)).toBe(true);
     expect(layout).not.toContain("#cm-post-content{padding-bottom:var(--safe-bottom,0px)}");
   });
 
@@ -62,7 +62,7 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
     // U0 density: 44px is for controls only, never every link/button.
     expect(layout).toContain("@media (max-width:1024px){\n    :global(.cm button:not(.post__author)");
     expect(layout).not.toContain(":global(.cm a),:global(.cm button),:global(.cm summary){min-height:44px");
-    expect(layout).toContain(":global(.cm textarea){font-size:16px;min-height:var(--control-h-sm,44px)");
+    expect(layout).toContain(":global(.cm textarea){font-size:var(--font-size-base);min-height:var(--control-h-sm)");
     expect(base).toContain("@media (max-width: 1024px)");
     expect(base).toContain("font-size: var(--input-font-touch)");
     expect(manageCss).toContain("@media (max-width: 1024px)");
@@ -171,14 +171,9 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
             // (or any other width in PayPage) still fails here.
             const payShell = e.name === "PayPage.astro" &&
               (m[1] === "900" || m[1] === "899");
-            // Second declared exception (mega Batch B): the bell
-            // popover becomes a self-scrolling compact list at
-            // <=480px, in the bell's two owner files only. A 480
-            // anywhere else still fails here.
-            const bell = m[1] === "480" &&
-              (e.name === "NotificationList.astro" ||
-                e.name === "CommunityLayout.astro");
-            if (!allowed.has(m[1]) && !payShell && !bell)
+            // Fase 3C: the bell 480 exception rose to canonical
+            // 640; no bell exception remains.
+            if (!allowed.has(m[1]) && !payShell)
               offenders.push(`${e.name}: ${m[1]}px`);
           }
           for (const m of text.matchAll(/matchMedia\("\(max-width:\s*([0-9.]+)px/g)) {
@@ -243,7 +238,7 @@ describe("Manage lega: sidebar stays, width has one owner", () => {
 
   test("Manage width 1440 in shell; focus page 1480", () => {
     expect(shell).toContain("max-w-[1440px]");
-    expect(layout).toContain(".cm--focus { padding-top: 28px; max-width: 1480px; }");
+    expect(layout).toContain(".cm--focus { padding-top: var(--spacing-7); max-width: 1480px; }");
     expect(page("manage.astro")).toContain("max-width: 1440px");
   });
 

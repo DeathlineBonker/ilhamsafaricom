@@ -109,11 +109,13 @@
 		--font-size-h2: clamp(38px, 4.4vw, 60px); /* section headlines */
 
 		/* Type scale */
+		--font-size-2xs: 11px; /* badges, dense labels */
 		--font-size-xs: 0.75rem; /* 12px */
-		--font-size-ui-sm: 13px; /* Manage/plugin-admin small text */
-		--font-size-ui: 15px; /* Manage/plugin-admin body text */
-		/* Type scale is integer px/rem only: no half-pixel steps
-		   (13.5px & friends die in batch 2 surface migration). */
+		--font-size-ui-sm: 13px; /* small UI text */
+		/* Fase 3C: UI font tokens replace half-pixel sizes.
+		   13.5px migrates up to --font-size-sm (14px), 14.5px up
+		   to --font-size-ui (15px); integer steps only. */
+		--font-size-ui: 15px; /* UI body text */
 		--font-size-sm: 0.875rem;
 		--font-size-base: 1rem;
 		--font-size-lg: 1.125rem;
@@ -137,16 +139,52 @@
 		/* Spacing: ONE numeric scale (UI batch 1, 2026-12-23).
 		   The t-shirt scale died here: zero consumers repo-wide.
 		   Surfaces use --spacing-N only, never literal px steps. */
-		--spacing-1: 0.25rem; /* 4px */
-		--spacing-2: 0.5rem; /* 8px */
-		--spacing-3: 0.75rem; /* 12px */
-		--spacing-4: 1rem; /* 16px */
-		--spacing-5: 1.25rem; /* 20px */
-		--spacing-6: 1.5rem; /* 24px */
-		--spacing-8: 2rem; /* 32px */
-		--spacing-10: 2.5rem; /* 40px */
-		--spacing-12: 3rem; /* 48px */
-		--spacing-16: 4rem; /* 64px */
+		/* Fase 3C: scale completed for the steps surfaces really
+		   use. --spacing-N is N x 4px; fractional steps write the
+		   fraction with a dash (1-75 = 1.75 x 4 = 7px), so the
+		   old 7/9/11/14px gaps have exact tokens and migration
+		   never shifts layout. */
+		--spacing-px: 1px;
+		--spacing-0-5: 2px;
+		--spacing-0-75: 3px;
+		--spacing-1: 0.25rem;
+		--spacing-1-25: 5px;
+		--spacing-1-5: 6px;
+		--spacing-1-75: 7px;
+		--spacing-2: 0.5rem;
+		--spacing-2-25: 9px;
+		--spacing-2-5: 10px;
+		--spacing-2-75: 11px;
+		--spacing-3: 0.75rem;
+		--spacing-3-5: 14px;
+		--spacing-4: 1rem;
+		--spacing-4-5: 18px;
+		--spacing-5: 1.25rem;
+		--spacing-5-5: 22px;
+		--spacing-6: 1.5rem;
+		--spacing-6-5: 26px;
+		--spacing-7: 28px;
+		--spacing-7-5: 30px;
+		--spacing-8: 2rem;
+		--spacing-8-5: 34px;
+		--spacing-9: 36px;
+		--spacing-9-5: 38px;
+		--spacing-10: 2.5rem;
+		--spacing-10-5: 42px;
+		--spacing-11: 44px;
+		--spacing-12: 3rem;
+		--spacing-12-5: 50px;
+		--spacing-13: 52px;
+		--spacing-13-5: 54px;
+		--spacing-14: 56px;
+		--spacing-15: 60px;
+		--spacing-16: 4rem;
+		--spacing-18: 72px;
+		--spacing-19: 76px;
+		--spacing-20: 80px;
+		--spacing-22: 88px;
+		--spacing-23: 92px;
+		--spacing-24: 96px;
 
 		/* Layout */
 		--max-width: 800px; /* post-modal content column (Batch J) */
@@ -161,6 +199,8 @@
 		   plugin-admin mirror; panel/sheet/media are marketing
 		   surfaces. --radius-lg/--radius-xl stay as aliases of
 		   panel/card-xl so existing consumers keep one meaning. */
+		--radius-3xs: 2px;
+		--radius-2xs: 4px;
 		--radius-xs: 6px;
 		--radius-sm: 8px;
 		--radius: 12px; /* icon tiles */
@@ -212,12 +252,23 @@
 		 * are not width breakpoints. 1280 is a container cap, not a
 		 * breakpoint. Former 400-1100 exceptions were migrated up to
 		 * the next canonical width (collapse earlier, never squeeze).
+		 * Fase 3C: the bell 480 exception rose to canonical 640.
+		 * ONE named exception remains: --breakpoint-pay-shell
+		 * 900/899 in plugins/payment/src/PayPage.astro only, where
+		 * the checkout grid switches two-column/one-column; the
+		 * architecture ratchet names it, everywhere else fails.
+		 * Tailwind Manage (src/styles/manage.css) is a second,
+		 * declared system: Tailwind v4 defaults sm 640 / md 768 /
+		 * lg 1024 apply inside .manage-root utilities only (sm/md/lg
+		 * are the steps actually used); member surfaces never use
+		 * them. 768 there is not a member-surface breakpoint.
 		 */
 		--tap-target: 44px; /* min touch target at <=1024 */
 		--input-font-touch: 16px; /* stops iOS focus zoom at <=1024 */
 		--radius-btn: 8px; /* community/Manage buttons */
 		--radius-input: 10px; /* community/Manage inputs, menus */
 		--radius-card: 14px; /* community/Manage cards, dialogs */
+		--radius-card-lg: 16px; /* large cards/sheets on phones */
 		--z-sticky: 30;
 		--z-menu: 40;
 		--z-popover: 50;
@@ -239,6 +290,30 @@
 		/* N1 bonus: one modal/drawer backdrop scrim (was .45/.5/.55
 		   per surface). Distinct from the locked cover above. */
 		--scrim: rgb(20 18 16 / 0.5);
+
+		/* Article/blog tokens (Fase 3C: moved from theme.css, which
+		   now holds brand overrides only). Ported from the official
+		   EmDash blog template; colors follow the warm palette via
+		   the semantic roles above. */
+		--content-width: 680px; /* article body column */
+		--meta-col-width: 180px; /* left meta rail on article pages */
+		--gutter-width: 200px; /* right rail (TOC, widgets) */
+		--nav-height: 72px; /* floating header: 60px nav + 12px top */
+		--font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo,
+			Consolas, "Liberation Mono", monospace;
+		--font-size-label: 0.75rem; /* mono uppercase labels */
+		--tracking-wider: 0.08em; /* mono uppercase labels */
+		--color-fill: var(--color-sunken); /* chips, code, hover fills */
+		--color-fill-strong: light-dark(#e9e7e2, #262522);
+		--color-ring: light-dark(rgb(20 19 18 / 0.07), rgb(255 255 255 / 0.09));
+		--color-border-subtle: light-dark(#eceae6, #211f1d);
+		--color-media-outline: light-dark(rgb(20 19 18 / 0.1), rgb(255 255 255 / 0.1));
+		--color-brand-hover: var(--color-brand-strong);
+		--card-padding: 6px; /* post card edge to media inset */
+		--avatar-size-xs: 20px;
+		--avatar-size-sm: 24px;
+		--avatar-size-md: 32px;
+		--avatar-size-lg: 40px;
 	}
 
 	/* Hallmark floor: clip horizontal overflow on both roots
@@ -311,4 +386,27 @@
 			--shadow-xl: 0 0 0 1px var(--color-border), 0 24px 56px -16px rgb(20 19 18 / 0.24);
 		}
 	}
+}
+
+/* Fase 3C: moved from theme.css (brand overrides only there).
+   Unlayered on purpose: .btn lives in @layer base in Base.astro,
+   so these keep winning exactly as they did from theme.css. */
+.btn--ghost {
+	background: transparent;
+	color: var(--color-text);
+	box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.btn--ghost:hover {
+	background: var(--color-sunken);
+	box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }

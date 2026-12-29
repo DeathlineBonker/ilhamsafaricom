@@ -25,7 +25,7 @@ describe("N4 landscape layer", () => {
     expect(owner).toContain("(orientation:landscape) and (max-height:500px)");
     expect(owner).toContain(":is(.cm dialog.cm-sheet");
     expect(block).toContain(".cm__tabs{position:sticky");
-    expect(block).toContain(".cm__tab{min-height:44px}");
+    expect(block).toContain(".cm__tab{min-height:var(--tap-target)}");
   });
 
   test("account menu is capped and scrolls (Sign out reachable)", () => {
@@ -49,9 +49,9 @@ describe("N4 tablet cap + feed spacing", () => {
 
   test("phone shell chrome tightened", () => {
     const block = layout.slice(layout.indexOf("Feed spacing"));
-    expect(block).toContain(".cm{padding-top:max(12px,var(--safe-top,0px))}");
-    expect(block).toContain(".cm__tabs{margin-top:12px}");
-    expect(block).toContain(".cm__grid{margin-top:14px}");
+    expect(block).toContain(".cm{padding-top:max(var(--spacing-3),var(--safe-top))}");
+    expect(block).toContain(".cm__tabs{margin-top:var(--spacing-3)}");
+    expect(block).toContain(".cm__grid{margin-top:var(--spacing-3-5)}");
   });
 });
 
@@ -65,16 +65,16 @@ describe("N4 calendar chip tablet", () => {
 
 describe("N4 zoom leaks", () => {
   test("search header, referral, alt-image inputs are 16px", () => {
-    expect(layout).toContain(".cm__search input{font-size:16px}");
+    expect(layout).toContain(".cm__search input{font-size:var(--font-size-base)}");
     expect(profile).not.toContain("color: inherit; font-size: 13px; }");
     expect(wysiwyg).toContain(".wys__alt input{");
-    expect(wysiwyg).toContain("min-height:44px;border-radius:9px");
+    expect(wysiwyg).toContain("min-height:var(--tap-target);border-radius:9px");
     expect(wysiwyg).not.toContain("font-size:15px}");
   });
 
   test("retry + alt buttons are 44px targets", () => {
-    expect(wysiwyg).toContain(".wys__status button{min-height:44px;min-width:44px;");
-    expect(wysiwyg).toContain(".wys__alt button{min-height:44px;min-width:44px;");
+    expect(wysiwyg).toContain(".wys__status button{min-height:var(--tap-target);min-width:var(--tap-target);");
+    expect(wysiwyg).toContain(".wys__alt button{min-height:var(--tap-target);min-width:var(--tap-target);");
   });
 });
 
@@ -82,7 +82,7 @@ describe("N4 classroom sisa", () => {
   test("drawer lock label sits below the title, not beside it", () => {
     expect(course).toContain('class="side__lesson-title"');
     expect(course).toContain(
-      ".side__lesson{min-height:44px;display:flex;flex-direction:column;",
+      ".side__lesson{min-height:var(--tap-target);display:flex;flex-direction:column;",
     );
   });
 
@@ -110,7 +110,7 @@ describe("N4 classroom sisa", () => {
     expect(course).not.toContain(".lesson .body ul[data-type=");
     expect(course).not.toContain(".body a.mention-chip {");
     expect(course).not.toContain(".lesson h1{");
-    expect(course).toContain(".lesson__head h3{font-size:20px;");
+    expect(course).toContain(".lesson__head h3{font-size:var(--font-size-xl);");
     expect(course).toContain('class="gate__preview-wrap"');
     expect(course).toContain("height: min(140px, 100%)");
     expect(course).not.toContain("margin-top: -140px");
