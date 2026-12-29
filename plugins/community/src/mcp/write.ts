@@ -390,38 +390,20 @@ export const memberWriteHandlers = {
 
   async update_my_profile(c: Caller, input: any, ctx: any) {
     await memberGate(c, ctx);
-    const { getDb } = await import("../store");
-    const { safeAvatarUrl } = await import("../rules");
-    const db = await getDb();
-    const row = await db.prepare(
-      "SELECT display_name, bio, avatar_url FROM community_profiles WHERE user_id = ?",
-    ).bind(c.userId).first<{ display_name: string; bio: string; avatar_url: string }>()
-      .catch(() => null);
-    const bio = input.bio !== undefined
-      ? String(input.bio ?? "").trim() : (row?.bio ?? "");
-    let avatar = row?.avatar_url ?? "";
-    if (input.avatar_url !== undefined) {
-      if (input.avatar_url === null || input.avatar_url === "") avatar = "";
-      else {
-        const raw = String(input.avatar_url).trim();
-        // Own uploaded image, or a plain https photo (the same
-        // safeAvatarUrl rule Google photos pass). Nothing else.
-        avatar = raw.startsWith("/api/community/media/")
-          ? raw : safeAvatarUrl(raw);
-        if (!avatar)
-          fail("INVALID_INPUT", "avatar_url must be an image uploaded to this community or a plain https URL, or null to clear.");
-      }
+    // Fase 3A: one profile owner (profile.ts) for agent + human;
+    // validation/source-marker rules live there, never inline here.
+    const { ProfileInputError, updateOwnProfile } =
+      await import("../profile");
+    try {
+      const out = await updateOwnProfile(c.userId, {
+        bio: input.bio, avatar_url: input.avatar_url,
+      });
+      await auditMcp(c, "update_my_profile", `member:${c.userId}`, reasonOf(input));
+      return { ok: true, bio: out.bio, avatar_url: out.avatar_url };
+    } catch (e) {
+      if (e instanceof ProfileInputError) fail("INVALID_INPUT", e.message);
+      throw e;
     }
-    await db.prepare(
-      `INSERT INTO community_profiles (user_id, display_name, avatar_url, bio, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         avatar_url = excluded.avatar_url, bio = excluded.bio,
-         updated_at = excluded.updated_at`,
-    ).bind(c.userId, row?.display_name ?? "", avatar, bio,
-      new Date().toISOString()).run();
-    await auditMcp(c, "update_my_profile", `member:${c.userId}`, reasonOf(input));
-    return { ok: true, bio, avatar_url: avatar };
   },
 
   async revoke_connected_agent(c: Caller, input: any, ctx: any) {

@@ -34,6 +34,7 @@ import { markAllRead, markOneRead } from "../../../../plugins/community/src/noti
 import { reportContent } from "../../../../plugins/community/src/reports";
 import { searchMembers } from "../../../../plugins/community/src/member-mentions";
 import { updatePrefs } from "../../../../plugins/community/src/email";
+import { ProfileInputError, updateOwnProfile } from "../../../../plugins/community/src/profile";
 import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../../plugins/community/src/ratelimit";
 import { actorContext, assertNotSanctioned, isModeratorActor } from "../../../../plugins/community/src/admin-team";
 import { apiFail, apiResult, csrfGuard } from "../../../lib/api";
@@ -116,7 +117,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     // Prefs / mark-read never auto-join: an existing active
     // membership is required, checked without creating a row.
     const noAutoJoin = ["update-email-prefs", "mark-notifications-read",
-      "mark-notification-read"].includes(body.action);
+      "mark-notification-read", "update-my-profile"].includes(body.action);
     if (noAutoJoin) {
       await assertActiveMember({ id: user.id, role: user.role });
     } else if (body.action !== "moderate" && !assertCovered) {
@@ -147,6 +148,28 @@ export const POST: APIRoute = async ({ locals, request }) => {
       return json(await createPost(author,
         { ...createPostSchema.parse(body), origin: new URL(request.url).origin },
         { defer }));
+    }
+    if (body.action === "update-my-profile") {
+      // Fase 3A: the human door to the same profile owner MCP
+      // update_my_profile calls. Session user only — a user_id in
+      // the body is ignored, never honoured.
+      const b = body as { bio?: unknown; avatar_url?: unknown };
+      if (b.bio === undefined && b.avatar_url === undefined)
+        return fail("Nothing to update.", 400);
+      if (b.bio !== undefined && b.bio !== null && typeof b.bio !== "string")
+        return fail("Bio must be text.", 400);
+      if (b.avatar_url !== undefined && b.avatar_url !== null
+          && typeof b.avatar_url !== "string")
+        return fail("Avatar must be an uploaded image or an https URL.", 400);
+      try {
+        return json(await updateOwnProfile(user.id, {
+          bio: b.bio as string | null | undefined,
+          avatar_url: b.avatar_url as string | null | undefined,
+        }));
+      } catch (e) {
+        if (e instanceof ProfileInputError) return fail(e.message, 400);
+        throw e;
+      }
     }
     if (body.action === "update-email-prefs") {
       // Recap toggle + category checklist + announcements only.

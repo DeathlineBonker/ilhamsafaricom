@@ -2363,7 +2363,7 @@ describe("operator Fase 10 member parity behavior (real DB)", () => {
   });
 
   test("profile bio/avatar own only + validation; referral link shape", async () => {
-    const { mem, ctx } = await freshDb();
+    const { mem, ctx, raw } = await freshDb();
     const saved: any = await MW.update_my_profile(mem,
       { bio: "Halo dari agent", avatar_url: "https://example.com/a.png" },
       ctx);
@@ -2373,6 +2373,11 @@ describe("operator Fase 10 member parity behavior (real DB)", () => {
     const profile: any = await MR.get_my_profile(mem, {}, ctx);
     expect(profile.bio).toBe("Halo dari agent");
     expect(profile.avatar_url).toBe("https://example.com/a.png");
+    // Fase 3A: an agent-chosen photo is custom — provider sync
+    // must never overwrite it (profile.ts is the one owner).
+    expect(raw.query(
+      "SELECT avatar_source FROM community_profiles WHERE user_id = 'mem'",
+    ).get()).toEqual({ avatar_source: "custom" });
     await expect(MW.update_my_profile(mem,
       { avatar_url: "javascript:alert(1)" }, ctx))
       .rejects.toMatchObject({ code: "INVALID_INPUT" });

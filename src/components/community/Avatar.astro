@@ -11,6 +11,7 @@
 // surfaces (ladder, classroom strip) pass badge={false} because their
 // label already names the level, so the frame reads on its own.
 import { safeAvatarUrl } from "../../../plugins/community/src/rules";
+import { MEDIA_PATH_RE, kindFromSrc } from "../../../plugins/community/src/media/registry";
 
 interface Props {
   name?: string | null;
@@ -22,7 +23,12 @@ interface Props {
   class?: string;
 }
 const { name = "", avatarUrl = "", size = 38, level = null, badge = true, title, class: className } = Astro.props;
-const src = safeAvatarUrl(avatarUrl);
+// Fase 3A: a member-chosen photo may be an image uploaded to this
+// community (registry media path) or a plain https photo; both
+// render here, anything else falls back to initials.
+const rawAvatar = typeof avatarUrl === "string" ? avatarUrl.trim() : "";
+const src = MEDIA_PATH_RE.test(rawAvatar) && kindFromSrc(rawAvatar) === "image"
+  ? rawAvatar : safeAvatarUrl(rawAvatar);
 const initials = (name || "?").split(" ").map((w) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase() || "?";
 const frameLevel = level === null || level === undefined
   ? null

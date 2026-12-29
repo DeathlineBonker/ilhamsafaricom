@@ -217,11 +217,11 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
       </div>
       {canManageClassroom && (
         <span class="staff-menu" data-staff-menu>
-          <button type="button" class="staff-menu__btn" aria-label="Course actions" data-tooltip="Course actions" aria-haspopup="true" aria-expanded="false" aria-controls="cm-staff-menu" popovertarget="cm-staff-menu">⋯</button>
-          <div class="staff-menu__list" id="cm-staff-menu" popover="auto" data-overlay="menu" data-overlay-align="end" hidden>
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`} data-astro-reload>Edit course</a>
-            <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`} data-astro-reload>Add lesson</a>
-            {current && <a href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`} data-astro-reload>Edit lesson</a>}
+          <button type="button" class="staff-menu__btn" aria-label="Course actions" data-tooltip="Course actions" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-staff-menu" popovertarget="cm-staff-menu">⋯</button>
+          <div class="staff-menu__list" id="cm-staff-menu" popover="auto" data-overlay="menu" data-overlay-align="end" role="menu" aria-label="Course actions" hidden>
+            <a role="menuitem" href={`${COMMUNITY_PATH}/manage#classroom/${course.id}`} data-astro-reload>Edit course</a>
+            <a role="menuitem" href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/new`} data-astro-reload>Add lesson</a>
+            {current && <a role="menuitem" href={`${COMMUNITY_PATH}/manage#classroom/${course.id}/${current.id}`} data-astro-reload>Edit lesson</a>}
           </div>
         </span>
       )}

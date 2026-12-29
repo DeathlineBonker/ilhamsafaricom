@@ -93,6 +93,19 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     expect(/mark-notifications-read/.test(layout)).toBe(true);
     expect(layout).not.toContain('<a class="cm__bell"');
     expect(layout).not.toContain("cm__bell-item"); // text-only renderer dead
+    // Fase 3A live bell: badge always rendered (hidden at 0) so a
+    // poll can raise it from nothing; bell is not forced role=menu.
+    expect(layout).toContain('data-bell-badge hidden={unread === 0}');
+    expect(layout).not.toContain('role="menu" aria-label="Notifications"');
+    expect(layout).toContain("badge.hidden = false");
+    expect(layout).not.toContain('querySelector("[data-bell-badge]")?.remove()');
+    expect(layout).toContain("/api/community/shell?part=bell-count");
+    expect(layout).toContain("45_000");
+    expect(layout).toContain('document.visibilityState !== "visible"');
+    expect(layout).toContain("bellPollCleanup");
+    expect(shellApi).toContain('part === "bell-count"');
+    expect(shellApi).toContain("unreadCountStrict(user.id)");
+    expect(notifications).toContain("export async function unreadCountStrict");
   });
 
   test("MR-06/MR-07 settings+invite one modal, three sections", () => {

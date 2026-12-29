@@ -8,16 +8,20 @@ import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, isPaidTier, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
 import { countMembers } from "../../../../plugins/community/src/store";
+import { getOwnProfile } from "../../../../plugins/community/src/profile";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}` });
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, memberStatus, isActiveMember, isOwner, bundle: viewer, gateCtx } = pageCtx;
 const user = pageCtx.user!;
-const [memberCount, activity] = await Promise.all([
+const [memberCount, activity, profile] = await Promise.all([
   countMembers(community.id),
   // Error is unknown, never a fake 0 (Batch O).
   memberActivityCounts(user.id).catch(() => null),
+  // Fase 3A: name/bio/avatar read from community_profiles (the
+  // same row members/feed/MCP see), not only the Google identity.
+  getOwnProfile(user.id).catch(() => null),
 ]);
 const mcpEndpoint = `${Astro.url.origin}/api/community/mcp`;
 // Level + tier from the bundle (layout gate materializes the plan).
@@ -26,7 +30,12 @@ const tier = viewer?.tier ?? "standard";
 // Pola A: no Upgrade/Invite copy here — header Upgrade and the
 // Members INVITE door (invite link + referral stats in Settings)
 // are the single doors.
-const name = user.name || user.email || "Member";
+const name = profile?.display_name || user.name || user.email || "Member";
+const customAvatar = profile?.avatar_source === "custom"
+  ? profile.avatar_url : "";
+const avatarUrl = profile?.avatar_source === "custom"
+  ? profile.avatar_url
+  : (profile?.avatar_url || avatarUrlFromIdentity(user));
 const joinedLabel = viewer?.joined_at
   ? longDate(viewer.joined_at)
   : "";
@@ -35,9 +44,10 @@ const joinedLabel = viewer?.joined_at
 <CommunityLayout gateCtx={gateCtx} viewerBundle={viewer} viewerStatus={memberStatus} viewerIsOwner={isOwner || viewer?.is_owner === 1} title="Profile" community={community} memberCount={memberCount}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
   <section class="profile-card">
-    <Avatar name={name} avatarUrl={avatarUrlFromIdentity(user)} size={112} level={level.level} />
+    <Avatar name={name} avatarUrl={avatarUrl} size={112} level={level.level} />
     <h1>{name}{viewer?.is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg><span class="sr-only">Owner</span></span>}</h1>
     <p class="profile-card__level">Level {level.level} - {level.title}</p>
+    <p class="profile-card__bio" id="profile-bio" hidden={!profile?.bio}>{profile?.bio}</p>
     <p class="profile-card__meta">{level.points} points{level.toNext !== null && <> · {level.toNext} {level.toNext === 1 ? "point" : "points"} to level up</>}</p>
     <div class="profile-card__bar" role="progressbar" aria-valuenow={level.pct} aria-valuemin="0" aria-valuemax="100" aria-label="Progress to next level">
       <span style={`width:${level.pct}%`}></span>
@@ -49,6 +59,32 @@ const joinedLabel = viewer?.joined_at
       <div><dt>Comments</dt><dd>{activity ? activity.comments : "—"}</dd></div>
       {user.email && <div class="profile-card__fact--wide"><dt>Email</dt><dd>{user.email}</dd></div>}
     </dl>
+    {isActiveMember && (
+      <details class="profile-edit" id="profile-edit">
+        <summary>Edit profile</summary>
+        <form id="profile-form" data-initial-avatar={customAvatar} novalidate>
+          <label class="profile-edit__field">Bio
+            <textarea id="profile-bio-input" maxlength="280" rows="3"
+              placeholder="Tell members about yourself">{profile?.bio ?? ""}</textarea>
+          </label>
+          <p class="profile-edit__count"><span id="profile-bio-count">{(profile?.bio ?? "").length}</span>/280</p>
+          <label class="profile-edit__field">Photo
+            <input id="profile-avatar-file" type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif" />
+          </label>
+          <label class="profile-edit__field">or photo URL
+            <input id="profile-avatar-url" type="url" inputmode="url"
+              placeholder="https://…" value={customAvatar} />
+          </label>
+          <p class="profile-edit__note">Upload a photo or paste an https image URL. A photo you choose stays — Google sign-in will not replace it.</p>
+          {customAvatar && (
+            <button type="button" id="profile-avatar-clear">Remove custom photo</button>
+          )}
+          <p id="profile-status" role="status"></p>
+          <button type="submit" id="profile-save">Save profile</button>
+        </form>
+      </details>
+    )}
     {isActiveMember && (
       <section class="mcp-tokens" aria-label="Connect your AI">
         <h2>Connect your AI</h2>
@@ -68,10 +104,74 @@ const joinedLabel = viewer?.joined_at
 <script>
   // @ts-nocheck -- browser DOM script, checked by build + live test
   import { apiJson } from "../../../lib/api";
+  import { uploadMediaWithRetry } from "../../../../plugins/community/src/media/upload-client";
   import { onPageLoad } from "../../../../plugins/community/src/page-init";
   // LT-17: re-wire elemen halaman ini tiap astro:page-load
   // (script module tidak jalan ulang sesudah router swap).
   onPageLoad(() => {
+  // Fase 3A edit profile: bio + avatar through the member feed
+  // door (update-my-profile), the same profile owner MCP calls.
+  (function () {
+    var form = document.getElementById("profile-form");
+    if (!form) return;
+    var bioInput = document.getElementById("profile-bio-input");
+    var bioCount = document.getElementById("profile-bio-count");
+    var fileInput = document.getElementById("profile-avatar-file");
+    var urlInput = document.getElementById("profile-avatar-url");
+    var status = document.getElementById("profile-status");
+    var saveBtn = document.getElementById("profile-save");
+    var syncCount = function () {
+      if (bioCount && bioInput) bioCount.textContent = String(bioInput.value.length);
+    };
+    bioInput?.addEventListener("input", syncCount);
+    syncCount();
+    urlInput?.addEventListener("input", function () {
+      delete form.dataset.clearAvatar;
+    });
+    document.getElementById("profile-avatar-clear")
+      ?.addEventListener("click", function () {
+        if (urlInput) urlInput.value = "";
+        if (fileInput) fileInput.value = "";
+        form.dataset.clearAvatar = "1";
+        if (status) status.textContent =
+          "Custom photo will be removed when you save. Your Google photo returns after that.";
+      });
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      if (saveBtn) saveBtn.disabled = true;
+      if (status) status.textContent = "Saving…";
+      try {
+        var payload = { action: "update-my-profile", bio: bioInput.value };
+        var file = fileInput?.files?.[0];
+        var urlValue = (urlInput?.value ?? "").trim();
+        if (file) {
+          if (status) status.textContent = "Uploading photo…";
+          var uploaded = await uploadMediaWithRetry(file);
+          payload.avatar_url = uploaded.url;
+        } else if (form.dataset.clearAvatar === "1" && !urlValue) {
+          payload.avatar_url = null;
+        } else if (urlValue !== (form.dataset.initialAvatar ?? "")) {
+          payload.avatar_url = urlValue || null;
+        }
+        var r = await apiJson("/api/community/feed", {
+          method: "POST", body: JSON.stringify(payload),
+        }, "Could not save your profile. Try again.");
+        if (!r.ok) {
+          if (status) status.textContent =
+            r.error || "Could not save your profile. Try again.";
+          return;
+        }
+        if (status) status.textContent = "Saved.";
+        // Reload so bio/avatar show exactly as members/feed see them.
+        location.reload();
+      } catch (err) {
+        if (status) status.textContent =
+          err?.message || "Could not save your profile. Try again.";
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+  })();
   // Connected AI agents (Fase 2): list/revoke OAuth grants via the
   // one API owner (src/lib/api.ts).
   (function () {
@@ -127,6 +227,15 @@ const joinedLabel = viewer?.joined_at
   .profile-card h1 { margin: 16px 0 2px; font-size: 24px; overflow-wrap: anywhere; }
   .profile-card__level { margin: 4px 0 0; font-weight: 700; font-size: 15px; }
   .profile-card__meta { margin: 2px 0 0; font-size: 13.5px; opacity: 0.72; }
+  .profile-card__bio { margin: 10px 0 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .profile-edit { width: 100%; margin-top: 24px; padding-top: 20px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); text-align: left; }
+  .profile-edit summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; font-size: 15px; }
+  .profile-edit__field { display: block; margin-top: 14px; font-size: 13px; font-weight: 650; }
+  .profile-edit__field textarea, .profile-edit__field input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; font: inherit; font-size: 16px; font-weight: 400; }
+  .profile-edit__count { margin: 4px 0 0; font-size: 12px; opacity: 0.72; text-align: right; }
+  .profile-edit__note { margin: 10px 0 0; font-size: 13px; line-height: 1.5; opacity: 0.8; }
+  .profile-edit button { min-height: 44px; padding: 0 16px; margin-top: 14px; border-radius: 10px; border: 0; background: var(--color-toggle); color: var(--color-on-toggle); font-weight: 700; cursor: pointer; }
+  .profile-edit button:disabled { opacity: 0.6; cursor: wait; }
   .profile-card__bar { width: 100%; height: 8px; margin-top: 16px; border-radius: 999px;
     background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; }
   .profile-card__bar span { display: block; height: 100%; background: var(--color-brand); border-radius: 999px; }

@@ -169,6 +169,7 @@ export interface MembershipSnapshot {
   status: string | null;
   ban_kind: string | null;
   profile_avatar: string | null;
+  profile_avatar_source: string | null;
   has_profile: number;
 }
 
@@ -191,7 +192,9 @@ async function loadMembershipSnapshot(
   return db.prepare(
     `SELECT c.visibility, c.join_mode, c.owner_user_id, m.status AS status,
             b.kind AS ban_kind,
-            p.avatar_url AS profile_avatar, (p.user_id IS NOT NULL) AS has_profile
+            p.avatar_url AS profile_avatar,
+            p.avatar_source AS profile_avatar_source,
+            (p.user_id IS NOT NULL) AS has_profile
      FROM community c
      LEFT JOIN community_memberships m ON m.community_id = c.id AND m.user_id = ?
      LEFT JOIN community_bans b ON b.community_id = c.id AND b.user_id = ?
@@ -241,6 +244,10 @@ export async function syncMemberProfile(
   const g = gate ?? (await membershipGate(communityId, user.id));
   const row = g.snapshot;
   if (!row || g.blocked || !row.status) return;
+  // Fase 3A: a member/agent-chosen photo (avatar_source='custom')
+  // is durable — provider sync never overwrites it, even when the
+  // Google photo changes. Only provider photos refresh here.
+  if (row.has_profile && row.profile_avatar_source === "custom") return;
   const avatarUrl = avatarUrlFromIdentity(user);
   if (row.has_profile && (avatarUrl === "" || row.profile_avatar === avatarUrl)) return;
   const db = await getDb();
@@ -251,12 +258,14 @@ function profileUpsert(
   db: D1DatabaseLike, user: MemberIdentity, avatarUrl: string, now: string,
 ) {
   return db.prepare(
-    `INSERT INTO community_profiles (user_id, display_name, avatar_url, updated_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO community_profiles (user_id, display_name, avatar_url, avatar_source, updated_at)
+     VALUES (?, ?, ?, 'provider', ?)
      ON CONFLICT(user_id) DO UPDATE SET
-       avatar_url = excluded.avatar_url, updated_at = excluded.updated_at
+       avatar_url = excluded.avatar_url, avatar_source = 'provider',
+       updated_at = excluded.updated_at
      WHERE excluded.avatar_url <> ''
-       AND community_profiles.avatar_url <> excluded.avatar_url`,
+       AND community_profiles.avatar_url <> excluded.avatar_url
+       AND community_profiles.avatar_source <> 'custom'`,
   ).bind(user.id, user.name ?? "", avatarUrl, now);
 }
 
@@ -837,6 +846,10 @@ export interface ViewerBundle {
   tier_expires_at: string | null;
   points: number;
   unread: number;
+  // Fase 3A: the member's stored profile photo + source, so the
+  // shell account avatar shows the chosen photo, not only Google.
+  avatar_url: string;
+  avatar_source: string;
   moderatorCategories: string[];
   plan: {
     status: string | null; tier: string | null;
@@ -873,13 +886,17 @@ export async function viewerBundle(
             (SELECT COUNT(*) FROM community_notifications n
               WHERE n.community_id = ? AND n.user_id = ?
                 AND n.read_at IS NULL) AS unread,
+            (SELECT p.avatar_url FROM community_profiles p
+              WHERE p.user_id = ?) AS profile_avatar_url,
+            (SELECT p.avatar_source FROM community_profiles p
+              WHERE p.user_id = ?) AS profile_avatar_source,
             (SELECT GROUP_CONCAT(category_id, char(31))
                FROM community_moderators
               WHERE community_id = ? AND user_id = ?) AS moderator_categories
        FROM (SELECT ? AS user_id) v
        LEFT JOIN community_memberships m
          ON m.community_id = ? AND m.user_id = v.user_id`,
-  ).bind(COMMUNITY_ID, userId, COMMUNITY_ID, userId, userId, COMMUNITY_ID)
+  ).bind(COMMUNITY_ID, userId, userId, userId, COMMUNITY_ID, userId, userId, COMMUNITY_ID)
     .first<Record<string, unknown>>();
   const categories = typeof row?.moderator_categories === "string"
     && row.moderator_categories
@@ -894,6 +911,8 @@ export async function viewerBundle(
     tier_expires_at: (row?.tier_expires_at as string | null) ?? null,
     points: Number(row?.points ?? 0),
     unread: Number(row?.unread ?? 0),
+    avatar_url: typeof row?.profile_avatar_url === "string" ? row.profile_avatar_url : "",
+    avatar_source: row?.profile_avatar_source === "custom" ? "custom" : "provider",
     moderatorCategories: categories,
     plan: {
       status: (row?.status as string | null) ?? null,
