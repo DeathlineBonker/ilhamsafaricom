@@ -7,7 +7,7 @@ import { formatIdr, longDate } from "../../../src/lib/format";
 import { canRoleNumber } from "./capability";
 import {
   TIER_LABELS, TIER_SLOTS, assertPendingPaidPlanKept, dailyPrice, levelForPoints, offerDailyPrice,
-  pendingPaidPlanWarning,
+  parseRecapCadence, pendingPaidPlanWarning,
   planTransition, replayPlanGrants, requireExplicitDuration, requireOfferDuration, resolvePlan,
   tierRank,
   type OfferRow, type PlanState, type PlanTransition, type ResolvedPlan,
@@ -21,7 +21,7 @@ import { emailForUser, notifyEvent } from "./email";
 /** Owner-change purge for every shared part derived from tiers /
  *  offers (Kontrak B: purge on change + TTL 300s backstop). */
 async function purgeTierShared(): Promise<void> {
-  await purgeShared(["tiers", "offers", "offers-active", "join-price"])
+  await purgeShared(["tiers", "offers", "offers-active", "join-price", "plan-benefits"])
     .catch(() => {});
 }
 
@@ -50,7 +50,7 @@ async function loadTiers(): Promise<TierRow[]> {
   const db = await getDb();
   const rows = await db
     .prepare(
-      `SELECT t.slot, t.benefits, t.benefit_hidden, t.active,
+      `SELECT t.slot, t.benefits, t.benefit_hidden, t.active, t.recap_cadence,
             (SELECT COUNT(*) FROM community_memberships m
               WHERE m.community_id = t.community_id AND m.status='active'
                 AND ${effectiveTierSql("m.community_id", "m.user_id")} = t.slot) AS member_count
@@ -60,7 +60,7 @@ async function loadTiers(): Promise<TierRow[]> {
     .all<TierRow>();
   const bySlot = new Map((rows.results ?? []).map((r) => [r.slot, r]));
   return TIER_SLOTS.map(
-    (slot) => bySlot.get(slot) ?? { slot, benefits: "", benefit_hidden: "[]", active: 1, member_count: 0 },
+    (slot) => bySlot.get(slot) ?? { slot, benefits: "", benefit_hidden: "[]", active: 1, member_count: 0, recap_cadence: "none" as const },
   );
 }
 
@@ -68,7 +68,7 @@ export async function updateTier(
   slot: TierSlot,
   // Prices live on community_tier_offers only (D6 dropped the dead
   // per-tier price columns, price_label deleted v35); benefits/active only.
-  fields: { benefits?: string; active?: boolean; benefit_hidden?: string[] },
+  fields: { benefits?: string; active?: boolean; benefit_hidden?: string[]; recap_cadence?: string },
   actor = "admin", reason = "",
 ): Promise<TierRow[]> {
   if (slot === "standard" && fields.active === false)
@@ -80,12 +80,14 @@ export async function updateTier(
       `UPDATE community_tiers SET
          benefits = COALESCE(?, benefits),
          benefit_hidden = COALESCE(?, benefit_hidden),
+         recap_cadence = COALESCE(?, recap_cadence),
          active = COALESCE(?, active)
        WHERE community_id = ? AND slot = ?`,
     )
     .bind(
       fields.benefits ?? null,
       fields.benefit_hidden === undefined ? null : JSON.stringify(fields.benefit_hidden),
+      fields.recap_cadence === undefined ? null : parseRecapCadence(fields.recap_cadence),
       fields.active === undefined ? null : fields.active ? 1 : 0,
       COMMUNITY_ID,
       slot,
@@ -94,6 +96,7 @@ export async function updateTier(
   await logAdmin(actor, "tier.update", slot, JSON.stringify({
     benefits: fields.benefits,
     active: fields.active, benefit_hidden: fields.benefit_hidden,
+    recap_cadence: fields.recap_cadence,
   }).slice(0, 500), reason);
   await purgeTierShared();
   return listTiers();

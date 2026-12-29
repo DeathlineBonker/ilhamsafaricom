@@ -217,6 +217,11 @@ describe("Henry decisions", () => {
     expect(businessSettingChanges(current, { ...current, referral_enabled: true, name: "New" })).toEqual(["name"]);
     expect(businessSettingChanges(current, { posting_gate: "off" })).toEqual(["posting_gate"]);
     expect(businessSettingChanges(current, { quota_standard: 5 })).toEqual(["quota_standard"]);
+    // Recap schedule (Tahap 1) is owner-only; the Mon 07:00
+    // defaults the form resends are not a staff-blocking change.
+    expect(businessSettingChanges(current, { recap_weekly_day: 1, recap_weekly_hour: 7 })).toEqual([]);
+    expect(businessSettingChanges(current, { recap_weekly_day: 2 })).toEqual(["recap_weekly_day"]);
+    expect(businessSettingChanges(current, { recap_weekly_hour: 9 })).toEqual(["recap_weekly_hour"]);
     // LT-14: trial is deleted, not a business field any more.
     expect(businessSettingChanges(current, { trial_days: 14 })).toEqual([]);
     // Handler logic: one dispatch (manage-routes.ts, Tahap 4 §3.1);

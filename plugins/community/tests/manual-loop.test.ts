@@ -27,12 +27,12 @@ describe("manual loop + notifications", () => {
     expect(src("plugins/community/src/feed.ts")).not.toContain("notifyCategorySubscribers");
     expect(src("plugins/community/src/email.ts")).toContain("gatedMembers");
   });
-  test("announcement UI + two-toggle prefs", () => {
+  test("announcement UI + recap prefs", () => {
     expect(src("src/pages/community/[slug]/index.astro")).toContain("email_members");
     // Prefs toggles live in Settings panel; notifications page is list only.
     const layout = src("src/layouts/CommunityLayout.astro");
     expect([...layout.matchAll(/data-cm-pref="([a-z_]+)"/g)].map((m) => m[1]))
-      .toEqual(["daily_summary", "announcements"]);
+      .toEqual(["recap_enabled", "announcements"]);
     expect(src("src/pages/community/[slug]/notifications.astro")).not.toContain("data-pref");
     // Schema exact version has one owner (schema.test.ts); here only
     // the floor this loop was built against.

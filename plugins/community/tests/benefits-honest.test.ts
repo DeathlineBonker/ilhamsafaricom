@@ -32,6 +32,12 @@ describe("benefits honest", () => {
       .toEqual(["Priority support"]);
     expect(supplementaryBenefits(Array(12).fill("x").map((_, i) => `line ${i}`).join("\n"))).toHaveLength(8);
   });
+  test("tier input accepts recap cadence + recap benefit category", () => {
+    expect(tierInputSchema.safeParse({ action: "update",
+      recap_cadence: "weekly", benefit_hidden: ["recap"] }).success).toBe(true);
+    expect(tierInputSchema.safeParse({ action: "update",
+      recap_cadence: "monthly" }).success).toBe(false);
+  });
   test("tier input rejects bloated benefit text", () => {
     expect(tierInputSchema.safeParse({ action: "update", benefits: Array(9).fill("a").join("\n") }).success).toBe(false);
     expect(tierInputSchema.safeParse({ action: "update", benefits: "x".repeat(121) }).success).toBe(false);

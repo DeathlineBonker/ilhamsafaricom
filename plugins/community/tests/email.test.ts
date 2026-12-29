@@ -16,10 +16,13 @@ describe("prefsAllow", () => {
     expect(prefsAllow(prefs, "announcements")).toBe(false);
     expect(prefsAllow(prefs, "quests")).toBe(true);
   });
-  test("daily summary off blocks non-transactional, mandatory passes", () => {
-    const prefs = { ...DEFAULT_PREFS, daily_summary: false };
-    expect(prefsAllow(prefs, "welcome")).toBe(false);
+  test("recap off blocks recap + legacy scopes, transactional passes", () => {
+    const prefs = { ...DEFAULT_PREFS, recap_enabled: false };
+    expect(prefsAllow(prefs, "recap")).toBe(false);
+    expect(prefsAllow(prefs, "daily_summary")).toBe(false);
+    expect(prefsAllow(prefs, "announcements")).toBe(true);
     expect(prefsAllow(prefs, "welcome", true)).toBe(true);
+    expect(prefsAllow(prefs, "transactional")).toBe(true);
   });
 });
 
@@ -316,14 +319,11 @@ describe("Stage 4: staff alert satu inbox satu email", () => {
   });
 });
 
-describe("Batch 3: daily summary + brakes", () => {
-  test("summary due 07:00 Makassar, catch-up later same day", async () => {
-    const { dailySummaryDue, makassarDay, makassarMidnightUtc } =
+describe("credit brakes (recap era)", () => {
+  test("Makassar day + midnight anchors", async () => {
+    const { makassarDay, makassarMidnightUtc } =
       await import("../src/email");
     // 2026-12-19T23:00Z = 2026-12-20 07:00 Makassar.
-    expect(dailySummaryDue(new Date("2026-12-19T22:59:00Z"))).toBe(false);
-    expect(dailySummaryDue(new Date("2026-12-19T23:00:00Z"))).toBe(true);
-    expect(dailySummaryDue(new Date("2026-12-20T10:00:00Z"))).toBe(true);
     expect(makassarDay(new Date("2026-12-19T23:00:00Z")).date).toBe("2026-12-20");
     expect(makassarMidnightUtc(new Date("2026-12-19T23:00:00Z")))
       .toBe("2026-12-19T16:00:00.000Z");
@@ -339,14 +339,14 @@ describe("Batch 3: daily summary + brakes", () => {
     expect(isPermanentAddressFailure("HTTP 401 Unauthorized")).toBe(false);
     expect(isPermanentAddressFailure("HTTP 503 unavailable")).toBe(false);
   });
-  test("no per-event social email: summary lane is bell-only", () => {
+  test("no per-event social email; recap sweep after drain", () => {
     const e = readFileSync(new URL("../src/email.ts", import.meta.url), "utf8");
-    expect(e).toContain('lane === "summary") return 0');
-    expect(e).toContain("sweepDailySummary");
+    expect(e).toContain('lane === "none") return 0');
+    expect(e).not.toContain("sweepDailySummary");
     expect(e).toContain("community_email_stopped");
     const plugin = readFileSync(new URL("../src/plugin.ts", import.meta.url), "utf8");
     expect(plugin.indexOf("drainOutbox("))
-      .toBeLessThan(plugin.indexOf("sweepDailySummary()"));
+      .toBeLessThan(plugin.indexOf("sweepRecap()"));
   });
 });
 
@@ -382,12 +382,13 @@ describe("Pola C: link hostname komunitas + sender per kategori", () => {
     expect(communityAbsoluteUrl("https://example.com/community/sdq", "https://sdq.nulis.in"))
       .toBe("https://example.com/community/sdq");
   });
-  test("sender: announcements news@, mandatory/summary team@", async () => {
+  test("sender: recap/announcements news@, transactional team@", async () => {
     const { senderForCategory } =
       await import("../../mailketing/src/door");
     expect(senderForCategory("announcements")).toBe("news@sdq.nulis.in");
+    expect(senderForCategory("recap")).toBe("news@sdq.nulis.in");
     expect(senderForCategory("transactional")).toBe("team@sdq.nulis.in");
-    expect(senderForCategory("daily_summary")).toBe("team@sdq.nulis.in");
+    expect(senderForCategory("daily_summary")).toBeUndefined();
     expect(senderForCategory(undefined)).toBeUndefined();
   });
   test("drain meneruskan kategori + fromEmail per baris", async () => {
