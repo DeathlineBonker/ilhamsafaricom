@@ -114,3 +114,25 @@ describe("Stage 7 slice C: leaderboard rail level gate", () => {
       "const boardAllowed = isOwner || bundle?.is_owner === 1");
   });
 });
+
+// Emblem opsi C guards: leaderboard container centred with spacing,
+// emblem+gelar rows, rail Settings text-only (no border).
+describe("emblem level UI guards", () => {
+  const read = (p: string) => readFileSync(p, "utf8");
+  test("leaderboard wrap centred, emblem rows", () => {
+    const s = read("src/pages/community/[slug]/leaderboard.astro");
+    expect(s).toContain("lb-wrap");
+    expect(s).toContain("margin: 0 auto");
+    expect(s).toContain("level_emblem");
+  });
+  test("rail Settings text-only clickable", () => {
+    const s = read("src/layouts/CommunityLayout.astro");
+    expect(s).toContain(".cm__settings-btn{display:block;width:100%;margin-top:6px;padding:10px;border:0;");
+    expect(s).toContain("text-decoration:underline");
+  });
+  test("classroom TITLE UNLOCK tiles locked per level", () => {
+    const s = read("src/pages/community/[slug]/classroom/index.astro");
+    expect(s).toContain("TITLE UNLOCK");
+    expect(s).toContain("Unlock at Level");
+  });
+});

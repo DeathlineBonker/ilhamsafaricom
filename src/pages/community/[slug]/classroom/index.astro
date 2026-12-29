@@ -5,7 +5,7 @@ import { COMMUNITY_PATH, lessonPath } from "../../../../../plugins/community/src
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { continueLearning, listCoursesPage, listCourseTopics } from "../../../../../plugins/community/src/classroom";
-import { bloomBand, gateLabel, resolveGate } from "../../../../../plugins/community/src/rules";
+import { bloomBand, gateLabel, levelEmblem, parseLevelConfig, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
 import { itemListJsonLd } from "../../../../../plugins/community/src/seo";
 import { countMembers } from "../../../../../plugins/community/src/store";
@@ -31,6 +31,8 @@ const [memberCount, coursePage, topics, continueCourses] = await Promise.all([
   isActiveMember ? continueLearning(user?.id ?? null) : Promise.resolve([]),
 ]);
 const courses = coursePage.items;
+const levelConfig = parseLevelConfig(community.level_config);
+const myLevel = ctx.level ?? 1;
 const courseTotal = coursePage.total ?? courses.length;
 const staff = canRoleNumber(user?.role, "gate.view", { isOwner });
 const gates = courses.map((c) => resolveGate([c],
@@ -138,6 +140,22 @@ const jsonLd = courses.length ? itemListJsonLd({
       </p>
     )}
   </div>
+  <section class="titles" aria-label="Level titles">
+    <h2 class="titles__h">Titles</h2>
+    <div class="grid titles__grid">
+      {levelConfig.titles.slice(1).map((title, i) => {
+        const lvl = i + 2; const unlockedTitle = myLevel >= lvl;
+        return (
+        <article class:list={["course", "title-tile", { "title-tile--locked": !unlockedTitle }]}>
+          <span class="cover title-tile__cover">
+            <img src={levelEmblem(lvl)} alt="" loading="lazy" decoding="async" />
+            {!unlockedTitle && <span class="locked-chip locked-chip--center">Unlock at Level {lvl}</span>}
+          </span>
+          <p class="course__title">TITLE UNLOCK — {title}</p>
+          <p class="course__desc">Level {lvl} title · {levelConfig.thresholds[lvl - 1].toLocaleString("en-US")} points. A title only, no course content.</p>
+        </article>);})}
+    </div>
+  </section>
   {courses.length > 0 && (
     <div class="courses-more">
       {coursePage.nextCursor
@@ -244,4 +262,10 @@ const jsonLd = courses.length ? itemListJsonLd({
   .course__upgrade { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; font-size: 13.5px; font-weight: 700; color: var(--color-brand); }
   .course__lessons { margin: 0; font-size: 13px; color: var(--color-muted); font-weight: 600; }
   .cover:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
+  .titles { margin-top: 36px; }
+  .titles__h { font-size: 20px; margin: 0 0 16px; }
+  .title-tile__cover { display: grid; place-items: center; background: #181816; }
+  .title-tile__cover img { width: 96px; height: 96px; object-fit: contain; }
+  .title-tile--locked .title-tile__cover img { filter: grayscale(1); opacity: 0.5; }
+  .title-tile .course__title { display: block; }
 </style>

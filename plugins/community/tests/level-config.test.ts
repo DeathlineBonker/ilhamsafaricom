@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import {
   DEFAULT_LEVEL_CONFIG, actionLevelAllowed, levelForPoints,
   levelGateMessage, levelProgress, levelTitle, parseLevelConfig,
-  pointsToLevel, updateInputSchema, validateLevelConfig,
+  levelEmblem, pointsToLevel, updateInputSchema, validateLevelConfig,
 } from "../src/rules";
 import { businessSettingChanges } from "../src/admin-team";
 import {
@@ -27,8 +27,7 @@ const custom = {
 describe("level config defaults + validation", () => {
   test("default is exactly the pre-slice hardcoded behaviour", () => {
     expect(DEFAULT_LEVEL_CONFIG.thresholds).toEqual([0, 5, 20, 65, 155, 515, 2015, 8015, 33015]);
-    expect(DEFAULT_LEVEL_CONFIG.titles[0]).toBe("Footnote");
-    expect(DEFAULT_LEVEL_CONFIG.titles[8]).toBe("Canon");
+    expect(DEFAULT_LEVEL_CONFIG.titles).toEqual(["Initiate","Promptsmith","Context Weaver","Agent Operator","Orchestrator","Systems Architect","Principal","Sovereign","Grand Architect"]);
     expect(parseLevelConfig("")).toEqual(DEFAULT_LEVEL_CONFIG);
     expect(parseLevelConfig(null)).toEqual(DEFAULT_LEVEL_CONFIG);
     expect(parseLevelConfig("{corrupt")).toEqual(DEFAULT_LEVEL_CONFIG);
@@ -64,11 +63,19 @@ describe("level config defaults + validation", () => {
   });
 });
 
+describe("emblem system", () => {
+  test("one emblem per level, clamped", () => {
+    expect(levelEmblem(1)).toBe("/brand/levels/level-1.svg");
+    expect(levelEmblem(9)).toBe("/brand/levels/level-9.svg");
+    expect(levelEmblem(99)).toBe("/brand/levels/level-9.svg");
+  });
+});
+
 describe("custom config moves every derived answer", () => {
   const cfg = parseLevelConfig(JSON.stringify(custom));
   test("title, level, progress, gate message follow the config", () => {
     expect(levelTitle(2, cfg)).toBe("Spark");
-    expect(levelTitle(2)).toBe("Margin"); // default untouched
+    expect(levelTitle(2)).toBe("Promptsmith"); // default untouched
     // 3 points: Level 1 under defaults (needs 5), Level 2 under custom (needs 2).
     expect(levelForPoints(3)).toBe(1);
     expect(levelForPoints(3, cfg)).toBe(2);
