@@ -376,16 +376,23 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
           <p class="cm__settings-note" data-invite-stats hidden></p>
         </section>
         <section data-settings-panel="notifications" hidden>
-          <label class="cm__pref">
-            <input type="checkbox" data-cm-pref="daily_summary" disabled />
-            <span><strong>Daily summary</strong><small>Unread notifications, daily at 07:00. None unread, no email.</small></span>
-          </label>
+          <p class="cm__settings-note" data-recap-status>Loading email settings…</p>
+          <div data-recap-controls hidden>
+            <label class="cm__pref">
+              <input type="checkbox" data-cm-pref="recap_enabled" disabled />
+              <span><strong>Email recap</strong><small data-recap-cadence>Writing from your categories, by email.</small></span>
+            </label>
+            <p class="cm__settings-note">Categories in your recap:</p>
+            <div data-recap-categories></div>
+          </div>
+          <p class="cm__settings-note" data-recap-teaser hidden>
+            🔒 Email recap is included with Premium (weekly) and VIP (daily).
+            <a href={`${base}/plans`}>See plans</a>
+          </p>
           <label class="cm__pref">
             <input type="checkbox" data-cm-pref="announcements" disabled />
             <span><strong>Announcements</strong><small>Occasional team announcements.</small></span>
           </label>
-          <p class="cm__settings-note">Always on: payments, security, invites, bans, plan changes.</p>
-          {settingsIsTeam && <p class="cm__settings-note">Queue, reports, quests and proofs: bell + daily summary.</p>}
           <p class="cm__settings-note" data-pref-error hidden>Could not load email settings. <button type="button" data-pref-retry>Try again</button></p>
         </section>
         <section data-settings-panel="membership" hidden>
@@ -804,7 +811,9 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     if (settingsLoaded) return; settingsLoaded = true;
     const { data } = await memberJson<{
         referral?: { enabled: boolean; rewardDays: number; code: string; joined: number; paying: number; daysEarned: number } | null;
-        prefs?: { daily_summary: boolean; announcements: boolean } | null;
+        prefs?: { recap_enabled: boolean; announcements: boolean; recap_excluded_category_ids: string[] } | null;
+        recap?: { tier: string; cadence: string; schedule: { weeklyDay: number; hour: number } } | null;
+        categories?: { id: string; label: string }[];
         }>("/api/community/shell?part=settings");
     // Email prefs: toggles stay disabled until real values arrive —
     // never guess a default. Load failure = note + retry, and the
@@ -813,8 +822,46 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const prefError = document.querySelector<HTMLElement>("[data-pref-error]");
     if (data?.prefs) {
       for (const input of prefInputs) {
-        input.checked = !!data.prefs[input.dataset.cmPref as "daily_summary" | "announcements"];
+        input.checked = !!data.prefs[input.dataset.cmPref as "recap_enabled" | "announcements"];
         input.disabled = false;
+      }
+      // Recap status by plan: cadence controls + category
+      // checklist for entitled plans, locked teaser otherwise.
+      const status = document.querySelector<HTMLElement>("[data-recap-status]");
+      const controls = document.querySelector<HTMLElement>("[data-recap-controls]");
+      const teaser = document.querySelector<HTMLElement>("[data-recap-teaser]");
+      const cadence = data.recap?.cadence ?? "none";
+      const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      const hour = String(data.recap?.schedule.hour ?? 7).padStart(2, "0");
+      const when = cadence === "daily"
+        ? `Daily at ${hour}:00`
+        : cadence === "weekly"
+          ? `Weekly on ${dayNames[data.recap?.schedule.weeklyDay ?? 1]} at ${hour}:00`
+          : "";
+      if (status) status.textContent = cadence === "none"
+        ? "Your plan does not include the email recap."
+        : `Your plan includes the ${cadence} email recap (${when}, Makassar).`;
+      if (controls) controls.hidden = cadence === "none";
+      if (teaser) teaser.hidden = cadence !== "none";
+      const cadenceNote = document.querySelector<HTMLElement>("[data-recap-cadence]");
+      if (cadenceNote && when)
+        cadenceNote.textContent = `${when}. No new writing, no email.`;
+      const list = document.querySelector<HTMLElement>("[data-recap-categories]");
+      if (list) {
+        const excluded = new Set(data.prefs.recap_excluded_category_ids ?? []);
+        list.replaceChildren(...(data.categories ?? []).map((cat) => {
+          const label = document.createElement("label");
+          label.className = "cm__pref";
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.dataset.recapCategory = cat.id;
+          input.checked = !excluded.has(cat.id);
+          const span = document.createElement("span");
+          span.textContent = cat.label;
+          label.appendChild(input);
+          label.appendChild(span);
+          return label;
+        }));
       }
       if (prefError) prefError.hidden = true;
     } else {
@@ -887,6 +934,25 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       if (!res?.ok) input.checked = !next; // rollback: UI must not lie
       input.disabled = false;
     }));
+  // Category checklist: unchecked = excluded from the recap.
+  // The whole exclusion list saves per tap; rollback on failure.
+  settings?.querySelector<HTMLElement>("[data-recap-categories]")
+    ?.addEventListener("change", async (e) => {
+      const input = e.target as HTMLInputElement;
+      if (!input.dataset.recapCategory) return;
+      const boxes = [...settings.querySelectorAll<HTMLInputElement>(
+        "[data-recap-category]")];
+      const excluded = boxes.filter((b) => !b.checked)
+        .map((b) => b.dataset.recapCategory as string);
+      boxes.forEach((b) => { b.disabled = true; });
+      const res = await api("/api/community/feed", {
+        method: "POST",
+        body: JSON.stringify({ action: "update-email-prefs",
+          recap_excluded_category_ids: excluded }),
+      }).catch(() => null);
+      if (!res?.ok) input.checked = !input.checked;
+      boxes.forEach((b) => { b.disabled = false; });
+    });
   document.getElementById("cm-invite-copy")?.addEventListener("click", async () => {
     const input = document.getElementById("cm-invite-link") as HTMLInputElement | null;
     if (!input) return;

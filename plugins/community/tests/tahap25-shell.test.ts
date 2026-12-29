@@ -196,28 +196,30 @@ describe("one prefs surface (Settings) + bell mark-one", () => {
   const ADMIN_PREFS = ["admin_alerts", "admin_reports", "admin_queue",
     "admin_payments", "admin_quests", "admin_system"];
 
-  test("settings Notifications panel: two toggles, save door, no link", () => {
-    // Behaviour contract, not wording: exactly the two optional
-    // keys live in the panel, saved through update-email-prefs.
+  test("settings Notifications panel: recap + announcements, checklist", () => {
+    // Behaviour contract: recap toggle + announcements toggle +
+    // category checklist + locked teaser, saved through
+    // update-email-prefs.
     const keys = [...layout.matchAll(/data-cm-pref="([a-z_]+)"/g)].map((m) => m[1]);
-    expect(keys).toEqual(["daily_summary", "announcements"]);
-    expect(layout.match(/update-email-prefs/g)).toHaveLength(1);
+    expect(keys).toEqual(["recap_enabled", "announcements"]);
+    expect(layout).toContain("data-recap-categories");
+    expect(layout).toContain("data-recap-teaser");
+    expect(layout).toContain("data-recap-status");
     expect(layout).not.toContain("Notification settings</a>");
     // Toggles start disabled until lazy values arrive; failure
     // shows retry instead of guessing a default.
     expect(layout.match(/data-cm-pref="[a-z_]+" disabled/g)).toHaveLength(2);
     expect(layout).toMatch(/data-pref-retry/);
-    // Always-on line stays exact: it is the member-facing promise
-    // that payment/security email cannot be turned off.
-    expect(layout).toContain("Always on: payments, security, invites, bans, plan changes.");
-    expect(layout).toMatch(/bell \+ daily summary/);
+    expect(layout).not.toContain("Always on:");
+    expect(layout).not.toContain("daily summary");
     for (const k of [...ADMIN_PREFS, "category_subs", "email_all"])
       expect(layout, k).not.toContain(k);
   });
 
   test("shell settings: referral + own prefs only; bell rows carry the shared row fields", () => {
     expect(shellApi).toMatch(/getPrefs\(user\.id\)/);
-    expect(shellApi).toMatch(/return json\(\{ referral, prefs \}\)/);
+    expect(shellApi).toMatch(/recapStatusForUser\(user\.id\)/);
+    expect(shellApi).toMatch(/listCategories\("feed"\)/);
     // Bell rows must carry everything the shared NotificationList
     // row renders: identity, kind icon, actor photo, time.
     const fields = new Set([...shellApi.matchAll(/(\w+):\s*n\.(\w+)/g)]
@@ -249,9 +251,10 @@ describe("one prefs surface (Settings) + bell mark-one", () => {
       expect(notifPage, k).not.toContain(k);
   });
 
-  test("feed api: two toggles, no get-email-prefs, mark-one, no auto-join", () => {
+  test("feed api: recap prefs, no get-email-prefs, mark-one, no auto-join", () => {
     expect(feedApi).not.toContain("get-email-prefs");
-    expect(/\["daily_summary",\s*"announcements"\]/.test(feedApi)).toBe(true);
+    expect(/\["recap_enabled",\s*"announcements"\]/.test(feedApi)).toBe(true);
+    expect(feedApi).toContain("recap_excluded_category_ids");
     const actions = new Set([...feedApi.matchAll(/body\.action === "([^"]+)"/g)]
       .map((m) => m[1]));
     expect(actions.has("mark-notification-read")).toBe(true);
@@ -265,16 +268,17 @@ describe("one prefs surface (Settings) + bell mark-one", () => {
       expect(feedApi, k).not.toContain(k);
   });
 
-  test("unsubscribe labels: two toggles + all + legacy map, mandatory stays", () => {
-    // Label map structure: both toggles + all + legacy scopes map
-    // to a human label; mandatory mail disclosed as still sending.
+  test("unsubscribe labels: recap + announcements + all + legacy map", () => {
+    // Label map structure: both scopes + all + legacy scopes map
+    // to a human label; no mandatory-mail text remains.
     const labelMap = new Map([...unsubscribe.matchAll(/(\w+):\s*"([^"]*email[^"]*)"/g)]
       .map((m) => [m[1], m[2]]));
-    for (const k of ["daily_summary", "announcements", "all",
+    for (const k of ["recap", "announcements", "all", "daily_summary",
       "quests", "events", "comments", "level_up"])
       expect(labelMap.has(k)).toBe(true);
-    expect(labelMap.get("quests")).toBe(labelMap.get("daily_summary"));
-    expect(/mandatory email still sends/i.test(unsubscribe)).toBe(true);
+    expect(labelMap.get("quests")).toBe(labelMap.get("recap"));
+    expect(labelMap.get("daily_summary")).toBe(labelMap.get("recap"));
+    expect(/mandatory/i.test(unsubscribe)).toBe(false);
     expect(unsubscribe).not.toContain("category_subs");
   });
 });

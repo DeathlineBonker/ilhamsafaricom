@@ -6,6 +6,8 @@ import { viewerUser } from "../../../lib/identity";
 import { bellNotifications } from "../../../../plugins/community/src/notifications";
 import { referralStats } from "../../../../plugins/community/src/referral";
 import { getPrefs } from "../../../../plugins/community/src/email";
+import { listCategories } from "../../../../plugins/community/src/feed";
+import { recapStatusForUser } from "../../../../plugins/community/src/recap";
 import { apiFail, apiOk } from "../../../lib/api";
 import {
   isCommunityHostname, shortPath,
@@ -41,14 +43,20 @@ export const GET: APIRoute = async ({ locals, url }) => {
     } catch { return fail("Could not load notifications. Try again.", 500); }
   }
   if (part === "settings") {
-    // Referral + the session owner's own email prefs (Settings
-    // Notifications panel is the one prefs surface). Read-only:
-    // getPrefs never creates a row; no other login's prefs here.
-    const [referral, prefs] = await Promise.all([
+    // Referral + the session owner's own email prefs, recap
+    // status (plan cadence + schedule) and the feed category
+    // checklist (Settings Notifications panel is the one prefs
+    // surface). Read-only; no other login's prefs here.
+    const [referral, prefs, recap, categories] = await Promise.all([
       referralStats(user.id).catch(() => null),
       getPrefs(user.id).catch(() => null),
+      recapStatusForUser(user.id).catch(() => null),
+      listCategories("feed").catch(() => []),
     ]);
-    return json({ referral, prefs });
+    return json({
+      referral, prefs, recap,
+      categories: categories.map((c) => ({ id: c.id, label: c.label })),
+    });
   }
   return fail("Unknown part", 400);
 };

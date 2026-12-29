@@ -35,8 +35,8 @@ describe("approve pending: comment recipients", () => {
 
   test("approve + trust notify recipients; create reuses the same door", () => {
     // One helper, three call sites: create-published, approve, trust.
-    // Batch2: comment/category activity is bell + daily summary,
-    // never a per-event pref-gated email category.
+    // Comment/category activity is bell-only, never a per-event
+    // pref-gated email category.
     expect(feed.match(/notifyCommentRecipients\(\{/g)?.length).toBe(3);
     const approve = feed.slice(feed.indexOf('action === "approve" && row && row.status === "pending") {'));
     expect(approve).toContain("notifyCommentRecipients");
@@ -63,13 +63,13 @@ describe("bulk ban/remove email = single", () => {
     expect(memberStatusEmail("active").kind).toBe("member_reinstated");
   });
 
-  test("bulk reads emails before delete and sends mandatory mail", () => {
+  test("bulk reads emails before delete and sends transactional mail", () => {
     const bulk = members.slice(members.indexOf("export async function bulkMembers"));
     expect(bulk).toContain("bulkEmails");
     expect(bulk.indexOf("bulkEmails.set")).toBeLessThan(bulk.indexOf("DELETE FROM community_memberships"));
-    // Ban/remove mail is mandatory: never gated by email prefs.
+    // Ban/remove mail is transactional: never gated by email prefs.
     expect(bulk).not.toContain("getPrefs");
-    expect(bulk).not.toContain("daily_summary");
+    expect(bulk).not.toContain("recap_enabled");
     // Effective days (moderator default) drive tombstone + email alike.
     expect(bulk).toContain("banLimitDays(opts.actorContext, opts.banDays)");
     expect(bulk).toMatch(/bulkExpiresAt = bulkBanDays\s*\? new Date/);
@@ -104,20 +104,20 @@ describe("batch2 prefs + mark-read guards", () => {
         expect(text, `${name}:${k}`).not.toContain(k);
   });
 
-  test("mandatory email cannot be turned off from the feed api", () => {
-    // Only the two optional toggles are read from the body; every
+  test("transactional email cannot be turned off from the feed api", () => {
+    // Only recap/announcements prefs are read from the body; every
     // other key is ignored, and the dead get-email-prefs is gone.
-    expect(feedApi).toContain('["daily_summary", "announcements"]');
+    expect(feedApi).toContain('["recap_enabled", "announcements"]');
+    expect(feedApi).toContain("recap_excluded_category_ids");
     expect(feedApi).not.toContain("get-email-prefs");
-    // One prefs surface: Settings panel holds exactly the two optional
-    // toggles; the notifications page is the list only (no prefs door).
+    // One prefs surface: Settings panel holds the recap +
+    // announcements toggles and the category checklist.
     const toggles = [...layout.matchAll(/data-cm-pref="([^"]+)"/g)].map((m) => m[1]);
-    expect(toggles.sort()).toEqual(["announcements", "daily_summary"]);
+    expect(toggles.sort()).toEqual(["announcements", "recap_enabled"]);
+    expect(layout).toContain("data-recap-categories");
     expect(notifPage).not.toContain("data-pref");
     expect(notifPage).not.toContain("getPrefs");
-    // Always-on line stays exact: member promise that payment/security
-    // email cannot be switched off (business contract, not copy pin).
-    expect(layout).toContain("Always on: payments, security, invites, bans, plan changes.");
+    expect(layout).not.toContain("Always on:");
     expect(layout).not.toContain("cannot be turned off");
   });
 

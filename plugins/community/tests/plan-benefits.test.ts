@@ -109,6 +109,22 @@ describe("plan benefit summary", () => {
     expect(parseBenefitHidden(null)).toEqual([]);
   });
 
+  test("recap cadence line per plan; hidden category removes it", () => {
+    const d = derivedBenefits(rows("course", "premium", 1));
+    d.standard.recapCadence = "none";
+    d.premium.recapCadence = "weekly";
+    d.vip.recapCadence = "daily";
+    expect(planBenefitLines("standard", d).join(" "))
+      .not.toContain("email recap");
+    expect(planBenefitLines("premium", d)).toContain("Weekly email recap");
+    expect(planBenefitLines("vip", d)).toContain("Daily email recap");
+    expect(planBenefitLines("premium", d, { hidden: ["recap"] }))
+      .not.toContain("Weekly email recap");
+    // Same cadence as the plan below rides "Everything in …" once.
+    d.vip.recapCadence = "weekly";
+    expect(planBenefitLines("vip", d)).not.toContain("Weekly email recap");
+  });
+
   test("premium not sold: VIP delta is vs Standard", () => {
     const d = derivedBenefits([
       ...rows("course", "member", 10), ...rows("course", "premium", 5),

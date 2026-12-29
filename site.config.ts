@@ -30,10 +30,10 @@ export const siteConfig = {
   },
   contactEmail: "hello@ilhamsafari.com",
   // Sender identity (Henry 2026-12-27): NO noreply — every email
-  // must be replyable. Mandatory/transactional mail and the Google
-  // consent support email share team@ on the community production
-  // hostname (same address staging + production); broadcast uses
-  // news@ so its reputation never drags magic links. Mailketing
+  // must be replyable. Transactional mail and the Google consent
+  // support email share team@ on the community production
+  // hostname (same address staging + production); recap and
+  // broadcast use news@ so their reputation never drags magic links. Mailketing
   // has no reply-to, so replies land on the From address itself:
   // both must route to a monitored inbox. A from name/email saved
   // in Mailketing plugin settings overrides these defaults at send
