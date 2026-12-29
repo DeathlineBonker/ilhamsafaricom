@@ -35,12 +35,17 @@ export function consentModeSignals(c: ConsentChoice) {
 /** Which consent category a provider needs before any load/send. */
 export const PROVIDER_CONSENT: Record<string, "analytics" | "marketing"> = {
   ga4: "analytics", meta: "marketing", tiktok: "marketing",
-  googleAds: "marketing", gtm: "marketing",
+  googleAds: "marketing",
 };
 export function providerConsentGranted(
   provider: string, c: ConsentChoice | undefined | null,
 ): boolean {
   if (!c) return false;
+  // Fase 3E: GTM is a container, not a marketing pixel. It may load
+  // for analytics OR marketing; Consent Mode signals inside the
+  // container decide which tags may fire. Marketing-only GTM hid
+  // GA4-via-GTM from analytics-only consent.
+  if (provider === "gtm") return c.analytics === true || c.marketing === true;
   const cat = PROVIDER_CONSENT[provider];
   return cat ? c[cat] === true : false;
 }
@@ -64,4 +69,39 @@ export function consentStale(
   if (version !== CONSENT_VERSION) return true;
   const t = Date.parse(recordedAt);
   return !Number.isFinite(t) || now - t > 365 * 24 * 3600_000;
+}
+
+/** Consent cookie payload: the choice plus the version it was made
+ *  under and when. A legacy flat choice (no version/at) parses with
+ *  an empty version, so consentStale re-asks instead of trusting a
+ *  choice made under unknown copy forever. */
+export interface ConsentRecord {
+  choice: ConsentChoice; version: string; at: string;
+}
+export function consentCookieValue(
+  choice: ConsentChoice, at = new Date().toISOString(),
+): string {
+  return JSON.stringify({ ...choice, version: CONSENT_VERSION, at });
+}
+export function parseConsentCookie(raw: string | null | undefined):
+  ConsentRecord | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>;
+    if (!o || typeof o !== "object") return null;
+    return {
+      choice: normalizeConsent(o),
+      version: typeof o.version === "string" ? o.version : "",
+      at: typeof o.at === "string" ? o.at : "",
+    };
+  } catch { return null; }
+}
+/** The choice only counts while its version is current and it is
+ *  younger than 12 months; otherwise the banner asks again. */
+export function currentConsent(
+  raw: string | null | undefined, now = Date.now(),
+): ConsentChoice | null {
+  const rec = parseConsentCookie(raw);
+  if (!rec || consentStale(rec.at, rec.version, now)) return null;
+  return rec.choice;
 }

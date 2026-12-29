@@ -117,7 +117,7 @@ const summaryRows: [string, string][] = confirmTier && confirmOffer ? [
 ] : [];
 ---
 <CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community} memberCount={memberCount}
-  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true} router={false}>
+  isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true} router={false} analyticsZone="conversion" analyticsSurface="checkout">
   <p class="co-back"><a href={`${COMMUNITY_PATH}/plans`}>← Back to plans</a></p>
   <h1 class="co-title">{title}</h1>
   {planRetired && <div class="co-card"><p><strong>That plan is not available.</strong></p><a class="co-btn" href={`${COMMUNITY_PATH}/plans`}>See plans</a></div>}
@@ -197,6 +197,7 @@ const summaryRows: [string, string][] = confirmTier && confirmOffer ? [
 </CommunityLayout>
 <script>
   import { memberJson } from "../../../../plugins/community/src/member-api";
+  import { trackBrowserEvent } from "../../../../plugins/analytics/src/client";
   const createBtn = document.getElementById("co-create") as HTMLButtonElement | null;
   const submitOrder = async () => {
     if (!createBtn || createBtn.disabled) return;
@@ -211,17 +212,16 @@ const summaryRows: [string, string][] = confirmTier && confirmOffer ? [
       }, "Could not create order. Try again shortly.");
       if (out.ok && out.data?.pay_url) {
         // Browser InitiateCheckout copy from the SERVER response
-        // (order really created), deduped by the fact event_id.
+        // (order really created), through the one analytics door,
+        // deduped with the server fact by the same event_id. This
+        // page is a conversion zone, so loaders may exist here.
         const order = (out.data as any).order;
-        const w = window as any;
         if (order?.orderId) {
-          const eventId = `order_created:${order.orderId}`;
-          if (w.fbq) w.fbq("track", "InitiateCheckout",
-            { value: order.amount, currency: "IDR" }, { eventID: eventId });
-          if (w.ttq?.track) w.ttq.track("InitiateCheckout",
-            { value: order.amount, currency: "IDR" }, { event_id: eventId });
-          if (w.gtag) w.gtag("event", "begin_checkout",
-            { transaction_id: eventId, value: order.amount, currency: "IDR" });
+          trackBrowserEvent({
+            kind: "begin_checkout",
+            eventId: `order_created:${order.orderId}`,
+            value: order.amount, currency: "IDR",
+          });
         }
         location.href = out.data.pay_url; return;
       }

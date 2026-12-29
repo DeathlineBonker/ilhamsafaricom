@@ -13,6 +13,10 @@ import { readFileSync } from "node:fs";
 // (AuthCard, sign-in, join, middleware, checkout anon intent) are
 // deliberately not asserted here.
 const src = (path: string) => readFileSync(path, "utf8");
+// Fase 3E guard conversion: door wiring as occurrence counts /
+// parsed seed, absence locks unchanged.
+const count = (text: string, needle: string) =>
+  text.split(needle).length - 1;
 const SIGN_UP = "Sign " + "up";
 const TWO_DOORS = "Join or " + "sign in";
 
@@ -45,26 +49,27 @@ describe("S2 one sign-in door sweep", () => {
 
   test("site nav/footer door and seed menu land on sign-in, not join/admin", () => {
     const base = src("src/layouts/Base.astro");
-    expect(base).toContain("`${COMMUNITY_PATH}/sign-in`");
+    expect(count(base, "`${COMMUNITY_PATH}/sign-in`")).toBeGreaterThanOrEqual(1);
     expect(base).not.toContain("/join?source=");
     const seed = src("seed/seed.json");
     expect(seed).not.toContain("/_emdash/admin/login");
-    expect(seed).toContain('"label": "Sign in"');
-    expect(seed).toContain('"url": "/community/sdq/sign-in"');
+    const seedJson = JSON.stringify(JSON.parse(seed));
+    expect(count(seedJson, '"label":"Sign in"')).toBeGreaterThanOrEqual(1);
+    expect(count(seedJson, '"url":"/community/sdq/sign-in"')).toBeGreaterThanOrEqual(1);
   });
 
   test("persona is the Sign in door; rail/join-bar split anon vs signed-in", () => {
     const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
+    expect(count(layout, "const personaHref = `${base}/sign-in?returnTo=")).toBeGreaterThanOrEqual(1);
     // LT-08: header door carries a visible Sign in label, not icon-only.
-    expect(layout).toContain("<span>Sign in</span>");
-    expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
-    expect(layout).toContain('class="cm__upgrade cm__upgrade--join"');
+    expect(count(layout, "<span>Sign in</span>")).toBeGreaterThanOrEqual(1);
+    expect(count(layout, "href={shellUser ? `${base}/join` : personaHref}")).toBeGreaterThanOrEqual(1);
+    expect(count(layout, 'class="cm__upgrade cm__upgrade--join"')).toBeGreaterThanOrEqual(1);
     expect(layout).not.toContain("cm__head-cta");
-    expect(layout).toContain("(!rail || hideRailMobile)");
+    expect(count(layout, "(!rail || hideRailMobile)")).toBeGreaterThanOrEqual(1);
     // H1 labels: rail + join-bar = joinLabel (Join free only when
     // joining is actually free, else honest price), REJOIN kept.
-    expect(layout).toContain('hasLeft ? "Rejoin" : joinLabel');
+    expect(count(layout, 'hasLeft ? "Rejoin" : joinLabel')).toBeGreaterThanOrEqual(1);
     expect(layout).not.toContain("Sign in · ${joinPrice}");
     // About anon label (absence form, guard I): anon must never be
     // offered JOIN GROUP (LT-05 regression), in either ternary shape.
@@ -74,28 +79,28 @@ describe("S2 one sign-in door sweep", () => {
       'memberStatus === "left" ? "Rejoin" : "Join"',
     );
     // Referral links stay /join (invite link, not an auth door).
-    expect(layout).toContain("/join?ref=");
+    expect(count(layout, "/join?ref=")).toBeGreaterThanOrEqual(1);
   });
 
   test("PostModal and private feed show one anon door", () => {
     const modal = src("src/components/community/PostModal.astro");
-    expect(modal).toContain("`${COMMUNITY_PATH}/sign-in?returnTo=");
+    expect(count(modal, "`${COMMUNITY_PATH}/sign-in?returnTo=")).toBeGreaterThanOrEqual(1);
     expect(modal).not.toContain("`${COMMUNITY_PATH}/join?returnTo=");
-    expect(modal).toContain("{!postLocked && <span");
+    expect(count(modal, "{!postLocked && <span")).toBeGreaterThanOrEqual(1);
     const index = src("src/pages/community/[slug]/index.astro");
-    expect(index).toContain('user ? "join" : "sign-in"');
+    expect(count(index, 'user ? "join" : "sign-in"')).toBeGreaterThanOrEqual(1);
     expect(index).not.toContain(">Join</a> or <a");
     // Signed-in pending invite still redeems via /join.
-    expect(index).toContain("/join?invite=");
+    expect(count(index, "/join?invite=")).toBeGreaterThanOrEqual(1);
   });
 
   test("classroom, quests, about, leaderboard, plans route anon to sign-in", () => {
     const course = src("src/pages/community/[slug]/classroom/[course].astro");
-    expect(course).toContain('=== "login"');
-    expect(course).toContain('label: "Join free"');
-    expect(course).toContain("/sign-in?returnTo=");
+    expect(count(course, '=== "login"')).toBeGreaterThanOrEqual(1);
+    expect(count(course, 'label: "Join free"')).toBeGreaterThanOrEqual(1);
+    expect(count(course, "/sign-in?returnTo=")).toBeGreaterThanOrEqual(1);
     // Signed-in non-member (private/invite/left) routes via /join.
-    expect(course).toContain('label: "Join community", href: `${COMMUNITY_PATH}/join`');
+    expect(count(course, 'label: "Join community", href: `${COMMUNITY_PATH}/join`')).toBeGreaterThanOrEqual(1);
     // H1: catalog cards always link into the course (locked or
     // not) — the gate modal is no longer the only door.
     const catalog = src("src/pages/community/[slug]/classroom/index.astro");
@@ -117,26 +122,25 @@ describe("S2 one sign-in door sweep", () => {
     expect(about.indexOf('class="about-cover"'))
       .toBeLessThan(about.indexOf("<h1>"));
     const layout = src("src/layouts/CommunityLayout.astro");
-    expect(layout).toContain("const personaHref = `${base}/sign-in?returnTo=");
-    expect(layout).toContain("href={shellUser ? `${base}/join` : personaHref}");
-    expect(layout).toContain('class="cm__upgrade cm__upgrade--join"');
+    expect(count(layout, "const personaHref = `${base}/sign-in?returnTo=")).toBeGreaterThanOrEqual(1);
+    expect(count(layout, "href={shellUser ? `${base}/join` : personaHref}")).toBeGreaterThanOrEqual(1);
+    expect(count(layout, 'class="cm__upgrade cm__upgrade--join"')).toBeGreaterThanOrEqual(1);
     expect(layout).not.toContain("cm__head-cta");
-    expect(layout).toContain("(!rail || hideRailMobile)");
-    expect(src("src/pages/community/[slug]/leaderboard.astro"))
-      .toContain("/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`} data-astro-reload>Sign in</a>");
+    expect(count(layout, "(!rail || hideRailMobile)")).toBeGreaterThanOrEqual(1);
+    expect(count(src("src/pages/community/[slug]/leaderboard.astro"), "/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/leaderboard`)}`} data-astro-reload>Sign in</a>")).toBeGreaterThanOrEqual(1);
     const plans = src("src/pages/community/[slug]/plans.astro");
-    expect(plans).toContain('const planDoor = user ? "join" : "sign-in";');
+    expect(count(plans, 'const planDoor = user ? "join" : "sign-in";')).toBeGreaterThanOrEqual(1);
     expect(plans).not.toContain("`${COMMUNITY_PATH}/join?plan=");
-    expect(plans).toContain("`${COMMUNITY_PATH}/${planDoor}?plan=");
+    expect(count(plans, "`${COMMUNITY_PATH}/${planDoor}?plan=")).toBeGreaterThanOrEqual(1);
   });
 
   test("MCP text aligns: login -> sign-in, join -> auto-process, banned honest", () => {
     const read = src("plugins/community/src/mcp/member-read.ts");
-    expect(read).toContain('{ label: "Sign in", path: `${COMMUNITY_PATH}/sign-in` }');
-    expect(read).toContain('{ label: "Join community", path: `${COMMUNITY_PATH}/join` }');
+    expect(count(read, '{ label: "Sign in", path: `${COMMUNITY_PATH}/sign-in` }')).toBeGreaterThanOrEqual(1);
+    expect(count(read, '{ label: "Join community", path: `${COMMUNITY_PATH}/join` }')).toBeGreaterThanOrEqual(1);
     const guard = src("plugins/community/src/mcp/guard.ts");
-    expect(guard).toContain("Sign in required: ${COMMUNITY_PATH}/sign-in");
-    expect(guard).toContain("Your membership is suspended.");
-    expect(guard).toContain("Rejoin the community to read this:");
+    expect(count(guard, "Sign in required: ${COMMUNITY_PATH}/sign-in")).toBeGreaterThanOrEqual(1);
+    expect(count(guard, "Your membership is suspended.")).toBeGreaterThanOrEqual(1);
+    expect(count(guard, "Rejoin the community to read this:")).toBeGreaterThanOrEqual(1);
   });
 });

@@ -31,7 +31,7 @@ const purchaseCopy = paidOrder?.status === "paid" &&
   : null;
 const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astro.url.pathname)}`;
 ---
-<Base analyticsZone="pay" analyticsSurface="pay" title="Payment" chrome={false} cacheHints={false} robots="noindex, nofollow">
+<Base analyticsZone="conversion" analyticsSurface="pay" title="Payment" chrome={false} cacheHints={false} robots="noindex, nofollow">
   {/* Accent paints the whole pay surface (header + PayPage):
       brandStyleVars sets the brand roles with
       contrast-computed on-* text. Logo only over its monogram —
@@ -51,33 +51,19 @@ const signInHref = `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(Astr
   </div>
   {purchaseCopy && <div data-purchase-copy={JSON.stringify(purchaseCopy)} hidden></div>}
   <script>
-    // Fire the browser copy once consent + loaders exist; the
-    // consent cookie is the gate, event_id dedups with server.
+    // Browser Purchase copy through the one analytics door: consent
+    // is re-read there, each provider fires once, GTM gets the same
+    // event_id the server fact carries. Paid-only, buyer/token-only
+    // gating happened server-side above; this page is a conversion
+    // zone so the loaders the door needs may exist here.
+    import { trackBrowserEvent } from "../../../plugins/analytics/src/client";
     const el = document.querySelector("[data-purchase-copy]");
     if (el) {
       const copy = JSON.parse(el.getAttribute("data-purchase-copy") ?? "{}");
-      const consent = (() => { try {
-        const m = document.cookie.match(/(?:^|;\s*)sdq_consent=([^;]*)/);
-        return m ? JSON.parse(decodeURIComponent(m[1])) : null;
-      } catch { return null; } })();
-      if (consent?.marketing) {
-        const w = window as any;
-        let tries = 0;
-        const fire = () => {
-          if (w.fbq) w.fbq("track", "Purchase",
-            { value: copy.value, currency: copy.currency },
-            { eventID: copy.eventId });
-          if (w.ttq?.track) w.ttq.track("Purchase",
-            { value: copy.value, currency: copy.currency },
-            { event_id: copy.eventId });
-          if (w.gtag) w.gtag("event", "purchase",
-            { transaction_id: copy.eventId, value: copy.value,
-              currency: copy.currency });
-          if (!w.fbq && !w.ttq?.track && !w.gtag && ++tries < 20)
-            setTimeout(fire, 500);
-        };
-        setTimeout(fire, 800);
-      }
+      if (copy.eventId) trackBrowserEvent({
+        kind: "purchase", eventId: copy.eventId,
+        value: copy.value, currency: copy.currency,
+      });
     }
   </script>
   <style is:global>

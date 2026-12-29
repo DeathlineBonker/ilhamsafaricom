@@ -48,7 +48,11 @@ import { join } from "node:path";
 // ratcheted 959 -> 950 (the new actual).
 // Mega C8-C14 (M1-M7+S2, 2026-12-20): legacy Manage locks converted
 // to absence/parsed-structure, ratcheted 950 -> 948 (the new actual).
-const CEILING = 948;
+// Fase 3E (2026-12-29): count had risen to 1,141 and the guard was
+// excluded in 4 workflow places; heaviest files converted to
+// behaviour/parsed-structure/counts, actual 926, exclusions removed,
+// ceiling ratcheted down to the new actual (never raised).
+const CEILING = 926;
 
 const word = (name: string) => new RegExp(`\\b${name}\\b`);
 const call = (name: string) => new RegExp(`\\b${name}\\s*\\(`);

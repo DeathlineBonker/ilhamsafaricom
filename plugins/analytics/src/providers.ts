@@ -16,6 +16,10 @@ const epoch = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
 export interface Adapter {
   id: string;
+  /** Browser-only delivery (GTM dataLayer / Google Ads gtag): the
+   *  server never queues or marks these delivered; the browser copy
+   *  through trackBrowserEvent is the real send. */
+  clientOnly?: boolean;
   /** Configured + allowed on this environment. */
   active(s: AnalyticsSettings, prod: boolean): boolean;
   build(event: CanonicalEvent, s: AnalyticsSettings):
@@ -115,11 +119,12 @@ export const tiktokAdapter: Adapter = {
 };
 
 /** Google Ads conversion is browser gtag + enhanced conversions;
- *  there is no honest server endpoint without Ads API OAuth, so the
- *  server adapter builds the payload shape and dispatch treats it
- *  as client-delivered (never fakes a send). */
+ *  there is no honest server endpoint without Ads API OAuth. The
+ *  adapter only describes the browser payload shape; recordEvent
+ *  never queues it and dispatch never marks it delivered. */
 export const googleAdsAdapter: Adapter = {
   id: "googleAds",
+  clientOnly: true,
   active: (s, prod) => prod ? !!s.googleAdsId : !!s.stagingGoogleAdsId,
   async build(event, s) {
     const name = PROVIDER_EVENT_NAMES.googleAds[event.kind];
@@ -138,9 +143,11 @@ export const googleAdsAdapter: Adapter = {
 };
 
 /** GTM mode: filtered canonical dataLayer only, pushed client-side
- *  after consent state. Server dispatch is a no-op by design. */
+ *  after consent state by trackBrowserEvent. The server queues
+ *  nothing for GTM and claims no delivery. */
 export const gtmAdapter: Adapter = {
   id: "gtm",
+  clientOnly: true,
   active: (s, prod) => prod && s.mode === "gtm" && !!s.gtmId,
   async build(event) {
     return {

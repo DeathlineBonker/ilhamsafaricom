@@ -71,3 +71,19 @@ describe("provider adapters", () => {
     expect(activeProviders(withTest, false)).toEqual(["meta"]);
   });
 });
+
+describe("client-only providers Fase 3E", () => {
+  test("GTM and Google Ads are browser-only, server adapters are not", () => {
+    const byId = Object.fromEntries(ADAPTERS.map((a) => [a.id, a]));
+    expect(byId.gtm.clientOnly).toBe(true);
+    expect(byId.googleAds.clientOnly).toBe(true);
+    expect(byId.ga4.clientOnly).toBeUndefined();
+    expect(byId.meta.clientOnly).toBeUndefined();
+    expect(byId.tiktok.clientOnly).toBeUndefined();
+  });
+  test("GTM mode active providers is the container alone", () => {
+    const gtm = normalizeSettings({ mode: "gtm", gtmId: "GTM-ABC1234" });
+    expect(activeProviders(gtm, true)).toEqual(["gtm"]);
+    expect(activeProviders(gtm, false)).toEqual([]);
+  });
+});
