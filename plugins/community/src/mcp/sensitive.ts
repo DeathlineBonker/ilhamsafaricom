@@ -179,12 +179,13 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
       "max 8 benefit lines, 120 characters each").optional(),
     active: z.boolean().optional(),
     benefit_hidden: z.array(z.enum(["courses", "categories",
-      "quests", "events", "feed", "quota_priority"])).max(6).optional(),
+      "quests", "events", "feed", "quota_priority", "recap"])).max(7).optional(),
+    recap_cadence: z.enum(["none", "weekly", "daily"]).optional(),
     reason: requiredReason,
   }).strict().refine(
     (v) => v.benefits !== undefined || v.active !== undefined
-      || v.benefit_hidden !== undefined,
-    "at least one of benefits, active, benefit_hidden is required"),
+      || v.benefit_hidden !== undefined || v.recap_cadence !== undefined,
+    "at least one of benefits, active, benefit_hidden, recap_cadence is required"),
   delete_plan_offer: z.object({
     offer_id: id,
     reason: requiredReason,
@@ -310,6 +311,8 @@ async function validateAndSummarize(
         : "plan inactive (no new sales; existing members keep access)");
     if (p.benefit_hidden !== undefined)
       changes.push(`hidden benefit categories: ${p.benefit_hidden.length ? p.benefit_hidden.join(", ") : "none"}`);
+    if (p.recap_cadence !== undefined)
+      changes.push(`email recap cadence: ${p.recap_cadence}`);
     return {
       target: `tier:${p.slot}`,
       summary: `Update the ${p.slot} plan: ${changes.join("; ")}. Prices live on offers and do not change here. Reason: ${p.reason}`,
@@ -576,7 +579,8 @@ async function executeSensitive(
     case "update_plan_tier": {
       const tiers = await manageDoor(c, "tiers", {
         action: "update", slot: p.slot, benefits: p.benefits,
-        active: p.active, benefit_hidden: p.benefit_hidden, reason,
+        active: p.active, benefit_hidden: p.benefit_hidden,
+        recap_cadence: p.recap_cadence, reason,
       });
       return { slot: p.slot, tiers };
     }

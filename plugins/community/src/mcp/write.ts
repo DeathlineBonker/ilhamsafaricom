@@ -436,13 +436,18 @@ export const memberWriteHandlers = {
 
   async update_email_preferences(c: Caller, input: any, ctx: any) {
     await memberGate(c, ctx);
-    // Two toggles only, built explicitly: no legacy/admin key can
-    // reach updatePrefs, and mandatory email has no off switch.
-    const patch: { daily_summary?: boolean; announcements?: boolean } = {};
-    if (typeof input.daily_summary === "boolean")
-      patch.daily_summary = input.daily_summary;
+    // Recap + announcements only, built explicitly: no other key
+    // can reach updatePrefs.
+    const patch: {
+      recap_enabled?: boolean; announcements?: boolean;
+      recap_excluded_category_ids?: string[];
+    } = {};
+    if (typeof input.recap_enabled === "boolean")
+      patch.recap_enabled = input.recap_enabled;
     if (typeof input.announcements === "boolean")
       patch.announcements = input.announcements;
+    if (Array.isArray(input.recap_excluded_category_ids))
+      patch.recap_excluded_category_ids = input.recap_excluded_category_ids;
     const preferences = await updatePrefs(c.userId, patch);
     await auditMcp(c, "update_email_preferences", `member:${c.userId}`, reasonOf(input));
     return { ok: true, preferences };

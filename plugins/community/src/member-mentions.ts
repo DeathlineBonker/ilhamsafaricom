@@ -226,8 +226,8 @@ export async function mentionNamesRecord(
 }
 
 /**
- * Notify mentioned members once per piece of content (ED-19): bell +
- * summary-lane email through the one notifyEvent door. The stable
+ * Notify mentioned members once per piece of content (ED-19): bell
+ * only, through the one notifyEvent door. The stable
  * dedupeKey (mention:<contentKey>:<user>) makes approving held
  * content or editing a replay no-op — no href scan. Best-effort:
  * never breaks the write.
@@ -259,9 +259,8 @@ export async function notifyMentions(opts: {
       ? bodyExcerpt(opts.excerpt, null, 180).replace(/https?:\/\/\S+/g, "[link]")
       : "";
     // Bell text is a fragment carrying title + excerpt: the bell
-    // UI renders actor_name before it and the daily summary
-    // prefixes the actor name, so the name must not lead the text
-    // (it would show twice). Subject/body name the actor in full.
+    // UI renders actor_name before it, so the name must not lead
+    // the text (it would show twice).
     const text = `mentioned you ${where}${excerpt ? `: "${excerpt}"` : ""}`;
     for (const id of targets)
       await notifyEvent({

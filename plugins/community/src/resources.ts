@@ -4,6 +4,7 @@
 import { COMMUNITY_ID } from "./constants";
 import {
   effectiveGate, gateForResource, gateTierRankSql, normalizeGateInput, postGate,
+  parseRecapCadence,
   type DerivedBenefits, type GateTier, type ResourceGateRow, type ResourceKind,
   type TierSlot,
 } from "./rules";
@@ -356,7 +357,7 @@ async function loadPlanBenefits(
         WHERE p.community_id = ? AND p.status = 'published'
           AND p.deleted_at IS NULL AND p.gate_tier IS NOT NULL`) },
   ];
-  const [bucketRows, quota] = await Promise.all([
+  const [bucketRows, quota, cadenceRows] = await Promise.all([
     Promise.all(queries.map(async (q) => {
       const rows = await db.prepare(q.sql).bind(...q.binds).all<BenefitBucket>();
       return (rows.results ?? []).map((r) => ({ kind: q.kind, ...r }));
@@ -364,6 +365,10 @@ async function loadPlanBenefits(
     db.prepare(
       "SELECT quota_standard, quota_premium, quota_vip FROM community WHERE id = ?",
     ).bind(COMMUNITY_ID).first<TierQuotas>(),
+    db.prepare(
+      "SELECT slot, recap_cadence FROM community_tiers WHERE community_id = ?",
+    ).bind(COMMUNITY_ID).all<{ slot: string; recap_cadence: string }>()
+      .catch(() => ({ results: [] as { slot: string; recap_cadence: string }[] })),
   ]);
   const rows = bucketRows.flat();
   const kinds: ResourceKind[] = ["course", "module", "lesson", "quest", "event", "category", "post"];
@@ -382,5 +387,8 @@ async function loadPlanBenefits(
   const extra = tierExperienceBenefits(quota ?? {});
   for (const slot of ["standard", "premium", "vip"] as const)
     out[slot].experience = extra[slot];
+  for (const r of cadenceRows.results ?? [])
+    if (r.slot in out)
+      out[r.slot as TierSlot].recapCadence = parseRecapCadence(r.recap_cadence);
   return out;
 }

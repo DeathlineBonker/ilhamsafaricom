@@ -28,6 +28,7 @@ import { listReviews } from "../reviews";
 import { listOffers, listTiers } from "../tiers";
 import { planBenefits } from "../resources";
 import { getPrefs } from "../email";
+import { recapStatusForUser } from "../recap";
 import { checkRateLimit, getEnv } from "../ratelimit";
 import { getDb, getLevelConfig, viewerMembership } from "../store";
 import {
@@ -484,8 +485,10 @@ export const memberReadHandlers = {
 
   async get_email_preferences(c: Caller) {
     assertActiveMemberCaller(c);
-    // Two toggles for everyone; no staff-only keys exist anymore.
-    return { ok: true, preferences: await getPrefs(c.userId) };
+    const [preferences, recap_status] = await Promise.all([
+      getPrefs(c.userId), recapStatusForUser(c.userId),
+    ]);
+    return { ok: true, preferences, recap_status };
   },
 
   async get_my_referral(c: Caller, _input: unknown, ctx: any) {

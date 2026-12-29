@@ -1,5 +1,5 @@
 // Member reports + moderation queue (moved out of notifications.ts,
-// Batch 2). Report alert = team bell + summary lane via the registry.
+// Batch 2). Report alert = team bell via the registry.
 import { COMMUNITY_ID, COMMUNITY_PATH } from "./constants";
 import { canRoleNumber } from "./capability";
 import { getDb, assertActiveMember, logAdmin, type DeferFn } from "./store";
@@ -111,7 +111,7 @@ export async function reportContent(
     const href = targetType === "post"
       ? `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? targetId}`
       : `${COMMUNITY_PATH}/feed/${(target as { slug?: string | null }).slug ?? (target as { post_id?: string }).post_id ?? ""}?comment=${targetId}`;
-    // Author hears it realtime (mandatory moderation lane), not bell
+    // Author hears it realtime (transactional moderation lane), not bell
     // only: their content just disappeared. Dedupe carries the
     // transition moment — a later restore + second auto-hide is a
     // new event, while this transition itself can only fire once
