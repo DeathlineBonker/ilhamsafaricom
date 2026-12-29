@@ -62,7 +62,7 @@ const joinedLabel = viewer?.joined_at
     {isActiveMember && (
       <details class="profile-edit" id="profile-edit">
         <summary>Edit profile</summary>
-        <form id="profile-form" data-initial-avatar={customAvatar} novalidate>
+        <form id="profile-form" method="post" data-initial-avatar={customAvatar} novalidate>
           <label class="profile-edit__field">Bio
             <textarea id="profile-bio-input" maxlength="280" rows="3"
               placeholder="Tell members about yourself">{profile?.bio ?? ""}</textarea>
@@ -77,9 +77,8 @@ const joinedLabel = viewer?.joined_at
               placeholder="https://…" value={customAvatar} />
           </label>
           <p class="profile-edit__note">Upload a photo or paste an https image URL. A photo you choose stays — Google sign-in will not replace it.</p>
-          {customAvatar && (
-            <button type="button" id="profile-avatar-clear">Remove custom photo</button>
-          )}
+          <button type="button" id="profile-avatar-clear"
+            hidden={customAvatar === ""}>Remove custom photo</button>
           <p id="profile-status" role="status"></p>
           <button type="submit" id="profile-save">Save profile</button>
         </form>
@@ -161,9 +160,38 @@ const joinedLabel = viewer?.joined_at
             r.error || "Could not save your profile. Try again.";
           return;
         }
-        if (status) status.textContent = "Saved.";
-        // Reload so bio/avatar show exactly as members/feed see them.
-        location.reload();
+        // Paint the saved values in place (zero reload on member
+        // surfaces): bio text, avatar photo, form initial state.
+        var saved = r.data || {};
+        var bioEl = document.getElementById("profile-bio");
+        if (bioEl) {
+          bioEl.textContent = saved.bio || "";
+          bioEl.hidden = !saved.bio;
+        }
+        var isCustom = saved.avatar_source === "custom";
+        form.dataset.initialAvatar = isCustom ? (saved.avatar_url || "") : "";
+        delete form.dataset.clearAvatar;
+        if (urlInput) urlInput.value = form.dataset.initialAvatar;
+        if (fileInput) fileInput.value = "";
+        var clearBtn = document.getElementById("profile-avatar-clear");
+        if (clearBtn) clearBtn.hidden = !isCustom;
+        var avatarBox = document.querySelector(".profile-card .cavatar");
+        if (avatarBox) {
+          var img = avatarBox.querySelector("img");
+          if (saved.avatar_url) {
+            if (!img) {
+              img = document.createElement("img");
+              img.alt = ""; img.width = 112; img.height = 112;
+              img.referrerPolicy = "no-referrer";
+              img.addEventListener("error", function () { img.remove(); });
+              avatarBox.appendChild(img);
+            }
+            img.src = saved.avatar_url;
+          } else if (img) img.remove();
+        }
+        if (status) status.textContent = isCustom || saved.avatar_url
+          ? "Saved."
+          : "Saved. Your Google photo returns on your next visit.";
       } catch (err) {
         if (status) status.textContent =
           err?.message || "Could not save your profile. Try again.";
