@@ -28,10 +28,10 @@ const t = id ? {
 ---
 <div data-analytics-mount data-zone={zone} data-surface={surface}
   data-viewer-group={viewerGroup} data-config={JSON.stringify(config)} hidden></div>
-<section data-consent-banner hidden aria-label="Cookie consent" class="consent">
+<dialog data-consent-banner aria-label="Cookie consent" class="consent cm-sheet">
     <p>{t.text} <a href={id ? "/id/privacy" : "/privacy"}>{t.privacy}</a></p>
     {!config.anyProvider && <p>{t.off}</p>}
-    <div data-consent-options hidden>
+    <div data-consent-options id="consent-options" hidden>
       <label><input type="checkbox" checked disabled /> {t.necessary}</label>
       <label><input type="checkbox" data-consent-cat="analytics" /> {t.analytics}</label>
       <label><input type="checkbox" data-consent-cat="marketing" /> {t.marketing}</label>
@@ -41,9 +41,9 @@ const t = id ? {
     <div class="consent__actions">
       <button type="button" data-consent="accept">{t.accept}</button>
       <button type="button" data-consent="reject">{t.reject}</button>
-      <button type="button" data-consent="customize">{t.customize}</button>
+      <button type="button" data-consent="customize" aria-expanded="false" aria-controls="consent-options">{t.customize}</button>
     </div>
-</section>
+</dialog>
 <script>
   import { initAnalytics } from "./client";
   const mount = document.querySelector<HTMLElement>("[data-analytics-mount]");
@@ -57,20 +57,33 @@ const t = id ? {
   }
 </script>
 <style>
-  .consent {
-    position: fixed; inset-inline: 16px; bottom: 16px; z-index: 90;
-    max-width: 560px; margin-inline: auto; padding: 16px;
+  /* Fase 3D: consent is a modal dialog (cm-sheet geometry from
+     dialog.ts, opened via openDialog in client.ts). Desktop is a
+     centered card; phone/short-landscape becomes the bottom sheet.
+     z-index token only orders the non-top-layer fallback. */
+  dialog.consent {
+    position: fixed; left: 50%; top: 50%; translate: -50% -50%;
+    margin: 0; z-index: var(--z-toast);
+    width: min(560px, calc(100vw - var(--spacing-8)));
+    max-height: calc(var(--vvh, 100dvh) - var(--spacing-8));
+    overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box;
+    padding: var(--spacing-4);
     background: var(--color-surface); color: var(--color-text);
     border: 1px solid var(--color-border); border-radius: var(--radius);
-    box-shadow: var(--shadow-lg, 0 8px 32px rgb(0 0 0 / 0.18));
-    font-size: 14px;
+    box-shadow: var(--shadow-lg);
+    font-size: var(--font-size-sm);
   }
-  .consent p { margin: 0 0 12px; }
-  .consent label { display: flex; gap: 8px; align-items: center; padding-block: 4px; }
-  .consent__actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  dialog.consent::backdrop { background: var(--scrim); }
+  .consent p { margin: 0 0 var(--spacing-3); }
+  .consent label {
+    display: flex; gap: var(--spacing-2); align-items: center;
+    min-height: var(--tap-target); padding-block: var(--spacing-1);
+    box-sizing: border-box; cursor: pointer;
+  }
+  .consent__actions { display: flex; gap: var(--spacing-2); flex-wrap: wrap; margin-top: var(--spacing-3); }
   .consent button {
-    min-height: 44px; padding: 8px 16px; cursor: pointer;
-    border: 1px solid var(--color-border-strong, var(--color-border));
+    min-height: var(--tap-target); padding: var(--spacing-2) var(--spacing-4); cursor: pointer;
+    border: 1px solid var(--color-border-strong);
     border-radius: var(--radius); background: var(--color-surface);
     color: var(--color-text); font: inherit;
   }

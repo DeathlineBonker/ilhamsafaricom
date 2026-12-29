@@ -79,6 +79,21 @@ describe("consent", () => {
     expect(client).not.toContain("if (!cfg.anyProvider) return");
     const astro = src("plugins/analytics/src/Analytics.astro");
     expect(astro).not.toContain("{config.anyProvider && (");
+    // Fase 3D: consent is a modal cm-sheet dialog through the one
+    // dialog owner, not a fixed section. Source pins with reason:
+    // focus/Escape behaviour is openDialog's, proven in
+    // dialog-primitives-f; here only the wiring contract.
+    expect(astro).toContain('<dialog data-consent-banner');
+    expect(astro).toContain('class="consent cm-sheet"');
+    expect(astro).not.toContain("<section data-consent-banner");
+    expect(astro).toContain('aria-expanded="false"');
+    expect(astro).toContain('aria-controls="consent-options"');
+    expect(astro).toContain("min-height: var(--tap-target)");
+    expect(astro).toContain("z-index: var(--z-toast)");
+    expect(astro).not.toContain("z-index: 90");
+    expect(client).toContain("openDialog(banner");
+    expect(client).toContain("closeDialog(banner)");
+    expect(client).toContain('setAttribute("aria-expanded"');
     await handleCollect({ type: "consent", subject: "anon:off",
       choice: { analytics: true, marketing: false, personalization: false },
       surface: "site" }, "dev.ilhamsafari.com");

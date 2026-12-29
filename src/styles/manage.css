@@ -93,9 +93,11 @@
 @source "../../plugins/community/src/LessonEditor.tsx";
 
 /*
- * Touch + zoom rules (S2): primary controls reach 44px on phones
- * without losing desktop density; form text stays 16px through
- * tablet widths so iOS never zooms on focus.
+ * Touch + zoom rules (S2, Fase 3D): primary controls reach 44px
+ * through the tablet ceiling (<=1024, the community contract),
+ * not phones only; desktop keeps its density (named exception in
+ * ui/button.tsx). Form text stays 16px through tablet widths so
+ * iOS never zooms on focus.
  */
 @media (max-width: 1024px) {
   .manage-root input,
@@ -104,11 +106,14 @@
     font-size: 16px; /* = --input-font-touch; literal pinned by stage7 test */
   }
 }
-@media (max-width: 640px) {
+@media (max-width: 1024px) {
   .manage-root button,
-  .manage-root [role="tab"],
   .manage-root summary {
     min-height: 44px;
+  }
+  /* Icon-only buttons are square tap targets, not 36px wide. */
+  .manage-root button:has(> svg:only-child) {
+    min-width: 44px;
   }
 }
 

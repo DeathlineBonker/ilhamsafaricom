@@ -884,9 +884,10 @@ const calendarJsonLd = freeEvents.length ? {
     .cal-month { font-size: var(--font-size-sm); gap: var(--spacing-0-5); }
     .cal-head { gap: var(--spacing-1); }
   }
-  /* N4: tablet chip was ~20px (excluded from the 44px rule) yet is
-     the only way to open an event at 641-1024. 34px + padding is
-     tappable without breaking the month grid (44px would).
+  /* Fase 3D named exception (cal-chip grid): tablet chip was ~20px
+     (excluded from the 44px rule) yet is the only way to open an
+     event at 641-1024. 34px is tappable without breaking the
+     month grid (44px per chip would, several chips share a cell).
      .cal-grid prefix outranks the layout min-height:0 exclusion. */
   @media (min-width: 641px) and (max-width: 1024px) {
     .cal-grid .cal-chip { display: flex; align-items: center; min-height: 34px; padding: var(--spacing-1-5) var(--spacing-1-75); box-sizing: border-box; }

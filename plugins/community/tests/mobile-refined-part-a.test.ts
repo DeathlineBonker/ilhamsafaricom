@@ -88,7 +88,7 @@ describe("§3 modal two classes (community host)", () => {
 
 describe("§3 confirm sheet (confirm-dialog.ts)", () => {
   test("stacked full-width 52px, confirm/alt above Cancel, no X", () => {
-    expect(dialog).toContain(":is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm){left:0");
+    expect(dialog).toContain(":is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm,dialog.consent.cm-sheet){left:0");
     expect(dialog).toContain(":is(.cm-confirm__row,.cm-root .cm-dialog .cm-actions){flex-direction:column");
     expect(dialog).toContain("button{width:100%;min-height:52px;margin:0;flex:none}");
     expect(dialog).toContain(".cm-confirm__ok{order:1}");
@@ -103,6 +103,6 @@ describe("§3 Manage two classes (admin/styles.ts)", () => {
   test("window fullscreen, short dialog sheet without side margin", () => {
     // Geometry is dialog.ts DIALOG_SHEET_CSS (delivery: stage7-10-responsive).
     expect(dialog).toContain(".cm-root dialog.cm-work{left:0;right:0;top:auto;bottom:var(--kb-inset,0px)");
-    expect(dialog).toContain(":is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm)");
+    expect(dialog).toContain(":is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm,dialog.consent.cm-sheet)");
   });
 });

@@ -13,7 +13,7 @@
 // overlay, scroll lock, Escape/outside layer guards and the dirty
 // veto itself; Radix supplies portal, aria, focus return and the
 // layered-dismiss stack (nested remove dialog, dropdown menus).
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -44,7 +44,7 @@ import { Skeleton as FoundationSkeleton } from "../../../../src/components/ui/sk
 import {
   Sheet, SheetContent, SheetDescription, SheetTitle,
 } from "../../../../src/components/ui/sheet";
-import { Tabs, TabsList, TabsTrigger } from "../../../../src/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "../../../../src/components/ui/toggle-group";
 import { cn } from "../../../../src/lib/utils";
 import { formatNumber } from "../../../../src/lib/format";
 
@@ -857,28 +857,36 @@ export function CategoryManager({ kind, notify }: {
   );
 }
 
-/** Tabs inside a window or Settings: Radix Tabs (arrow/Home/End
- *  keys, selection follows focus). Content stays tab-owned. */
+/** Section switch inside a window or Settings (Fase 3D): a toggle
+ *  group, not APG tabs — the content below stays caller-owned and
+ *  is not a tabpanel, so aria-pressed is the honest state. One
+ *  section is always on: deselecting the active item is ignored. */
 export function WindowTabs({ tabs, active, onChange, className }: {
   tabs: [string, string][];
   active: string;
   onChange: (id: string) => void;
   className?: string;
 }) {
-  const labelId = useId();
   return (
-    <Tabs value={active} onValueChange={onChange} className={cn("mb-4", className)}>
-      <TabsList
-        aria-labelledby={labelId}
-        className="h-auto max-w-full flex-wrap justify-start gap-1"
-      >
-        <span id={labelId} className="sr-only">Sections</span>
-        {tabs.map(([id, label]) => (
-          <TabsTrigger key={id} value={id} className="min-h-9">
-            {label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-    </Tabs>
+    <ToggleGroup
+      type="single"
+      value={active}
+      onValueChange={(id) => { if (id) onChange(id); }}
+      aria-label="Sections"
+      className={cn(
+        "mb-4 h-auto max-w-full flex-wrap justify-start gap-1 rounded-lg bg-muted p-1 text-muted-foreground",
+        className,
+      )}
+    >
+      {tabs.map(([id, label]) => (
+        <ToggleGroupItem
+          key={id}
+          value={id}
+          className="min-h-11 whitespace-nowrap px-3 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow"
+        >
+          {label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
   );
 }
