@@ -170,7 +170,6 @@ export const OG_IMAGE_HEIGHT = 630;
 export function previewImageFor(o: {
   surface: "website" | "community";
   image?: string | null;
-  cover?: string | null;
 }): string {
   // Pola B: community share preview is always the 1200x630 brand
   // banner. The community cover (1600x900) made tab shares a
@@ -180,6 +179,39 @@ export function previewImageFor(o: {
   if (o.surface === "community") return OG_COMMUNITY_IMAGE;
   if (o.image?.trim()) return o.image;
   return OG_WEBSITE_IMAGE;
+}
+
+/** Fase 3D og contract: one writer per tag (EmDashHead on website
+ *  surfaces, Base manual block on community), og:type is declared
+ *  by the page, and image dimensions/alt are claimed only when
+ *  true: dims only for the exact known 1200x630 banner (path
+ *  compared, never guessed from an empty image field), alt from
+ *  the image itself when it has one, brand name only for the
+ *  brand banner. */
+export type OgType = "website" | "article";
+export interface ArticleMeta {
+  publishedTime?: string | null;
+  modifiedTime?: string | null;
+  author?: string | null;
+}
+export function isKnownOgBanner(
+  image: string | null | undefined,
+): boolean {
+  if (!image?.trim()) return false;
+  let pathname: string;
+  try {
+    pathname = new URL(image, canonicalOrigin()).pathname;
+  } catch { return false; }
+  return pathname === OG_WEBSITE_IMAGE
+    || pathname === OG_COMMUNITY_IMAGE;
+}
+export function ogImageAltFor(o: {
+  image?: string | null;
+  imageAlt?: string | null;
+  brandName: string;
+}): string | null {
+  if (o.imageAlt?.trim()) return o.imageAlt.trim();
+  return isKnownOgBanner(o.image) ? o.brandName : null;
 }
 
 // Slice 8: visibility-driven SEO decisions, pure + tested.

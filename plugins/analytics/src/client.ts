@@ -3,6 +3,12 @@
 // swaps, CTA delegation, attribution capture after marketing
 // consent, first-party surface beacon (enum only) in every zone.
 import { ATTRIBUTION_COOKIE, CONSENT_COOKIE } from "./constants";
+// Fase 3D: consent is a modal dialog through the one dialog owner
+// (focus trap, Escape/backdrop, focus return, scroll lock), never a
+// hand-wired fixed section.
+import {
+  closeDialog, DIALOG_SHEET_CSS, openDialog,
+} from "../../community/src/dialog";
 import type { PublicConfig } from "./settings";
 
 export interface ClientConsent {
@@ -175,7 +181,27 @@ export function initAnalytics(opts: MountOpts): void {
   // Cookie settings is a legal door, not a provider feature: the
   // dialog and its handler live even when every provider is off.
   // Only the automatic banner waits for an active provider.
-  const banner = document.querySelector<HTMLElement>("[data-consent-banner]");
+  const banner = document.querySelector<HTMLDialogElement>(
+    "[data-consent-banner]");
+  const ensureSheetCss = () => {
+    if (document.getElementById("cm-sheet-css")) return;
+    const style = document.createElement("style");
+    style.id = "cm-sheet-css";
+    style.textContent = DIALOG_SHEET_CSS;
+    document.head.appendChild(style);
+  };
+  const setOptionsOpen = (open: boolean) => {
+    const options = banner?.querySelector<HTMLElement>(
+      "[data-consent-options]");
+    if (options) options.hidden = !open;
+    banner?.querySelector("[data-consent=\"customize\"]")
+      ?.setAttribute("aria-expanded", String(open));
+  };
+  const openConsent = (returnFocus?: HTMLElement) => {
+    if (!banner) return;
+    ensureSheetCss();
+    openDialog(banner, returnFocus ? { returnFocus } : {});
+  };
   const apply = (consent: ClientConsent) => {
     if (thirdPartyZone) {
       loadProviders(cfg, consent);
@@ -197,12 +223,12 @@ export function initAnalytics(opts: MountOpts): void {
         attribution: consent.marketing ? captureAttribution() : null,
       }),
     }).catch(() => {});
-    banner?.setAttribute("hidden", "");
+    closeDialog(banner);
     apply(consent);
   };
   const existing = readConsent();
   if (existing) apply(existing);
-  else if (cfg.anyProvider) banner?.removeAttribute("hidden");
+  else if (cfg.anyProvider) openConsent();
   document.addEventListener("astro:page-load", () => {
     const c = readConsent();
     if (c && thirdPartyZone) pageView(cfg, c);
@@ -215,7 +241,8 @@ export function initAnalytics(opts: MountOpts): void {
       save({ necessary: true, analytics: true, marketing: true, personalization: true });
     else if (action === "reject") save({ ...DENIED });
     else if (action === "customize")
-      banner.querySelector("[data-consent-options]")?.removeAttribute("hidden");
+      setOptionsOpen(banner.querySelector<HTMLElement>(
+        "[data-consent-options]")?.hidden !== false);
     else if (action === "save") {
       const get = (name: string) =>
         banner.querySelector<HTMLInputElement>(`[data-consent-cat="${name}"]`)?.checked === true;
@@ -234,10 +261,8 @@ export function initAnalytics(opts: MountOpts): void {
           box.checked = c?.[box.dataset.consentCat as
             "analytics" | "marketing" | "personalization"] === true;
         });
-      banner?.querySelector("[data-consent-options]")
-        ?.removeAttribute("hidden");
-      banner?.removeAttribute("hidden");
-      banner?.scrollIntoView({ block: "nearest" });
+      setOptionsOpen(true);
+      openConsent(el);
     }
     const cta = (e.target as HTMLElement).closest<HTMLElement>(
       "[data-analytics-cta]");

@@ -1,6 +1,6 @@
 // @ts-ignore bun:test types not installed
 import { describe, expect, test } from "bun:test";
-import { previewImageFor, OG_WEBSITE_IMAGE, OG_COMMUNITY_IMAGE, OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT, metaDescriptionFor, robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
+import { previewImageFor, isKnownOgBanner, ogImageAltFor, OG_WEBSITE_IMAGE, OG_COMMUNITY_IMAGE, OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT, metaDescriptionFor, robotsFor, robotsTxt, communityJsonLd, cacheControlFor, llmsTxt, feedJsonLd, DISCOVERY_CACHE_CONTROL, AI_CRAWLERS, indexableForTab, courseJsonLd, breadcrumbJsonLd, itemListJsonLd, indexableCommunityPaths, eventJsonLd, plansJsonLd, videoObjectJsonLd } from "../src/seo";
 import { manifestForHostname } from "../src/constants";
 
 describe("seo visibility", () => {
@@ -355,15 +355,46 @@ describe("share preview image choice (OG/icon package)", () => {
   test("community preview is always the 1200x630 banner (Pola B)", () => {
     // Cover (1600x900) / page image must not make tab shares a
     // different image or ratio than Privacy/Terms.
-    expect(previewImageFor({ surface: "community", cover: "/cover.jpg" })).toBe(OG_COMMUNITY_IMAGE);
+    expect(previewImageFor({ surface: "community", image: "/cover.jpg" })).toBe(OG_COMMUNITY_IMAGE);
     expect(previewImageFor({ surface: "community" })).toBe(OG_COMMUNITY_IMAGE);
-    expect(previewImageFor({ surface: "community", image: "/course.jpg", cover: "/cover.jpg" })).toBe(OG_COMMUNITY_IMAGE);
+    expect(previewImageFor({ surface: "community", image: "/course.jpg" })).toBe(OG_COMMUNITY_IMAGE);
     expect(OG_IMAGE_WIDTH).toBe(1200);
     expect(OG_IMAGE_HEIGHT).toBe(630);
   });
   test("website preview falls back to website banner", () => {
     expect(previewImageFor({ surface: "website" })).toBe(OG_WEBSITE_IMAGE);
     expect(previewImageFor({ surface: "website", image: "/hero.jpg" })).toBe("/hero.jpg");
+  });
+  test("Fase 3D dims/alt only when true: exact banner path, own alt", () => {
+    expect(isKnownOgBanner(OG_WEBSITE_IMAGE)).toBe(true);
+    expect(isKnownOgBanner(`https://ilhamsafari.com${OG_COMMUNITY_IMAGE}`)).toBe(true);
+    expect(isKnownOgBanner("https://sdq.nulis.in" + OG_COMMUNITY_IMAGE)).toBe(true);
+    // Not guessed from empty/unknown images, old banner is dead.
+    expect(isKnownOgBanner("")).toBe(false);
+    expect(isKnownOgBanner(null)).toBe(false);
+    expect(isKnownOgBanner("/hero.jpg")).toBe(false);
+    expect(isKnownOgBanner("/brand/og-community-2026-12-27-1200x630.jpg")).toBe(false);
+    expect(ogImageAltFor({ image: OG_WEBSITE_IMAGE, brandName: "Brand" })).toBe("Brand");
+    expect(ogImageAltFor({ image: "/hero.jpg", imageAlt: "Hero alt", brandName: "Brand" })).toBe("Hero alt");
+    expect(ogImageAltFor({ image: "/hero.jpg", brandName: "Brand" })).toBeNull();
+  });
+  test("Fase 3D one writer per og/twitter/canonical/description tag", () => {
+    // Source count with reason: a second writer is exactly how
+    // duplicate og tags ship; behaviour is the live HTML check.
+    const { readFileSync } = require("node:fs");
+    const base = readFileSync(new URL("../../../src/layouts/Base.astro", import.meta.url), "utf8");
+    for (const tag of ['property="og:type"', 'property="og:title"',
+      'name="twitter:card"', 'rel="canonical"', 'name="description"'])
+      expect(base.split(tag).length - 1, tag).toBe(1);
+    expect(base).toContain("pageType: ogType");
+    expect(base).toContain("articleMeta:");
+    for (const p of ["../../../src/pages/posts/[slug].astro",
+      "../../../src/pages/id/posts/[slug].astro"]) {
+      const post = readFileSync(new URL(p, import.meta.url), "utf8");
+      expect(post).toContain('ogType="article"');
+      expect(post).toContain("publishedTime:");
+      expect(post).toContain("author:");
+    }
   });
 });
 

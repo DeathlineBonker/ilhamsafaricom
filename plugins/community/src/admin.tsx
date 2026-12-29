@@ -223,7 +223,7 @@ export function CommunityAdmin(props: {
                 {group.label}
               </p>
             )}
-            <div className="flex gap-1 md:flex-col" role="tablist" aria-label={group.label || "Manage"}>
+            <div className="flex gap-1 md:flex-col">
               {group.items.map(({ id, label, icon }) => {
                 const Icon = MANAGE_ICONS[icon];
                 const active = route.tab === id;
@@ -231,8 +231,7 @@ export function CommunityAdmin(props: {
                 <button
                   key={id}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
+                  aria-current={active ? "page" : undefined}
                   data-active={active}
                   className={`relative flex min-h-11 shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:w-full ${
                     active

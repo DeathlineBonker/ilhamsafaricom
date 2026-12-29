@@ -56,8 +56,17 @@ const otherPosts = recentPosts
 	pageTitle={seo.ogTitle}
 	description={seo.description}
 	image={seo.ogImage}
+	imageAlt={seo.ogImage && featuredImageUrl
+		&& seo.ogImage === featuredImageUrl
+		? (post.data.featured_image as { alt?: string } | null)?.alt ?? null
+		: null}
 	canonical={seo.canonical}
 	robots={seo.robots}
+	ogType="article"
+	article={{
+		publishedTime: post.data.publishedAt?.toISOString() ?? null,
+		author: post.data.bylines?.[0]?.byline.displayName ?? null,
+	}}
 	content={{ collection: "posts", id: post.data.id, slug }}
 >
 	<PostArticle post={post} otherPosts={otherPosts} />

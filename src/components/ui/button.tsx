@@ -1,4 +1,7 @@
 // shadcn/ui button (copy-in, MIT), Radix Slot basis.
+// Fase 3D named exception: sizes stay 32-40px on desktop (>1024,
+// pointer density in Manage); at <=1024 manage.css forces every
+// Manage button to the 44px tap target, icon buttons included.
 import * as React from "react";
 import { Slot } from "radix-ui";
 import { cva, type VariantProps } from "class-variance-authority";

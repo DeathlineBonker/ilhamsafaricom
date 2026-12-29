@@ -23,7 +23,7 @@ import SocialLinks from "../components/SocialLinks.astro";
 import "../styles/tokens.css";
 import "../styles/theme.css";
 import { brandStyleVars } from "../../plugins/community/src/brand";
-import { absoluteSeoUrl, canonicalOrigin, canonicalUrlFor, fullTitleFor, isCommunitySurface, isIndexableHost, manifestHrefFor, metaDescriptionFor, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, previewImageFor, serializeJsonLd, siteNameForSurface, WEBSITE_ICON, WEBSITE_APPLE_ICON, COMMUNITY_ICON, COMMUNITY_APPLE_ICON } from "../../plugins/community/src/seo";
+import { absoluteSeoUrl, canonicalOrigin, canonicalUrlFor, fullTitleFor, isCommunitySurface, isIndexableHost, manifestHrefFor, metaDescriptionFor, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, previewImageFor, isKnownOgBanner, ogImageAltFor, serializeJsonLd, siteNameForSurface, WEBSITE_ICON, WEBSITE_APPLE_ICON, COMMUNITY_ICON, COMMUNITY_APPLE_ICON } from "../../plugins/community/src/seo";
 import Analytics from "../../plugins/analytics/src/Analytics.astro";
 import { getPublicConfig } from "../../plugins/analytics/src/public";
 
@@ -55,9 +55,18 @@ interface Props {
 	analyticsViewerGroup?: string;
 	// OG/icon package: website tab = IS icon, community tab = SDQ.
 	favicon?: "website" | "community";
+	// Fase 3D: page declares its og:type; article pages also pass
+	// published time/author. imageAlt is the og image's own alt.
+	ogType?: "website" | "article";
+	article?: {
+		publishedTime?: string | null;
+		modifiedTime?: string | null;
+		author?: string | null;
+	} | null;
+	imageAlt?: string | null;
 }
 
-const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false, analyticsZone = "public", analyticsSurface = "site", analyticsViewerGroup = "", favicon = "website" } = Astro.props;
+const { title, pageTitle, description, image, canonical, robots, content, chrome = true, jsonLd, cacheHints = true, clientRouter = false, analyticsZone = "public", analyticsSurface = "site", analyticsViewerGroup = "", favicon = "website", ogType = "website", article = null, imageAlt = null } = Astro.props;
 // Pola B one door: website chrome never renders on the community
 // hostname. Pages that expected chrome (Privacy/Terms/404) get
 // the slim community shell below instead of the personal nav;
@@ -184,10 +193,14 @@ const metaDescription = metaDescriptionFor({
 	communityName: brandSiteName,
 	fallback: communitySurface ? siteConfig.community.description : siteTagline,
 });
-// Banner dims are only claimed when the image really is the
-// 1200x630 banner: always on community, website only without a
-// page image of its own.
-const ogImageIsBanner = communitySurface || !image?.trim();
+// Fase 3D: banner dims/alt only when seoImage is exactly a known
+// 1200x630 banner (path compared in seo.ts), never guessed from
+// surface or an empty image field. Alt comes from the image
+// itself when it has one; brand name only for the brand banner.
+const ogImageIsBanner = isKnownOgBanner(seoImage);
+const ogImageAlt = ogImageAltFor({
+	image: seoImage, imageAlt, brandName: brandSiteName,
+});
 // hreflang must name the canonical URLs (/ and /id), never the
 // content-entry paths (/home, /id/home) EmDash alternates carry.
 const fixedAlternates = alternates.map((a) => ({
@@ -197,7 +210,8 @@ const fixedAlternates = alternates.map((a) => ({
 const pageCtx = createPublicPageContext({
 	Astro,
 	kind: content ? "content" : "custom",
-	pageType: "website",
+	pageType: ogType,
+	articleMeta: ogType === "article" && article ? article : undefined,
 	title: fullTitle,
 	pageTitle: pageTitle ?? title ?? brandSiteName,
 	description: metaDescription || undefined,
@@ -246,29 +260,37 @@ const wordmarkLength = [...siteTitle].length;
 				    and the old icon is never referenced. */}
 				{metaDescription && <meta name="description" content={metaDescription} />}
 				<link rel="canonical" href={canonicalHref} />
-				<meta property="og:type" content="website" />
+				<meta property="og:type" content={ogType} />
 				<meta property="og:title" content={fullTitle} />
 				{metaDescription && <meta property="og:description" content={metaDescription} />}
 				<meta property="og:url" content={canonicalHref} />
 				<meta property="og:site_name" content={brandSiteName} />
 				{seoImage && <meta property="og:image" content={seoImage} />}
-				{seoImage && <meta property="og:image:width" content={String(OG_IMAGE_WIDTH)} />}
-				{seoImage && <meta property="og:image:height" content={String(OG_IMAGE_HEIGHT)} />}
-				{seoImage && <meta property="og:image:alt" content={brandSiteName} />}
+				{seoImage && ogImageIsBanner && <meta property="og:image:width" content={String(OG_IMAGE_WIDTH)} />}
+				{seoImage && ogImageIsBanner && <meta property="og:image:height" content={String(OG_IMAGE_HEIGHT)} />}
+				{seoImage && ogImageAlt && <meta property="og:image:alt" content={ogImageAlt} />}
+				{ogType === "article" && article?.publishedTime && <meta property="article:published_time" content={article.publishedTime} />}
+				{ogType === "article" && article?.modifiedTime && <meta property="article:modified_time" content={article.modifiedTime} />}
+				{ogType === "article" && article?.author && <meta property="article:author" content={article.author} />}
 				<meta name="twitter:card" content="summary_large_image" />
 				<meta name="twitter:title" content={fullTitle} />
 				{metaDescription && <meta name="twitter:description" content={metaDescription} />}
 				{seoImage && <meta name="twitter:image" content={seoImage} />}
-				{seoImage && <meta name="twitter:image:alt" content={brandSiteName} />}
+				{seoImage && ogImageAlt && <meta name="twitter:image:alt" content={ogImageAlt} />}
 				{robotsContent && <meta name="robots" content={robotsContent} />}
 			</Fragment>
 		) : (
 			<Fragment>
+				{/* Fase 3D one writer per tag: EmDashHead alone writes
+				    description/canonical/og/twitter/article tags on
+				    website surfaces (pageType + articleMeta above);
+				    Base only adds the dims/alt EmDash does not emit,
+				    and only when they are known true. */}
 				<EmDashHead page={pageCtx} />
 				{seoImage && ogImageIsBanner && <meta property="og:image:width" content={String(OG_IMAGE_WIDTH)} />}
 				{seoImage && ogImageIsBanner && <meta property="og:image:height" content={String(OG_IMAGE_HEIGHT)} />}
-				{seoImage && <meta property="og:image:alt" content={brandSiteName} />}
-				{seoImage && <meta name="twitter:image:alt" content={brandSiteName} />}
+				{seoImage && ogImageAlt && <meta property="og:image:alt" content={ogImageAlt} />}
+				{seoImage && ogImageAlt && <meta name="twitter:image:alt" content={ogImageAlt} />}
 			</Fragment>
 		)}
 		<link rel="icon" type="image/png" sizes="32x32" href={faviconHref} />

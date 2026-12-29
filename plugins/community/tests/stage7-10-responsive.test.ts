@@ -69,6 +69,26 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
     expect(manageCss).toContain(".manage-root textarea");
     expect(manageCss).toContain("font-size: 16px");
     expect(manageCss).toContain("min-height: 44px");
+    // Fase 3D: Manage 44px reaches <=1024 (not phones only),
+    // icon-only buttons get min-width too, no fake tab role.
+    const manageBlock = manageCss.slice(
+      manageCss.indexOf("@media (max-width: 1024px) {\n  .manage-root button"));
+    expect(manageBlock).toContain("min-height: 44px");
+    expect(manageCss).toContain(
+      ".manage-root button:has(> svg:only-child)");
+    expect(manageCss).toContain("min-width: 44px");
+    expect(manageCss).not.toContain('[role="tab"]');
+    const admin = read("../src/admin.tsx");
+    expect(admin).toContain('aria-current={active ? "page" : undefined}');
+    expect(admin).not.toContain('role="tab"');
+    expect(admin).not.toContain('role="tablist"');
+    const windowTsx = read("../src/admin/window.tsx");
+    expect(windowTsx).toContain("<ToggleGroup");
+    expect(windowTsx).toContain('type="single"');
+    expect(windowTsx).toContain("min-h-11");
+    expect(windowTsx).not.toContain("TabsTrigger");
+    expect(read("../../../src/components/ui/tabs.tsx"))
+      .toContain("min-h-11");
   });
 });
 

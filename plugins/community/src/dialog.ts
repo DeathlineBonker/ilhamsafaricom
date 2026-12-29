@@ -231,8 +231,8 @@ dialog.cm-report{height:fit-content;max-height:calc(var(--vvh,100dvh) - 32px);ov
 .cm-root dialog.cm-work{left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none;margin:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);border:0;border-radius:0}
 }
 @media(max-width:640px),(orientation:landscape) and (max-height:500px){
-:is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm){left:0;right:0;bottom:var(--kb-inset,0px);top:auto;translate:none;margin:0;width:100dvw;max-width:100dvw;height:fit-content;max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,env(safe-area-inset-top,0px))));border-radius:16px 16px 0 0}
-:is(.cm dialog.cm-sheet:not(.gate-modal):not(.cm-report),.cm-root dialog.cm-sheet,dialog.cm-confirm){padding-bottom:max(24px,calc(12px + var(--safe-bottom,env(safe-area-inset-bottom,0px))))}
+:is(.cm dialog.cm-sheet,.cm-root dialog.cm-sheet,dialog.cm-confirm,dialog.consent.cm-sheet){left:0;right:0;bottom:var(--kb-inset,0px);top:auto;translate:none;margin:0;width:100dvw;max-width:100dvw;height:fit-content;max-height:calc(var(--vvh,100dvh) - max(12px,var(--safe-top,env(safe-area-inset-top,0px))));border-radius:16px 16px 0 0}
+:is(.cm dialog.cm-sheet:not(.gate-modal):not(.cm-report),.cm-root dialog.cm-sheet,dialog.cm-confirm,dialog.consent.cm-sheet){padding-bottom:max(24px,calc(12px + var(--safe-bottom,env(safe-area-inset-bottom,0px))))}
 :is(.cm dialog.cm-work,.cm-root dialog.cm-work){left:0;right:0;top:auto;bottom:var(--kb-inset,0px);translate:none;margin:0;width:100dvw;max-width:100dvw;height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);border:0;border-radius:0;padding-bottom:0}
 .cm dialog.cm__post-modal{overflow:hidden}
 .cm dialog.cm__settings[open]{display:flex;flex-direction:column}

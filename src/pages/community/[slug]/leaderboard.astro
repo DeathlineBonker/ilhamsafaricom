@@ -223,6 +223,8 @@ const boards = [
   .self__name { font-size: var(--font-size-lg); overflow-wrap: anywhere; }
   .self__level { margin: var(--spacing-0-5) 0; color: var(--color-points); font-weight: 650; font-size: var(--font-size-ui); }
   .self__next { margin: 0; font-size: var(--font-size-sm); opacity: 0.75; display: flex; align-items: center; gap: var(--spacing-1-5); }
+  /* Fase 3D named exception: 26px visual disc, 44px hit area
+     via the ::after inset below (26 + 2*9). */
   .help { flex: none; width: 26px; height: 26px; min-height: 26px; aspect-ratio: 1; border-radius: 50%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: none; color: inherit; font-size: var(--font-size-xs); cursor: pointer; display: grid; place-items: center; padding: 0; position: relative; }
   .help::after { content: ""; position: absolute; inset: calc(-1 * var(--spacing-2-25)); border-radius: 50%; }
   .ladder { list-style: none; margin: var(--spacing-3-5) 0 0; padding: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-rows: repeat(5, auto); grid-auto-flow: column; gap: var(--spacing-2-5) var(--spacing-7); }
