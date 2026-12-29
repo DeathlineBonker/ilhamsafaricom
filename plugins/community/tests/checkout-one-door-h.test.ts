@@ -4,6 +4,8 @@
 // terjadwal / kredit material / retired / tanpa harga; harga selalu
 // suffix periode dari satu formatter; anon sign-in kembali ke
 // checkout yang sama; buyer memilih metode, bukan gateway.
+// Fase 3E guard conversion: behaviour exact / counts, not source
+// string locks (refund sentence is a business contract, counted).
 // @ts-ignore bun:test types are not installed in this repo
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -12,6 +14,8 @@ import { checkoutDecision, defaultCheckoutOffer, MATERIAL_CREDIT_DAYS, type Chec
 import { checkoutPath, decideLanding } from "../src/intent";
 
 const src = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
+const count = (text: string, needle: string) =>
+  text.split(needle).length - 1;
 
 const offer = (over: Partial<OfferRow> = {}): OfferRow => ({
   id: "o1", tier: "premium", duration_days: 30, price_idr: 100000,
@@ -42,8 +46,8 @@ const decide = (over: Partial<Parameters<typeof checkoutDecision>[0]> = {}) =>
 
 describe("one price+period formatter (Plans/checkout/join-bar)", () => {
   test("monthly /month, annual /year, lifetime no suffix", () => {
-    expect(priceWithPeriod(100000, 30)).toContain("/month");
-    expect(priceWithPeriod(1000000, 365)).toContain("/year");
+    expect(priceWithPeriod(100000, 30).endsWith("/month")).toBe(true);
+    expect(priceWithPeriod(1000000, 365).endsWith("/year")).toBe(true);
     expect(priceWithPeriod(5000000, null)).not.toContain("/");
     expect(priceWithPeriod(100000, 30)).toBe(`${priceWithPeriod(100000, null)}/month`);
   });
@@ -60,10 +64,13 @@ describe("one price+period formatter (Plans/checkout/join-bar)", () => {
   test("Plans and checkout render priceWithPeriod, never bare price", () => {
     const plans = src("src/pages/community/[slug]/plans.astro");
     const checkout = src("src/pages/community/[slug]/checkout.astro");
-    expect(plans).toContain("priceWithPeriod(o.price_idr, o.duration_days)");
+    expect(count(plans, "priceWithPeriod(o.price_idr, o.duration_days)"))
+      .toBeGreaterThanOrEqual(1);
     expect(plans).not.toContain("toggle already says the period");
-    expect(checkout).toContain("priceWithPeriod(confirmOffer.price_idr, confirmOffer.duration_days)");
-    expect(src("plugins/community/src/rules.ts")).toContain("return priceWithPeriod(cheapest.price_idr");
+    expect(count(checkout, "priceWithPeriod(confirmOffer.price_idr, confirmOffer.duration_days)"))
+      .toBeGreaterThanOrEqual(1);
+    expect(count(src("plugins/community/src/rules.ts"),
+      "return priceWithPeriod(cheapest.price_idr")).toBe(1);
   });
 });
 
@@ -77,27 +84,27 @@ describe("server preview owns the confirm decision", () => {
   });
   test("downgrade, scheduled plan and material credit confirm", () => {
     expect(decide({ preview: preview(plan({ tier: "vip" }),
-      { action: "downgrade-scheduled", pending_tier: "premium" }) }).reasons).toContain("downgrade");
+      { action: "downgrade-scheduled", pending_tier: "premium" }) }).reasons.includes("downgrade")).toBe(true);
     expect(decide({ preview: preview(plan({
       tier: "vip", expires_at: "2027-01-01T00:00:00.000Z",
       pending_tier: "premium", pending_duration_days: 30,
       pending_starts_at: "2027-01-01T00:00:00.000Z", pending_price_idr: 100000,
-    })) }).reasons).toContain("scheduled-plan");
+    })) }).reasons.includes("scheduled-plan")).toBe(true);
     expect(decide({ slot: "vip", offer: offer({ tier: "vip" }),
       preview: preview(plan({ tier: "premium" }),
-        { credit_days: MATERIAL_CREDIT_DAYS, remaining_days: 90 }) }).reasons).toContain("material-credit");
+        { credit_days: MATERIAL_CREDIT_DAYS, remaining_days: 90 }) }).reasons.includes("material-credit")).toBe(true);
     // Losing a month or more in conversion is material too.
     expect(decide({ slot: "vip", offer: offer({ tier: "vip" }),
       preview: preview(plan({ tier: "premium" }),
-        { credit_days: 10, remaining_days: 10 + MATERIAL_CREDIT_DAYS }) }).reasons).toContain("material-credit");
+        { credit_days: 10, remaining_days: 10 + MATERIAL_CREDIT_DAYS }) }).reasons.includes("material-credit")).toBe(true);
   });
   test("retired, no price, rejected preview and noop confirm", () => {
-    expect(decide({ retired: true }).reasons).toContain("retired");
-    expect(decide({ offer: null }).reasons).toContain("no-price");
-    expect(decide({ offer: offer({ price_idr: 0 }) }).reasons).toContain("no-price");
-    expect(decide({ preview: { error: "blocked" } }).reasons).toContain("preview-rejected");
-    expect(decide({ preview: preview(plan({ tier: "premium" }), { action: "noop" }) }).reasons)
-      .toContain("already-active");
+    expect(decide({ retired: true }).reasons.includes("retired")).toBe(true);
+    expect(decide({ offer: null }).reasons.includes("no-price")).toBe(true);
+    expect(decide({ offer: offer({ price_idr: 0 }) }).reasons.includes("no-price")).toBe(true);
+    expect(decide({ preview: { error: "blocked" } }).reasons.includes("preview-rejected")).toBe(true);
+    expect(decide({ preview: preview(plan({ tier: "premium" }), { action: "noop" }) })
+      .reasons.includes("already-active")).toBe(true);
   });
   test("default period: monthly, then annual, then lifetime", () => {
     const offers = [
@@ -121,23 +128,25 @@ describe("tier-known entries skip Plans; generic entries choose there", () => {
       "src/pages/community/[slug]/classroom/[course].astro",
     ]) {
       const s = src(p);
-      expect(s).toContain('checkoutPath("premium")');
-      expect(s).toContain('checkoutPath("vip")');
+      expect(count(s, 'checkoutPath("premium")')).toBeGreaterThanOrEqual(1);
+      expect(count(s, 'checkoutPath("vip")')).toBeGreaterThanOrEqual(1);
       expect(s).not.toContain('label: "Upgrade to Premium", href: `${COMMUNITY_PATH}/plans`');
     }
     const post = src("src/components/community/PostModal.astro");
-    expect(post).toContain("checkoutPath(gateResult.denyReason");
+    expect(count(post, "checkoutPath(gateResult.denyReason")).toBe(1);
     // Pola A: header Upgrade is the one tier-known door — Premium
     // heading to VIP goes straight to VIP checkout; Profile
     // carries no second Upgrade/checkout copy.
-    expect(src("src/layouts/CommunityLayout.astro")).toContain(
-      'viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip")');
+    expect(count(src("src/layouts/CommunityLayout.astro"),
+      'viewerTier === "premium" && upgradeTarget === "vip" ? checkoutPath("vip")'))
+      .toBe(1);
     const profile = src("src/pages/community/[slug]/profile.astro");
     expect(profile).not.toContain('checkoutPath("vip")');
     expect(profile).not.toContain(">Upgrade</a>");
     expect(profile).not.toContain("Upgrade to VIP");
     // Generic choice stays on Plans (rail UPGRADE, composer upgrade).
-    expect(src("src/layouts/CommunityLayout.astro")).toContain("`${base}/plans`");
+    expect(count(src("src/layouts/CommunityLayout.astro"), "`${base}/plans`"))
+      .toBeGreaterThanOrEqual(1);
     // Generic gate CTA contract: destination is Plans, label means
     // upgrade — the exact sentence is free to change.
     const gateCta = src("src/pages/community/[slug]/index.astro")
@@ -147,14 +156,17 @@ describe("tier-known entries skip Plans; generic entries choose there", () => {
   });
   test("Plans CTA direct-creates simple orders; checkout auto-creates only when direct", () => {
     const plans = src("src/pages/community/[slug]/plans.astro");
-    expect(plans).toContain("checkoutDecision({ slot: o.tier");
-    expect(plans).toContain('span?.dataset.offerDirect !== "1"');
-    expect(plans).toContain('action: "create-order"');
+    expect(count(plans, "checkoutDecision({ slot: o.tier")).toBe(1);
+    expect(count(plans, 'span?.dataset.offerDirect !== "1"')).toBe(1);
+    expect(count(plans, 'action: "create-order"')).toBeGreaterThanOrEqual(1);
     const checkout = src("src/pages/community/[slug]/checkout.astro");
-    expect(checkout).toContain("checkoutDecision({ slot: confirmTier");
-    expect(checkout).toContain('data-auto="1"');
-    expect(checkout).toContain('createBtn?.dataset.auto === "1"');
-    expect(checkout).toContain("defaultCheckoutOffer(offers, confirmTier)");
+    expect(count(checkout, "checkoutDecision({ slot: confirmTier")).toBe(1);
+    const autoAttrs = [...checkout.matchAll(/data-auto="([^"]*)"/g)]
+      .map((m) => m[1]);
+    expect(autoAttrs).toEqual(["1"]);
+    expect(count(checkout, 'createBtn?.dataset.auto === "1"')).toBe(1);
+    expect(count(checkout, "defaultCheckoutOffer(offers, confirmTier)"))
+      .toBe(1);
   });
   test("anon sign-in returns to the same checkout (plan + offer intact)", () => {
     expect(checkoutPath("premium")).toBe("/community/sdq/checkout?tier=premium");
@@ -165,10 +177,11 @@ describe("tier-known entries skip Plans; generic entries choose there", () => {
     expect(decideLanding({ role: 10, status: null, intent: { plan: "premium", offer: "o1" } }))
       .toBe("/community/sdq/checkout?tier=premium&offer=o1");
     const checkout = src("src/pages/community/[slug]/checkout.astro");
-    expect(checkout).toContain("sign-in?plan=${anonPlan}");
-    expect(checkout).toContain("&offer=${encodeURIComponent(anonOffer)}");
+    expect(count(checkout, "sign-in?plan=${anonPlan}")).toBe(1);
+    expect(count(checkout, "&offer=${encodeURIComponent(anonOffer)}")).toBe(1);
     // Anon locked paid post carries the tier into sign-in.
-    expect(src("src/components/community/PostModal.astro")).toContain("sign-in?plan=${gate.tier}");
+    expect(count(src("src/components/community/PostModal.astro"),
+      "sign-in?plan=${gate.tier}")).toBeGreaterThanOrEqual(1);
   });
   test("buyer chooses a method, never sees a gateway name", () => {
     for (const p of [
@@ -185,30 +198,37 @@ describe("Fase 3B honest plans + checkout summary", () => {
   const checkout = src("src/pages/community/[slug]/checkout.astro");
   test("Most popular follows member_count data, never a hardcoded slot", () => {
     expect(plans).not.toContain('tier.slot === "premium" && soldSlots.length > 1');
-    expect(plans).toContain("member_count");
-    expect(plans).toContain("tier.slot === popularSlot");
+    expect(count(plans, "member_count")).toBeGreaterThanOrEqual(1);
+    expect(count(plans, "tier.slot === popularSlot")).toBeGreaterThanOrEqual(1);
     // Tie or zero members = no badge.
-    expect(plans).toContain("winners.length === 1");
-    expect(plans).toContain("max <= 0");
+    expect(count(plans, "winners.length === 1")).toBe(1);
+    expect(count(plans, "max <= 0")).toBe(1);
   });
   test("Plans shows member count, method and Terms refund sentence", () => {
-    expect(plans).toContain("memberCount > 0");
-    expect(plans).toContain("in this community");
-    expect(plans).toContain("bank transfer at the exact checkout total, including the unique code");
-    expect(plans).toContain("Verified mistaken payments are refunded or credited.");
+    expect(count(plans, "memberCount > 0")).toBeGreaterThanOrEqual(1);
+    expect(count(plans, "in this community")).toBe(1);
+    expect(count(plans,
+      "bank transfer at the exact checkout total, including the unique code"))
+      .toBe(1);
+    // Business-contract sentence, same as Terms (Fase 3B decision).
+    expect(count(plans,
+      "Verified mistaken payments are refunded or credited.")).toBe(1);
   });
   test("checkout summary renders before order creation, direct and confirm", () => {
     expect(checkout.split("data-checkout-summary").length - 1).toBe(2);
-    expect(checkout).toContain("summaryRows");
-    expect(checkout).toContain("+ unique code — exact total on the next step");
-    expect(checkout).toContain('["Method", "Bank transfer"]');
-    expect(checkout).toContain("Verified mistaken payments are refunded or credited.");
-    expect(checkout).toContain("Credit included");
+    expect(count(checkout, "summaryRows")).toBeGreaterThanOrEqual(2);
+    expect(count(checkout,
+      "+ unique code — exact total on the next step")).toBe(1);
+    expect(count(checkout, '["Method", "Bank transfer"]')).toBe(1);
+    expect(count(checkout,
+      "Verified mistaken payments are refunded or credited.")).toBe(1);
+    expect(count(checkout, "Credit included")).toBe(1);
   });
   test("direct no-JS fallback: button not hidden, status starts empty", () => {
     expect(checkout).not.toContain('data-auto="1" hidden');
     expect(checkout).not.toContain('role="status">Creating order…</p>');
     // Failure re-enables the same visible button (Plans parity).
-    expect(checkout).toContain("createBtn.disabled = false");
+    expect(count(checkout, "createBtn.disabled = false"))
+      .toBeGreaterThanOrEqual(1);
   });
 });

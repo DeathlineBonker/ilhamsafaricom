@@ -57,10 +57,15 @@ interface Props {
   // seperti sign-in/join/pay/marketing/admin yang tidak pernah
   // memasang ClientRouter.
   router?: boolean;
+  // Fase 3E: checkout is a conversion surface even though it is not
+  // a tab; the page declares its analytics zone explicitly instead
+  // of inheriting "member", which starved its browser conversion.
+  analyticsZone?: string;
+  analyticsSurface?: string;
 }
 // memberCount prop accepted for callers; rail count reads
 // railInfo.members (one definition, Batch D), never the prop.
-const { title, community, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true } = Astro.props;
+const { title, community, isMember: isMemberProp, role = 0, activeTab = "community", rail = true, indexable, description, jsonLd, image, hideRailMobile = false, focus = false, gateCtx, viewerStatus: viewerStatusProp, viewerIsOwner, viewerBundle: viewerBundleProp, router = true, analyticsZone: analyticsZoneProp, analyticsSurface: analyticsSurfaceProp } = Astro.props;
 // Entitlement: private community meta never carries page content (post body,
 // course copy) into OG/description, even for a signed-in member view.
 // Better Auth cutover: shell identity is the resolved viewer
@@ -223,7 +228,7 @@ const notice = NOTICES[Astro.url.searchParams.get("notice") ?? ""] ?? "";
 const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
 ---
 
-<Base analyticsZone={activeTab === "manage" ? "staff" : activeTab === "plans" ? "conversion" : isMember ? "member" : "public"} analyticsSurface={activeTab === "community" || activeTab === "none" ? "community" : activeTab} analyticsViewerGroup={isMember ? viewerTier : "visitor"} title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url, Astro.url.origin) || null} favicon="community" robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
+<Base analyticsZone={analyticsZoneProp ?? (activeTab === "manage" ? "staff" : activeTab === "plans" ? "conversion" : isMember ? "member" : "public")} analyticsSurface={analyticsSurfaceProp ?? (activeTab === "community" || activeTab === "none" ? "community" : activeTab)} analyticsViewerGroup={isMember ? viewerTier : "visitor"} title={isPrivate ? community.name : title === community.name ? title : `${title} | ${community.name}`} description={isPrivate ? "Private community" : description ?? community.tagline ?? community.description} image={absoluteSeoUrl(image || community.cover_url, Astro.url.origin) || null} favicon="community" robots={robotsFor(community.visibility, effectiveIndexable, Astro.url.hostname)} jsonLd={isPrivate ? null : jsonLd} chrome={false} cacheHints={false} clientRouter={router}>
   <style is:global id="cm-sheet-css" set:html={DIALOG_SHEET_CSS}></style>
   <section class:list={["cm", { "cm--focus": focus, "cm--join-bar": showJoinBar }]} style={brandStyleVars(community.accent_color)} data-tab={activeTab} data-viewer-name={shellUser?.name ?? undefined} data-editor-account={personId ?? "anon"} data-community-base={base}>
     {!focus && (

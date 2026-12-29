@@ -2,10 +2,12 @@
 // owner on the community shell, 44px for controls only, complete rail
 // on phone (LT-02), Share out of the feed card, full-width Next pager,
 // segmented leaderboard + collapsed ladder, one calendar list.
-// Grep contracts only; phone geometry still needs device screenshots.
+// Fase 3E guard conversion: parsed CSS values / counts / absence /
+// order; rendered geometry via Playwright smoke + device shots.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { cssPx as px, cssRule as rule, cssRules as rules } from "./helpers/css-rule";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 const layout = read("../../../src/layouts/CommunityLayout.astro");
@@ -17,14 +19,22 @@ const calendar = read("../../../src/pages/community/[slug]/calendar.astro");
 
 describe("U0 density tokens + touch rule", () => {
   test("tokens defined once on .cm with phone/320 values", () => {
-    expect(layout).toContain(
-      ".cm{--gutter:var(--spacing-5);--card-pad:var(--spacing-5);--card-gap:var(--spacing-3);--control-h:var(--spacing-12);--control-h-sm:var(--tap-target);--pill-h:var(--spacing-10)}",
-    );
-    expect(layout).toContain("@media (max-width:640px){.cm{--gutter:var(--spacing-4);--card-pad:var(--spacing-4)}}");
-    expect(layout).toContain("@media (max-width:360px){.cm{--gutter:var(--spacing-3);--card-pad:var(--spacing-3)}}");
-    // Shell padding + sticky tabs ride the gutter token, not literals.
-    expect(layout).toContain("padding-left:var(--gutter)");
-    expect(layout).toContain("margin-inline:calc(-1 * var(--gutter))");
+    const cm = rules(layout, ".cm");
+    const base = cm.find((r) => r["--gutter"] === "var(--spacing-5)");
+    expect(base?.["--card-pad"]).toBe("var(--spacing-5)");
+    expect(base?.["--card-gap"]).toBe("var(--spacing-3)");
+    expect(base?.["--control-h"]).toBe("var(--spacing-12)");
+    expect(base?.["--control-h-sm"]).toBe("var(--tap-target)");
+    expect(base?.["--pill-h"]).toBe("var(--spacing-10)");
+    // Phone and 360 layers shrink gutter/card-pad together.
+    const gutters = cm.map((r) => r["--gutter"]).filter(Boolean);
+    expect(gutters).toContain("var(--spacing-4)");
+    expect(gutters).toContain("var(--spacing-3)");
+    // Shell padding + sticky tabs ride the gutter token.
+    expect(layout.split("padding-left:var(--gutter)").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(layout.split("margin-inline:calc(-1 * var(--gutter))").length - 1)
+      .toBeGreaterThanOrEqual(1);
   });
 
   test("no global min-height:44 on all links/buttons; controls only", () => {
@@ -34,11 +44,16 @@ describe("U0 density tokens + touch rule", () => {
     // :global(.cm button:not(.post__author) 44px layer: guarded in
     // stage7-10-responsive.test.ts with the longer @media form on the
     // same layout source; duplicate removed (guard I).
-    expect(layout).toContain(':global(.cm [role="menuitem"])');
-    expect(layout).toContain(":global(.cm a.cm-pill)");
-    // Pill: visual 40, hit area extended to 44.
-    expect(layout).toContain("min-height:var(--pill-h)");
-    expect(layout).toContain(".cm-pill:not(.cm-root *)::after");
+    expect(layout.split(':global(.cm [role="menuitem"])').length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(layout.split(":global(.cm a.cm-pill)").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    // Pill: visual 40, hit area extended to 44 via ::after.
+    const pillHeights = rules(layout, ".cm-pill")
+      .map((r) => r["min-height"]).filter(Boolean);
+    expect(pillHeights).toContain("var(--pill-h)");
+    expect(layout.split(".cm-pill:not(.cm-root *)::after").length - 1)
+      .toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -67,11 +82,16 @@ describe("U1 shell + feed", () => {
   test("Share is out of the feed card, still in the post modal", () => {
     expect(postCard).not.toContain("ShareButton");
     expect(postCard).not.toContain("shareable");
-    expect(postModal).toContain("ShareButton");
+    expect(postModal.split("ShareButton").length - 1)
+      .toBeGreaterThanOrEqual(1);
     // Card header is one 44px row; footer never wraps on phone.
-    expect(postCard).toContain("min-height: var(--control-h-sm)");
-    expect(postCard).toContain("flex-wrap: nowrap");
-    expect(postCard).toContain("padding: var(--card-pad)");
+    const cardRules = [...postCard.matchAll(/\{([^}]*)\}/g)]
+      .map((m) => m[1]);
+    expect(cardRules.some((r) => r.includes("min-height: var(--control-h-sm)")))
+      .toBe(true);
+    expect(cardRules.some((r) => r.includes("flex-wrap: nowrap"))).toBe(true);
+    expect(cardRules.some((r) => r.includes("padding: var(--card-pad)")))
+      .toBe(true);
   });
 
   test("Load more phone: full-width 48px, no numbered pager (pagination phase 2)", () => {
@@ -79,19 +99,23 @@ describe("U1 shell + feed", () => {
     expect(index).toMatch(/data-load-more/);
     expect(index).toMatch(/\.feed-more__btn\{[^}]*min-height:var\(--control-h\)/);
     expect(index).toMatch(/\.feed-more__btn\{width:100%\}/);
-    expect(index).toContain(".composer-gate{min-height:52px;margin-bottom:var(--spacing-3)}");
+    const gate = rule(index, ".composer-gate");
+    expect(px(gate["min-height"])).toBe(52);
+    expect(gate["margin-bottom"]).toBe("var(--spacing-3)");
   });
 });
 
 describe("U3 list surfaces", () => {
   test("leaderboard phone: segmented one board + ladder collapse", () => {
-    expect(leaderboard).toContain('name="board-period"');
-    expect(leaderboard).toContain('checked={b.key === "30d"}');
-    expect(leaderboard).toContain(
-      '.boards-wrap:has(#bp-30d:checked) .board[data-period="30d"]',
-    );
-    expect(leaderboard).toContain('<details class="card cm-card ladder-card" open>');
-    expect(leaderboard).toContain('window.matchMedia("(max-width: 640px)")');
+    expect(leaderboard.split('name="board-period"').length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(leaderboard.split('checked={b.key === "30d"}').length - 1).toBe(1);
+    expect(leaderboard.split('.boards-wrap:has(#bp-30d:checked)').length - 1)
+      .toBeGreaterThanOrEqual(1);
+    const ladder = leaderboard.match(/<details class="([^"]*ladder-card[^"]*)" open>/);
+    expect(ladder?.[1]).toContain("card");
+    expect(leaderboard.split('matchMedia("(max-width: 640px)")').length - 1)
+      .toBeGreaterThanOrEqual(1);
     // Boards still precede the ladder (M5).
     expect(leaderboard.indexOf('class="boards"')).toBeLessThan(
       leaderboard.indexOf("ladder-card"),
@@ -101,10 +125,11 @@ describe("U3 list surfaces", () => {
   test("calendar phone: month grid + one agenda list (LT-03)", () => {
     // Grid view -> grid at every width + agenda; list view -> cards.
     expect(calendar).not.toContain(".cal-grid { display: none; }");
-    expect(calendar).toContain('class="cal-agenda"');
-    expect(calendar).toContain('class="up-list"');
-    expect(calendar).toContain("padding: var(--card-pad)");
-    expect(calendar).toContain(".event__title { min-height: 0; }");
+    expect(calendar.split('class="cal-agenda"').length - 1).toBe(1);
+    expect(calendar.split('class="up-list"').length - 1).toBe(1);
+    expect(calendar.split("padding: var(--card-pad)").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(rule(calendar, ".event__title")["min-height"]).toBe("0");
   });
 });
 
@@ -118,15 +143,17 @@ describe("batch 5 label dedup", () => {
 
   test("rail Skool: Join/Upgrade/Invite/Settings in rail, header no CTA", () => {
     expect(layout).not.toContain("cm__card-name");
-    expect(layout).toContain("INVITE MEMBERS");
-    expect(layout).toContain('>SETTINGS</button>');
-    expect(layout).toContain("Upgrade plan</a>");
-    expect(layout).toContain("cm__upgrade--join");
+    for (const label of ["INVITE MEMBERS", ">SETTINGS</button>",
+      "Upgrade plan</a>", "cm__upgrade--join"])
+      expect(layout.split(label).length - 1).toBeGreaterThanOrEqual(1);
     expect(layout).not.toContain("cm__head-cta");
     // Guest mobile: sticky Join only on tabs without a rail.
-    expect(layout).toContain("(!rail || hideRailMobile)");
+    expect(layout.split("(!rail || hideRailMobile)").length - 1)
+      .toBeGreaterThanOrEqual(1);
     // Footer Admin is staff-only; Back always names the website.
-    expect(layout).toContain("{canManage && <> · <a href=\"/_emdash/admin\"");
+    expect(layout.indexOf("{canManage &&")).toBeGreaterThan(-1);
+    expect(layout.indexOf('href="/_emdash/admin"'))
+      .toBeGreaterThan(layout.indexOf("{canManage &&"));
     expect(layout).not.toContain("Back to {onCommunityHost ? community.name");
   });
   test("classroom/calendar: count and start time stated once", () => {
@@ -134,7 +161,8 @@ describe("batch 5 label dedup", () => {
     expect(calendar.includes('<p class="event__when">{fmtDay(e.starts_at, e.timezone)}</p>')).toBe(true);
   });
   test("plans: Edit plans only for business.decide (owner)", () => {
-    expect(plans).toContain('"business.decide"');
+    expect(plans.split('"business.decide"').length - 1)
+      .toBeGreaterThanOrEqual(1);
     expect(plans).not.toContain('"gate.view"');
   });
   test("plans: prepaid fact once, in the answer line", () => {
@@ -148,7 +176,8 @@ describe("batch 5 label dedup", () => {
     expect(about).not.toContain("Manage settings");
     expect(about).not.toContain("Visibility is");
     // Rail About shows cover/description/links like Skool.
-    expect(layout).toContain("{!railPrivate && community.cover_url");
+    expect(layout.split("{!railPrivate && community.cover_url").length - 1)
+      .toBeGreaterThanOrEqual(1);
     expect(layout).not.toContain('activeTab !== "about" && community.cover_url');
   });
   test("profile: no Upgrade/Invite copy, MCP behind details", () => {

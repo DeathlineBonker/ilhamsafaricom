@@ -5,8 +5,8 @@
 // fully off: no script, no banner, no analytics cookie.
 export const PLUGIN_ID = "analytics";
 export const PLUGIN_VERSION = "0.1.0";
-export const CONSENT_VERSION = "2026-12-25.1";
-export const PRIVACY_VERSION = "2026-12-25.1";
+export const CONSENT_VERSION = "2026-12-29.1";
+export const PRIVACY_VERSION = "2026-12-29.1";
 export const CONSENT_COOKIE = "sdq_consent";
 export const ATTRIBUTION_COOKIE = "sdq_attribution";
 export const ZONES = ["public", "conversion", "member", "staff", "auth", "pay"] as const;

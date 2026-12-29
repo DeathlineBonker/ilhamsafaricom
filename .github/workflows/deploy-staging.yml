@@ -10,7 +10,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Fase 3E smoke: Playwright + axe against a local preview (empty
+  # auto-seeded DB, simulated staging bindings). Separate job, no
+  # environment, no secrets, never in the production workflow.
+  # Staging deploy waits for it: render proof before deploy, not
+  # Henry as visual tester after.
+  smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Smoke + axe (local preview)
+        run: npm run smoke
+      - name: Upload smoke traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-results
+          path: test-results/
+          if-no-files-found: ignore
+
   deploy:
+    needs: smoke
     # No repository-name guard: any copy of this codebase deploys.
     # The gate is the GitHub Environment below being filled — the
     # validate step fails red before deploy when it is not
@@ -77,12 +106,11 @@ jobs:
           if [ -n "$BETTER_AUTH_SECRET" ] && [ "${#BETTER_AUTH_SECRET}" -lt 32 ]; then echo "missing required secret: BETTER_AUTH_SECRET (>=32 chars)"; missing=1; fi
           exit $missing
 
-      # guard-standard-i ceiling debt is pre-existing (1163 > 1088,
-      # Kontrak I): excluded BY NAME here so the gate is honest, not
-      # continue-on-error. Remove the exclusion when the count is
-      # converted down to the ceiling; the guard still runs locally.
+      # Fase 3E: guard-standard-i runs with the suite, no exclusion.
+      # Positive source-locking converted 1,141 -> 926 actual,
+      # ceiling ratcheted 948 -> 926; ceiling never raised.
       - name: Test suite
-        run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
+        run: bun test plugins/
 
       - name: Typecheck + build
         run: |
@@ -235,7 +263,7 @@ jobs:
           done
           exit $missing
       - name: Test suite
-        run: bun test plugins/ --path-ignore-patterns '**/guard-standard-i.test.ts'
+        run: bun test plugins/
       - name: Typecheck + build (personal)
         run: |
           npm run typecheck

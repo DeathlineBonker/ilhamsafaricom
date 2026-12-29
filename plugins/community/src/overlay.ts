@@ -435,8 +435,17 @@ function installMenus(): void {
     e.preventDefault();
     openState(state);
     const items = menuItems(state.menu);
-    (key === "ArrowDown" ? items[0] : items[items.length - 1])
-      ?.focus({ preventScroll: true });
+    const focusTarget = key === "ArrowDown"
+      ? items[0] : items[items.length - 1];
+    focusTarget?.focus({ preventScroll: true });
+    // Fase 3E smoke found focus staying on the trigger when the
+    // popover had just entered the top layer; re-focus next frame
+    // if the first attempt did not land (menu still open).
+    if (typeof requestAnimationFrame === "function")
+      requestAnimationFrame(() => {
+      if (state.open && document.activeElement !== focusTarget)
+        focusTarget?.focus({ preventScroll: true });
+      });
   });
   // Native popover toggle (capture: toggle does not bubble).
   document.addEventListener("toggle", (e) => {

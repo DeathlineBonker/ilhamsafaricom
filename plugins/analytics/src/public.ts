@@ -3,7 +3,7 @@
 // (consent-gated at enqueue AND at send). Payment facts arrive via
 // the sink; analytics never reads payment tables.
 import { registerPaymentFactSink, type PaymentFact } from "../../payment/src/public";
-import { normalizeConsent, providerConsentGranted, type ConsentChoice } from "./consent";
+import { currentConsent, normalizeConsent, providerConsentGranted, type ConsentChoice } from "./consent";
 import type { Zone } from "./constants";
 import { activeProviders, adapterById } from "./providers";
 import {
@@ -11,9 +11,9 @@ import {
   writeSettings, type PublicConfig,
 } from "./settings";
 import {
-  aggregateReport, analyticsDeps, enqueueEvent, latestConsent,
-  markDelivered, markFailed, outboxHealth, pendingOutbox,
-  recordConsent, rollupEvent, saveAttribution,
+  aggregateReport, analyticsDeps, discardOutboxRow, enqueueEvent,
+  latestConsent, markDelivered, markFailed, outboxHealth,
+  pendingOutbox, recordConsent, rollupEvent, saveAttribution,
 } from "./store";
 import {
   factToEvent, isSurface, scrubUrl, thirdPartyAllowed,
@@ -30,18 +30,62 @@ const environment = (hostname?: string) =>
   analyticsDeps().environment ??
   (hostname && !isProductionHost(hostname) ? "staging" : "production");
 
+/** Beacon viewer group is an enum, never free text from the wire. */
+export const VIEWER_GROUPS = [
+  "visitor", "standard", "premium", "vip", "staff",
+] as const;
+export function sanitizeViewerGroup(v: unknown): string {
+  return typeof v === "string" &&
+    (VIEWER_GROUPS as readonly string[]).includes(v) ? v : "";
+}
+/** Attribution is an allowlist with caps: campaign ids only, each
+ *  value bounded, landing path scrubbed, total size bounded. Any
+ *  other key a client sends is dropped, never stored or forwarded. */
+export const ATTRIBUTION_FIELDS = [
+  "utm_source", "utm_medium", "utm_campaign", "utm_term",
+  "utm_content", "gclid", "fbclid", "ttclid", "landing_path",
+] as const;
+export function sanitizeAttribution(
+  input: unknown,
+): Record<string, string> | null {
+  if (!input || typeof input !== "object") return null;
+  const o = input as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const k of ATTRIBUTION_FIELDS) {
+    const v = o[k];
+    if (typeof v !== "string" || !v) continue;
+    out[k] = k === "landing_path"
+      ? scrubUrl(v) : v.slice(0, 500);
+  }
+  // Total cap: drop longest fields until the snapshot fits.
+  while (JSON.stringify(out).length > 2000) {
+    const longest = Object.keys(out).sort(
+      (a, b) => out[b].length - out[a].length)[0];
+    if (!longest) break;
+    delete out[longest];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /** Record one canonical event: first-party rollup always; provider
  *  distribution only third-party zones + consent + active provider. */
 export async function recordEvent(
   event: CanonicalEvent, opts: { hostname?: string; viewerGroup?: string } = {},
 ): Promise<{ queued: number }> {
   const env = environment(opts.hostname);
-  await rollupEvent(event, env, opts.viewerGroup ?? "");
+  const clean: CanonicalEvent = {
+    ...event, attribution: sanitizeAttribution(event.attribution),
+  };
+  await rollupEvent(clean, env, sanitizeViewerGroup(opts.viewerGroup));
   if (!thirdPartyAllowed(event.zone)) return { queued: 0 };
   const settings = await readSettings();
+  // Browser-only providers (GTM, Google Ads) are never queued: the
+  // browser copy is the send, and a queued row could only ever be
+  // marked delivered without anything leaving the server.
   const providers = activeProviders(settings, env === "production")
+    .filter((p) => !adapterById(p)?.clientOnly)
     .filter((p) => providerConsentGranted(p, normalizeConsent(event.consent)));
-  return { queued: await enqueueEvent(event, providers) };
+  return { queued: await enqueueEvent(clean, providers) };
 }
 
 /** Payment fact sink: money truth in, canonical event out. */
@@ -70,8 +114,10 @@ export async function recordRegistration(opts: {
     externalId: opts.userId, attribution: opts.attribution ?? null,
     consent: opts.consent, url: "/community",
   }, { hostname: opts.hostname });
-  if (opts.userId && opts.attribution)
-    await saveAttribution(opts.userId, opts.attribution).catch(() => {});
+  if (opts.userId && opts.attribution) {
+    const clean = sanitizeAttribution(opts.attribution);
+    if (clean) await saveAttribution(opts.userId, clean).catch(() => {});
+  }
 }
 export async function recordLead(opts: {
   eventId: string; email?: string;
@@ -98,19 +144,26 @@ export async function dispatchOutbox(limit = 50): Promise<{
   for (const row of rows) {
     const adapter = adapterById(row.provider);
     let event: CanonicalEvent;
-    try { event = JSON.parse(row.payload); } catch { skipped++; continue; }
-    if (!adapter || !providerConsentGranted(
+    try { event = JSON.parse(row.payload); }
+    catch {
+      await discardOutboxRow(row.event_id, row.provider);
+      skipped++; continue;
+    }
+    if (!adapter || adapter.clientOnly || !providerConsentGranted(
       row.provider, normalizeConsent(event.consent))) {
-      // Consent withdrawn after enqueue: discard, never send.
-      await markDelivered(row.event_id, row.provider);
+      // Consent withdrawn, unknown provider, or a legacy browser-only
+      // row: discard, never send, and never count as delivered.
+      await discardOutboxRow(row.event_id, row.provider);
       skipped++;
       continue;
     }
     try {
       const built = await adapter.build(event, settings);
       if (!built || built.url.startsWith("client://")) {
-        await markDelivered(row.event_id, row.provider);
-        delivered++;
+        // No honest server event for this kind/provider: discard
+        // without claiming a delivery that never happened.
+        await discardOutboxRow(row.event_id, row.provider);
+        skipped++;
         continue;
       }
       const res = await fetchFn(built.url, {
@@ -148,9 +201,10 @@ export async function handleCollect(
         surface: isSurface(input.surface) ? input.surface : "site",
         locale: input.locale,
       });
-      if (choice.marketing && input.attribution &&
-          typeof input.attribution === "object")
-        await saveAttribution(subject, input.attribution).catch(() => {});
+      if (choice.marketing) {
+        const clean = sanitizeAttribution(input.attribution);
+        if (clean) await saveAttribution(subject, clean).catch(() => {});
+      }
     }
     return { ok: true };
   }
@@ -162,7 +216,7 @@ export async function handleCollect(
     eventId: `surface:${surface}:${zone}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
     kind, occurredAt: new Date().toISOString(), zone, surface,
     url: scrubUrl(`/${surface}`),
-  }, { hostname, viewerGroup: String(input.viewerGroup ?? "").slice(0, 20) });
+  }, { hostname, viewerGroup: sanitizeViewerGroup(input.viewerGroup) });
   return { ok: true };
 }
 
@@ -224,19 +278,25 @@ export async function analyticsTestEvent() {
 }
 
 /** Attribution + consent snapshot from first-party cookies.
- *  Attribution cookie exists only after marketing consent. */
-export function attributionFromCookies(cookieHeader: string | null) {
-  const parse = (name: string) => {
+ *  Attribution cookie exists only after marketing consent; fields
+ *  are allowlisted/capped here too, and a stale-version consent
+ *  cookie counts as no consent until the visitor chooses again. */
+export function attributionFromCookies(
+  cookieHeader: string | null,
+): (Partial<Record<(typeof ATTRIBUTION_FIELDS)[number], string>> &
+    { consent: ConsentChoice | null }) | null {
+  const raw = (name: string) => {
     const m = (cookieHeader ?? "").match(
       new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
     if (!m) return null;
-    try { return JSON.parse(decodeURIComponent(m[1])); } catch { return null; }
+    try { return decodeURIComponent(m[1]); } catch { return null; }
   };
-  const consent = parse("sdq_consent");
-  const attribution = parse("sdq_attribution");
-  if (!consent && !attribution) return null;
-  return {
-    ...(attribution && typeof attribution === "object" ? attribution : {}),
-    consent: consent ?? null,
-  };
+  const consent = currentConsent(raw("sdq_consent"));
+  let attribution: unknown = null;
+  try { attribution = JSON.parse(raw("sdq_attribution") ?? "null"); }
+  catch { attribution = null; }
+  const clean = consent?.marketing
+    ? sanitizeAttribution(attribution) : null;
+  if (!consent && !clean) return null;
+  return { ...(clean ?? {}), consent: consent ?? null };
 }

@@ -239,25 +239,34 @@ function FunnelCard() {
   }, []);
   if (!report) return unavailable ? null : null;
   const f = report.funnel ?? {};
-  const rows: [string, number][] = [
-    ["Surface views", f.surface_view ?? 0],
-    ["Plan views", f.view_content ?? 0],
-    ["CTA clicks", f.cta_click ?? 0],
-    ["Registrations", f.complete_registration ?? 0],
-    ["Orders created", f.initiate_checkout ?? 0],
-    ["Purchases", f.purchase ?? 0],
-    ["Refunds", f.refund ?? 0],
+  // Fase 3E: a kind under the small-group floor is suppressed
+  // server-side; show "<5", never a fake 0. Net revenue is null
+  // while purchase/refund value is suppressed.
+  const suppressed = new Set<string>(report.suppressed ?? []);
+  const cell = (kind: string): string =>
+    suppressed.has(kind) ? "<5" : formatNumber(f[kind] ?? 0);
+  const rows: [string, string][] = [
+    ["Surface views", cell("surface_view")],
+    ["Plan views", cell("view_content")],
+    ["CTA clicks", cell("cta_click")],
+    ["Registrations", cell("complete_registration")],
+    ["Orders created", cell("initiate_checkout")],
+    ["Purchases", cell("purchase")],
+    ["Refunds", cell("refund")],
   ];
   return (
     <Card>
       <SectionHeader title="Funnel (30 days, first-party)" />
       <p className={mutedClass}>
         Aggregate counts only — no member content, no per-person rows.
-        Net revenue Rp{formatNumber(report.netRevenueIdr ?? 0)}.
+        Groups under 5 are suppressed. Net revenue{" "}
+        {report.netRevenue == null
+          ? "suppressed (small group)"
+          : `Rp${formatNumber(report.netRevenue)}`}.
       </p>
       {rows.map(([label, n]) => (
         <Row key={label} title={label}
-          actions={<strong>{formatNumber(n)}</strong>} />
+          actions={<strong>{n}</strong>} />
       ))}
     </Card>
   );

@@ -81,7 +81,10 @@ export async function recordConsent(
   // Revoke = queued, unsent distribution for denied categories dies now.
   const denied: string[] = [];
   if (!choice.analytics) denied.push("ga4");
-  if (!choice.marketing) denied.push("meta", "tiktok", "googleAds", "gtm");
+  if (!choice.marketing) denied.push("meta", "tiktok", "googleAds");
+  // GTM serves analytics or marketing: queued rows die only when
+  // both are denied (legacy rows; new GTM events are browser-only).
+  if (!choice.analytics && !choice.marketing) denied.push("gtm");
   if (denied.length) await discardQueued(denied);
 }
 export async function latestConsent(subject: string): Promise<ConsentChoice | null> {
@@ -118,6 +121,17 @@ export async function discardQueued(providers: string[]): Promise<void> {
     await db.prepare(
       "DELETE FROM analytics_outbox WHERE provider = ? AND delivered_at IS NULL",
     ).bind(p).run();
+}
+/** Remove one outbox row without claiming delivery: consent
+ *  withdrawn, browser-only provider, or a payload that can never
+ *  send. Delivered means a provider actually accepted it. */
+export async function discardOutboxRow(
+  eventId: string, provider: string,
+): Promise<void> {
+  const db = await getDb();
+  await db.prepare(
+    "DELETE FROM analytics_outbox WHERE event_id = ? AND provider = ?",
+  ).bind(eventId, provider).run();
 }
 export async function pendingOutbox(limit = 50): Promise<any[]> {
   const db = await getDb();
@@ -171,6 +185,7 @@ export async function rollupEvent(
   const db = await getDb();
   const day = event.occurredAt.slice(0, 10);
   const source = String(
+    (event.attribution as any)?.utm_source ??
     (event.attribution as any)?.utmSource ?? "").slice(0, 60);
   await db.prepare(
     `INSERT INTO analytics_rollup
@@ -190,25 +205,45 @@ export async function aggregateReport(days = 30): Promise<any> {
      FROM analytics_rollup WHERE day >= ? GROUP BY kind, source
      ORDER BY kind, count DESC`,
   ).bind(since).all().catch(() => ({ results: [] }));
-  const funnel: Record<string, number> = {};
+  const totals = new Map<string, { count: number; value: number }>();
   const bySource: any[] = [];
-  let purchaseValue = 0, refundValue = 0;
   for (const r of rows.results ?? []) {
-    funnel[r.kind] = (funnel[r.kind] ?? 0) + r.count;
-    if (r.kind === "purchase") purchaseValue += r.value ?? 0;
-    if (r.kind === "refund") refundValue += r.value ?? 0;
+    const t = totals.get(r.kind) ?? { count: 0, value: 0 };
+    t.count += r.count; t.value += r.value ?? 0;
+    totals.set(r.kind, t);
     // Small groups suppressed: never expose a cell under the floor.
     if (r.count >= SMALL_GROUP)
       bySource.push({ kind: r.kind, source: r.source || "(direct)", count: r.count });
   }
+  // Fase 3E: suppression covers the funnel and money too, as the
+  // privacy policy promises. A kind under the floor is named in
+  // `suppressed` with no count, and purchase/refund value (hence net
+  // revenue) is null until its own count reaches the floor — a
+  // value beside a suppressed count would identify the small group.
+  const funnel: Record<string, number> = {};
+  const suppressed: string[] = [];
+  for (const [kind, t] of totals) {
+    if (t.count >= SMALL_GROUP) funnel[kind] = t.count;
+    else suppressed.push(kind);
+  }
+  const valueOf = (kind: string) => {
+    const t = totals.get(kind);
+    return t && t.count >= SMALL_GROUP ? t.value : null;
+  };
+  const purchaseValue = valueOf("purchase");
+  const refundValue = valueOf("refund");
   const surfaces = await db.prepare(
     `SELECT surface, zone, SUM(count) AS count FROM analytics_rollup
      WHERE day >= ? GROUP BY surface, zone ORDER BY count DESC`,
   ).bind(since).all().catch(() => ({ results: [] }));
   return {
-    days, funnel, bySource,
+    days, funnel, suppressed, bySource,
     surfaces: (surfaces.results ?? []).filter((r: any) => r.count >= SMALL_GROUP),
-    netRevenue: purchaseValue - refundValue,
+    // Net is only honest when both sides are visible (or refunds
+    // truly absent); a suppressed refund makes net unknown, not 0.
+    netRevenue: purchaseValue === null ||
+        (totals.has("refund") && refundValue === null)
+      ? null : purchaseValue - (refundValue ?? 0),
     purchaseValue, refundValue,
     smallGroupFloor: SMALL_GROUP,
   };

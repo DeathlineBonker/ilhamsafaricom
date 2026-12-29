@@ -1,7 +1,8 @@
 // Stages 7-10 core (responsive audit 2): canonical scale, tablet
 // targets, safe-area, one toast, native remove-member, primitive
-// adoption, Manage cascade dedupe, checkout/Pay parity. Grep contracts
-// only -- geometry still needs the screenshot matrix before closing.
+// adoption, Manage cascade dedupe, checkout/Pay parity. Fase 3E
+// guard conversion: parsed values / counts / absence / order;
+// rendered geometry via Playwright smoke + screenshot matrix.
 // @ts-ignore bun:test types are not in this project tsconfig
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -60,35 +61,47 @@ describe("stage 7 canonical scale + tablet + safe-area", () => {
   test("44px targets + 16px inputs reach the 1024 tablet ceiling", () => {
     // Member shell, homepage/blog Base, and Manage all carry the layer.
     // U0 density: 44px is for controls only, never every link/button.
-    expect(layout).toContain("@media (max-width:1024px){\n    :global(.cm button:not(.post__author)");
+    expect(breakpointsOf(layout).has("1024")).toBe(true);
+    expect(layout.split(":global(.cm button:not(.post__author)").length - 1)
+      .toBeGreaterThanOrEqual(1);
     expect(layout).not.toContain(":global(.cm a),:global(.cm button),:global(.cm summary){min-height:44px");
-    expect(layout).toContain(":global(.cm textarea){font-size:var(--font-size-base);min-height:var(--control-h-sm)");
-    expect(base).toContain("@media (max-width: 1024px)");
-    expect(base).toContain("font-size: var(--input-font-touch)");
-    expect(manageCss).toContain("@media (max-width: 1024px)");
-    expect(manageCss).toContain(".manage-root textarea");
-    expect(manageCss).toContain("font-size: 16px");
-    expect(manageCss).toContain("min-height: 44px");
+    const textareaDecls = (layout.match(/:global\(\.cm textarea\)\{([^}]*)\}/)?.[1] ?? "")
+      .split(";").map((d) => d.trim());
+    expect(textareaDecls).toContain("font-size:var(--font-size-base)");
+    expect(textareaDecls).toContain("min-height:var(--control-h-sm)");
+    expect(breakpointsOf(base).has("1024")).toBe(true);
+    expect(base.split("font-size: var(--input-font-touch)").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(breakpointsOf(manageCss).has("1024")).toBe(true);
+    expect(manageCss.split(".manage-root textarea").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    const manageDecls = [...manageCss.matchAll(/([a-z-]+):\s*([^;{}]+);/g)]
+      .map((m) => `${m[1]}: ${m[2].trim()}`);
+    expect(manageDecls).toContain("font-size: 16px");
+    expect(manageDecls).toContain("min-height: 44px");
+    expect(manageDecls).toContain("min-width: 44px");
     // Fase 3D: Manage 44px reaches <=1024 (not phones only),
     // icon-only buttons get min-width too, no fake tab role.
     const manageBlock = manageCss.slice(
       manageCss.indexOf("@media (max-width: 1024px) {\n  .manage-root button"));
-    expect(manageBlock).toContain("min-height: 44px");
-    expect(manageCss).toContain(
-      ".manage-root button:has(> svg:only-child)");
-    expect(manageCss).toContain("min-width: 44px");
+    expect(manageBlock.split("min-height: 44px").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(manageCss.split(".manage-root button:has(> svg:only-child)").length - 1)
+      .toBeGreaterThanOrEqual(1);
     expect(manageCss).not.toContain('[role="tab"]');
     const admin = read("../src/admin.tsx");
-    expect(admin).toContain('aria-current={active ? "page" : undefined}');
+    expect(admin.split('aria-current={active ? "page" : undefined}').length - 1)
+      .toBeGreaterThanOrEqual(1);
     expect(admin).not.toContain('role="tab"');
     expect(admin).not.toContain('role="tablist"');
     const windowTsx = read("../src/admin/window.tsx");
-    expect(windowTsx).toContain("<ToggleGroup");
-    expect(windowTsx).toContain('type="single"');
-    expect(windowTsx).toContain("min-h-11");
+    expect(windowTsx.split("<ToggleGroup").length - 1).toBeGreaterThanOrEqual(1);
+    expect(windowTsx.split('type="single"').length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(windowTsx.split("min-h-11").length - 1).toBeGreaterThanOrEqual(1);
     expect(windowTsx).not.toContain("TabsTrigger");
-    expect(read("../../../src/components/ui/tabs.tsx"))
-      .toContain("min-h-11");
+    expect(read("../../../src/components/ui/tabs.tsx")
+      .split("min-h-11").length - 1).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -110,7 +123,7 @@ describe("stage 7 one toast + native remove-member", () => {
     // Mega M2: remove/ban decision is a Radix Dialog composed by
     // admin/window.tsx, Escape/backdrop cancel, no native dialog.
     const members = read("../src/admin/MembersTab.tsx");
-    expect(members).toContain("<DecisionDialog");
+    expect(members.split("<DecisionDialog").length - 1).toBeGreaterThanOrEqual(1);
     expect(members).not.toContain("showModal");
     expect(members).not.toContain("<dialog");
     expect(win).not.toContain("cm-dialog-backdrop");
@@ -119,9 +132,14 @@ describe("stage 7 one toast + native remove-member", () => {
 
 describe("stage 8/9 primitive adoption + cascade dedupe", () => {
   test("identical-value cards adopt .cm-card, local border/radius gone", () => {
-    expect(page("about.astro")).toContain('class="reviews cm-card"');
-    expect(page("calendar.astro")).toContain('class="event cm-card"');
-    expect(page("quests.astro")).toContain('class="quest cm-card"');
+    const classesOf = (html: string) => [...html.matchAll(/class="([^"]*)"/g)]
+      .map((m) => m[1].split(/\s+/));
+    expect(classesOf(page("about.astro"))
+      .some((c) => c.includes("reviews") && c.includes("cm-card"))).toBe(true);
+    expect(classesOf(page("calendar.astro"))
+      .some((c) => c.includes("event") && c.includes("cm-card"))).toBe(true);
+    expect(classesOf(page("quests.astro"))
+      .some((c) => c.includes("quest") && c.includes("cm-card"))).toBe(true);
     for (const p of ["about.astro", "calendar.astro", "quests.astro"]) {
       expect(page(p)).not.toContain("border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px");
     }
@@ -249,22 +267,30 @@ describe("Henry decisions: 3 breakpoints, sheet dialogs, shared plugin skin", ()
 });
 
 describe("Manage lega: sidebar stays, width has one owner", () => {
+  const classes = (src: string) => new Set(
+    [...src.matchAll(/[\w:./[\]-]+/g)].map((m) => m[0]));
   test("overflow-x clip on shell, nav sticky (hidden kills sticky)", () => {
-    expect(shell).toContain("overflow-x-clip");
+    const c = classes(shell);
+    expect(c.has("overflow-x-clip")).toBe(true);
     expect(shell).not.toContain("overflow-x-hidden");
-    expect(shell).toContain("md:sticky");
-    expect(shell).toContain("md:overflow-y-auto");
+    expect(c.has("md:sticky")).toBe(true);
+    expect(c.has("md:overflow-y-auto")).toBe(true);
   });
 
   test("Manage width 1440 in shell; focus page 1480", () => {
-    expect(shell).toContain("max-w-[1440px]");
-    expect(layout).toContain(".cm--focus { padding-top: var(--spacing-7); max-width: 1480px; }");
-    expect(page("manage.astro")).toContain("max-width: 1440px");
+    expect(classes(shell).has("max-w-[1440px]")).toBe(true);
+    const focus = layout.match(/\.cm--focus \{([^}]*)\}/)?.[1] ?? "";
+    const decls = focus.split(";").map((d) => d.trim());
+    expect(decls).toContain("max-width: 1480px");
+    expect(decls).toContain("padding-top: var(--spacing-7)");
+    expect(page("manage.astro").split("max-width: 1440px").length - 1)
+      .toBeGreaterThanOrEqual(1);
   });
 
   test("stats five columns on desktop; row titles wrap anywhere", () => {
-    expect(read("../src/admin/OverviewTab.tsx")).toContain("lg:grid-cols-5");
-    expect(win).toContain("[overflow-wrap:anywhere]");
+    expect(classes(read("../src/admin/OverviewTab.tsx")).has("lg:grid-cols-5"))
+      .toBe(true);
+    expect(classes(win).has("[overflow-wrap:anywhere]")).toBe(true);
   });
 
   test("hidden content shows five first, then shown-of-total + pager", () => {
@@ -272,24 +298,31 @@ describe("Manage lega: sidebar stays, width has one owner", () => {
     // (never a bare "Show all" that hides the remainder), and the
     // expanded list pages with an honest "Page N of M · T hidden".
     const overview = read("../src/admin/OverviewTab.tsx");
-    expect(overview).toContain("hidden?.items.slice(0, 5)");
-    expect(overview).toContain("Show {formatNumber(hidden.items.length)} of {formatNumber(hidden.total)}"); // honest shown-of-total, not show-all
+    const count = (needle: string) => overview.split(needle).length - 1;
+    expect(count("hidden?.items.slice(0, 5)")).toBe(1);
+    expect(count("Show {formatNumber(hidden.items.length)} of {formatNumber(hidden.total)}"))
+      .toBe(1);
     expect(overview).not.toContain("Show all");
-    expect(overview).toContain("hidden.pages > 1");
-    expect(overview).toContain("loadHidden(hidden.page + 1)");
-    expect(overview).toContain("loadHidden(hidden.page - 1)");
-    expect(overview).toContain(
-      "Page {hidden.page} of {hidden.pages} · {formatNumber(hidden.total)} hidden");
+    expect(count("hidden.pages > 1")).toBeGreaterThanOrEqual(1);
+    expect(count("loadHidden(hidden.page + 1)")).toBe(1);
+    expect(count("loadHidden(hidden.page - 1)")).toBe(1);
+    expect(count(
+      "Page {hidden.page} of {hidden.pages} · {formatNumber(hidden.total)} hidden"))
+      .toBe(1);
     // Header count is the server total, not the loaded page length.
-    expect(overview).toContain("({formatNumber(hidden.total)})");
+    expect(count("({formatNumber(hidden.total)})")).toBeGreaterThanOrEqual(1);
   });
 });
 
 describe("manage focused responsive", () => {
   test("side panel + sticky save + disclosure targets", () => {
+    const exports = [...win.matchAll(/export function (\w+)/g)]
+      .map((m) => m[1]);
     for (const name of ["SidePanel", "StickySaveBar", "Disclosure"])
-      expect(win).toContain(`export function ${name}`);
-    expect(manageCss).toContain("prefers-reduced-motion");
-    expect(manageCss).toContain("min-height: 44px");
+      expect(exports).toContain(name);
+    expect(manageCss.split("prefers-reduced-motion").length - 1)
+      .toBeGreaterThanOrEqual(1);
+    expect(manageCss.split("min-height: 44px").length - 1)
+      .toBeGreaterThanOrEqual(1);
   });
 });

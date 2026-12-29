@@ -22,10 +22,10 @@ export function d1Shim() {
   };
 }
 
-import { configureAnalyticsCore, latestConsent } from "../src/store";
+import { aggregateReport, configureAnalyticsCore, latestConsent } from "../src/store";
 import { recordEvent } from "../src/public";
 import { handleCollect } from "../src/public";
-import { consentModeSignals, normalizeConsent, DENIED } from "../src/consent";
+import { consentCookieValue, consentModeSignals, currentConsent, normalizeConsent, parseConsentCookie, providerConsentGranted, DENIED } from "../src/consent";
 import { readFileSync } from "node:fs";
 const src = (p: string) =>
   readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
@@ -98,5 +98,62 @@ describe("consent", () => {
       choice: { analytics: true, marketing: false, personalization: false },
       surface: "site" }, "dev.ilhamsafari.com");
     expect((await latestConsent("anon:off"))?.analytics).toBe(true);
+  });
+});
+
+describe("consent Fase 3E", () => {
+  test("GTM consent is analytics OR marketing, others stay categorical", () => {
+    const a = { necessary: true as const, analytics: true, marketing: false, personalization: false };
+    const m = { ...a, analytics: false, marketing: true };
+    expect(providerConsentGranted("gtm", a)).toBe(true);
+    expect(providerConsentGranted("gtm", m)).toBe(true);
+    expect(providerConsentGranted("gtm", DENIED)).toBe(false);
+    expect(providerConsentGranted("ga4", m)).toBe(false);
+    expect(providerConsentGranted("meta", a)).toBe(false);
+  });
+  test("cookie carries choice+version+at; stale or legacy re-asks", () => {
+    const now = Date.parse("2026-12-29T00:00:00Z");
+    const fresh = consentCookieValue(
+      { necessary: true, analytics: true, marketing: false, personalization: false },
+      "2026-12-29T00:00:00Z");
+    expect(parseConsentCookie(fresh)?.version).toBeTruthy();
+    expect(currentConsent(fresh, now)?.analytics).toBe(true);
+    // Legacy flat cookie: no version, never trusted forever.
+    expect(currentConsent(JSON.stringify(
+      { analytics: true, marketing: true }), now)).toBeNull();
+    // Old version re-asks even when young.
+    const old = JSON.stringify({ analytics: true, marketing: true,
+      version: "2000-01-01.1", at: "2026-12-29T00:00:00Z" });
+    expect(currentConsent(old, now)).toBeNull();
+    // Current version older than 12 months re-asks.
+    const aged = consentCookieValue(
+      { necessary: true, analytics: true, marketing: true, personalization: false },
+      "2025-01-01T00:00:00Z");
+    expect(currentConsent(aged, now)).toBeNull();
+    expect(currentConsent("not json", now)).toBeNull();
+    expect(currentConsent(null, now)).toBeNull();
+  });
+  test("funnel/value suppression: <5 hidden, >=5 shown, net honest", async () => {
+    for (let i = 0; i < 5; i++)
+      await recordEvent({
+        eventId: `payment_succeeded:sup${i}`, kind: "purchase",
+        occurredAt: new Date().toISOString(), zone: "conversion",
+        surface: "checkout", valueAmount: 1000, currency: "IDR",
+        consent: { marketing: false },
+      });
+    await recordEvent({
+      eventId: "refund:sup1", kind: "refund",
+      occurredAt: new Date().toISOString(), zone: "conversion",
+      surface: "checkout", valueAmount: 1000, currency: "IDR",
+      consent: { marketing: false },
+    });
+    const report = await aggregateReport(30);
+    // Earlier test in this file recorded one purchase: total 6.
+    expect(report.funnel.purchase).toBe(6);
+    expect(report.purchaseValue).toBe(6000);
+    expect(report.funnel.refund).toBeUndefined();
+    expect(report.suppressed).toContain("refund");
+    expect(report.refundValue).toBeNull();
+    expect(report.netRevenue).toBeNull();
   });
 });

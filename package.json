@@ -13,7 +13,9 @@
     "preview": "astro preview",
     "setup:copy": "node scripts/setup-copy.mjs",
     "deploy": "echo 'Deploys run through GitHub Actions only (Deploy Staging / Deploy Production workflows). See docs/environment-manifest.md.' && exit 1",
-    "typecheck": "astro check"
+    "typecheck": "astro check",
+    "test": "bun test plugins/",
+    "smoke": "playwright test"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.3.1",
@@ -64,7 +66,9 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
+    "@axe-core/playwright": "^4.14.1",
     "@cloudflare/workers-types": "^5.20260820.1",
+    "@playwright/test": "^1.66.1",
     "@types/sanitize-html": "^2.16.2",
     "lightningcss": "^1.33.0",
     "wrangler": "^4.125.0"
