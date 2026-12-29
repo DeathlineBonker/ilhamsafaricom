@@ -151,7 +151,7 @@ describe("level frame UI guards", () => {
     expect(s).not.toContain("brand/levels");
     expect(s).toContain("Level frames");
     expect(s).toContain("level={lvl} badge={false}");
-    expect(s).toContain("Unlock at Level {lvl}");
+    expect(s).toContain("Unlock at Level ${lvl}");
     expect(s).toContain("frame-locked");
   });
 });
