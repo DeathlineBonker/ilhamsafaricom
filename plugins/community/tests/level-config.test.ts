@@ -63,6 +63,14 @@ describe("level config defaults + validation", () => {
   });
 });
 
+describe("old template default upgrades", () => {
+  test("stored old template reads as designed titles, custom untouched", () => {
+    const old = { titles: ["Footnote","Margin","Draft","Bookmark","Chapter","Index","Volume","Archive","Canon"], thresholds: [0,5,20,65,155,515,2015,8015,33015] };
+    expect(parseLevelConfig(JSON.stringify(old))).toEqual(DEFAULT_LEVEL_CONFIG);
+    expect(parseLevelConfig(JSON.stringify(custom)).titles[1]).toBe("Spark");
+  });
+});
+
 describe("emblem system", () => {
   test("one emblem per level, clamped", () => {
     expect(levelEmblem(1)).toBe("/brand/levels/level-1.svg");
