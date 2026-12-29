@@ -66,6 +66,7 @@ const DDL = [
      display_name TEXT NOT NULL DEFAULT '',
      bio TEXT NOT NULL DEFAULT '',
      avatar_url TEXT NOT NULL DEFAULT '',
+     avatar_source TEXT NOT NULL DEFAULT 'provider',
      timezone TEXT NOT NULL DEFAULT '',
      updated_at TEXT NOT NULL
    )`,
@@ -299,7 +300,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 54;
+export const SCHEMA_VERSION = 55;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1781,6 +1782,13 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
       "recap_weekly_day INTEGER NOT NULL DEFAULT 1");
     await addColumn("community", "recap_weekly_hour",
       "recap_weekly_hour INTEGER NOT NULL DEFAULT 7");
+    // v55 (Fase 3A): avatar source marker. 'provider' (default for
+    // every existing row) = Google/provider photo sync may refresh;
+    // 'custom' = member/agent-chosen photo sync must never
+    // overwrite. Additive, guarded; existing avatars keep working
+    // as provider photos until the member chooses one.
+    await addColumn("community_profiles", "avatar_source",
+      "avatar_source TEXT NOT NULL DEFAULT 'provider'");
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();
