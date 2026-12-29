@@ -16,8 +16,8 @@ const SURFACES: [string, string][] = [
   ["pay", "/pay/smoke-order"],
 ];
 
-async function expectSingleSeo(page: Page) {
-  const counts = await page.evaluate(() => {
+async function readSeoCounts(page: Page) {
+  return page.evaluate(() => {
     const n = (sel: string) => document.querySelectorAll(sel).length;
     return {
       description: n('meta[name="description"]'),
@@ -30,6 +30,23 @@ async function expectSingleSeo(page: Page) {
       twitterCard: n('meta[name="twitter:card"]'),
     };
   });
+}
+
+async function expectSingleSeo(page: Page) {
+  // Community shell swaps/reloads itself once after load
+  // (ClientRouter); an evaluate can race that navigation in CI.
+  // Retry the read, never the assertion.
+  let counts: Record<string, number> | null = null;
+  for (let attempt = 0; attempt < 5 && !counts; attempt++) {
+    try {
+      counts = await readSeoCounts(page);
+    } catch (e) {
+      if (!String(e).includes("Execution context was destroyed"))
+        throw e;
+      await page.waitForLoadState("load");
+    }
+  }
+  if (!counts) throw new Error("SEO read raced navigation 5 times");
   expect(counts.description).toBe(1);
   expect(counts.canonical).toBe(1);
   expect(counts.ogTitle).toBe(1);
