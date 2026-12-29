@@ -179,3 +179,36 @@ describe("tier-known entries skip Plans; generic entries choose there", () => {
     ]) expect(src(p).toLowerCase()).not.toMatch(/xendit|mayar|stripe|singapay|moota/);
   });
 });
+
+describe("Fase 3B honest plans + checkout summary", () => {
+  const plans = src("src/pages/community/[slug]/plans.astro");
+  const checkout = src("src/pages/community/[slug]/checkout.astro");
+  test("Most popular follows member_count data, never a hardcoded slot", () => {
+    expect(plans).not.toContain('tier.slot === "premium" && soldSlots.length > 1');
+    expect(plans).toContain("member_count");
+    expect(plans).toContain("tier.slot === popularSlot");
+    // Tie or zero members = no badge.
+    expect(plans).toContain("winners.length === 1");
+    expect(plans).toContain("max <= 0");
+  });
+  test("Plans shows member count, method and Terms refund sentence", () => {
+    expect(plans).toContain("memberCount > 0");
+    expect(plans).toContain("in this community");
+    expect(plans).toContain("bank transfer at the exact checkout total, including the unique code");
+    expect(plans).toContain("Verified mistaken payments are refunded or credited.");
+  });
+  test("checkout summary renders before order creation, direct and confirm", () => {
+    expect(checkout.split("data-checkout-summary").length - 1).toBe(2);
+    expect(checkout).toContain("summaryRows");
+    expect(checkout).toContain("+ unique code — exact total on the next step");
+    expect(checkout).toContain('["Method", "Bank transfer"]');
+    expect(checkout).toContain("Verified mistaken payments are refunded or credited.");
+    expect(checkout).toContain("Credit included");
+  });
+  test("direct no-JS fallback: button not hidden, status starts empty", () => {
+    expect(checkout).not.toContain('data-auto="1" hidden');
+    expect(checkout).not.toContain('role="status">Creating order…</p>');
+    // Failure re-enables the same visible button (Plans parity).
+    expect(checkout).toContain("createBtn.disabled = false");
+  });
+});
