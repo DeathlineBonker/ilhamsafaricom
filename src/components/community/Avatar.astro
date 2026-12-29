@@ -4,12 +4,13 @@
 // the <img> removes itself, revealing the initials underneath).
 // Overlap rows (rail, commenters) set --avatar-overlap / --avatar-ring
 // on the container; every other surface just passes a size.
-// Level frame (Tahap 2): ONE frame system lives here — a circular ring
-// fused to the avatar edge (::after, inset 0, zero layout shift), one
-// brand color, structure grows per tier (weight, inner ring, double
-// ring, ticks on large avatars only). The number badge stays; specimen
-// surfaces (ladder, classroom strip) pass badge={false} because their
-// label already names the level, so the frame reads on its own.
+// Level frame: ONE frame system lives here — nine visibly different
+// shapes (dashed ring, pentagon, hexagon+laurel, heptagon, octagon,
+// sunburst, crown+wings, decagon, dodecagon) from public-domain/CC0
+// Wikimedia assets recolored sage/gold, served as
+// /brand/levels/frame-{level}.svg and overlaid centered on the avatar
+// (absolute, zero layout shift). The number badge stays; specimen
+// surfaces (ladder, classroom strip) pass badge={false}.
 import { safeAvatarUrl } from "../../../plugins/community/src/rules";
 import { MEDIA_PATH_RE, kindFromSrc } from "../../../plugins/community/src/media/registry";
 
@@ -55,6 +56,9 @@ const frameLevel = level === null || level === undefined
       onerror="this.remove()"
     />
   )}
+  {frameLevel !== null && (
+    <img class="cavatar-frame" src={`/brand/levels/frame-${frameLevel}.svg`} alt="" loading="lazy" decoding="async" />
+  )}
   {frameLevel !== null && badge && <i title={`Level ${frameLevel}`}>{frameLevel}</i>}
 </span>
 
@@ -83,82 +87,30 @@ const frameLevel = level === null || level === undefined
     object-fit: cover;
     display: block;
   }
-  /* Level frame: absolute inset 0 over the photo edge — the avatar box
-     never grows, so rows/grids see zero layout shift at any tier.
-     One brand color; only the ring structure changes per level. */
-  .cavatar[data-level]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    box-sizing: border-box;
+  /* Level frame overlay: shape itself changes per level, centered on
+     the avatar, larger than the box so crown/wings/laurel read; the
+     avatar box never grows (zero layout shift). */
+  .cavatar img.cavatar-frame {
+    inset: auto;
+    left: 50%;
+    top: 50%;
+    width: 175%;
+    height: auto;
+    max-width: none;
+    border-radius: 0;
+    object-fit: contain;
+    transform: translate(-50%, -50%);
     pointer-events: none;
     z-index: 1;
-  }
-  .cavatar[data-level="1"]::after {
-    border: 1.5px solid color-mix(in srgb, var(--color-brand) 45%, transparent);
-  }
-  .cavatar[data-level="2"]::after {
-    border: 2px solid color-mix(in srgb, var(--color-brand) 75%, transparent);
-  }
-  .cavatar[data-level="3"]::after {
-    border: 2.5px solid var(--color-brand);
-  }
-  .cavatar[data-level="4"]::after {
-    border: 2px solid var(--color-brand);
-    outline: 1px solid color-mix(in srgb, var(--color-brand) 55%, transparent);
-    outline-offset: -5px;
-  }
-  .cavatar[data-level="5"]::after {
-    border: 2.5px solid var(--color-brand);
-    outline: 1.5px solid color-mix(in srgb, var(--color-brand) 75%, transparent);
-    outline-offset: -6px;
-  }
-  .cavatar[data-level="6"]::after {
-    border: 4px double var(--color-brand);
-  }
-  .cavatar[data-level="7"]::after {
-    border: 4px double var(--color-brand);
-    outline: 1px solid color-mix(in srgb, var(--color-brand) 65%, transparent);
-    outline-offset: -8px;
-  }
-  .cavatar[data-level="8"]::after {
-    border: 3px solid var(--color-brand);
-    outline: 2px solid color-mix(in srgb, var(--color-brand) 80%, transparent);
-    outline-offset: -8px;
-  }
-  .cavatar[data-level="9"]::after {
-    border: 3px solid var(--color-brand);
-    outline: 2px solid var(--color-brand);
-    outline-offset: -8px;
-    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--color-brand) 45%, transparent);
-  }
-  /* Tick detail only on large avatars (>=48px): at rail/row sizes the
-     ticks would read as noise, so small frames stay clean rings. */
-  .cavatar--lg[data-level="8"]::before,
-  .cavatar--lg[data-level="9"]::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    pointer-events: none;
-    z-index: 1;
-    background: repeating-conic-gradient(
-      from -3deg,
-      var(--color-brand) 0deg 6deg,
-      transparent 6deg 30deg
-    );
-    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), black calc(100% - 6px));
-    mask: radial-gradient(farthest-side, transparent calc(100% - 7px), black calc(100% - 6px));
   }
   @media (prefers-reduced-motion: reduce) {
-    .cavatar[data-level]::after, .cavatar[data-level]::before { animation: none; transition: none; }
+    .cavatar img.cavatar-frame { animation: none; transition: none; }
   }
   .cavatar i {
     position: absolute;
     right: -5px;
     bottom: -5px;
-    z-index: 2;
+    z-index: 3;
     min-width: 1.7em;
     height: 1.7em;
     padding: 0 4px;
