@@ -114,13 +114,13 @@ const joinedLabel = viewer?.joined_at
     var form = document.getElementById("profile-form");
     if (!form) return;
     var bioInput = document.getElementById("profile-bio-input");
-    var bioCount = document.getElementById("profile-bio-count");
+    var bioCounter = document.getElementById("profile-bio-count");
     var fileInput = document.getElementById("profile-avatar-file");
     var urlInput = document.getElementById("profile-avatar-url");
     var status = document.getElementById("profile-status");
     var saveBtn = document.getElementById("profile-save");
     var syncCount = function () {
-      if (bioCount && bioInput) bioCount.textContent = String(bioInput.value.length);
+      if (bioCounter && bioInput) bioCounter.textContent = String(bioInput.value.length);
     };
     bioInput?.addEventListener("input", syncCount);
     syncCount();
