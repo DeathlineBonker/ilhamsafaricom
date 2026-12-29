@@ -909,10 +909,9 @@ export function commentRecipientBells(input: {
   authorName?: string; postTitle?: string; excerpt?: string;
 }): { userId: string; text: string }[] {
   const out: { userId: string; text: string }[] = [];
-  // Bell text is a fragment: the bell UI renders actor_name before
-  // it and the daily summary prefixes the actor name, so the name
-  // must not lead the text (it would show twice). Title/excerpt
-  // stay; subject/body email still name the actor in full.
+  // Bell text is a fragment: the bell UI renders actor_name
+  // before it, so the name must not lead the text (it would show
+  // twice). Title/excerpt stay.
   const title = cleanTitle(input.postTitle);
   const excerpt = input.excerpt ? `: "${input.excerpt}"` : "";
   if (input.postAuthorId && input.postAuthorId !== input.authorId)
@@ -926,12 +925,11 @@ export function commentRecipientBells(input: {
   return out;
 }
 
-/** Bell + summary-lane email to a comment's recipients through the
- *  one notifyEvent door. Runs when the comment becomes visible: at
- *  create when published immediately, or at moderation approve/trust
- *  when it was held pending (Stage 7 — pending comments used to
- *  notify nobody on approval). Bells aggregate per post (groupKey);
- *  the email dedupe key makes a replay a no-op. */
+/** Bell (no per-event email) to a comment's recipients through
+ *  the one notifyEvent door. Runs when the comment becomes
+ *  visible: at create when published immediately, or at
+ *  moderation approve/trust when it was held pending. Bells
+ *  aggregate per post (groupKey). */
 async function notifyCommentRecipients(opts: {
   commentId: string; authorId: string; postId: string; postSlug?: string | null;
   postAuthorId: string; parentAuthorId?: string | null; hasParent?: boolean;
@@ -1099,7 +1097,8 @@ export async function createPost(
       broadcast = await broadcastAnnouncement(bOpts);
     }
   }
-  // A normal post notifies via mentions + the daily summary.
+  // A normal post notifies via mentions (bell) and reaches
+  // members by email through the plan recap.
   if (status === "published" && rich.memberIds.length) {
     await sideEffect(opts, (async () => {
       const recipients = await mentionRecipients(rich.memberIds, {

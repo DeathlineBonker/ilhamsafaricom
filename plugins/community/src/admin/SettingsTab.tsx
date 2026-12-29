@@ -155,6 +155,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
   const [dryRunText, setDryRunText] = useState("");
   const [dryRunTrusted, setDryRunTrusted] = useState(false);
   const [broadcastHours, setBroadcastHours] = useState(72);
+  const [recapDay, setRecapDay] = useState(1);
+  const [recapHour, setRecapHour] = useState(7);
   const [postingGate, setPostingGate] = useState<PostingGate>("first-post");
   const [raidMode, setRaidMode] = useState(false);
   // Gate Stage 3: level gates, saved immediately per tap (0 = off).
@@ -228,6 +230,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
     holdShorteners !== (summary.community.automod_hold_shorteners !== 0),
     mentionLimit !== (summary.community.automod_mention_limit ?? 5),
     broadcastHours !== (summary.community.broadcast_min_interval_hours ?? 72),
+    recapDay !== (summary.community.recap_weekly_day ?? 1),
+    recapHour !== (summary.community.recap_weekly_hour ?? 7),
     postingGate !== (summary.community.posting_gate ?? "first-post"),
     raidMode !== (summary.community.raid_mode === 1),
     ...(() => { const saved = parseLevelConfig(summary.community.level_config);
@@ -255,6 +259,8 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
       setHoldShorteners(data.community.automod_hold_shorteners !== 0);
       setMentionLimit(data.community.automod_mention_limit ?? 5);
       setBroadcastHours(data.community.broadcast_min_interval_hours ?? 72);
+      setRecapDay(data.community.recap_weekly_day ?? 1);
+      setRecapHour(data.community.recap_weekly_hour ?? 7);
       setPostingGate(data.community.posting_gate ?? "first-post");
       setRaidMode(data.community.raid_mode === 1);
       setLevelGates({
@@ -329,7 +335,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
       const data = await call<CommunitySummary>("update", {
         name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl, logo_url: logoUrl, tagline, accent_color: accentColor,
         links: links.filter((l) => l.label.trim() && l.url.trim()), rules_pt: rulesPt, welcome_message: welcomeMessage,
-        join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours,
+        join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours, recap_weekly_day: recapDay, recap_weekly_hour: recapHour,
         posting_gate: postingGate, raid_mode: raidMode,
         ...(levelsDirty && levelsCheck.ok ? { level_config: levelsCheck.config } : {}),
       });
@@ -358,6 +364,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
     setWatchedWords(c.watched_words ?? ""); setAutomodEnabled(c.automod_enabled !== 0);
     setBlockedDomains(c.automod_blocked_domains ?? ""); setHoldShorteners(c.automod_hold_shorteners !== 0);
     setMentionLimit(c.automod_mention_limit ?? 5); setBroadcastHours(c.broadcast_min_interval_hours ?? 72);
+    setRecapDay(c.recap_weekly_day ?? 1); setRecapHour(c.recap_weekly_hour ?? 7);
     setPostingGate(c.posting_gate ?? "first-post"); setRaidMode(c.raid_mode === 1);
     setLevels(parseLevelConfig(c.level_config));
     setError("");
@@ -503,6 +510,19 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
           <Field label="Broadcast email interval" htmlFor="settings-broadcast">
             <NativeSelect id="settings-broadcast" value={broadcastHours} disabled={!isOwner} onChange={(e)=>setBroadcastHours(Number(e.target.value))}>
               <option value={24}>At most daily</option><option value={72}>At most every 3 days</option><option value={168}>At most weekly</option></NativeSelect></Field>
+        </div>
+      </Card>
+
+      <Card>
+        <SectionHeader title={<>Email recap{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
+        <p className={mutedClass}>Weekly plans get the recap on this day; daily plans get it every day at the same hour (Asia/Makassar). Cadence per plan lives in Plans.</p>
+        <div className={formGridClass}>
+          <Field label="Weekly recap day" htmlFor="settings-recap-day">
+            <NativeSelect id="settings-recap-day" value={recapDay} disabled={!isOwner} onChange={(e)=>setRecapDay(Number(e.target.value))}>
+              <option value={1}>Monday</option><option value={2}>Tuesday</option><option value={3}>Wednesday</option><option value={4}>Thursday</option><option value={5}>Friday</option><option value={6}>Saturday</option><option value={0}>Sunday</option></NativeSelect></Field>
+          <Field label="Recap hour (Makassar)" htmlFor="settings-recap-hour">
+            <NativeSelect id="settings-recap-hour" value={recapHour} disabled={!isOwner} onChange={(e)=>setRecapHour(Number(e.target.value))}>
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}</NativeSelect></Field>
         </div>
       </Card>
 

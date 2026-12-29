@@ -1,9 +1,11 @@
-import { dateTime, escapeHtml, fullDateTime, sha256, validTimeZone } from "../../../src/lib/format";
+import { escapeHtml, fullDateTime, sha256, validTimeZone } from "../../../src/lib/format";
 // Email notifications: one dispatch door (notifyEvent) + outbox queue.
-// Batch 2 kontrak notifikasi/email: registry in notifications.ts
-// decides bell + email lane; prefs are TWO toggles; mandatory email
-// has no toggle. Mailketing sends ONE recipient per API call, so
-// every email is enqueued and drained by the cron hook.
+// Registry in notifications.ts decides bell + email lane; member
+// prefs are the recap toggle + category checklist + announcements;
+// transactional email has no toggle. The plan recap producer lives
+// in recap.ts and enqueues through this same door. Mailketing sends
+// ONE recipient per API call, so every email is enqueued and
+// drained by the cron hook.
 import { siteConfig } from "../../../site.config";
 import {
   COMMUNITY_ID, COMMUNITY_NAME, COMMUNITY_PATH,
@@ -16,7 +18,7 @@ import { effectiveTierSql } from "./schema";
 import { TIER_LABELS, effectiveGateAllows, gateForResource, levelForPoints, renderWelcomeMessage, type TierSlot } from "./rules";
 import { parsePortableText, renderPortableEmailHtml, truncatePortable } from "./portable";
 import {
-  NOTIFICATION_REGISTRY, audience, notify, summaryNotificationItems,
+  NOTIFICATION_REGISTRY, audience, notify,
   type NotificationKind, type Recipient,
 } from "./notifications";
 import {
@@ -31,61 +33,51 @@ import { absoluteBrandUrl, brandLogoSrc } from "./brand";
 export type { Recipient };
 export { dedupeStaffRecipients } from "./notifications";
 
-/** The only two member toggles. Mandatory email is not here. */
+/** Member email prefs: recap toggle + category checklist
+ *  (excluded ids; empty = subscribed to every category) +
+ *  announcements. Transactional email is not here. */
 export interface NotificationPrefs {
-  daily_summary: boolean;
+  recap_enabled: boolean;
   announcements: boolean;
+  recap_excluded_category_ids: string[];
 }
 export const DEFAULT_PREFS: NotificationPrefs = {
-  daily_summary: true, announcements: true,
+  recap_enabled: true, announcements: true,
+  recap_excluded_category_ids: [],
 };
 
-export type EmailCategory = "transactional" | "daily_summary" | "announcements";
+export type EmailCategory = "transactional" | "recap" | "announcements";
 
-/** Pure opt-out decision. Transactional always sends; legacy
- *  category names map onto the two toggles. */
+/** Pure opt-out decision. Transactional always sends; recap and
+ *  announcements follow their toggles; legacy category names from
+ *  old emails map onto the recap toggle. */
 export function prefsAllow(
   prefs: NotificationPrefs, category: string, transactional = false,
 ): boolean {
   if (transactional || category === "transactional") return true;
   if (category === "announcements") return prefs.announcements;
-  return prefs.daily_summary;
+  return prefs.recap_enabled;
 }
 
-/** Queue priority: mandatory first, team/summary, broadcast last. */
+/** Queue priority: transactional first, recap next, broadcast last. */
 export function emailPriority(category: string, kind: string): number {
   if (category === "transactional") return 0;
   if (kind === "team" || category === "admin_alerts") return 1;
+  if (category === "recap") return 2;
   if (category === "announcements") return 3;
   return 2;
 }
 
-// ---------- Batch 3: daily summary + credit brakes ----------
+// ---------- Credit brakes ----------
 
-/** Summary sends at/after 07:00 Asia/Makassar (UTC+8, no DST). */
-export const SUMMARY_HOUR_MAKASSAR = 7;
-/** Hard system cap: non-mandatory email enqueued per Makassar day.
- *  Reached = summary/broadcast held (bell still lands), mandatory
- *  money/security/ban/plan-expiry always passes. */
+/** Hard system cap: non-transactional email enqueued per Makassar
+ *  day. Reached = recap/broadcast held (bell still lands);
+ *  transactional money/security/ban/plan-expiry always passes. */
 export const NON_MANDATORY_DAILY_CAP = 2000;
-/** Summary only carries unread bell from this catch-up window, so a
- *  dead cron or first deploy never blasts ancient unread items. */
-export const SUMMARY_WINDOW_HOURS = 72;
-/** Bounded sweep: members summarized per cron minute. */
-export const SUMMARY_SWEEP_BATCH = 50;
-/** Bell kinds the summary carries (registry summary lane). Mandatory
- *  kinds already emailed realtime; announcement has its own lane. */
-export const SUMMARY_KINDS = [
-  "comment", "like", "mention", "quest_review", "event", "level_up", "team",
-] as const;
 
 export function makassarDay(now: Date): { date: string; hour: number } {
   const shifted = new Date(now.getTime() + 8 * 3600_000);
   return { date: shifted.toISOString().slice(0, 10), hour: shifted.getUTCHours() };
-}
-/** Due at/after 07:00 Makassar; later the same day is catch-up. */
-export function dailySummaryDue(now: Date): boolean {
-  return makassarDay(now).hour >= SUMMARY_HOUR_MAKASSAR;
 }
 /** UTC instant of Makassar midnight for the day containing `now`. */
 export function makassarMidnightUtc(now: Date): string {
@@ -178,14 +170,29 @@ export async function communityBrandName(): Promise<string> {
 }
 
 interface PrefsRow {
-  daily_summary: number; announcements: number;
+  recap_enabled: number; announcements: number;
+  recap_excluded_category_ids: string;
   unsubscribe_token_hash: string;
 }
-const PREF_COLS = "daily_summary, announcements, unsubscribe_token_hash";
+const PREF_COLS = "recap_enabled, announcements, recap_excluded_category_ids, unsubscribe_token_hash";
+/** Excluded category ids: JSON array of strings, capped; anything
+ *  else stored reads as subscribed-to-all. */
+export function parseExcludedCategoryIds(raw: unknown): string[] {
+  let v: unknown = raw;
+  if (typeof raw === "string") {
+    try { v = JSON.parse(raw || "[]"); } catch { return []; }
+  }
+  return Array.isArray(v)
+    ? [...new Set(v.filter((x): x is string =>
+        typeof x === "string" && x.length > 0 && x.length <= 80))].slice(0, 100)
+    : [];
+}
 const toPrefs = (r: PrefsRow | null): NotificationPrefs => r ? {
-  daily_summary: r.daily_summary !== 0,
+  recap_enabled: r.recap_enabled !== 0,
   announcements: r.announcements !== 0,
-} : { ...DEFAULT_PREFS };
+  recap_excluded_category_ids:
+    parseExcludedCategoryIds(r.recap_excluded_category_ids),
+} : { ...DEFAULT_PREFS, recap_excluded_category_ids: [] };
 
 /** Unsubscribe token: HASH ONLY at rest. The plaintext column is
  *  never written again and is nulled on every touch (it stays in
@@ -226,18 +233,35 @@ export async function getPrefs(userId: string): Promise<NotificationPrefs> {
 }
 
 /** THE prefs authorization point: a member updates only their own
- *  two toggles; every other key is ignored, mandatory has no key.
- *  A real change rotates the unsubscribe token, so links minted
- *  before the change stop working immediately. */
+ *  recap toggle, category checklist and announcements toggle;
+ *  every other key is ignored, transactional mail has no key.
+ *  Checklist ids are validated against real feed categories, so a
+ *  forged id never persists. A real change rotates the
+ *  unsubscribe token, so links minted before the change stop
+ *  working immediately. */
 export async function updatePrefs(
   userId: string, patch: Partial<NotificationPrefs>,
 ): Promise<NotificationPrefs> {
   const before = await getPrefs(userId);
   const sets: string[] = []; const binds: unknown[] = [];
-  for (const key of ["daily_summary", "announcements"] as const) {
+  for (const key of ["recap_enabled", "announcements"] as const) {
     const v = patch[key];
     if (typeof v === "boolean" && v !== before[key]) {
       sets.push(`${key} = ?`); binds.push(v ? 1 : 0);
+    }
+  }
+  if (patch.recap_excluded_category_ids !== undefined) {
+    const db = await getDb();
+    const rows = await db.prepare(
+      "SELECT id FROM community_categories WHERE community_id = ? AND kind = 'feed'",
+    ).bind(COMMUNITY_ID).all<{ id: string }>()
+      .catch(() => ({ results: [] as { id: string }[] }));
+    const valid = new Set((rows.results ?? []).map((r) => r.id));
+    const next = parseExcludedCategoryIds(patch.recap_excluded_category_ids)
+      .filter((id) => valid.has(id));
+    if (JSON.stringify(next) !== JSON.stringify(before.recap_excluded_category_ids)) {
+      sets.push("recap_excluded_category_ids = ?");
+      binds.push(JSON.stringify(next));
     }
   }
   if (sets.length) {
@@ -264,17 +288,18 @@ export async function updatePrefs(
   return getPrefs(userId);
 }
 
-/** Unsubscribe without login. Legacy category scopes from old
- *  emails map onto the two toggles; "all" turns both off. A
- *  successful unsubscribe rotates the token, so the same link
- *  cannot be replayed. */
+/** Unsubscribe without login. Scopes: recap, announcements, all
+ *  (both off); legacy scopes from old summary emails map onto the
+ *  recap toggle. A successful unsubscribe rotates the token, so
+ *  the same link cannot be replayed. */
 export async function unsubscribeByToken(token: string, category: string): Promise<boolean> {
   if (!token || token.length < 32) return false;
   const db = await getDb();
-  const sets = category === "all" ? "daily_summary = 0, announcements = 0"
+  const sets = category === "all" ? "recap_enabled = 0, announcements = 0"
     : category === "announcements" ? "announcements = 0"
-    : ["daily_summary", "comments", "quests", "events", "level_up",
-       "admin_alerts", "welcome"].includes(category) ? "daily_summary = 0"
+    : ["recap", "daily_summary", "comments", "quests", "events",
+       "level_up", "admin_alerts", "welcome"].includes(category)
+      ? "recap_enabled = 0"
     : null;
   if (!sets) return false;
   const row = await db.prepare(
@@ -304,7 +329,7 @@ export interface EmailContent {
   /** Secondary labeled hyperlinks after the body (e.g. event join
    *  link); never rendered as visible raw URLs in HTML. */
   links?: { label: string; url: string }[];
-  /** Pre-rendered escaped body HTML (daily summary item list);
+  /** Pre-rendered escaped body HTML (recap sections);
    *  wins over body/bodyPt for HTML, body stays the text version. */
   bodyHtml?: string;
   recipientName?: string;
@@ -414,8 +439,8 @@ const communityOutbox = (): EmailOutboxConfig => ({
   onFailed: alertOutboxFailed,
   // Drain-time link guard expects this environment's origin.
   expectedOrigin: async () => communityOriginFor(await resolveOrigin()),
-  // Pola C sender per category: team@ mandatory/summary, news@
-  // broadcast (door.ts owns the mapping, config owns addresses).
+  // Pola C sender per category: team@ transactional, news@
+  // recap/broadcast (door.ts owns the mapping, config owns addresses).
   senderForCategory: (category) =>
     senderForCategory(category) ?? siteConfig.community.supportEmail,
 });
@@ -449,7 +474,7 @@ export async function stopEmailAddress(email: string, reason: string): Promise<v
   } catch { /* table arrives with schema v45; never break drain */ }
 }
 
-/** Non-mandatory rows enqueued since Makassar midnight (the cap). */
+/** Non-transactional rows enqueued since Makassar midnight (the cap). */
 async function nonMandatoryCountToday(db: any, now = new Date()): Promise<number> {
   try {
     const row = await db.prepare(
@@ -461,7 +486,7 @@ async function nonMandatoryCountToday(db: any, now = new Date()): Promise<number
   } catch { return 0; }
 }
 
-/** Enqueue one row per recipient, honoring the two toggles.
+/** Enqueue one row per recipient, honoring member prefs.
  *  Dedupe key makes replays no-ops. Best-effort. */
 export async function enqueueEmails(opts: {
   kind: string; category: EmailCategory; recipients: Recipient[];
@@ -476,9 +501,9 @@ export async function enqueueEmails(opts: {
     const brandInfo = await communityBrand(); const brand = opts.brand ?? brandInfo.name;
     const origin = await resolveOrigin(opts.origin);
     const db = await getDb();
-    // Credit brakes for non-mandatory mail only: stopped addresses
-    // are never emailed again, and the hard daily cap holds
-    // summary/broadcast once reached. Mandatory always passes.
+    // Credit brakes for non-transactional mail only: stopped
+    // addresses are never emailed again, and the hard daily cap
+    // holds recap/broadcast once reached. Transactional passes.
     const stopped = opts.transactional ? new Set<string>()
       : await stoppedAddresses(opts.recipients.map((r) => r.email));
     let capCount = opts.transactional ? 0 : await nonMandatoryCountToday(db);
@@ -518,7 +543,7 @@ export async function enqueueEmails(opts: {
           && existingRow.status !== "stale") continue;
       // Mint (rotate) only for mail that actually carries the
       // unsubscribe link: transactional mail must not invalidate
-      // the link in the member's last summary/broadcast.
+      // the link in the member's last recap/broadcast.
       const token = opts.transactional ? "" : (await ensurePrefs(r.user_id)).token;
       const unsub = opts.transactional ? null
         : `${communityOriginFor(origin)}/unsubscribe?token=${token}&category=${opts.category}`;
@@ -567,8 +592,8 @@ export interface NotifyEventOpts {
   emailKind?: string;
   /** Lane override for the one matrix exception: event
    *  cancelled/changed is mandatory although kind "event" is
-   *  summary-lane for reminders. */
-  lane?: "mandatory" | "summary" | "broadcast" | "none";
+   *  bell-only for reminders. */
+  lane?: "mandatory" | "broadcast" | "none";
   dedupeKey: string;
   groupKey?: string;
   origin?: string;
@@ -592,9 +617,9 @@ export async function notifyEvent(opts: NotifyEventOpts): Promise<number> {
     });
   }
   const lane = opts.lane ?? rule.lane;
-  // Summary lane = bell only here. The 07:00 sweep emails unread
-  // bell once a day; a per-event social email must never enqueue.
-  if (!opts.email || lane === "none" || lane === "summary") return 0;
+  // Bell-only lane: a per-event social email must never enqueue;
+  // writing reaches members through the plan recap (recap.ts).
+  if (!opts.email || lane === "none") return 0;
   const category: EmailCategory = lane === "mandatory"
     ? "transactional" : "announcements";
   const brand = await communityBrandName();
@@ -621,7 +646,7 @@ export async function notifyEvent(opts: NotifyEventOpts): Promise<number> {
   });
 }
 
-/** Invite + critical-setting confirmation (Batch 3): mandatory
+/** Invite + critical-setting confirmation: transactional
  *  email through the outbox + shared template, never a direct
  *  send. Body/heading are escaped by renderEmail. Returns 1 when
  *  queued (or already queued under the dedupe key), else 0. */
@@ -851,7 +876,7 @@ export async function sendWelcome(user: { id: string; email?: string | null; nam
 }
 
 /** Declarative recipient list for payment's money alerts: the owner
- *  only (matrix: proof alert realtime wajib owner; team summary).
+ *  only (matrix: proof alert realtime to the owner; team bell).
  *  Community answers WHO; payment sends. */
 export async function paymentAlertRecipients(): Promise<Recipient[]> {
   return audience("owner");
@@ -871,8 +896,8 @@ export type SendFn = EmailSendFn;
 async function alertOutboxFailed(row: { id: string; kind: string }, message: string): Promise<void> {
   console.error(JSON.stringify({ event: "email_outbox_failed", scope: "community",
     outbox_id: row.id, kind: row.kind, error: message }));
-  // Permanently-invalid address: stop it once, no non-mandatory
-  // email (and no repeated credit burn) ever again.
+  // Permanently-invalid address: stop it once, no
+  // non-transactional email (and no repeated credit burn) again.
   if (isPermanentAddressFailure(message)) {
     try {
       const db = await getDb();
@@ -917,8 +942,8 @@ export async function communityOutboxStatus(
   return outboxStatus(db, communityOutbox(), opts);
 }
 
-/** Plan expiry: H-7 bell (rides the daily summary), H-1 bell +
- *  mandatory email (matrix). Catch-up windows, not exact 24h
+/** Plan expiry: H-7 bell only, H-1 bell + transactional email
+ *  (matrix). Catch-up windows, not exact 24h
  *  slices: dedupe makes the wider window fire once, so a cron
  *  outage no longer loses the reminder permanently. */
 export async function sweepTierExpiryReminders(): Promise<number> {
@@ -948,8 +973,8 @@ export async function sweepTierExpiryReminders(): Promise<number> {
         recipients: [{ user_id: r.user_id, email: r.email }],
         text: `Your ${tierLabel} plan ends on ${expiry}.`,
         href: `${COMMUNITY_PATH}/plans`,
-        // H-7: bell only, summary carries it. H-1: mandatory email.
-        lane: days === 1 ? "mandatory" : "summary",
+        // H-7: bell only. H-1: transactional email.
+        lane: days === 1 ? "mandatory" : "none",
         email: {
           subject: `Your ${tierLabel} plan ends within 1 day`,
           heading: `Your ${tierLabel} plan is ending soon`,
@@ -965,8 +990,8 @@ export async function sweepTierExpiryReminders(): Promise<number> {
   return n;
 }
 
-/** Event reminders: bell only (24h rides the daily summary, 1h is
- *  bell-only). Catch-up window (0,24h] + ORDER BY + LIMIT, so a
+/** Event reminders: bell only. Catch-up window (0,24h] +
+ *  ORDER BY + LIMIT, so a
  *  cron outage delays, never loses, and the sweep stays bounded. */
 export async function sweepEventReminders(nowMs = Date.now()): Promise<number> {
   const db = await getDb(); let n = 0;
@@ -1029,106 +1054,4 @@ export async function sweepEventReminders(nowMs = Date.now()): Promise<number> {
     }
   }
   return n;
-}
-
-/** Daily summary (Batch 3): at/after 07:00 Asia/Makassar, one
- *  email per member carrying unread, not-yet-emailed summary-lane
- *  bell from the catch-up window. Empty/read = no email = 0
- *  credit. Max 1/day/member by dedupe key; bounded per sweep so
- *  the drain is never starved. emailed_at is stamped only after
- *  the enqueue is proven. */
-export async function sweepDailySummary(now = new Date()): Promise<number> {
-  if (!dailySummaryDue(now)) return 0;
-  const db = await getDb();
-  const { date } = makassarDay(now);
-  const since = new Date(now.getTime() - SUMMARY_WINDOW_HOURS * 3600_000).toISOString();
-  const kinds = SUMMARY_KINDS.map(() => "?").join(",");
-  const members = await db.prepare(
-    `SELECT m.user_id, m.email FROM community_memberships m
-      WHERE m.community_id = ? AND m.status = 'active' AND m.email <> ''
-        AND EXISTS (
-          SELECT 1 FROM community_notifications n
-           WHERE n.community_id = m.community_id AND n.user_id = m.user_id
-             AND n.read_at IS NULL AND n.emailed_at IS NULL
-             AND n.created_at >= ? AND n.kind IN (${kinds}))
-        AND COALESCE((SELECT p.daily_summary FROM community_notification_prefs p
-           WHERE p.community_id = m.community_id AND p.user_id = m.user_id), 1) <> 0
-      ORDER BY m.user_id ASC LIMIT ?`,
-  ).bind(COMMUNITY_ID, since, ...SUMMARY_KINDS, SUMMARY_SWEEP_BATCH)
-    .all<Recipient>().catch(() => ({ results: [] as Recipient[] }));
-  const brand = await communityBrandName();
-  const origin = await resolveOrigin();
-  // Summary date in the community zone, for subject and heading.
-  const dateLabel = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Makassar", weekday: "long", day: "numeric",
-    month: "long", year: "numeric",
-  }).format(now);
-  const shortLabel = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Makassar", day: "numeric", month: "short",
-  }).format(now);
-  let queued = 0;
-  for (const member of members.results ?? []) {
-    const { total, items } = await summaryNotificationItems(
-      member.user_id, since, SUMMARY_KINDS, 20);
-    if (!items.length || total < 1) continue;
-    const updates = total === 1 ? "1 new update" : `${total} new updates`;
-    // Each item names its actor and target title and links to its
-    // own destination; the remainder count is exact, never "more".
-    const label = (item: (typeof items)[number]): string => {
-      const actor = item.actor_name.trim();
-      const others = item.actor_count > 1
-        ? ` and ${item.actor_count - 1} other${item.actor_count > 2 ? "s" : ""}` : "";
-      const head = actor && !item.text.toLowerCase()
-        .startsWith(actor.toLowerCase())
-        ? `${actor}${others} ${item.text}` : item.text;
-      return item.title && !head.includes(item.title)
-        ? `${head} — “${item.title}”` : head;
-    };
-    const hrefOf = (href: string): string =>
-      href.startsWith("/") || /^https:\/\//i.test(href)
-        ? communityAbsoluteUrl(href, origin)
-        : `${communityOriginFor(origin)}/notifications`;
-    const rowsHtml = items.map((item) =>
-      `<tr><td style="padding:10px 0;border-bottom:1px solid #e3ddd3">` +
-      `<a href="${escapeHtml(hrefOf(item.href))}" style="color:#1c1a18;text-decoration:underline;font-size:16px;line-height:1.5">${escapeHtml(label(item))}</a>` +
-      `<div style="font-size:12px;color:#5e5953;margin-top:2px">${escapeHtml(dateTime(item.created_at))}</div>` +
-      `</td></tr>`).join("");
-    const remainder = total - items.length;
-    const remainderHtml = remainder > 0
-      ? `<p style="font-size:15px;line-height:1.6;margin:14px 0 0">…and ${remainder} more update${remainder === 1 ? "" : "s"} waiting in <a href="${escapeHtml(`${communityOriginFor(origin)}/notifications`)}" style="color:#3f5244;text-decoration:underline">your notifications</a>.</p>`
-      : "";
-    const lines = items.map((item) => `• ${label(item)} (${dateTime(item.created_at)})\n  ${hrefOf(item.href)}`);
-    if (remainder > 0)
-      lines.push(`…and ${remainder} more update${remainder === 1 ? "" : "s"} waiting in your notifications.`);
-    const sent = await enqueueEmails({
-      kind: "daily_summary", category: "daily_summary",
-      recipients: [member],
-      content: {
-        subject: `${updates} in ${brand} — ${shortLabel}`,
-        heading: `${updates} for you`,
-        preheader: `${updates} in ${brand} as of ${dateLabel}.`,
-        intro: `Your ${brand} summary for ${dateLabel}:`,
-        body: lines.join("\n\n"),
-        bodyHtml: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rowsHtml}</table>${remainderHtml}`,
-        ctaLabel: "Open notifications",
-        ctaPath: `${COMMUNITY_PATH}/notifications`,
-        footerReason: `You receive this daily summary because you are a member of ${brand}.`,
-      },
-      dedupePrefix: `daily-summary:${date}`, brand,
-    });
-    if (!sent) {
-      // Dedupe replay (already queued today) still stamps; cap /
-      // stopped / prefs-off leaves items for the next catch-up.
-      const existing = await db.prepare(
-        "SELECT id FROM community_email_outbox WHERE dedupe_key = ?",
-      ).bind(`daily-summary:${date}:${member.user_id}`).first().catch(() => null);
-      if (!existing) continue;
-    } else queued += sent;
-    await db.prepare(
-      `UPDATE community_notifications SET emailed_at = ?
-        WHERE community_id = ? AND user_id = ? AND read_at IS NULL
-          AND emailed_at IS NULL AND created_at >= ? AND kind IN (${kinds})`,
-    ).bind(now.toISOString(), COMMUNITY_ID, member.user_id, since, ...SUMMARY_KINDS).run();
-  }
-  return queued;
 }

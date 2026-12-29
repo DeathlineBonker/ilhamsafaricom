@@ -684,7 +684,7 @@ export async function submitQuest(
        (id, community_id, quest_id, user_id, body, body_pt, link_url, status, points_snapshot, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
   ).bind(id, COMMUNITY_ID, questId, user.id, body.trim(), rich.body_pt, linkUrl.trim(), quest.points, now()).run();
-  // Team bell + summary-lane email (deduped per submission).
+  // Team bell only (deduped per submission).
   const profile = await db.prepare(
     "SELECT display_name FROM community_profiles WHERE user_id = ?",
   ).bind(user.id).first<{ display_name: string }>().catch(() => null);
