@@ -228,25 +228,24 @@ describe("Batch G form fallback guard", () => {
   });
 });
 
-describe("level frame primitive (Tahap 2)", () => {
+describe("level frame primitive (public assets)", () => {
   const avatar = read("../../../src/components/community/Avatar.astro");
-  test("one frame owner: data-level, ::after inset 0, badge prop, reduced motion", () => {
+  test("one frame owner: data-level, frame svg per level, badge prop", () => {
     expect(avatar).toContain("data-level={frameLevel ?? undefined}");
-    expect(avatar).toContain(".cavatar[data-level]::after");
-    expect(avatar).toContain("inset: 0;");
     expect(avatar).toContain("badge?: boolean;");
     expect(avatar).toContain("frameLevel !== null && badge");
     expect(avatar).toContain("prefers-reduced-motion: reduce");
-    // All nine tiers have a ring structure, one brand color only.
-    for (let lvl = 1; lvl <= 9; lvl++)
-      expect(avatar).toContain(`.cavatar[data-level="${lvl}"]::after`);
-    expect(avatar).toContain("var(--color-brand)");
-    expect(avatar).not.toContain("brand/levels");
+    // Shape itself changes per level via the nine public-asset frames.
+    expect(avatar).toContain("/brand/levels/frame-${frameLevel}.svg");
+    expect(avatar).toContain("cavatar-frame");
+    // Old separate emblem system stays dead.
+    expect(avatar).not.toContain("level_emblem");
+    expect(avatar).not.toContain("/brand/levels/level-");
   });
-  test("tick detail only on large avatars", () => {
-    expect(avatar).toContain('size >= 48 && "cavatar--lg"');
-    expect(avatar).toContain('.cavatar--lg[data-level="8"]::before');
-    expect(avatar).toContain('.cavatar--lg[data-level="9"]::before');
-    expect(avatar).not.toContain('.cavatar[data-level="8"]::before');
+  test("nine frame assets exist", () => {
+    for (let lvl = 1; lvl <= 9; lvl++) {
+      const svg = read(`../../../public/brand/levels/frame-${lvl}.svg`);
+      expect(svg).toContain("<svg");
+    }
   });
 });
