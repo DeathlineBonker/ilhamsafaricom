@@ -77,7 +77,14 @@ export function parseLevelConfig(raw: unknown): LevelConfig {
     try { value = JSON.parse(raw); } catch { return structuredClone(DEFAULT_LEVEL_CONFIG); }
   }
   const checked = validateLevelConfig(value);
-  return checked.ok ? checked.config : structuredClone(DEFAULT_LEVEL_CONFIG);
+  if (!checked.ok) return structuredClone(DEFAULT_LEVEL_CONFIG);
+  // Stored copy of the old template default upgrades to the designed
+  // titles; a genuinely customised config is never touched.
+  const OLD_TEMPLATE = ["Footnote","Margin","Draft","Bookmark","Chapter","Index","Volume","Archive","Canon"];
+  if (checked.config.titles.every((t, i) => t === OLD_TEMPLATE[i])
+    && checked.config.thresholds.every((t, i) => t === LEVEL_THRESHOLDS[i]))
+    return structuredClone(DEFAULT_LEVEL_CONFIG);
+  return checked.config;
 }
 /** Canonical JSON for storage + change comparison (staff resending the
  *  saved/default config is not a business change). */
