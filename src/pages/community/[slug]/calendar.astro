@@ -262,13 +262,13 @@ const calendarJsonLd = freeEvents.length ? {
     <div class="event-modal__foot">
       <div data-modal-unlocked>
         <div class="add-cal">
-          <button type="button" class="add-cal__btn" aria-haspopup="true" aria-expanded="false" aria-controls="cm-add-cal" popovertarget="cm-add-cal">Add to calendar <span aria-hidden="true">⌄</span></button>
-          <div class="add-cal__menu" id="cm-add-cal" popover="auto" data-overlay="menu" data-overlay-align="start" hidden>
-            <a href="#" data-cal="google" target="_blank" rel="noreferrer">Google</a>
-            <a href="#" data-cal="ics" download>Apple</a>
-            <a href="#" data-cal="outlook" target="_blank" rel="noreferrer">Outlook</a>
-            <a href="#" data-cal="yahoo" target="_blank" rel="noreferrer">Yahoo</a>
-            <a href="#" data-cal="ics" download>Other</a>
+          <button type="button" class="add-cal__btn" aria-haspopup="menu" aria-expanded="false" aria-controls="cm-add-cal" popovertarget="cm-add-cal">Add to calendar <span aria-hidden="true">⌄</span></button>
+          <div class="add-cal__menu" id="cm-add-cal" popover="auto" data-overlay="menu" data-overlay-align="start" role="menu" aria-label="Add to calendar" hidden>
+            <a role="menuitem" href="#" data-cal="google" target="_blank" rel="noreferrer">Google</a>
+            <a role="menuitem" href="#" data-cal="ics" download>Apple</a>
+            <a role="menuitem" href="#" data-cal="outlook" target="_blank" rel="noreferrer">Outlook</a>
+            <a role="menuitem" href="#" data-cal="yahoo" target="_blank" rel="noreferrer">Yahoo</a>
+            <a role="menuitem" href="#" data-cal="ics" download>Other</a>
           </div>
         </div>
         <div class="event__actions" data-rsvp="" data-capacity="" data-staff={isStaff ? "1" : ""}>

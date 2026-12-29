@@ -23,7 +23,7 @@ const intents = [
   </button>
   <span class="share__overlay" data-share-overlay hidden></span>
   <span class="share__menu" id={menuId} popover="auto" data-overlay="menu" data-overlay-align="auto" data-overlay-skip-position="(max-width: 640px)" data-overlay-focus-first="1" role="menu" aria-label="Share" hidden>
-    <span class="share__sheet-title">Share</span>
+    <span class="share__sheet-title" aria-hidden="true">Share</span>
     <button type="button" role="menuitem" data-share-native hidden>Share via…</button>
     <button type="button" role="menuitem" data-share-copy>Copy link</button>
     {intents.map(([name, href]) => <a role="menuitem" href={href} target="_blank" rel="noopener">{name}</a>)}

@@ -302,9 +302,9 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
     <span class="sort-menu">
       <button type="button" class="sort-menu__btn" aria-label="Sort posts" data-tooltip="Sort" aria-haspopup="true" aria-expanded="false" aria-controls="cm-sort-menu" popovertarget="cm-sort-menu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
       <nav class="sort" id="cm-sort-menu" popover="auto" data-overlay="menu" data-overlay-align="end" aria-label="Sort posts" hidden>
-      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]}>Default</a>
-      <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]}>New</a>
-      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]}>Top</a>
+      <a href={feedHref({ sort: "default" })} class:list={[{ "is-active": sort === "default" }]} aria-current={sort === "default" ? "page" : undefined}>Default</a>
+      <a href={feedHref({ sort: "new" })} class:list={[{ "is-active": sort === "new" }]} aria-current={sort === "new" ? "page" : undefined}>New</a>
+      <a href={feedHref({ sort: "top" })} class:list={[{ "is-active": sort === "top" }]} aria-current={sort === "top" ? "page" : undefined}>Top</a>
       </nav>
     </span>
   </div>

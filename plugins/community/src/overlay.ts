@@ -76,6 +76,7 @@ interface MenuState {
 }
 
 const states = new WeakMap<HTMLElement, MenuState>();
+const triggerStates = new WeakMap<HTMLElement, MenuState>();
 const openStates = new Set<MenuState>();
 let menuSeq = 0;
 
@@ -246,6 +247,7 @@ function stateFor(trigger: HTMLElement, menu: PopoverEl, opts: MenuOptions, atta
     state.opts = { ...state.opts, ...opts };
     state.attached = state.attached || attached;
   }
+  triggerStates.set(trigger, state);
   return state;
 }
 
@@ -334,7 +336,108 @@ function declarativeState(menu: PopoverEl): MenuState | null {
   return state;
 }
 
+// Fase 3A menu keyboard (APG menu pattern, one owner): ArrowDown/
+// ArrowUp wrap through the visible enabled items, Home/End jump,
+// Tab closes without preventDefault (focus moves on naturally),
+// ArrowDown/ArrowUp on the trigger opens and focuses first/last.
+// Escape stays with escape-stack: exactly one layer per press.
+function closestMenu(el: HTMLElement): PopoverEl | null {
+  let node: HTMLElement | null = el;
+  while (node) {
+    if (node.dataset?.overlay === "menu"
+        || node.getAttribute?.("data-overlay") === "menu")
+      return node as PopoverEl;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function menuItems(menu: HTMLElement): HTMLElement[] {
+  const seen = new Set<HTMLElement>();
+  return [...menu.querySelectorAll<HTMLElement>(
+    'button, a, [role="menuitem"]',
+  )].filter((el) => {
+    if (seen.has(el)) return false;
+    seen.add(el);
+    if (el.hidden || (el as HTMLButtonElement).disabled) return false;
+    if (el.getAttribute("aria-disabled") === "true") return false;
+    if (el.tagName === "A" && !el.getAttribute("href")
+        && el.getAttribute("tabindex") === null) return false;
+    let node: HTMLElement | null = el.parentElement;
+    while (node && node !== menu) {
+      if (node.hidden) return false;
+      node = node.parentElement;
+    }
+    return true;
+  });
+}
+
+function stateForTriggerEl(el: HTMLElement): MenuState | null {
+  let node: HTMLElement | null = el;
+  while (node) {
+    const state = triggerStates.get(node);
+    if (state) return state;
+    node = node.parentElement;
+  }
+  const trigger = el.closest?.("[popovertarget]");
+  if (trigger) {
+    const menu = document.getElementById(
+      trigger.getAttribute("popovertarget") ?? "") as PopoverEl | null;
+    if (menu && (menu.dataset.overlay === "menu"
+        || menu.getAttribute("data-overlay") === "menu"))
+      return declarativeState(menu);
+  }
+  return null;
+}
+
 function installMenus(): void {
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const key = e.key;
+    if (!["ArrowDown", "ArrowUp", "Home", "End", "Tab"].includes(key)) return;
+    const target = e.target as HTMLElement;
+    if (!target || typeof target.closest !== "function") return;
+    // Text fields keep their own keys (search/composer in a popover
+    // is not a menu item).
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+        || target.isContentEditable) return;
+    const menuEl = closestMenu(target);
+    const openMenu = menuEl
+      && (states.get(menuEl)?.open || menuEl.dataset.overlayOpen === "1")
+      ? menuEl : null;
+    if (openMenu) {
+      if (key === "Tab") {
+        const state = states.get(openMenu);
+        if (state) closeState(state, false);
+        else closeMenu(openMenu);
+        return; // no preventDefault: focus moves on naturally
+      }
+      const items = menuItems(openMenu);
+      if (!items.length) return;
+      e.preventDefault();
+      const byTarget = items.indexOf(target);
+      const current = byTarget >= 0 ? byTarget
+        : items.indexOf(document.activeElement as HTMLElement);
+      const next = key === "Home" ? items[0]
+        : key === "End" ? items[items.length - 1]
+        : key === "ArrowDown" ? items[(current + 1) % items.length]
+        : items[current <= 0 ? items.length - 1 : current - 1];
+      next?.focus({ preventScroll: true });
+      return;
+    }
+    const state = stateForTriggerEl(target);
+    if (!state) return;
+    if (key === "Tab") {
+      if (state.open) closeState(state, false);
+      return;
+    }
+    if (key !== "ArrowDown" && key !== "ArrowUp") return;
+    e.preventDefault();
+    openState(state);
+    const items = menuItems(state.menu);
+    (key === "ArrowDown" ? items[0] : items[items.length - 1])
+      ?.focus({ preventScroll: true });
+  });
   // Native popover toggle (capture: toggle does not bubble).
   document.addEventListener("toggle", (e) => {
     const menu = e.target as PopoverEl;
