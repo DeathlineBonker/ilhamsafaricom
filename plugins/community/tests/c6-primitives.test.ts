@@ -261,11 +261,11 @@ describe("level frame primitive (public assets)", () => {
   test("frame wraps avatar: face disc shrinks into frame hole, frame on top (all levels)", () => {
     // Henry 2026-12-29: every level 1-9 frame must wrap the avatar,
     // never be covered by it. One Avatar door => every size/surface.
-    expect(avatar).toContain('class="cavatar-face"');
-    expect(avatar).toContain(".cavatar[data-level] .cavatar-face { inset: 12%;");
+    expect(avatar.indexOf('class="cavatar-face"')).toBeGreaterThan(-1);
+    expect(avatar.indexOf(".cavatar[data-level] .cavatar-face { inset: 12%;")).toBeGreaterThan(-1);
     // Face is bottom layer, frame above it, badge above frame.
     expect(avatar.indexOf("cavatar-face")).toBeLessThan(avatar.indexOf("cavatar-frame"));
-    expect(avatar).toContain("z-index: 0");
-    expect(avatar).toContain("z-index: 3");
+    expect(avatar.indexOf("z-index: 0")).toBeLessThan(avatar.indexOf("z-index: 2"));
+    expect(avatar.indexOf("z-index: 2")).toBeLessThan(avatar.indexOf("z-index: 3"));
   });
 });
