@@ -1,8 +1,8 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  banLimitDays, canExportPii, canModerateCategory, isAdminActor,
-  isModeratorActor, isStaffActor, SANCTION_DURATIONS,
+  banLimitDays, businessSettingChanges, canExportPii, canModerateCategory,
+  isAdminActor, isModeratorActor, isStaffActor, SANCTION_DURATIONS,
   MODERATOR_BAN_MAX_DAYS, type ActorContext,
 } from "../src/admin-team";
 import { SCHEMA_VERSION } from "../src/schema";
@@ -62,6 +62,31 @@ describe("Contract 3 admin team & audit", () => {
     expect(SANCTION_DURATIONS.timeout).toEqual([1, 24, 168]);
   });
 
+
+  test("about gallery is owner-only business: change flagged, resend is not", () => {
+    const gallery = [
+      { kind: "embed", provider: "youtube", providerId: "dQw4w9WgXcQ" },
+      { kind: "image", src: "/api/community/media/community/abc-123.jpg" },
+    ];
+    const current = { about_media_json: JSON.stringify(gallery) };
+    // Resending the saved gallery (settings form / MCP merge) is
+    // not a change staff get blocked for.
+    expect(businessSettingChanges(current, { about_media: gallery }))
+      .toEqual([]);
+    // Reorder, replace, or clear = a business change (owner-only).
+    expect(businessSettingChanges(current,
+      { about_media: [...gallery].reverse() })).toEqual(["about_media"]);
+    expect(businessSettingChanges(current, { about_media: [] }))
+      .toEqual(["about_media"]);
+    // No gallery saved yet: empty resend is not a change, adding
+    // the first slide is.
+    expect(businessSettingChanges({ about_media_json: "" },
+      { about_media: [] })).toEqual([]);
+    expect(businessSettingChanges({ about_media_json: "" },
+      { about_media: gallery })).toEqual(["about_media"]);
+    // Omitting the field never counts.
+    expect(businessSettingChanges(current, {})).toEqual([]);
+  });
 
   test("input schemas carry reason + sanction/moderator/restore actions", () => {
     const m = membersInputSchema.parse({

@@ -2,7 +2,7 @@
 // Astro pages and plugin routes both go through here; no SQL anywhere else.
 import { COMMUNITY_ID, COMMUNITY_PATH, COMMUNITY_SLUG } from "./constants";
 import { canRoleNumber } from "./capability";
-import { BRAND_COVER_MAX_BYTES, BRAND_COVER_MAX_HEIGHT, BRAND_COVER_MAX_WIDTH, BRAND_LOGO_MAX_BYTES, BRAND_LOGO_MAX_DIMENSION, autoJoinAllowed, avatarUrlFromIdentity, brandCoverError, brandLogoError, communityLinksJson, levelConfigJson, parseLevelConfig, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
+import { BRAND_COVER_MAX_BYTES, BRAND_COVER_MAX_HEIGHT, BRAND_COVER_MAX_WIDTH, BRAND_LOGO_MAX_BYTES, BRAND_LOGO_MAX_DIMENSION, autoJoinAllowed, avatarUrlFromIdentity, brandCoverError, brandLogoError, communityLinksJson, levelConfigJson, parseAboutMedia, parseLevelConfig, serializeAboutMedia, writeAllowed, type Community, type CommunitySummary, type CommunityUpdate, type LevelConfig } from "./rules";
 import { effectiveTierExpirySql, effectiveTierSql, ensureSchema, ownerUserIdSql, type D1DatabaseLike } from "./schema";
 import { normalizeRichBody } from "./portable";
 import { purgeMemberCountCaches, purgeShared, sharedCached } from "./shared-cache";
@@ -73,7 +73,7 @@ export function communityCachePart(slug: string = COMMUNITY_SLUG): string {
 export async function getCommunityBySlug(slug: string): Promise<Community | null> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, links_json, rules_pt, welcome_message, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, recap_weekly_day, recap_weekly_hour, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE slug = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, links_json, about_media_json, rules_pt, welcome_message, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, recap_weekly_day, recap_weekly_hour, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE slug = ?")
     .bind(slug)
     .first<Community>();
   return community ? withDerivedGate(community) : null;
@@ -483,7 +483,7 @@ export async function countMembers(communityId: string): Promise<number> {
 export async function getSummary(): Promise<CommunitySummary> {
   const db = await getDb();
   const community = await db
-    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, links_json, rules_pt, welcome_message, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, recap_weekly_day, recap_weekly_hour, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE id = ?")
+    .prepare("SELECT id, slug, name, description, description_pt, visibility, cover_url, logo_url, tagline, accent_color, links_json, about_media_json, rules_pt, welcome_message, join_mode, comment_min_level, leaderboard_min_level, posting_gate, raid_mode, quota_standard, quota_premium, quota_vip, referral_enabled, referral_reward_days, watched_words, broadcast_min_interval_hours, recap_weekly_day, recap_weekly_hour, automod_enabled, automod_blocked_domains, automod_hold_shorteners, automod_mention_limit, level_config, owner_user_id FROM community WHERE id = ?")
     .bind(COMMUNITY_ID)
     .first<Community>();
   if (!community) throw new Error("Community is not set up yet");
@@ -526,6 +526,30 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     if ((row.width ?? 0) > maxWidth || (row.height ?? 0) > maxHeight)
       throw new Error(`${label} image is too large (${row.width}x${row.height}) — max ${maxWidth}x${maxHeight}. Upload a smaller ${label.toLowerCase()}.`);
   }
+  // About gallery images obey the cover rules exactly (same brand
+  // door): upload-only PNG/JPG/WebP, same byte/dimension limits
+  // against the upload registry. Images already in the saved
+  // gallery are left alone, like an unchanged cover, so resending
+  // the gallery never blocks an unrelated save. Video/embed items
+  // were shape-checked by the schema; uploads carry their own
+  // staff limits from storeUpload.
+  if (update.about_media !== undefined) {
+    const savedSrcs = new Set(parseAboutMedia(before.about_media_json)
+      .flatMap((item) => item.kind === "image" ? [item.src] : []));
+    for (const item of update.about_media) {
+      if (item.kind !== "image" || savedSrcs.has(item.src)) continue;
+      const formatError = brandCoverError(item.src);
+      if (formatError) throw new Error(formatError);
+      const key = item.src.replace(/^\/api\/community\/media\//, "");
+      const { uploadMetaForKey } = await import("./uploads");
+      const row = await uploadMetaForKey(key);
+      if (!row) continue;
+      if (row.bytes > BRAND_COVER_MAX_BYTES)
+        throw new Error(`About gallery image file is too large (${Math.round(row.bytes / 1024)} KB) — max ${Math.round(BRAND_COVER_MAX_BYTES / 1024)} KB. Upload a smaller image.`);
+      if ((row.width ?? 0) > BRAND_COVER_MAX_WIDTH || (row.height ?? 0) > BRAND_COVER_MAX_HEIGHT)
+        throw new Error(`About gallery image is too large (${row.width}x${row.height}) — max ${BRAND_COVER_MAX_WIDTH}x${BRAND_COVER_MAX_HEIGHT}. Upload a smaller image.`);
+    }
+  }
   // D7: description is rich (TipTap/Portable Text) like every other
   // description; plain `description` is its projection for rail/meta.
   // A save that does not touch the description (e.g. a level-gate tap
@@ -539,7 +563,7 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     .prepare(
       `UPDATE community SET name = ?, description = ?, description_pt = ?,
          visibility = COALESCE(?, visibility), cover_url = COALESCE(?, cover_url), logo_url = COALESCE(?, logo_url), tagline = COALESCE(?, tagline), accent_color = COALESCE(?, accent_color),
-         links_json = COALESCE(?, links_json), rules_pt = COALESCE(?, rules_pt), welcome_message = COALESCE(?, welcome_message),
+         links_json = COALESCE(?, links_json), about_media_json = COALESCE(?, about_media_json), rules_pt = COALESCE(?, rules_pt), welcome_message = COALESCE(?, welcome_message),
          join_mode = COALESCE(?, join_mode),
          quota_standard = COALESCE(?, quota_standard), quota_premium = COALESCE(?, quota_premium),
          quota_vip = COALESCE(?, quota_vip), referral_enabled = COALESCE(?, referral_enabled),
@@ -560,7 +584,9 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
     )
     .bind(
       update.name, rich.body, rich.body_pt, update.visibility ?? null, update.cover_url ?? null, update.logo_url ?? null, update.tagline ?? null, update.accent_color ?? null,
-      update.links === undefined ? null : communityLinksJson(update.links), rulesPt, update.welcome_message ?? null,
+      update.links === undefined ? null : communityLinksJson(update.links),
+      update.about_media === undefined ? null : serializeAboutMedia(update.about_media),
+      rulesPt, update.welcome_message ?? null,
       update.join_mode ?? null,
       update.quota_standard ?? null, update.quota_premium ?? null, update.quota_vip ?? null,
       update.referral_enabled === undefined ? null : update.referral_enabled ? 1 : 0,
@@ -584,10 +610,14 @@ export async function updateCommunity(update: CommunityUpdate, actor = "admin", 
   // benefit lines, rail, join price) purge now, TTL is backstop.
   await purgeShared(["plan-benefits", "rail", "join-price", "level-config", "level-distribution", communityCachePart()]).catch(() => {});
   const shown = (k: string, v: unknown) => k === "level_config" ? levelConfigJson(v)
-    : k === "links" ? communityLinksJson(v) : String(v ?? "");
+    : k === "links" ? communityLinksJson(v)
+    : k === "about_media" ? serializeAboutMedia(parseAboutMedia(v))
+    : String(v ?? "");
+  const beforeValue = (k: string) => k === "links" ? before.links_json
+    : k === "about_media" ? before.about_media_json : before[k];
   const changed = Object.entries(update)
-    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && k !== "rules_pt" && v !== undefined && shown(k, k === "links" ? before.links_json : before[k]) !== shown(k, v))
-    .map(([k, v]) => `${k}: ${shown(k, before[k])} -> ${shown(k, v)}`);
+    .filter(([k, v]) => k !== "reason" && k !== "description_pt" && k !== "rules_pt" && v !== undefined && shown(k, beforeValue(k)) !== shown(k, v))
+    .map(([k, v]) => `${k}: ${shown(k, beforeValue(k))} -> ${shown(k, v)}`);
   if (changed.length) await logAdmin(actor, "settings.update", COMMUNITY_ID, changed.join("; ").slice(0, 1000), reason);
   return after;
 }
@@ -715,14 +745,15 @@ export async function adminLogPage(page = 1, actionFilter = "") {
 
 // Explicit owner (v14): community.owner_user_id, earliest active
 // member only as NULL fallback. Same rule as the feed crown.
-export async function communityOwner(): Promise<{ user_id: string; display_name: string; avatar_url: string } | null> {
+export async function communityOwner(): Promise<{ user_id: string; display_name: string; avatar_url: string; points_total: number } | null> {
   const db = await getDb();
   return db.prepare(
     `SELECT m.user_id, COALESCE(p.display_name, '') AS display_name,
-            COALESCE(p.avatar_url, '') AS avatar_url
+            COALESCE(p.avatar_url, '') AS avatar_url,
+            COALESCE(m.points_total, 0) AS points_total
      FROM community_memberships m LEFT JOIN community_profiles p ON p.user_id = m.user_id
      WHERE m.community_id = ? AND m.user_id = ${ownerUserIdSql("m.community_id")}`,
-  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string; avatar_url: string }>();
+  ).bind(COMMUNITY_ID).first<{ user_id: string; display_name: string; avatar_url: string; points_total: number }>();
 }
 
 /** Authority owner (B2 amendment): the EXPLICIT community.owner_user_id

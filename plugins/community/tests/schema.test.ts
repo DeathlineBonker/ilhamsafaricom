@@ -137,7 +137,7 @@ describe("v42 identity migration (contract §4)", () => {
   test("prove-before-drop order, no silent catch, role thresholds via constants", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../src/schema.ts", import.meta.url), "utf8");
-    expect(SCHEMA_VERSION).toBe(55); // v55: avatar_source marker (Fase 3A)
+    expect(SCHEMA_VERSION).toBe(56); // v56: about_media_json gallery (contract 2026-12-29)
     const v42Start = src.indexOf("// v42 (identity cleanup");
     const v42 = src.slice(v42Start, src.indexOf("})().catch", v42Start));
     // No silent failure in the migration block: a failed copy,
@@ -211,10 +211,16 @@ describe("v46 trial drop (mega D1)", () => {
     const raw = new Database(":memory:");
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "55" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "56" });
+    // v56 About gallery: column exists, seeded community starts
+    // with no gallery (empty = About falls back to cover_url).
+    expect(raw.query("PRAGMA table_info(community)").all()
+      .map((c: any) => c.name)).toContain("about_media_json");
+    expect(raw.query("SELECT about_media_json FROM community").get())
+      .toEqual({ about_media_json: "" });
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "55" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "56" });
     __resetSchemaReadyForTests();
   });
 
@@ -232,7 +238,7 @@ describe("v46 trial drop (mega D1)", () => {
     expect(trialState(raw).cols).toEqual(["trial_enabled", "trial_tier", "trial_days"]);
     __resetSchemaReadyForTests();
     await ensureSchema(d1(raw));
-    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "55" });
+    expect(trialState(raw)).toEqual({ table: null, cols: [], version: "56" });
     // Community row survives the drop.
     expect(raw.query("SELECT COUNT(*) AS n FROM community").get().n).toBe(1);
     __resetSchemaReadyForTests();
@@ -309,7 +315,7 @@ describe("v52 taxonomy/Bloom (phase B)", () => {
     expect(raw.query("SELECT outcome, bloom FROM community_courses WHERE id='c1'").get())
       .toEqual({ outcome: "Ship it", bloom: "apply" });
     expect(raw.query(
-      "SELECT value FROM community_schema_meta WHERE key='schema_version'").get().value).toBe("55");
+      "SELECT value FROM community_schema_meta WHERE key='schema_version'").get().value).toBe("56");
     // v53 teaser defaults: existing course first_paragraph, lesson
     // column nullable (null = inherit course).
     expect(raw.query("SELECT teaser_mode FROM community_courses WHERE id='c1'").get())

@@ -313,7 +313,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     </nav>
     )}
     <div class:list={["cm__grid", { "cm__grid--full": !rail, "cm__grid--focus": hideRailMobile }]}>
-      <div class="cm__main"><slot /><footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <button type="button" data-cookie-settings style="background:none;border:0;cursor:pointer;font:inherit;padding:0;color:inherit">Cookie settings</button>{canManage && <> · <a href="/_emdash/admin" data-astro-reload>Admin</a></>}</footer></div>
+      <div class="cm__main"><slot /></div>
       {rail && railInfo && (
         <aside class="cm__rail">
           <div class="cm__card">
@@ -358,6 +358,10 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
         </aside>
       )}
     </div>
+    {/* Footer nav lives after the grid (not inside cm__main) so it
+        is the last element at every breakpoint: desktop full-width
+        below main+rail, tablet/mobile below the rail. */}
+    <footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <button type="button" data-cookie-settings style="background:none;border:0;cursor:pointer;font:inherit;padding:0;color:inherit">Cookie settings</button>{canManage && <> · <a href="/_emdash/admin" data-astro-reload>Admin</a></>}</footer>
 
     {showJoinBar && (
     <div class="cm__join-bar">
@@ -1850,7 +1854,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      bottom bar so the join door survives the rail moving below the
      feed; safe-area padded, content gets matching bottom room.
      Dialogs are top-layer and cover it; no bottom nav (not Skool). */
-  .cm__legal{margin:var(--spacing-7) 0 var(--spacing-2);font-size:var(--font-size-xs);color:var(--color-muted);}.cm__legal a{color:inherit;text-decoration:none}.cm__legal a:hover{text-decoration:underline}.cm__join-bar{display:none}
+  .cm__legal{width:100%;box-sizing:border-box;margin:var(--spacing-8) 0 var(--spacing-2);font-size:var(--font-size-xs);color:var(--color-muted);}.cm__legal a{color:inherit;text-decoration:none}.cm__legal a:hover{text-decoration:underline}.cm__join-bar{display:none}
   @media (max-width:640px){
     .cm--join-bar{padding-bottom:calc(144px + var(--safe-bottom))}
     .cm__join-bar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--cm-z-sticky) + 5);display:flex;align-items:center;gap:var(--spacing-3);padding:var(--spacing-2-5) max(var(--gutter),var(--safe-left)) calc(var(--spacing-2-5) + var(--safe-bottom)) max(var(--gutter),var(--safe-right));background:var(--color-surface);border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 -6px 24px rgb(0 0 0/.10);box-sizing:border-box}

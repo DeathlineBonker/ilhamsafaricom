@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
-import { COMMUNITY_LINKS_MAX, POSTING_GATES, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
+import { ABOUT_MEDIA_MAX, COMMUNITY_LINKS_MAX, POSTING_GATES, parseAboutMedia, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type AboutMediaItem, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
+import { embedThumbnail, recognizeVideoEmbed, uploadAccept } from "../media/registry";
+import { uploadMediaWithRetry } from "../media/upload-client";
+import type { EmbedProvider } from "../media/model";
 import { dryRunPreview, parseDomainList } from "../automod";
 import { DEFAULT_BRAND_COLOR, brandColorError, brandPalette } from "../brand";
 import { Button } from "../../../../src/components/ui/button";
@@ -136,6 +139,13 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
   const [descriptionPt, setDescriptionPt] = useState("");
   const [visibility, setVisibility] = useState("public");
   const [coverUrl, setCoverUrl] = useState("");
+  // About gallery (max 6 slides): photo uploads, video uploads and
+  // YouTube/Vimeo/Loom embeds, in slide order. Empty = About shows
+  // the cover image as its one slide.
+  const [aboutMedia, setAboutMedia] = useState<AboutMediaItem[]>([]);
+  const [aboutVideoUrl, setAboutVideoUrl] = useState("");
+  const [aboutMediaError, setAboutMediaError] = useState("");
+  const [aboutUploading, setAboutUploading] = useState(false);
   const [logoUrl, setLogoUrl] = useState("");
   const [tagline, setTagline] = useState("");
   const [accentColor, setAccentColor] = useState("");
@@ -212,6 +222,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
     description !== summary.community.description || descriptionPt !== (summary.community.description_pt ?? ""),
     visibility !== summary.community.visibility,
     coverUrl !== summary.community.cover_url,
+    JSON.stringify(aboutMedia) !== JSON.stringify(parseAboutMedia(summary.community.about_media_json)),
     logoUrl !== (summary.community.logo_url ?? ""),
     tagline !== (summary.community.tagline ?? ""),
     accentColor !== (summary.community.accent_color ?? ""),
@@ -247,7 +258,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
       setDescription(data.community.description);
       setDescriptionPt(data.community.description_pt ?? "");
       setVisibility(data.community.visibility);
-      setCoverUrl(data.community.cover_url); setLogoUrl(data.community.logo_url ?? ""); setTagline(data.community.tagline ?? ""); setAccentColor(data.community.accent_color ?? "");
+      setCoverUrl(data.community.cover_url); setAboutMedia(parseAboutMedia(data.community.about_media_json)); setLogoUrl(data.community.logo_url ?? ""); setTagline(data.community.tagline ?? ""); setAccentColor(data.community.accent_color ?? "");
       setLinks(parseCommunityLinks(data.community.links_json)); setRulesPt(data.community.rules_pt ?? ""); setWelcomeMessage(data.community.welcome_message ?? "");
       setJoinMode(data.community.join_mode);
       setQuotas({ standard: data.community.quota_standard ?? 0, premium: data.community.quota_premium ?? 0, vip: data.community.quota_vip ?? 0 });
@@ -333,13 +344,14 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
     setError("");
     try {
       const data = await call<CommunitySummary>("update", {
-        name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl, logo_url: logoUrl, tagline, accent_color: accentColor,
+        name, description, description_pt: descriptionPt, visibility, cover_url: coverUrl, about_media: aboutMedia, logo_url: logoUrl, tagline, accent_color: accentColor,
         links: links.filter((l) => l.label.trim() && l.url.trim()), rules_pt: rulesPt, welcome_message: welcomeMessage,
         join_mode: joinMode, quota_standard: quotas.standard, quota_premium: quotas.premium, quota_vip: quotas.vip, referral_enabled: referralEnabled, referral_reward_days: referralDays, watched_words: watchedWords, automod_enabled: automodEnabled, automod_blocked_domains: blockedDomains, automod_hold_shorteners: holdShorteners, automod_mention_limit: mentionLimit, broadcast_min_interval_hours: broadcastHours, recap_weekly_day: recapDay, recap_weekly_hour: recapHour,
         posting_gate: postingGate, raid_mode: raidMode,
         ...(levelsDirty && levelsCheck.ok ? { level_config: levelsCheck.config } : {}),
       });
       setSummary(data as never);
+      setAboutMedia(parseAboutMedia(data.community.about_media_json));
       setLevels(parseLevelConfig(data.community.level_config));
       if ((data as { pending_confirmation?: unknown }).pending_confirmation) {
         setVisibility(summary?.community.visibility ?? visibility);
@@ -357,7 +369,7 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
     if (!summary) return;
     const c = summary.community;
     setName(c.name); setDescription(c.description); setDescriptionPt(c.description_pt ?? "");
-    setVisibility(c.visibility); setCoverUrl(c.cover_url); setLogoUrl(c.logo_url ?? ""); setTagline(c.tagline ?? ""); setAccentColor(c.accent_color ?? ""); setJoinMode(c.join_mode);
+    setVisibility(c.visibility); setCoverUrl(c.cover_url); setAboutMedia(parseAboutMedia(c.about_media_json)); setAboutVideoUrl(""); setAboutMediaError(""); setLogoUrl(c.logo_url ?? ""); setTagline(c.tagline ?? ""); setAccentColor(c.accent_color ?? ""); setJoinMode(c.join_mode);
     setLinks(parseCommunityLinks(c.links_json)); setRulesPt(c.rules_pt ?? ""); setWelcomeMessage(c.welcome_message ?? "");
     setQuotas({ standard: c.quota_standard ?? 0, premium: c.quota_premium ?? 0, vip: c.quota_vip ?? 0 });
     setReferralEnabled(c.referral_enabled !== 0); setReferralDays(c.referral_reward_days ?? 30);
@@ -368,6 +380,35 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
     setPostingGate(c.posting_gate ?? "first-post"); setRaidMode(c.raid_mode === 1);
     setLevels(parseLevelConfig(c.level_config));
     setError("");
+  };
+
+  // About gallery helpers: append respects the 6-slide cap, move
+  // swaps neighbours (array order = slide order), remove drops the
+  // item only — the uploaded file stays, same as replacing a cover.
+  const appendAboutMedia = (item: AboutMediaItem) => {
+    setAboutMediaError("");
+    setAboutMedia((cur) => cur.length >= ABOUT_MEDIA_MAX ? cur : [...cur, item]);
+  };
+  const moveAboutMedia = (index: number, delta: number) =>
+    setAboutMedia((cur) => {
+      const target = index + delta;
+      if (target < 0 || target >= cur.length) return cur;
+      const next = [...cur];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  const addAboutVideoLink = () => {
+    const ref = recognizeVideoEmbed(aboutVideoUrl.trim());
+    if (!ref) {
+      setAboutMediaError("Paste a YouTube, Vimeo or Loom video link.");
+      return;
+    }
+    appendAboutMedia({
+      kind: "embed",
+      provider: ref.provider as Extract<AboutMediaItem, { kind: "embed" }>["provider"],
+      providerId: ref.providerId,
+    });
+    setAboutVideoUrl("");
   };
 
   // Batch N: never render fake defaults before summary arrives.
@@ -415,6 +456,77 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
         )}
         <GroupHeader>Appearance</GroupHeader>
         <MediaPicker label="Cover image" value={coverUrl} onChange={setCoverUrl} disabled={!isOwner} guidance="Banner, recommended 1084×576." />
+        <Field label={`About gallery (max ${ABOUT_MEDIA_MAX}, swipeable photos and videos on About)`}>
+          {aboutMedia.length === 0 && (
+            <p className={mutedClass}>No gallery yet — About shows the cover image as its one slide.</p>
+          )}
+          {aboutMedia.map((item, i) => {
+            const thumb = item.kind === "image" ? item.src
+              : item.kind === "embed"
+                ? embedThumbnail({ _type: "media", _key: "", kind: "embed", provider: item.provider as EmbedProvider, providerId: item.providerId })
+                : null;
+            const label = item.kind === "image" ? "Photo"
+              : item.kind === "video" ? "Video upload"
+              : `${item.provider.charAt(0).toUpperCase()}${item.provider.slice(1)} video`;
+            return (
+              <div className="flex items-center gap-2" key={i}>
+                {item.kind === "video"
+                  ? <video src={item.src} preload="metadata" muted playsInline aria-hidden="true"
+                      className="block aspect-video w-20 shrink-0 rounded-lg border object-cover" />
+                  : thumb
+                    ? <img src={thumb} alt="" className="block aspect-video w-20 shrink-0 rounded-lg border object-cover" />
+                    : <span aria-hidden="true" className="grid aspect-video w-20 shrink-0 place-items-center rounded-lg border text-xs text-muted-foreground">Video</span>}
+                <span className="min-w-0 flex-1 text-sm">{i + 1}. {label}</span>
+                <Button type="button" variant="ghost" size="sm" disabled={!isOwner || i === 0}
+                  aria-label={`Move gallery item ${i + 1} up`}
+                  onClick={() => moveAboutMedia(i, -1)}>Up</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={!isOwner || i === aboutMedia.length - 1}
+                  aria-label={`Move gallery item ${i + 1} down`}
+                  onClick={() => moveAboutMedia(i, 1)}>Down</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={!isOwner}
+                  aria-label={`Remove gallery item ${i + 1}`}
+                  onClick={() => setAboutMedia((cur) => cur.filter((_, j) => j !== i))}>Remove</Button>
+              </div>
+            );
+          })}
+          {aboutMedia.length < ABOUT_MEDIA_MAX ? (<>
+            <MediaPicker label="Add photo" value="" disabled={!isOwner}
+              guidance="Recommended 1084×576, same as the cover."
+              onChange={(url) => { if (url) appendAboutMedia({ kind: "image", src: url }); }} />
+            <div className="flex items-center gap-2">
+              <Input disabled={!isOwner} value={aboutVideoUrl} maxLength={500}
+                placeholder="YouTube, Vimeo or Loom link"
+                aria-label="Video link for About gallery"
+                onChange={(e) => setAboutVideoUrl(e.target.value)} />
+              <Button type="button" variant="outline" size="sm"
+                disabled={!isOwner || !aboutVideoUrl.trim()}
+                onClick={addAboutVideoLink}>Add video link</Button>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="settings-about-video-upload">Add video upload</Label>
+              <input id="settings-about-video-upload" type="file"
+                accept={uploadAccept(["video"], true)}
+                disabled={!isOwner || aboutUploading}
+                aria-label="Upload video for About gallery"
+                className="text-sm file:mr-3 file:min-h-9 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1 file:text-sm file:font-medium hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setAboutUploading(true);
+                  setAboutMediaError("");
+                  uploadMediaWithRetry(file, { isStaff: true, kinds: ["video"] })
+                    .then((media) => appendAboutMedia({ kind: "video", src: media.url }))
+                    .catch((err) => setAboutMediaError(err instanceof Error ? err.message : "Upload failed."))
+                    .finally(() => setAboutUploading(false));
+                }} />
+              {aboutUploading && <p className={mutedClass} role="status">Uploading video…</p>}
+            </div>
+          </>) : (
+            <p className={mutedClass}>Gallery full — remove an item to add another.</p>
+          )}
+          {aboutMediaError && <ErrorAlert>{aboutMediaError}</ErrorAlert>}
+        </Field>
         <MediaPicker label="Community logo" value={logoUrl} onChange={setLogoUrl} disabled={!isOwner} square guidance="Square logo, recommended 512×512. Empty uses the cover, then initials." />
         <Field label="Tagline" htmlFor="settings-tagline">
           <Input id="settings-tagline" disabled={!isOwner} value={tagline} maxLength={150}

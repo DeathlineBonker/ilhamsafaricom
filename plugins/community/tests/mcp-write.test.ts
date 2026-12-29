@@ -2103,6 +2103,11 @@ describe("operator Fase 8 settings + analytics behavior (real DB)", () => {
       { links: [{ label: "L", url: "http://x.example" }] },
       { logo_url: "https://cdn.example/logo.png" },
       { cover_url: "https://cdn.example/cover.jpg" },
+      // About gallery: max 6, upload-only media, known embeds.
+      { about_media: Array(7).fill(
+        { kind: "image", src: "/api/community/media/community/a-1.jpg" }) },
+      { about_media: [{ kind: "image", src: "https://cdn.example/x.jpg" }] },
+      { about_media: [{ kind: "embed", provider: "wistia", providerId: "abc12345" }] },
       { quota_standard: 1001 }, { posting_gate: "level9" },
       { broadcast_min_interval_hours: 12 },
       { invented_setting: true }, { reason: "only a reason" }, {},
@@ -2149,6 +2154,26 @@ describe("operator Fase 8 settings + analytics behavior (real DB)", () => {
     expect(read.community.broadcast_min_interval_hours).toBe(24);
     expect(JSON.parse(read.community.level_config).titles)
       .toEqual(titles);
+    // About gallery parity: owner sets it through MCP, it reads
+    // back in settings, a staff partial (operational) update does
+    // not clear it, and staff changing it is owner-only rejected.
+    const gallery = [
+      { kind: "embed", provider: "youtube", providerId: "dQw4w9WgXcQ" },
+      { kind: "image", src: "/api/community/media/community/abc-123.jpg" },
+      { kind: "video", src: "/api/community/media/community/def-456.webm" },
+    ];
+    await W.update_community_settings(owner,
+      { about_media: gallery, reason: "zz gallery" }, ctx);
+    const withGallery: any = await W.get_community_settings(ed, {}, ctx);
+    expect(JSON.parse(withGallery.community.about_media_json))
+      .toEqual(gallery);
+    await W.update_community_settings(ed,
+      { automod_mention_limit: 6, reason: "zz operational again" }, ctx);
+    const kept: any = await W.get_community_settings(ed, {}, ctx);
+    expect(JSON.parse(kept.community.about_media_json)).toEqual(gallery);
+    await expect(W.update_community_settings(ed,
+      { about_media: [], reason: "zz clear gallery" }, ctx))
+      .rejects.toThrow(/owner can change business settings/);
     // Visibility: agent starts it, human email click finishes
     // it — pending_confirmation, visibility unchanged.
     const crit: any = await W.update_community_settings(owner,

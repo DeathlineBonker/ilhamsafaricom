@@ -33,6 +33,7 @@ import type { CommunitySummary } from "./rules";
 import { COMMUNITY_PATH } from "./constants";
 import { MANAGE_TABS as TABS, visibleManageGroups } from "./manage-nav";
 import { showToast } from "./toast";
+import { stopMediaIn } from "./media/viewer";
 
 // Sidebar pattern (shadcn SidebarGroupLabel/SidebarMenuButton shape,
 // composed from the existing foundation — no sidebar primitive in
@@ -105,7 +106,15 @@ export function CommunityAdmin(props: {
   const notify = (msg: string) => showToast(msg);
   const onDirtyChange = (dirty: boolean) => { dirtyRef.current = dirty; };
 
+  // Keep-alive tabs hide instead of unmounting, so leaving a tab
+  // must stop its media through the one lifecycle door — a preview
+  // video in the hidden panel would otherwise keep sounding.
+  const stopPanelMedia = (tab: string) => {
+    const panel = document.querySelector<HTMLElement>(`[data-manage-panel="${tab}"]`);
+    if (panel) stopMediaIn(panel);
+  };
   const navigate = (tab: string, selection = "") => {
+    if (tab !== route.tab) stopPanelMedia(route.tab);
     const params = tab === route.tab ? route.params : "";
     window.history.pushState(null, "", `#${tab}${selection ? `/${selection}` : ""}${params ? `?${params}` : ""}`);
     setRoute({ tab, selection, params });
@@ -135,6 +144,11 @@ export function CommunityAdmin(props: {
         return;
       }
       dirtyRef.current = false;
+      if (next.tab !== routeRef.current.tab) {
+        const panel = document.querySelector<HTMLElement>(
+          `[data-manage-panel="${routeRef.current.tab}"]`);
+        if (panel) stopMediaIn(panel);
+      }
       setRoute(next);
     };
     window.addEventListener("hashchange", onHash);
@@ -279,52 +293,52 @@ export function CommunityAdmin(props: {
         </div>
       )}>
       {visited.has("overview") && tabAllowed("overview") && (
-        <div hidden={route.tab !== "overview"}>
+        <div hidden={route.tab !== "overview"} data-manage-panel="overview">
           <OverviewTab notify={notify} active={route.tab === "overview"} moderatorOnly={moderatorOnly || assignedModerator}
             onNavigate={(tab, selection = "") => { dirtyRef.current = false; navigate(tab, selection); }} />
         </div>
       )}
       {visited.has("members") && tabAllowed("members") && (
-        <div hidden={route.tab !== "members"}>
+        <div hidden={route.tab !== "members"} data-manage-panel="members">
           <MembersTab {...tabProps} active={route.tab === "members"} isOwner={isOwner} isAdmin={isAdmin} canExport={canExport} canBanPermanent={summary?.capabilities?.canBanPermanent === true}
             selection={tabState.current.members?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("classroom") && tabAllowed("classroom") && (
-        <div hidden={route.tab !== "classroom"}>
+        <div hidden={route.tab !== "classroom"} data-manage-panel="classroom">
           <ClassroomTab {...tabProps} active={route.tab === "classroom"} isOwner={isOwner}
             selection={tabState.current.classroom?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("events") && tabAllowed("events") && (
-        <div hidden={route.tab !== "events"}>
+        <div hidden={route.tab !== "events"} data-manage-panel="events">
           <EventsTab {...tabProps} isOwner={isOwner}
             selection={tabState.current.events?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("quests") && tabAllowed("quests") && (
-        <div hidden={route.tab !== "quests"}>
+        <div hidden={route.tab !== "quests"} data-manage-panel="quests">
           <QuestsTab {...tabProps} active={route.tab === "quests"} isOwner={isOwner} canManageQuests={summary?.capabilities?.canManageQuests !== false}
             selection={tabState.current.quests?.selection ?? ""} onSelect={onSelect} />
         </div>
       )}
       {visited.has("plans") && tabAllowed("plans") && (
-        <div hidden={route.tab !== "plans"}>
+        <div hidden={route.tab !== "plans"} data-manage-panel="plans">
           <PlansTab {...tabProps} isOwner={isOwner} params={tabState.current.plans?.params ?? ""} />
         </div>
       )}
       {visited.has("payment") && tabAllowed("payment") && (
-        <div hidden={route.tab !== "payment"}>
+        <div hidden={route.tab !== "payment"} data-manage-panel="payment">
           <PaymentTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
       {visited.has("access") && tabAllowed("access") && (
-        <div hidden={route.tab !== "access"}>
+        <div hidden={route.tab !== "access"} data-manage-panel="access">
           <ResourcesTab {...tabProps} isOwner={isOwner} />
         </div>
       )}
       {visited.has("settings") && tabAllowed("settings") && (
-        <div hidden={route.tab !== "settings"}>
+        <div hidden={route.tab !== "settings"} data-manage-panel="settings">
           <SettingsTab {...tabProps} active={route.tab === "settings"} summary={summary} />
         </div>
       )}
