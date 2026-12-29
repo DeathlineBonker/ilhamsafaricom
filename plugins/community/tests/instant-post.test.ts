@@ -74,8 +74,15 @@ const parseCss = (css: string, state: { order: number; block: number },
   }
   return rules;
 };
-const px = (v: string | undefined) =>
-  v ? Number(v.match(/([\d.]+)px/)?.[1] ?? NaN) : NaN;
+// Fase 3C: resolve design tokens (--tap-target = 44,
+// --spacing-N = N*4) alongside literal px.
+const px = (v: string | undefined) => {
+  if (!v) return NaN;
+  if (v.includes("var(--tap-target)") || v.includes("var(--control-h-sm)")) return 44;
+  const sp = v.match(/var\(--spacing-([\d-]+)\)/);
+  if (sp) return parseFloat(sp[1].replace("-", ".")) * 4;
+  return Number(v.match(/([\d.]+)px/)?.[1] ?? NaN);
+};
 // Small rule lookup for plain .css files (post-modal.css, card style):
 // every declaration block whose selector mentions `needle`.
 const declsFor = (css: string, needle: string): CssDecl[] =>
@@ -121,7 +128,7 @@ describe("post modal contract (instant paint dead, Kontrak A)", () => {
     expect(imports.has("../styles/post-modal.css")).toBe(true);
     expect(imports.has("../styles/share-button.css")).toBe(true);
     // Batch J: bottom padding reads the one bottom variable.
-    expect(modalCss.includes(".cm-postmodal-content{--postmodal-bottom-pad:40px;padding:28px 36px var(--postmodal-bottom-pad)")).toBe(true);
+    expect(modalCss.includes(".cm-postmodal-content{--postmodal-bottom-pad:var(--spacing-10);padding:var(--spacing-7) var(--spacing-9) var(--postmodal-bottom-pad)")).toBe(true);
     expect(postModal.includes("<style>")).toBe(false);
     expect(comment.includes("<style>")).toBe(false);
   });

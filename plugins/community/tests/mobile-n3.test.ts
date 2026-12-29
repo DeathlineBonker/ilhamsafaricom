@@ -63,16 +63,16 @@ describe("N3 comment bar compact + PostModal phone padding", () => {
     // modal bottom, no space below); bleed width is explicit.
     expect(comments.includes("margin: auto -36px calc(-1 * var(--postmodal-bottom-pad))")).toBe(true);
     expect(comments.includes("width: calc(100% + 72px); max-width: none")).toBe(true);
-    expect(comments.includes("margin-inline: -16px; width: calc(100% + 32px)")).toBe(true);
+    expect(comments.includes("margin-inline: calc(-1 * var(--spacing-4)); width: calc(100% + 32px)")).toBe(true);
   });
 
   test("PostModal phone padding replaces desktop 28/36/40", () => {
     // Batch J: phone overrides the bottom variable once; padding
     // and composer margin both read it, safe-area counted once.
     expect(postModal).toContain(
-      ".cm-postmodal-content{--postmodal-bottom-pad:calc(24px + env(safe-area-inset-bottom,0px));padding:20px 16px var(--postmodal-bottom-pad)}",
+      ".cm-postmodal-content{--postmodal-bottom-pad:calc(var(--spacing-6) + env(safe-area-inset-bottom,0));padding:var(--spacing-5) var(--spacing-4) var(--postmodal-bottom-pad)}",
     );
-    expect(postModal).toContain(".meta--author{padding-right:52px}");
+    expect(postModal).toContain(".meta--author{padding-right:var(--spacing-13)}");
   });
 });
 
@@ -92,7 +92,7 @@ describe("N3 visitor sticky join bar", () => {
     const phone = layout.slice(layout.indexOf(".cm__join-bar{display:none}"));
     expect(phone).toContain("@media (max-width:640px)");
     expect(phone).toContain("position:fixed;left:0;right:0;bottom:0");
-    expect(phone).toContain("var(--safe-bottom,0px)");
+    expect(phone).toContain("var(--safe-bottom)");
     expect(phone).toContain(".cm--join-bar{padding-bottom:calc(144px");
     expect(phone).toContain("min-height:48px");
   });

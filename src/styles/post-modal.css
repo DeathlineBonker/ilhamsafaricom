@@ -13,14 +13,14 @@
      --postmodal-bottom-pad; tablet/phone override the variable
      once, so no second number can drift and leave space below
      the composer (Henry's glitch). */
-  .cm-postmodal-content{--postmodal-bottom-pad:40px;padding:28px 36px var(--postmodal-bottom-pad);box-sizing:border-box;min-height:100%;display:flex;flex-direction:column}
-  .cm-postmodal-content .pending-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1.5px solid var(--color-highlight); border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
-  .cm-postmodal-content .pending-bar button { padding: 6px 4px; border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; } .cm-postmodal-content .pending-bar button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  .cm-postmodal-content{--postmodal-bottom-pad:var(--spacing-10);padding:var(--spacing-7) var(--spacing-9) var(--postmodal-bottom-pad);box-sizing:border-box;min-height:100%;display:flex;flex-direction:column}
+  .cm-postmodal-content .pending-bar { display: flex; gap: var(--spacing-2); flex-wrap: wrap; align-items: center; border: 1.5px solid var(--color-highlight); border-radius: var(--radius); padding: var(--spacing-3) var(--spacing-3-5); margin-top: var(--spacing-3-5); font-size: var(--font-size-sm); }
+  .cm-postmodal-content .pending-bar button { padding: var(--spacing-1-5) var(--spacing-1); border: 0; background: none; color: inherit; opacity:.75; font: inherit; font-size: var(--font-size-sm); font-weight: 650; cursor: pointer; } .cm-postmodal-content .pending-bar button:hover{opacity:1;text-decoration:underline;text-underline-offset:var(--spacing-0-75)}
   .cm-postmodal-content .pending-bar__approve { opacity:1 !important; }
-  .cm-postmodal-content .back { font-size: 13.5px; font-weight: 600;  color:var(--color-muted);; text-decoration: none; }
-  .cm-postmodal-content .title-row { display: flex; gap: 16px; align-items: flex-start; margin-top: 14px; }
+  .cm-postmodal-content .back { font-size: var(--font-size-sm); font-weight: 600;  color:var(--color-muted);; text-decoration: none; }
+  .cm-postmodal-content .title-row { display: flex; gap: var(--spacing-4); align-items: flex-start; margin-top: var(--spacing-3-5); }
   .cm-postmodal-content .title { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
-  .cm-postmodal-content .meta { margin: 8px 0 0; font-size: 13px; color:var(--color-muted); }
+  .cm-postmodal-content .meta { margin: var(--spacing-2) 0 0; font-size: var(--font-size-ui-sm); color:var(--color-muted); }
   /* Author header (Henry 2026-12-17 phone screenshot): avatar left,
      exactly two lines right of it — name on top, date/category
      below. One long inline span wrapped under the avatar on phone. */
@@ -31,20 +31,20 @@
      — a 12px gap, no overlap. Tablet/phone override to 52px below
      (X right:10px + 44px, padding 24/16px). Author lines shrink
      with ellipsis; the row never wraps. */
-  .cm-postmodal-content .meta--author { display: flex; align-items: center; gap: 10px; opacity: 1; flex-wrap: nowrap; padding-right: 38px; }
+  .cm-postmodal-content .meta--author { display: flex; align-items: center; gap: var(--spacing-2-5); opacity: 1; flex-wrap: nowrap; padding-right: var(--spacing-9-5); }
   .cm-postmodal-content .meta--author .share { margin-left: auto; }
   .cm-postmodal-content .author-lines { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.35; }
-  .cm-postmodal-content .author-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cm-postmodal-content .author-sub { font-size: 13px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cm-postmodal-content .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; margin-top: 18px; display: block; }
+  .cm-postmodal-content .author-name { font-size: var(--font-size-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-postmodal-content .author-sub { font-size: var(--font-size-ui-sm); opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cm-postmodal-content .post-image { width: 100%; max-width: none; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-card); margin-top: var(--spacing-4-5); display: block; }
   .cm-postmodal-content .body a { word-break: break-word; }
-  .cm-postmodal-content #edit-post { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+  .cm-postmodal-content #edit-post { display: flex; flex-direction: column; gap: var(--spacing-2-5); margin-top: var(--spacing-4-5); }
   .cm-postmodal-content #edit-post[hidden] { display: none; }
-  .cm-postmodal-content #edit-post input, .cm-postmodal-content #edit-post textarea { padding: 11px 14px; border-radius: 10px; font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
-  .cm-postmodal-content .edit-post__row { display: flex; justify-content: flex-end; gap: 10px; }
-  .cm-postmodal-content .edit-post__row button { padding: 8px 18px; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
+  .cm-postmodal-content #edit-post input, .cm-postmodal-content #edit-post textarea { padding: var(--spacing-2-75) var(--spacing-3-5); border-radius: var(--radius-input); font: inherit; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; }
+  .cm-postmodal-content .edit-post__row { display: flex; justify-content: flex-end; gap: var(--spacing-2-5); }
+  .cm-postmodal-content .edit-post__row button { padding: var(--spacing-2) var(--spacing-4-5); border-radius: var(--radius-sm); font: inherit; font-weight: 650; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; }
   .cm-postmodal-content .edit-post__row button[type="submit"] { background: var(--color-brand); color: var(--color-on-brand); border: 0; }
-  .cm-postmodal-content .edit-post__note { font-size: 13px; color: var(--color-danger); }
+  .cm-postmodal-content .edit-post__note { font-size: var(--font-size-ui-sm); color: var(--color-danger); }
   /* Batch F (Henry 2026-12-23): ONE proportional column for the
      whole modal — the existing reading-column token
      (--max-width, tokens.css) centered with balanced margins.
@@ -56,7 +56,7 @@
      override margin-inline for these selectors — that cascade
      bug split body (centered) from comments (full-width left).
      Guard: comment-thread-c1c8 simulates the cascade winner. */
-  .cm-postmodal-content .body { margin-top: 18px; font-size: 16px; line-height: 1.7; }
+  .cm-postmodal-content .body { margin-top: var(--spacing-4-5); font-size: var(--font-size-base); line-height: 1.7; }
   .cm-postmodal-content .pending-bar, .cm-postmodal-content > .meta,
   .cm-postmodal-content .title-row, .cm-postmodal-content .post-image,
   .cm-postmodal-content .body, .cm-postmodal-content #edit-post,
@@ -67,32 +67,32 @@
   }
   /* Edit = composer only. */
   .cm-postmodal-content.is-editing > :not(#edit-post) { display: none !important; }
-  .cm-postmodal-content .edit-post__head { font-size: 20px; }
-  .cm-postmodal-content .post-actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:14px}
-  .cm-postmodal-content .post-actions button{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:4px 2px;border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
-  .cm-postmodal-content .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:3px}
+  .cm-postmodal-content .edit-post__head { font-size: var(--font-size-xl); }
+  .cm-postmodal-content .post-actions{display:flex;gap:var(--spacing-4-5);align-items:center;flex-wrap:wrap;margin-top:var(--spacing-3-5)}
+  .cm-postmodal-content .post-actions button{display:inline-flex;gap:var(--spacing-1-5);align-items:center;min-height:var(--tap-target);padding:var(--spacing-1) var(--spacing-0-5);border:0;background:none;color:inherit;opacity:.75;font:inherit;font-size:var(--font-size-sm);font-weight:600;cursor:pointer}
+  .cm-postmodal-content .post-actions button:hover{opacity:1;text-decoration:underline;text-underline-offset:var(--spacing-0-75)}
   .cm-postmodal-content #delete-post{color:var(--color-danger)}
   @media (max-width: 640px) {
     .cm-postmodal-content .title { font-size: 23px; }
-    .cm-postmodal-content .post-image { border-radius: 12px; }
-    .cm-postmodal-content .post-actions{gap:14px}
+    .cm-postmodal-content .post-image { border-radius: var(--radius); }
+    .cm-postmodal-content .post-actions{gap:var(--spacing-3-5)}
   }
 /* O1: menus are popovers (overlay.ts owns layer + position); this
    file owns only the skin. No absolute/right anchoring remains. */
-.cm-postmodal-content .post-menu{position:relative;display:inline-block;margin-left:auto}.cm-postmodal-content .post-menu__btn{cursor:pointer;padding:4px 8px;min-height:44px;display:inline-flex;align-items:center;border:0;background:none;color:inherit;font:inherit}.cm-postmodal-content .post-menu__pop{box-shadow:0 12px 32px rgba(20,18,16,.18);background:var(--color-surface);color:var(--color-text);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:12px;padding:6px;display:flex;flex-direction:column;min-width:184px;max-height:min(420px,calc(100dvh - 24px));overflow-y:auto}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;color:inherit;font:inherit;font-size:14px;font-weight:550}.cm-postmodal-content .post-menu__pop button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+.cm-postmodal-content .post-menu{position:relative;display:inline-block;margin-left:auto}.cm-postmodal-content .post-menu__btn{cursor:pointer;padding:var(--spacing-1) var(--spacing-2);min-height:var(--tap-target);display:inline-flex;align-items:center;border:0;background:none;color:inherit;font:inherit}.cm-postmodal-content .post-menu__pop{box-shadow:0 12px 32px rgba(20,18,16,.18);background:var(--color-surface);color:var(--color-text);border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:var(--radius);padding:var(--spacing-1-5);display:flex;flex-direction:column;min-width:184px;max-height:min(420px,calc(100dvh - 24px));overflow-y:auto}.cm-postmodal-content .post-menu__pop button{text-align:left;background:none;border:0;padding:var(--spacing-2) var(--spacing-3);border-radius:var(--radius-sm);cursor:pointer;color:inherit;font:inherit;font-size:var(--font-size-sm);font-weight:550}.cm-postmodal-content .post-menu__pop button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
 .cm-postmodal-content .post-menu__pop[hidden],.cm-postmodal-content .comment-menu__pop[hidden]{display:none}
 
 /* Responsive pass: 44px back/more/pending/edit/delete/menu targets and
    long-word/URL overflow safety (comment actions live in CommentThread). */
-.cm-postmodal-content .back-btn{width:44px;height:44px;min-width:44px;min-height:44px}
-.cm-postmodal-content .pending-bar button,.cm-postmodal-content .pending-bar a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;box-sizing:border-box}
+.cm-postmodal-content .back-btn{width:var(--tap-target);height:var(--tap-target);min-width:var(--tap-target);min-height:var(--tap-target)}
+.cm-postmodal-content .pending-bar button,.cm-postmodal-content .pending-bar a{display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap-target);padding:var(--spacing-2) var(--spacing-3);border-radius:var(--radius-sm);box-sizing:border-box}
 .cm-postmodal-content .pending-bar a{color:inherit;font-weight:650}
-.cm-postmodal-content .post-menu__btn{width:44px;height:44px;min-width:44px;justify-content:center;padding:0;box-sizing:border-box}
+.cm-postmodal-content .post-menu__btn{width:var(--tap-target);height:var(--tap-target);min-width:var(--tap-target);justify-content:center;padding:0;box-sizing:border-box}
 .cm-postmodal-content .post-menu__pop{width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box}
-.cm-postmodal-content .post-menu__pop button{display:flex;align-items:center;min-height:44px;padding:8px 10px;box-sizing:border-box;white-space:nowrap}
-.cm-postmodal-content #edit-post input,.cm-postmodal-content #edit-post textarea{min-height:44px;box-sizing:border-box;max-width:100%}
-.cm-postmodal-content #edit-post [contenteditable]{min-height:44px;box-sizing:border-box;max-width:100%}
-.cm-postmodal-content .edit-post__row button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box}
+.cm-postmodal-content .post-menu__pop button{display:flex;align-items:center;min-height:var(--tap-target);padding:var(--spacing-2) var(--spacing-2-5);box-sizing:border-box;white-space:nowrap}
+.cm-postmodal-content #edit-post input,.cm-postmodal-content #edit-post textarea{min-height:var(--tap-target);box-sizing:border-box;max-width:100%}
+.cm-postmodal-content #edit-post [contenteditable]{min-height:var(--tap-target);box-sizing:border-box;max-width:100%}
+.cm-postmodal-content .edit-post__row button{display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap-target);box-sizing:border-box}
 .cm-postmodal-content .post-actions button{flex:none;white-space:nowrap}
 .cm-postmodal-content .title,.cm-postmodal-content .body,.cm-postmodal-content .meta,.cm-postmodal-content .pending-bar{overflow-wrap:anywhere}
 .cm-postmodal-content .body{min-width:0}
@@ -105,34 +105,34 @@
   /* N3: phone padding (was desktop 28px 36px 40px = 72px of a
      360px phone); right room keeps author meta clear of the
      floating close button. */
-  .cm-postmodal-content{--postmodal-bottom-pad:calc(24px + env(safe-area-inset-bottom,0px));padding:20px 16px var(--postmodal-bottom-pad)}
+  .cm-postmodal-content{--postmodal-bottom-pad:calc(var(--spacing-6) + env(safe-area-inset-bottom,0));padding:var(--spacing-5) var(--spacing-4) var(--postmodal-bottom-pad)}
   /* LT-15: only the author row (Share) reserves the X column;
      the title below uses the full width. */
-  .cm-postmodal-content .meta--author{padding-right:52px}
-  .cm-postmodal-content .post-actions button{padding:6px 12px;border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent)}
-  .cm-postmodal-content .post-menu__btn{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:999px}
-  .cm-postmodal-content #edit-post input{font-size:16px}
+  .cm-postmodal-content .meta--author{padding-right:var(--spacing-13)}
+  .cm-postmodal-content .post-actions button{padding:var(--spacing-1-5) var(--spacing-3);border-radius:var(--radius-full);background:color-mix(in srgb,currentColor 7%,transparent)}
+  .cm-postmodal-content .post-menu__btn{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:var(--radius-full)}
+  .cm-postmodal-content #edit-post input{font-size:var(--font-size-base)}
   .cm-postmodal-content .edit-post__row button{flex:1 1 auto}
 }
 @media(max-width:360px){
-  .cm-postmodal-content .pending-bar{padding:10px 12px}
-  .cm-postmodal-content .title-row{gap:10px}
-  .cm-postmodal-content .post-actions{gap:8px}
+  .cm-postmodal-content .pending-bar{padding:var(--spacing-2-5) var(--spacing-3)}
+  .cm-postmodal-content .title-row{gap:var(--spacing-2-5)}
+  .cm-postmodal-content .post-actions{gap:var(--spacing-2)}
 }
 
 
   /* C1 tokens: one indent/avatar/control system for the thread. */
   .cm-postmodal-content .comments {
-    --control-h: 48px;
-    --comment-indent: 42px;
+    --control-h: var(--spacing-12);
+    --comment-indent: var(--spacing-10-5);
     --comment-avatar: 32px;
     --comment-reply-avatar: 24px;
-    --comment-line-offset: 26px;
+    --comment-line-offset: var(--spacing-6-5);
     --comment-line: color-mix(in srgb, currentColor 30%, transparent);
-    margin-top: 28px; min-width: 0;
+    margin-top: var(--spacing-7); min-width: 0;
     flex: 1; display: flex; flex-direction: column;
   }
-  .cm-postmodal-content .comments__head { margin-block: 0 14px; font-size: 17px; }
+  .cm-postmodal-content .comments__head { margin-block: 0 var(--spacing-3-5); font-size: 17px; }
   .cm-postmodal-content .comments__head:focus { outline: none; }
   .cm-postmodal-content .comments__live {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -140,8 +140,8 @@
   }
   .cm-postmodal-content .comment-list, .cm-postmodal-content .comment-replies { list-style: none; margin-block: 0; padding: 0; }
   .cm-postmodal-content .comment-replies { margin-inline: 0; }
-  .cm-postmodal-content .comment-list { padding-bottom: 24px; }
-  .cm-postmodal-content .comment-list > .comment + .comment { margin-top: 28px; }
+  .cm-postmodal-content .comment-list { padding-bottom: var(--spacing-6); }
+  .cm-postmodal-content .comment-list > .comment + .comment { margin-top: var(--spacing-7); }
   /* C5: long threads skip off-screen rendering. The ⋯ menu handler
      lifts this while open (paint containment would clip the fixed
      menu popover to the comment box). */
@@ -159,26 +159,26 @@
   @media (prefers-reduced-motion: reduce) {
     .cm-postmodal-content .comment.is-highlight { animation: none; background: color-mix(in srgb, var(--color-highlight) 22%, transparent); }
   }
-  .cm-postmodal-content .comment__row { display: flex; gap: 10px; min-width: 0; }
+  .cm-postmodal-content .comment__row { display: flex; gap: var(--spacing-2-5); min-width: 0; }
   .cm-postmodal-content .comment__row:focus { outline: none; }
   .cm-postmodal-content .comment__main { flex: 1 1 auto; min-width: 0; }
   .cm-postmodal-content .comment__head {
-    display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0;
+    display: flex; align-items: baseline; gap: var(--spacing-2); margin: 0; min-width: 0;
   }
   .cm-postmodal-content .comment__name {
-    font-size: 14px; min-width: 0; white-space: nowrap;
+    font-size: var(--font-size-sm); min-width: 0; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
   }
   .cm-postmodal-content .comment__time {
-    flex: none; font-size: 12.5px; color: var(--color-text-secondary);
+    flex: none; font-size: var(--font-size-ui-sm); color: var(--color-text-secondary);
   }
   .cm-postmodal-content .comment__pinned {
-    flex: none; font-size: 11.5px; font-weight: 700; padding: 2px 8px;
-    border-radius: 999px; color: var(--color-text);
+    flex: none; font-size: var(--font-size-xs); font-weight: 700; padding: var(--spacing-0-5) var(--spacing-2);
+    border-radius: var(--radius-full); color: var(--color-text);
     background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface));
   }
   .cm-postmodal-content .comment .comment__body, .cm-postmodal-content .comment .comment__deleted {
-    margin: 2px 0 0; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere;
+    margin: var(--spacing-0-5) 0 0; font-size: var(--font-size-ui); line-height: 1.55; overflow-wrap: anywhere;
   }
   .cm-postmodal-content .comment__deleted { color: var(--color-text-secondary); font-style: italic; }
   .cm-postmodal-content .comment .comment__body a { overflow-wrap: anywhere; word-break: break-word; }
@@ -190,7 +190,7 @@
   /* C1 hierarchy: replies indent by token with a vertical line under
      the parent avatar; mobile keeps a readable 20px (never 0). */
   .cm-postmodal-content .comment-replies {
-    position: relative; margin: 10px 0 0 var(--comment-indent);
+    position: relative; margin: var(--spacing-2-5) 0 0 var(--comment-indent);
   }
   /* Connector line, LT-16 segments (pure CSS, no measuring JS).
      The old single line owned by the root li (bottom:12px of the
@@ -212,14 +212,14 @@
   .cm-postmodal-content .comment-list > .comment:has(> .comment-replies > .comment--reply:not([hidden])) > .comment__row { position: relative; }
   .cm-postmodal-content .comment-list > .comment:has(> .comment-replies > .comment--reply:not([hidden])) > .comment__row::before {
     content: ""; position: absolute;
-    top: calc(var(--comment-avatar) + 4px); bottom: -12px;
-    left: calc(var(--comment-indent) - var(--comment-line-offset) - 1px);
-    width: 2px; border-radius: 2px; background: var(--comment-line);
+    top: calc(var(--comment-avatar) + var(--spacing-1)); bottom: calc(-1 * var(--spacing-3));
+    left: calc(var(--comment-indent) - var(--comment-line-offset) - var(--spacing-px));
+    width: 2px; border-radius: var(--radius-3xs); background: var(--comment-line);
   }
   .cm-postmodal-content .comment--reply { position: relative; min-width: 0; }
-  .cm-postmodal-content .comment--reply + .comment--reply { margin-top: 10px; }
+  .cm-postmodal-content .comment--reply + .comment--reply { margin-top: var(--spacing-2-5); }
   .cm-postmodal-content .comment--reply::before {
-    content: ""; position: absolute; top: 12px;
+    content: ""; position: absolute; top: var(--spacing-3);
     left: calc(-1 * var(--comment-line-offset));
     width: var(--comment-line-offset);
     border-top: 2px solid var(--comment-line);
@@ -228,47 +228,47 @@
      as the root segment. top:-10px bridges the gap above (list
      margin / sibling margin) so no break shows between ticks. */
   .cm-postmodal-content .comment--reply:not([hidden])::after {
-    content: ""; position: absolute; top: -10px;
-    bottom: calc(100% - 12px);
-    left: calc(-1 * var(--comment-line-offset) - 1px);
-    width: 2px; border-radius: 2px; background: var(--comment-line);
+    content: ""; position: absolute; top: calc(-1 * var(--spacing-2-5));
+    bottom: calc(100% - var(--spacing-3));
+    left: calc(-1 * var(--comment-line-offset) - var(--spacing-px));
+    width: 2px; border-radius: var(--radius-3xs); background: var(--comment-line);
   }
   .cm-postmodal-content .comment--reply:not([hidden]):has(~ .comment--reply:not([hidden]))::after {
-    bottom: -22px;
+    bottom: calc(-1 * var(--spacing-5-5));
   }
-  .cm-postmodal-content .comment--reply .comment__row { gap: 8px; }
+  .cm-postmodal-content .comment--reply .comment__row { gap: var(--spacing-2); }
   .cm-postmodal-content .comment--reply[hidden] { display: none; }
   .cm-postmodal-content .comment__more-replies {
-    display: inline-flex; align-items: center; min-height: 44px;
-    margin: 4px 0 0 calc(var(--comment-indent) - 8px); padding: 0 8px;
-    border: 0; background: none; font: inherit; font-size: 13.5px;
+    display: inline-flex; align-items: center; min-height: var(--tap-target);
+    margin: var(--spacing-1) 0 0 calc(var(--comment-indent) - var(--spacing-2)); padding: 0 var(--spacing-2);
+    border: 0; background: none; font: inherit; font-size: var(--font-size-sm);
     font-weight: 650; color: var(--color-text-secondary); cursor: pointer;
   }
-  .cm-postmodal-content .comment__more-replies:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
+  .cm-postmodal-content .comment__more-replies:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: var(--spacing-0-75); }
 
   /* C2 action row: Like + Reply plain text (no pill), ⋯ at the edge.
      44px targets, one row at 320px for every role. */
   .cm-postmodal-content .comment__actions {
-    display: flex; align-items: center; gap: 2px; margin-top: 2px;
+    display: flex; align-items: center; gap: var(--spacing-0-5); margin-top: var(--spacing-0-5);
   }
   .cm-postmodal-content .comment__actions[hidden] { display: none; }
   .cm-postmodal-content .comment__action {
-    display: inline-flex; align-items: center; gap: 5px;
-    min-height: 44px; padding: 0 10px; border: 0; background: none;
-    font: inherit; font-size: 13px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: var(--spacing-1-25);
+    min-height: var(--tap-target); padding: 0 var(--spacing-2-5); border: 0; background: none;
+    font: inherit; font-size: var(--font-size-ui-sm); font-weight: 600;
     color: var(--color-text-secondary); cursor: pointer; white-space: nowrap;
   }
-  .cm-postmodal-content .comment__action:first-child { margin-left: -10px; }
-  .cm-postmodal-content .comment__action:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
+  .cm-postmodal-content .comment__action:first-child { margin-left: calc(-1 * var(--spacing-2-5)); }
+  .cm-postmodal-content .comment__action:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: var(--spacing-0-75); }
   .cm-postmodal-content .comment__action:focus-visible, .cm-postmodal-content .comment-menu__btn:focus-visible, .cm-postmodal-content .comment-menu__pop button:focus-visible, .cm-postmodal-content .comment__more-replies:focus-visible, .cm-postmodal-content .comments__more:focus-visible, .cm-postmodal-content .comment-form__send:focus-visible {
     outline: 2px solid color-mix(in srgb, currentColor 55%, transparent);
-    outline-offset: 1px; border-radius: 8px;
+    outline-offset: var(--spacing-px); border-radius: var(--radius-sm);
   }
   /* One liked system for post + comment (M1): same colour/fill
      from .is-liked or aria-pressed, and a >=44px wide tap
      target (height was already 44; width was ~35). */
   .cm-postmodal-content .comment__like,
-  .cm-postmodal-content .post-actions #like { min-width: 44px; justify-content: center; box-sizing: border-box; }
+  .cm-postmodal-content .post-actions #like { min-width: var(--tap-target); justify-content: center; box-sizing: border-box; }
   .cm-postmodal-content .comment__like.is-liked,
   .cm-postmodal-content .comment__like[aria-pressed="true"] { color: var(--color-liked); }
   .cm-postmodal-content .comment__like.is-liked svg,
@@ -282,25 +282,25 @@
   .cm-postmodal-content .comment__like [data-like-count][hidden] { display: none; }
   .cm-postmodal-content .comment-menu { position: relative; margin-left: auto; display: inline-flex; }
   .cm-postmodal-content .comment-menu__btn {
-    display: grid; place-items: center; width: 44px; height: 44px;
-    cursor: pointer; font-size: 18px; line-height: 1;
-    color: var(--color-text-secondary); border-radius: 999px;
+    display: grid; place-items: center; width: var(--tap-target); height: var(--tap-target);
+    cursor: pointer; font-size: var(--font-size-lg); line-height: 1;
+    color: var(--color-text-secondary); border-radius: var(--radius-full);
     border: 0; background: none; font-family: inherit; padding: 0;
   }
   .cm-postmodal-content .comment-menu__btn:hover { color: var(--color-text); background: color-mix(in srgb, currentColor 7%, transparent); }
   .cm-postmodal-content .comment-menu__pop {
     min-width: 184px; max-width: calc(100vw - 24px); box-sizing: border-box;
     max-height: min(420px, calc(100dvh - 24px)); overflow-y: auto;
-    padding: 6px; border-radius: 12px;
+    padding: var(--spacing-1-5); border-radius: var(--radius);
     background: var(--color-surface); color: var(--color-text);
     border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
     box-shadow: 0 12px 32px rgba(20, 18, 16, 0.18);
     display: flex; flex-direction: column;
   }
   .cm-postmodal-content .comment-menu__pop button {
-    display: flex; align-items: center; min-height: 44px;
-    padding: 8px 12px; border: 0; border-radius: 8px; background: none;
-    font: inherit; font-size: 14px; font-weight: 550; color: inherit;
+    display: flex; align-items: center; min-height: var(--tap-target);
+    padding: var(--spacing-2) var(--spacing-3); border: 0; border-radius: var(--radius-sm); background: none;
+    font: inherit; font-size: var(--font-size-sm); font-weight: 550; color: inherit;
     text-align: left; cursor: pointer; white-space: nowrap;
   }
   .cm-postmodal-content .comment-menu__pop button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
@@ -308,11 +308,11 @@
   .cm-postmodal-content .comment-menu__pop button:disabled { opacity: 0.55; cursor: default; }
 
   .cm-postmodal-content .comments__more {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    min-height: var(--control-h); margin-top: 20px;
-    padding: 10px 16px; border-radius: 12px; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center; gap: var(--spacing-2);
+    min-height: var(--control-h); margin-top: var(--spacing-5);
+    padding: var(--spacing-2-5) var(--spacing-4); border-radius: var(--radius); box-sizing: border-box;
     border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-    background: none; font: inherit; font-size: 14px; font-weight: 650;
+    background: none; font: inherit; font-size: var(--font-size-sm); font-weight: 650;
     color: inherit; cursor: pointer;
   }
   .cm-postmodal-content .comments__more:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
@@ -321,23 +321,23 @@
 
   .cm-postmodal-content .level-cta {
     border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-    border-radius: 12px; padding: 16px 18px; margin-top: 20px;
+    border-radius: var(--radius); padding: var(--spacing-4) var(--spacing-4-5); margin-top: var(--spacing-5);
   }
-  .cm-postmodal-content .level-cta p { margin: 0; font-size: 14.5px; line-height: 1.55; }
-  .cm-postmodal-content .level-cta__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px !important; }
+  .cm-postmodal-content .level-cta p { margin: 0; font-size: var(--font-size-ui); line-height: 1.55; }
+  .cm-postmodal-content .level-cta__actions { display: flex; gap: var(--spacing-2-5); flex-wrap: wrap; margin-top: var(--spacing-3) !important; }
   .cm-postmodal-content .level-cta__actions a {
-    padding: 10px 16px; min-height: 44px; box-sizing: border-box;
-    display: inline-flex; align-items: center; border-radius: 8px;
+    padding: var(--spacing-2-5) var(--spacing-4); min-height: var(--tap-target); box-sizing: border-box;
+    display: inline-flex; align-items: center; border-radius: var(--radius-sm);
     background: var(--color-brand); color: var(--color-on-brand); font-weight: 650;
-    font-size: 14px; text-decoration: none;
+    font-size: var(--font-size-sm); text-decoration: none;
   }
 
   .cm-postmodal-content .comment__edit-actions {
-    display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;
+    display: flex; justify-content: flex-end; gap: var(--spacing-2); margin-top: var(--spacing-2);
   }
   .cm-postmodal-content .comment__edit-actions button {
     display: inline-flex; align-items: center; justify-content: center;
-    min-height: 44px; padding: 8px 18px; border-radius: 8px; font: inherit;
+    min-height: var(--tap-target); padding: var(--spacing-2) var(--spacing-4-5); border-radius: var(--radius-sm); font: inherit;
     font-weight: 650; cursor: pointer; color: inherit;
     border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
     background: transparent;
@@ -354,7 +354,7 @@
      - 44 send - 10 gap = 192px editor. */
   .cm-postmodal-content #comment-form {
     position: static;
-    display: grid; align-items: stretch; column-gap: 10px; row-gap: 0;
+    display: grid; align-items: stretch; column-gap: var(--spacing-2-5); row-gap: 0;
     grid-template-columns: 32px minmax(0, 1fr) 44px;
     grid-template-areas: "replying replying replying" "avatar editor send" "note note note";
     /* Full-bleed to the modal edges; the negative bottom margin
@@ -365,7 +365,7 @@
        threads (no empty space below it) and keeps it in flow
        below the latest comment on long ones. */
     margin: auto -36px calc(-1 * var(--postmodal-bottom-pad));
-    padding-block: 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    padding-block: var(--spacing-3) calc(var(--spacing-3) + env(safe-area-inset-bottom, 0));
     /* Batch J: bleed width stated explicitly, never assumed from
        negative margins (measured 645px row vs 720px column in
        Henry's Chrome). Form = containing block + both 36px
@@ -373,49 +373,49 @@
        column left line and send flush on its right edge, so the
        composer content is exactly the column by construction. */
     width: calc(100% + 72px); max-width: none;
-    padding-inline: max(36px, calc((100% - var(--max-width)) / 2 + 36px));
+    padding-inline: max(var(--spacing-9), calc((100% - var(--max-width)) / 2 + var(--spacing-9)));
     background: var(--color-surface);
     border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
     box-sizing: border-box;
   }
   .cm-postmodal-content .comment-form__avatar {
-    grid-area: avatar; align-self: end; margin-bottom: 10px;
+    grid-area: avatar; align-self: end; margin-bottom: var(--spacing-2-5);
     display: grid; place-items: center; width: 32px; height: 32px;
   }
   .cm-postmodal-content #comment-form [data-wys] { grid-area: editor; position: relative; min-width: 0; width: 100%; box-sizing: border-box; }
   .cm-postmodal-content #comment-form [data-wys]:not(.wys) {
     display: block; height: var(--control-h); min-height: var(--control-h);
-    padding: 11px 52px 11px 14px; line-height: 1.5; font-size: 16px;
-    border-radius: 12px; box-sizing: border-box; overflow: hidden;
+    padding: var(--spacing-2-75) var(--spacing-13) var(--spacing-2-75) var(--spacing-3-5); line-height: 1.5; font-size: var(--font-size-base);
+    border-radius: var(--radius); box-sizing: border-box; overflow: hidden;
     white-space: nowrap; text-overflow: ellipsis;
   }
   .cm-postmodal-content #comment-form .wys__mount { min-height: var(--control-h); }
   .cm-postmodal-content #comment-form .wys__box {
-    min-height: var(--control-h); padding: 11px 52px 11px 14px; line-height: 1.5;
+    min-height: var(--control-h); padding: var(--spacing-2-75) var(--spacing-13) var(--spacing-2-75) var(--spacing-3-5); line-height: 1.5;
     box-sizing: border-box; max-height: min(calc(var(--vvh, 100dvh) * 0.3), 260px);
   }
   .cm-postmodal-content #comment-form .wys__bar { display: none; }
   .cm-postmodal-content #comment-form .wys__meta {
-    position: absolute; left: 0; right: 0; top: calc(100% + 6px); margin: 0;
+    position: absolute; left: 0; right: 0; top: calc(100% + var(--spacing-1-5)); margin: 0;
   }
   .cm-postmodal-content #comment-form .wys__warning, .cm-postmodal-content #comment-form .wys__alt {
-    position: absolute; left: 0; right: 0; top: calc(100% + 26px);
+    position: absolute; left: 0; right: 0; top: calc(100% + var(--spacing-6-5));
   }
   .cm-postmodal-content .comment-form__send {
-    grid-area: send; align-self: end; margin-bottom: 2px;
-    width: 44px; height: 44px; min-height: 44px; padding: 0;
-    display: grid; place-items: center; border: 0; border-radius: 999px;
+    grid-area: send; align-self: end; margin-bottom: var(--spacing-0-5);
+    width: var(--tap-target); height: var(--tap-target); min-height: var(--tap-target); padding: 0;
+    display: grid; place-items: center; border: 0; border-radius: var(--radius-full);
     background: var(--color-brand); color: var(--color-on-brand); cursor: pointer;
   }
   .cm-postmodal-content .comment-form__send:disabled { opacity: 0.55; cursor: default; }
   .cm-postmodal-content .comment-form__attach:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-  .cm-postmodal-content .comment-form__attach:focus-visible { outline: 2px solid color-mix(in srgb, currentColor 55%, transparent); outline-offset: 1px; }
+  .cm-postmodal-content .comment-form__attach:focus-visible { outline: 2px solid color-mix(in srgb, currentColor 55%, transparent); outline-offset: var(--spacing-px); }
   .cm-postmodal-content .replying {
     grid-area: replying; justify-self: start;
-    display: inline-flex; align-items: center; gap: 6px;
-    margin-bottom: 8px; padding: 0 6px 0 14px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: var(--spacing-1-5);
+    margin-bottom: var(--spacing-2); padding: 0 var(--spacing-1-5) 0 var(--spacing-3-5); border-radius: var(--radius-full);
     background: color-mix(in srgb, currentColor 8%, transparent);
-    font-size: 13px; color: var(--color-text-secondary); max-width: 100%;
+    font-size: var(--font-size-ui-sm); color: var(--color-text-secondary); max-width: 100%;
     box-sizing: border-box;
   }
   .cm-postmodal-content .replying[hidden]{display:none}
@@ -424,22 +424,22 @@
     text-overflow: ellipsis; min-width: 0;
   }
   .cm-postmodal-content .replying button {
-    display: inline-flex; align-items: center; min-height: 44px;
-    padding: 0 10px; border: 0; background: none; font: inherit;
+    display: inline-flex; align-items: center; min-height: var(--tap-target);
+    padding: 0 var(--spacing-2-5); border: 0; background: none; font: inherit;
     font-weight: 650; color: inherit; cursor: pointer;
-    text-decoration: underline; text-underline-offset: 3px;
+    text-decoration: underline; text-underline-offset: var(--spacing-0-75);
   }
   .cm-postmodal-content .form-note {
-    grid-area: note; margin-top: 8px; font-size: 13px;
+    grid-area: note; margin-top: var(--spacing-2); font-size: var(--font-size-ui-sm);
     color: var(--color-text-secondary);
   }
   .cm-postmodal-content .form-note[hidden] { display: none; }
 
   @media (max-width: 640px) {
-    .cm-postmodal-content .comments { --comment-indent: 40px; --comment-line-offset: 24px; }
+    .cm-postmodal-content .comments { --comment-indent: var(--spacing-10); --comment-line-offset: var(--spacing-6); }
     .cm-postmodal-content #comment-form {
-      margin-inline: -16px; width: calc(100% + 32px);
-      padding-inline: max(16px, calc((100% - var(--max-width)) / 2 + 16px));
+      margin-inline: calc(-1 * var(--spacing-4)); width: calc(100% + 32px);
+      padding-inline: max(var(--spacing-4), calc((100% - var(--max-width)) / 2 + var(--spacing-4)));
     }
   }
 
@@ -456,9 +456,9 @@
 
   .cm-postmodal-content .comment__bubble{
     background:color-mix(in srgb,currentColor 6%,transparent);
-    border-radius:16px;padding:10px 14px 12px;min-width:0;
+    border-radius:var(--radius-card-lg);padding:var(--spacing-2-5) var(--spacing-3-5) var(--spacing-3);min-width:0;
   }
-  .cm-postmodal-content .comment__bubble .comment__body{margin-top:2px}
+  .cm-postmodal-content .comment__bubble .comment__body{margin-top:var(--spacing-0-5)}
   /* Hierarchy (Henry 2026-12-17 phone screenshots): root and reply
      bubbles were identical, so a reply read as a new comment.
      Skool 2-level: reply sits one avatar column in under the root,
@@ -466,18 +466,18 @@
      tighter bubble; root threads separate by the wider 28px gap. */
   .cm-postmodal-content .comment--reply .comment__bubble{
     background:color-mix(in srgb,currentColor 3%,transparent);
-    border-radius:14px;padding:8px 12px 10px}
-  .cm-postmodal-content .comment--reply .comment__name{font-size:13.5px}
-  .cm-postmodal-content .comment--reply .comment__body{font-size:14.5px}
-  .cm-postmodal-content .comment__actions{margin-top:0;padding-left:4px}
+    border-radius:var(--radius-card);padding:var(--spacing-2) var(--spacing-3) var(--spacing-2-5)}
+  .cm-postmodal-content .comment--reply .comment__name{font-size:var(--font-size-sm)}
+  .cm-postmodal-content .comment--reply .comment__body{font-size:var(--font-size-ui)}
+  .cm-postmodal-content .comment__actions{margin-top:0;padding-left:var(--spacing-1)}
   .cm-postmodal-content .comment.is-highlight .comment__bubble{
     background:color-mix(in srgb,var(--color-highlight) 26%,transparent)}
   .cm-postmodal-content .comments__latest{
     position:fixed;left:50%;transform:translateX(-50%);
-    bottom:24px;z-index:6;
-    display:inline-flex;align-items:center;gap:6px;min-height:44px;
-    padding:0 18px;border:0;border-radius:999px;cursor:pointer;
-    background:var(--color-toggle);color:var(--color-on-toggle);font:inherit;font-size:13.5px;
+    bottom:var(--spacing-6);z-index:6;
+    display:inline-flex;align-items:center;gap:var(--spacing-1-5);min-height:var(--tap-target);
+    padding:0 var(--spacing-4-5);border:0;border-radius:var(--radius-full);cursor:pointer;
+    background:var(--color-toggle);color:var(--color-on-toggle);font:inherit;font-size:var(--font-size-sm);
     font-weight:700;box-shadow:0 8px 24px rgb(0 0 0/.28);
   }
   .cm-postmodal-content .comments__latest[hidden]{display:none}
@@ -488,7 +488,7 @@
        the mobile content bottom padding); Latest pill floats
        above the keyboard inset. */
     .cm-postmodal-content .comments__latest{
-      bottom:calc(var(--kb-inset,0px) + 24px)}
+      bottom:calc(var(--kb-inset,0px) + var(--spacing-6))}
   }
   /* Phone bottom distance: no rule here — the base form margin
      reads --postmodal-bottom-pad, which the phone content rule
@@ -505,9 +505,9 @@
      bottom-anchored to --vvh/--kb-inset by the layout owner, so
      the form is never behind the iOS keyboard. */
   @media(min-width:641px) and (max-width:1024px){
-    .cm-postmodal-content{--postmodal-bottom-pad:32px;padding:24px 24px var(--postmodal-bottom-pad)}
-    .cm-postmodal-content .meta--author{padding-right:52px}
+    .cm-postmodal-content{--postmodal-bottom-pad:var(--spacing-8);padding:var(--spacing-6) var(--spacing-6) var(--postmodal-bottom-pad)}
+    .cm-postmodal-content .meta--author{padding-right:var(--spacing-13)}
     .cm-postmodal-content #comment-form{
-      margin-inline:-24px;width:calc(100% + 48px);
-      padding-inline:max(24px,calc((100% - var(--max-width)) / 2 + 24px))}
+      margin-inline:calc(-1 * var(--spacing-6));width:calc(100% + 48px);
+      padding-inline:max(var(--spacing-6),calc((100% - var(--max-width)) / 2 + var(--spacing-6)))}
   }

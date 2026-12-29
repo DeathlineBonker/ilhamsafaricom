@@ -41,16 +41,24 @@ const customProps = (css: string) => new Map(
   [...css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 const classSet = (src: string) => new Set(
   [...src.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/)));
+// Fase 3C: values may be design tokens; resolve the ones these
+// geometry guards measure (--tap-target = 44, --spacing-N = N*4).
+const tokenPx = (v: string) => {
+  if (v.includes("var(--tap-target)") || v.includes("var(--control-h-sm)")) return 44;
+  const sp = v.match(/var\(--spacing-([\d-]+)\)/);
+  if (sp) return parseFloat(sp[1].replace("-", ".")) * 4;
+  return Number(v.match(/([\d.]+)px/)?.[1] ?? NaN);
+};
 const maxPx = (needle: string, prop: string) => Math.max(0,
   ...declsFor(needle).filter((d) => d.prop === prop)
-    .map((d) => Number(d.value.match(/([\d.]+)px/)?.[1] ?? NaN)));
+    .map((d) => tokenPx(d.value)));
 
 describe("C1 hierarchy readable, indent bounded", () => {
   test("tokens: desktop indent 42, mobile 40, reply avatar 24, line", () => {
     // Geometry reason: indent hierarchy is the visual contract;
     // parsed token values + relationships, not source sentences.
-    const indents = [...thread.matchAll(/--comment-indent:\s*(\d+)px/g)]
-      .map((m) => Number(m[1]));
+    const indents = [...thread.matchAll(/--comment-indent:\s*([^;]+);/g)]
+      .map((m) => tokenPx(m[1]));
     expect(Math.max(...indents)).toBeGreaterThanOrEqual(40);
     expect(Math.min(...indents)).toBeGreaterThanOrEqual(36);
     expect(Math.min(...indents)).toBeLessThan(Math.max(...indents)); // mobile tighter
@@ -167,8 +175,8 @@ describe("C4 composer roomy + aligned", () => {
     // Send label + composer grid guarded in mobile-n3.test.ts.
     expect(declsFor("#comment-form")
       .some((d) => d.prop === "align-items" && d.value === "stretch")).toBe(true);
-    const controlH = [...thread.matchAll(/--control-h:\s*(\d+)px/g)]
-      .map((m) => Number(m[1]));
+    const controlH = [...thread.matchAll(/--control-h:\s*([^;]+);/g)]
+      .map((m) => tokenPx(m[1]));
     expect(Math.max(...controlH)).toBeGreaterThanOrEqual(44);
     expect(declsFor(".wys__box").some((d) =>
       (d.prop === "height" || d.prop === "min-height")
@@ -176,7 +184,7 @@ describe("C4 composer roomy + aligned", () => {
     // Editor reserves the attach column on the right; the bar's
     // inline padding is one symmetric value, not two drifting ones.
     const boxPad = declsFor(".wys__box").find((d) => d.prop === "padding");
-    expect(boxPad?.value).toMatch(/52px/);
+    expect(boxPad?.value).toMatch(/var\(--spacing-13\)/);
     const barPad = declsFor("#comment-form")
       .filter((d) => d.prop === "padding-inline").map((d) => d.value);
     expect(barPad.length).toBeGreaterThan(0);
@@ -396,10 +404,10 @@ describe("LT-15 Share icon-only on the author row", () => {
     // Desktop: X spans right:22px+40px from the dialog edge,
     // content padding 36px + author padding-right 38px puts
     // Share's right edge 74px out — 12px clear of the X.
-    expect(modalCss).toContain("padding-right: 38px");
+    expect(modalCss).toContain("padding-right: var(--spacing-9-5)");
     // Tablet (padding 24px) and phone (16px): 52px reservation,
     // X at right:10px+44px — Share edge 76/68px out, gap 22/14px.
-    expect(modalCss.match(/\.meta--author\{padding-right:52px\}/g)?.length)
+    expect(modalCss.match(/\.meta--author\{padding-right:var\(--spacing-13\)\}/g)?.length)
       .toBe(2);
     // Title row no longer reserves the X column anywhere.
     expect(modalCss).not.toContain(".title-row{padding-right:52px}");
@@ -414,19 +422,19 @@ describe("LT-16 reply line stops at the last visible tick", () => {
     // Root segment: root article, only when a reply is visible.
     expect(modalCss).toContain(
       ".comment:has(> .comment-replies > .comment--reply:not([hidden])) > .comment__row::before");
-    expect(modalCss).toContain("bottom: -12px");
+    expect(modalCss).toContain("bottom: calc(-1 * var(--spacing-3))");
     // The old whole-thread line is gone.
     expect(modalCss).not.toContain(".comment:has(> .comment-replies)::before");
     expect(modalCss).not.toContain("bottom: 12px");
     // Every visible reply draws a segment ending at its tick
     // (12px = centre of the 24px reply avatar)...
     expect(modalCss).toContain(".comment--reply:not([hidden])::after");
-    expect(modalCss).toContain("bottom: calc(100% - 12px)");
+    expect(modalCss).toContain("bottom: calc(100% - var(--spacing-3))");
     // ...unless a later visible sibling exists, in which case it
     // continues across the 10px gap to that sibling's tick.
     expect(modalCss).toContain(
       ".comment--reply:not([hidden]):has(~ .comment--reply:not([hidden]))::after");
-    expect(modalCss).toContain("bottom: -22px");
+    expect(modalCss).toContain("bottom: calc(-1 * var(--spacing-5-5))");
     // Collapsed threads end in hidden replies: :last-child would
     // stop the line at the wrong avatar.
     expect(modalCss).not.toMatch(/comment--reply[^{]*:last-child/);
@@ -572,7 +580,7 @@ describe("Batch C count/edit/align", () => {
     expect(css).not.toContain("68ch");
     // Composer content lands on the same column; avatar 32 so the
     // editor starts +42 like a comment bubble.
-    expect(css.includes("padding-inline: max(36px, calc((100% - var(--max-width)) / 2 + 36px))")).toBe(true);
+    expect(css.includes("padding-inline: max(var(--spacing-9), calc((100% - var(--max-width)) / 2 + var(--spacing-9)))")).toBe(true);
     expect(css.includes("grid-template-columns: 32px minmax(0, 1fr) 44px")).toBe(true);
   });
   test("Batch J: composer arithmetic flush at 960/1024/768/360, zero bottom space", () => {
@@ -617,7 +625,7 @@ describe("Batch C count/edit/align", () => {
     // Zero bottom space from ONE variable: content padding and
     // form margin read it; phone/tablet override it once each;
     // the old hand-matched numbers are dead.
-    expect(css.includes("padding:28px 36px var(--postmodal-bottom-pad)")).toBe(true);
+    expect(css.includes("padding:var(--spacing-7) var(--spacing-9) var(--postmodal-bottom-pad)")).toBe(true);
     expect(css.includes("margin: auto -36px calc(-1 * var(--postmodal-bottom-pad))")).toBe(true);
     expect([...css.matchAll(/--postmodal-bottom-pad:/g)].length).toBe(3);
     expect(css).not.toContain("margin-bottom:-32px");

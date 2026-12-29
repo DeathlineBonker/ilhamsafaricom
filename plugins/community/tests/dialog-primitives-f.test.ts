@@ -294,8 +294,8 @@ describe("slice 2 responsive ownership", () => {
     expect(calendar).toContain("max-height: calc(var(--vvh,100dvh) - 40px)");
     expect(calendar).not.toContain("100dvh - 40px");
     // M-02/M-03 safe-area.
-    expect(course).toContain("top: max(8px, env(safe-area-inset-top, 0px))");
-    expect(course).toContain("padding-bottom: max(16px, env(safe-area-inset-bottom))");
+    expect(course).toContain("top: max(var(--spacing-2), env(safe-area-inset-top, 0))");
+    expect(course).toContain("padding-bottom: max(var(--spacing-4), env(safe-area-inset-bottom))");
     expect(auth).toContain("padding:max(8px,env(safe-area-inset-top,0px)) 20px 0");
     // Rebuild LT-09: old pay shell safe-area string dead; new chk
     // shell pads top by safe-area inset (parsed: a calc adding px

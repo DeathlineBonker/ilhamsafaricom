@@ -137,3 +137,112 @@ describe("architecture gate: one brand owner", () => {
     expect(total).toBeLessThanOrEqual(107);
   });
 });
+
+// Fase 3C design-token ratchet (2026-12-29): literal px outside
+// the token owner only shrink, per category. Allowlisted, never
+// counted: canonical media/container widths (360/640/641/1024/
+// 1025), the one named --breakpoint-pay-shell 900/899 in
+// PayPage.astro, border/outline 1px, email-inline files, JS
+// geometry in overlay.ts/dialog.ts and `${...}px` template
+// geometry, and tokens.css itself (the definition owner).
+// plugin-admin.css + dialog standalone keep their var()
+// fallbacks (token-less EmDash host); they are counted in the
+// fallback ceiling, not exempted. Lower a ceiling when a batch
+// migrates a surface; never raise one to make this pass.
+// Before 3C: spacing 1775, font 582, radius 302, other 1088,
+// half-pixel font 169, fallback 95 (counted total 3747).
+describe("architecture gate: design-token px ratchet", () => {
+  const SPACING = new Set(
+    ("padding padding-top padding-right padding-bottom padding-left " +
+    "padding-inline padding-inline-start padding-inline-end padding-block " +
+    "padding-block-start padding-block-end margin margin-top margin-right " +
+    "margin-bottom margin-left margin-inline margin-inline-start " +
+    "margin-inline-end margin-block margin-block-start margin-block-end " +
+    "gap row-gap column-gap inset inset-inline inset-inline-start " +
+    "inset-inline-end inset-block top right bottom left scroll-padding " +
+    "scroll-padding-inline scroll-padding-top scroll-margin " +
+    "scroll-margin-top outline-offset text-underline-offset").split(" "),
+  );
+  const CEILINGS: Record<string, number> = {
+    spacing: 884, font: 350, radius: 168, other: 870,
+    halfFont: 82, fallback: 24,
+  };
+  test("literal px per category only shrink from the 3C ceiling", () => {
+    const counts: Record<string, number> = {
+      spacing: 0, font: 0, radius: 0, other: 0, halfFont: 0, fallback: 0,
+    };
+    const walkAll = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (name !== "node_modules" && name !== "tests") walkAll(path);
+          continue;
+        }
+        if (!/\.(ts|tsx|astro|css)$/.test(name)) continue;
+        const rel = relative(ROOT, path);
+        if (rel === "src/styles/tokens.css") continue;
+        let text = readFileSync(path, "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/^\s*\/\/.*$/gm, "");
+        text = text.replace(
+          /@(?:media|container)[^{]*?(?:max|min)-width:\s*(?:360|640|641|1024|1025)px/g,
+          "@media",
+        );
+        if (rel === "plugins/payment/src/PayPage.astro")
+          text = text.replace(/@media \((?:max|min)-width:\s*(?:899|900)px\)/g, "@media");
+        if (name.includes("email") || rel === "plugins/community/src/overlay.ts" ||
+            rel === "plugins/community/src/dialog.ts") continue;
+        text = text.replace(/\$\{[^}]*\}px/g, "");
+        counts.halfFont += (text.match(/font-size:\s*\d+\.5px/g) ?? []).length;
+        counts.fallback += (text.match(/var\(--[\w-]+,\s*-?[\d.]+px\)/g) ?? []).length;
+        for (const seg of text.split(/[;{}]/)) {
+          let pxs: string[] = seg.match(/-?\d+(?:\.\d+)?px/g) ?? [];
+          if (!pxs.length) continue;
+          const prop = seg.match(/^\s*(--[\w-]+|[a-z-]+)\s*:/)?.[1];
+          if (prop && (prop.startsWith("border") || prop === "outline"))
+            pxs = pxs.filter((x) => x !== "1px");
+          if (!pxs.length) continue;
+          const cat = prop === "font-size" ? "font"
+            : prop && SPACING.has(prop) ? "spacing"
+            : prop && prop.includes("radius") ? "radius" : "other";
+          counts[cat] += pxs.length;
+        }
+      }
+    };
+    walkAll(join(ROOT, "src"));
+    walkAll(join(ROOT, "plugins"));
+    for (const [cat, ceiling] of Object.entries(CEILINGS))
+      expect(counts[cat], `${cat} literal px`).toBeLessThanOrEqual(ceiling);
+  });
+  test("3C migrated surfaces: no half-pixel font, no 480 breakpoint", () => {
+    const migrated = [
+      "src/layouts/CommunityLayout.astro", "src/styles/post-modal.css",
+      "src/pages/community/[slug]/calendar.astro",
+      "src/pages/community/[slug]/classroom/[course].astro",
+      "src/pages/community/[slug]/index.astro", "src/layouts/Base.astro",
+      "plugins/community/src/wysiwyg.ts",
+      "src/pages/community/[slug]/leaderboard.astro",
+      "src/components/community/PostCard.astro",
+    ];
+    for (const rel of migrated) {
+      const text = readFileSync(join(ROOT, rel), "utf8");
+      expect(text, rel).not.toMatch(/font-size:\s*\d+\.5px/);
+      expect(text, rel).not.toMatch(/@media[^{]*480px/);
+    }
+    // NotificationList is breakpoint-only in 3C (480 -> 640).
+    expect(readFileSync(join(ROOT,
+      "src/components/community/NotificationList.astro"), "utf8"))
+      .not.toMatch(/@media[^{]*480px/);
+    const tokens = readFileSync(join(ROOT, "src/styles/tokens.css"), "utf8");
+    // Completed spacing gaps + UI font + article tokens live here;
+    // theme.css is brand overrides only.
+    for (const token of ["--spacing-1-75: 7px", "--spacing-2-25: 9px",
+      "--spacing-2-75: 11px", "--spacing-3-5: 14px",
+      "--font-size-ui: 15px", "--content-width: 680px",
+      "--breakpoint-pay-shell", "Tailwind Manage"])
+      expect(tokens).toContain(token);
+    const theme = readFileSync(join(ROOT, "src/styles/theme.css"), "utf8");
+    expect(theme).not.toContain("--content-width");
+    expect(theme).toContain("--color-brand:");
+  });
+});

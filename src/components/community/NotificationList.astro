@@ -260,10 +260,10 @@ const icon = (name: string) => NOTIFICATION_ICON_SVG[name] ?? NOTIFICATION_ICON_
     cursor: pointer; min-height: 44px;
   }
   .nlist__empty--compact { padding: 24px 16px; }
-  /* Batch B bell <=480px: compact list is a flex column inside the
+  /* Batch B bell <=640px (Fase 3C: raised to canonical 640): compact list is a flex column inside the
      popover (CommunityLayout stops the popover scrolling); only the
      rows scroll, header + See-all stay pinned and visible. */
-  @media (max-width: 480px) {
+  @media (max-width: 640px) {
     .nlist--compact { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
     .nlist--compact .nlist__head { flex: none; }
     .nlist--compact .nlist__groups {

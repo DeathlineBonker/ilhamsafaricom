@@ -44,7 +44,7 @@ describe("Stage 7 LT-08 signed-out header label", () => {
     expect(layout).toContain("<span>Sign in</span>");
     // Pill geometry: 44px tall, auto width (not the old 44px circle).
     expect(layout).toContain(".cm__persona{display:inline-flex");
-    expect(layout).toContain("height:44px;padding:0 14px");
+    expect(layout).toContain("height:var(--tap-target);padding:0 var(--spacing-3-5)");
     expect(layout).not.toContain(
       ".cm__persona{display:inline-flex;align-items:center;justify-content:center;width:44px",
     );

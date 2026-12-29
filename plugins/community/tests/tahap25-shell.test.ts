@@ -141,15 +141,16 @@ describe("tahap 2.5 shell modal/rail Skool pattern", () => {
     // avatar): bell/avatar are fixed 44px boxes at every width, the
     // badge stays inside the bell box, unread display caps at 99+.
     const bell = decls(layout, ".cm__bell");
-    expect(parseFloat(bell.width ?? "0")).toBeGreaterThanOrEqual(44);
-    expect(parseFloat(bell.height ?? "0")).toBeGreaterThanOrEqual(44);
+    // Fase 3C: 44px box is the --tap-target token now.
+    expect(bell.width).toBe("var(--tap-target)");
+    expect(bell.height).toBe("var(--tap-target)");
     expect(bell.position).toBe("relative");
     const badge = decls(layout, ".cm__bell .cm__tab-badge");
     expect(badge.position).toBe("absolute"); // inside the bell box
     expect(layout).not.toContain("right: -12px");
     // Account trigger is a 44px button invoker (details/summary
     // retired in O1), same fixed box as the bell.
-    expect(layout.match(/\.cm__me-btn\{cursor:pointer;display:grid;place-items:center;width:44px;height:44px;/g)).toHaveLength(1);
+    expect(layout.match(/\.cm__me-btn\{cursor:pointer;display:grid;place-items:center;width:var\(--tap-target\);height:var\(--tap-target\);/g)).toHaveLength(1);
     expect(layout.match(/popovertarget="cm-me-menu"/g)).toHaveLength(1);
     expect(decls(layout, ".cm__bell-wrap").position).toBe("relative");
     expect(/unread > 99 \? "99\+" : unread/.test(layout)).toBe(true);
@@ -297,12 +298,12 @@ describe("one prefs surface (Settings) + bell mark-one", () => {
 });
 
 describe("Batch B bell + notifications page geometry (parsed CSS)", () => {
-  test("bell <=480px: rows scroll alone, header + See-all stay visible", () => {
-    const pop = decls(mediaBlock(layout, "@media (max-width:" + "480px)"), ".cm__bell-pop");
+  test("bell <=640px: rows scroll alone, header + See-all stay visible", () => {
+    const pop = decls(mediaBlock(layout, "@media (max-width:" + "640px)"), ".cm__bell-pop");
     expect(pop.display).toBe("flex");
     expect(pop["flex-direction"]).toBe("column");
     expect(pop.overflow).toBe("hidden"); // popover itself never scrolls
-    const list480 = mediaBlock(notifList, "@media (max-width: " + "480px)");
+    const list480 = mediaBlock(notifList, "@media (max-width: " + "640px)");
     const compact = decls(list480, ".nlist--compact");
     expect(compact.display).toBe("flex");
     expect(compact["flex-direction"]).toBe("column");
