@@ -10,7 +10,7 @@ import { COMMENTS_PAGE, getPostForModal, listComments } from "../../../plugins/c
 import { mentionNamesRecord } from "../../../plugins/community/src/member-mentions";
 import "../../styles/post-modal.css";
 import RichBody from "./RichBody.astro";
-import { actionLevelAllowed, gateLabel, isPaidTier, isPrivateCommunity, isPublicGate, parseLevelConfig, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
+import { actionLevelAllowed, gateLabel, isPaidTier, isPrivateCommunity, isPublicGate, levelForPoints, parseLevelConfig, pointsToLevel, postDisplay, postGate, resolveEffectiveGate } from "../../../plugins/community/src/rules";
 import { gateContext } from "../../../plugins/community/src/tiers";
 import { checkoutPath } from "../../../plugins/community/src/intent";
 import { gateOfferTruth } from "../../../plugins/community/src/gamification";
@@ -83,7 +83,7 @@ const date = displayDate(post.created_at);
       <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
     </div>
   )}
-  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span>{!isPrivateCommunity(community) && post.status === "published" && isPublicGate(gate) && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" label="Share post" iconOnly />}</p>
+  <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} level={levelForPoints(post.author_points ?? 0, parseLevelConfig(community.level_config))} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span>{!isPrivateCommunity(community) && post.status === "published" && isPublicGate(gate) && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" label="Share post" iconOnly />}</p>
   <div class="title-row">
     <h2 class="title">{display.title}</h2>
   </div>

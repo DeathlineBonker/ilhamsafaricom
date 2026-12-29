@@ -256,7 +256,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
       {shellUser && (
         <span class="cm__me">
           <button type="button" class="cm__me-btn" aria-label="Your account" data-tooltip="Your account" aria-haspopup="true" aria-expanded="false" aria-controls="cm-me-menu" popovertarget="cm-me-menu">
-            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl} size={38} />
+            <Avatar name={shellUser.name || shellUser.email || "Member"} avatarUrl={shellUser.avatarUrl} size={38} level={isMember ? gateCtx.level : null} />
           </button>
           <div class="cm__me-menu" id="cm-me-menu" popover="auto" data-overlay="menu" data-overlay-align="end" hidden>
             <a href={`${base}/profile`}>Profile</a>
@@ -344,7 +344,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
               <p class="cm__board-title">Leaderboard (30-day)</p>
               <ol>
                 {railBoard.map((row, i) => (
-                  <li><a class="cm__board-row" href={`${base}/leaderboard`}><span class="cm__board-rank">{i + 1}</span><Avatar name={row.display_name} avatarUrl={row.avatar_url} size={24} /><span class="cm__board-name">{row.display_name || "Member"}</span><span class="cm__board-pts">+{row.points}</span></a></li>
+                  <li><a class="cm__board-row" href={`${base}/leaderboard`}><span class="cm__board-rank">{i + 1}</span><Avatar name={row.display_name} avatarUrl={row.avatar_url} size={24} level={row.level ?? null} badge={false} /><span class="cm__board-name">{row.display_name || "Member"}</span><span class="cm__board-pts">+{row.points}</span></a></li>
                 ))}
               </ol>
               <a class="cm__board-all" href={`${base}/leaderboard`}>See all leaderboards</a>

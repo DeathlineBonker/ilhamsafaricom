@@ -23,19 +23,10 @@ export const LEVEL_TITLES = [
   "Orchestrator", "Systems Architect", "Principal", "Sovereign",
   "Grand Architect",
 ] as const;
-// One emblem system (opsi C): small in avatar/leaderboard/profile,
-// large as the classroom TITLE UNLOCK banner. Same visual language
-// as the SDQ mark — monoline paper/sage on a dark tile, no emoji.
-export const LEVEL_EMBLEMS = [
-  "/brand/levels/level-1.svg", "/brand/levels/level-2.svg",
-  "/brand/levels/level-3.svg", "/brand/levels/level-4.svg",
-  "/brand/levels/level-5.svg", "/brand/levels/level-6.svg",
-  "/brand/levels/level-7.svg", "/brand/levels/level-8.svg",
-  "/brand/levels/level-9.svg",
-] as const;
-export function levelEmblem(level: number): string {
-  return LEVEL_EMBLEMS[Math.min(9, Math.max(1, level)) - 1];
-}
+// Level frame (Tahap 2): the one visual level system is the ring
+// fused to the avatar (src/components/community/Avatar.astro,
+// data-level 1-9, one brand color). No level art files, no second
+// surface-specific level visual.
 export const DEFAULT_LEVEL_CONFIG: LevelConfig = {
   titles: [...LEVEL_TITLES], thresholds: [...LEVEL_THRESHOLDS],
 };
@@ -78,13 +69,18 @@ export function parseLevelConfig(raw: unknown): LevelConfig {
   }
   const checked = validateLevelConfig(value);
   if (!checked.ok) return structuredClone(DEFAULT_LEVEL_CONFIG);
-  // Stored copy of the old template default upgrades to the designed
-  // titles; a genuinely customised config is never touched.
+  // Per-position old-template upgrade (Tahap 2): a stored title that
+  // is still the old template word AT ITS OWN position reads as the
+  // designed title for that position, even when the owner customised
+  // other titles or thresholds — those are kept exactly. A custom
+  // title (including an old word moved to a different position) is
+  // never touched.
   const OLD_TEMPLATE = ["Footnote","Margin","Draft","Bookmark","Chapter","Index","Volume","Archive","Canon"];
-  if (checked.config.titles.every((t, i) => t === OLD_TEMPLATE[i])
-    && checked.config.thresholds.every((t, i) => t === LEVEL_THRESHOLDS[i]))
-    return structuredClone(DEFAULT_LEVEL_CONFIG);
-  return checked.config;
+  return {
+    titles: checked.config.titles.map((t, i) =>
+      t === OLD_TEMPLATE[i] ? LEVEL_TITLES[i] : t),
+    thresholds: checked.config.thresholds,
+  };
 }
 /** Canonical JSON for storage + change comparison (staff resending the
  *  saved/default config is not a business change). */
@@ -2086,7 +2082,7 @@ export function directoryRoleLabel(isOwner: number, liveRole: number): string | 
 export interface LeaderboardRow {
   user_id: string; display_name: string; avatar_url?: string; tier: string;
   points: number; total_points: number; is_owner: number;
-  level?: number; level_title?: string; level_emblem?: string;
+  level?: number; level_title?: string;
 }
 export interface QuestRow {
   id: string; title: string; description: string; description_pt?: string; points: number;

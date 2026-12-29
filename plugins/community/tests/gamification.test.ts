@@ -150,6 +150,16 @@ describe("batch D leaderboard rows", () => {
     expect(page.indexOf("max-width: 560px"))
       .toBeGreaterThan(page.indexOf(".top {"));
   });
+  test("board rows carry level + gelar, no level art field anywhere", () => {
+    const srcText = readFileSync("plugins/community/src/gamification.ts", "utf8");
+    const rules = readFileSync("plugins/community/src/rules.ts", "utf8");
+    expect(srcText).toContain("r.level_title = levelTitle(r.level, cfg);");
+    for (const text of [srcText, rules]) {
+      expect(text).not.toContain("level_emblem");
+      expect(text).not.toContain("levelEmblem");
+      expect(text).not.toContain("brand/levels");
+    }
+  });
 });
 
 describe("questInputSchema Fase 4 admin actions", () => {

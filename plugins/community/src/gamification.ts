@@ -10,7 +10,6 @@ import { bodyExcerpt, normalizeRichBody } from "./portable";
 import {
   gateForResource, normalizeBloom,
   isSafeUrl,
-  levelEmblem,
   levelForPoints,
   levelTitle,
   resolveEffectiveGate,
@@ -25,7 +24,7 @@ import {
 } from "./rules";
 // levelForPoints (rules.ts, pure) is the single level source; re-exported
 // here so gamification surfaces import level math from one door.
-export { levelEmblem, levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
+export { levelForPoints, levelProgress, levelTitle, pointsToNextLevel } from "./rules";
 import { assertActiveMember, currentOwnerId, getDb, getLevelConfig } from "./store";
 import { assertPlanCanWrite, gateContext, listOffers, listTiers } from "./tiers";
 import { emailForUser, notifyEvent } from "./email";
@@ -236,14 +235,13 @@ export async function leaderboard(period: LeaderboardPeriod, limit = 50): Promis
   return sharedCached(`board:${period}:${size}`,
     () => loadLeaderboard(period, size));
 }
-// Gelar + emblem per row from lifetime points (level never drops
+// Gelar per row from lifetime points (level never drops
 // with the period window). One config read per board.
 async function enrichBoard(rows: LeaderboardRow[]): Promise<LeaderboardRow[]> {
   const cfg = await getLevelConfig();
   for (const r of rows) {
     r.level = levelForPoints(r.total_points, cfg);
     r.level_title = levelTitle(r.level, cfg);
-    r.level_emblem = levelEmblem(r.level);
   }
   return rows;
 }
