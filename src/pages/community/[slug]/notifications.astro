@@ -81,22 +81,29 @@ const olderHref = nextCursor
     // LT-17: re-wire elemen halaman ini tiap astro:page-load
     // (script module tidak jalan ulang sesudah router swap).
     onPageLoad(() => {
+    // Fase 3A: hide/show the badge, never remove it — the live
+    // bell poller must be able to raise it again on this page.
     const setBadge = (left: number) => {
-      const badge = document.querySelector("[data-bell-badge]");
+      const badge = document.querySelector<HTMLElement>("[data-bell-badge]");
       const bell = document.querySelector(".cm__bell");
       if (left > 0) {
-        if (badge) badge.textContent = left > 99 ? "99+" : String(left);
+        if (badge) {
+          badge.hidden = false;
+          badge.textContent = left > 99 ? "99+" : String(left);
+        }
         bell?.setAttribute("aria-label", `Notifications, ${left} unread`);
       } else {
-        badge?.remove();
+        if (badge) { badge.hidden = true; badge.textContent = "0"; }
         bell?.setAttribute("aria-label", "Notifications");
-        document.querySelector("[data-bell-read]")?.remove();
-        document.querySelector("[data-nlist-read-all]")?.remove();
+        document.querySelectorAll<HTMLElement>(
+          "[data-bell-read], [data-nlist-read-all]")
+          .forEach((el) => { el.hidden = true; });
       }
-      document.querySelectorAll("[data-nlist-unread-count]").forEach((el) => {
-        if (left > 0) el.textContent = `${left} unread`;
-        else el.remove();
-      });
+      document.querySelectorAll<HTMLElement>("[data-nlist-unread-count]")
+        .forEach((el) => {
+          el.hidden = left === 0;
+          if (left > 0) el.textContent = `${left} unread`;
+        });
     };
     const exactUnread = () => {
       const badge = document.querySelector("[data-bell-badge]");
@@ -204,21 +211,18 @@ const olderHref = nextCursor
       // the component classes) and the bell badge now, roll
       // everything back if the server refuses — no page reload.
       const unreadRows = [...document.querySelectorAll(".nlist__row--unread")];
-      const badge = document.querySelector("[data-bell-badge]");
-      const badgeParent = badge?.parentElement ?? null;
-      const badgeNext = badge?.nextSibling ?? null;
+      const badge = document.querySelector<HTMLElement>("[data-bell-badge]");
       const bellRead = document.querySelector<HTMLElement>("[data-bell-read]");
-      const counts = [...document.querySelectorAll<HTMLElement>("[data-nlist-unread-count]")]
-        .map((el) => ({ el, parent: el.parentElement, next: el.nextSibling }));
+      const counts = [...document.querySelectorAll<HTMLElement>("[data-nlist-unread-count]")];
       const bell = document.querySelector(".cm__bell");
       const bellLabel = bell?.getAttribute("aria-label") ?? null;
       const prevText = btn.textContent;
       btn.disabled = true;
       btn.textContent = "Marking…";
       unreadRows.forEach((el) => el.classList.remove("nlist__row--unread"));
-      badge?.remove();
+      if (badge) badge.hidden = true;
       if (bellRead) bellRead.hidden = true;
-      counts.forEach(({ el }) => el.remove());
+      counts.forEach((el) => { el.hidden = true; });
       bell?.setAttribute("aria-label", "Notifications");
       const res = await api("/api/community/feed", {
         method: "POST",
@@ -228,9 +232,9 @@ const olderHref = nextCursor
         btn.textContent = "All read";
       } else {
         unreadRows.forEach((el) => el.classList.add("nlist__row--unread"));
-        if (badge && badgeParent) badgeParent.insertBefore(badge, badgeNext);
+        if (badge) badge.hidden = false;
         if (bellRead) bellRead.hidden = false;
-        counts.forEach(({ el, parent, next }) => parent?.insertBefore(el, next));
+        counts.forEach((el) => { el.hidden = false; });
         if (bell && bellLabel) bell.setAttribute("aria-label", bellLabel);
         btn.disabled = false;
         btn.textContent = prevText;

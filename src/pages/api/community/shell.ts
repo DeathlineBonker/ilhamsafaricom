@@ -3,7 +3,7 @@
 // the page render instead of on every community page.
 import type { APIRoute } from "astro";
 import { viewerUser } from "../../../lib/identity";
-import { bellNotifications } from "../../../../plugins/community/src/notifications";
+import { bellNotifications, unreadCountStrict } from "../../../../plugins/community/src/notifications";
 import { referralStats } from "../../../../plugins/community/src/referral";
 import { getPrefs } from "../../../../plugins/community/src/email";
 import { listCategories } from "../../../../plugins/community/src/feed";
@@ -24,6 +24,13 @@ export const GET: APIRoute = async ({ locals, url }) => {
   const user = viewerUser(locals);
   if (!user) return fail("Sign in first", 401);
   const part = url.searchParams.get("part");
+  if (part === "bell-count") {
+    // Fase 3A live bell: count only, no items. A failure is a 500,
+    // never a fake 0 that would hide a real badge.
+    try {
+      return json({ unread: await unreadCountStrict(user.id) });
+    } catch { return fail("Could not load notifications. Try again.", 500); }
+  }
   if (part === "bell") {
     // LT-13: LIMIT 12, no COUNT, and a failure is a failure — the
     // old catch-to-empty told members with a badge "no notifications".

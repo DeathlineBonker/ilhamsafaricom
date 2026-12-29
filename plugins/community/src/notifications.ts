@@ -285,13 +285,19 @@ export async function listNotifications(
 }
 
 /** The one unread count. */
+/** Strict unread count (Fase 3A bell polling): a failure throws,
+ *  never a fake 0 — the poller keeps the badge it already shows. */
+export async function unreadCountStrict(userId: string): Promise<number> {
+  const db = await getDb();
+  const row = await db.prepare(
+    "SELECT COUNT(*) AS n FROM community_notifications WHERE community_id = ? AND user_id = ? AND read_at IS NULL",
+  ).bind(COMMUNITY_ID, userId).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 export async function unreadCount(userId: string): Promise<number> {
   try {
-    const db = await getDb();
-    const row = await db.prepare(
-      "SELECT COUNT(*) AS n FROM community_notifications WHERE community_id = ? AND user_id = ? AND read_at IS NULL",
-    ).bind(COMMUNITY_ID, userId).first<{ n: number }>();
-    return row?.n ?? 0;
+    return await unreadCountStrict(userId);
   } catch { return 0; }
 }
 

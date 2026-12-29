@@ -13,6 +13,7 @@ export type CommunityApiPath =
   | "/api/community/plan"
   | "/api/community/shell"
   | "/api/community/shell?part=bell"
+  | "/api/community/shell?part=bell-count"
   | "/api/community/shell?part=settings"
   | "/api/community/upload"
   | "/api/community/manage/tiers"
