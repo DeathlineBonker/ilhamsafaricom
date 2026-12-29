@@ -227,3 +227,26 @@ describe("Batch G form fallback guard", () => {
     expect(boxes).toBe(3);
   });
 });
+
+describe("level frame primitive (Tahap 2)", () => {
+  const avatar = read("../../../src/components/community/Avatar.astro");
+  test("one frame owner: data-level, ::after inset 0, badge prop, reduced motion", () => {
+    expect(avatar).toContain("data-level={frameLevel ?? undefined}");
+    expect(avatar).toContain(".cavatar[data-level]::after");
+    expect(avatar).toContain("inset: 0;");
+    expect(avatar).toContain("badge?: boolean;");
+    expect(avatar).toContain("frameLevel !== null && badge");
+    expect(avatar).toContain("prefers-reduced-motion: reduce");
+    // All nine tiers have a ring structure, one brand color only.
+    for (let lvl = 1; lvl <= 9; lvl++)
+      expect(avatar).toContain(`.cavatar[data-level="${lvl}"]::after`);
+    expect(avatar).toContain("var(--color-brand)");
+    expect(avatar).not.toContain("brand/levels");
+  });
+  test("tick detail only on large avatars", () => {
+    expect(avatar).toContain('size >= 48 && "cavatar--lg"');
+    expect(avatar).toContain('.cavatar--lg[data-level="8"]::before');
+    expect(avatar).toContain('.cavatar--lg[data-level="9"]::before');
+    expect(avatar).not.toContain('.cavatar[data-level="8"]::before');
+  });
+});

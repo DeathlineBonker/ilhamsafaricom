@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import {
   DEFAULT_LEVEL_CONFIG, actionLevelAllowed, levelForPoints,
   levelGateMessage, levelProgress, levelTitle, parseLevelConfig,
-  levelEmblem, pointsToLevel, updateInputSchema, validateLevelConfig,
+  pointsToLevel, updateInputSchema, validateLevelConfig,
 } from "../src/rules";
 import { businessSettingChanges } from "../src/admin-team";
 import {
@@ -63,19 +63,33 @@ describe("level config defaults + validation", () => {
   });
 });
 
-describe("old template default upgrades", () => {
-  test("stored old template reads as designed titles, custom untouched", () => {
-    const old = { titles: ["Footnote","Margin","Draft","Bookmark","Chapter","Index","Volume","Archive","Canon"], thresholds: [0,5,20,65,155,515,2015,8015,33015] };
+describe("old template titles upgrade per position (Tahap 2)", () => {
+  const oldTitles = ["Footnote","Margin","Draft","Bookmark","Chapter","Index","Volume","Archive","Canon"];
+  test("stored old template reads as designed titles", () => {
+    const old = { titles: oldTitles, thresholds: [0,5,20,65,155,515,2015,8015,33015] };
     expect(parseLevelConfig(JSON.stringify(old))).toEqual(DEFAULT_LEVEL_CONFIG);
-    expect(parseLevelConfig(JSON.stringify(custom)).titles[1]).toBe("Spark");
   });
-});
-
-describe("emblem system", () => {
-  test("one emblem per level, clamped", () => {
-    expect(levelEmblem(1)).toBe("/brand/levels/level-1.svg");
-    expect(levelEmblem(9)).toBe("/brand/levels/level-9.svg");
-    expect(levelEmblem(99)).toBe("/brand/levels/level-9.svg");
+  test("mixed config: old words at their position upgrade, custom titles + thresholds kept", () => {
+    // Owner renamed Levels 1-2 and moved two thresholds; the rest of
+    // the row still carries old template words. Only those positions
+    // upgrade — custom names and every threshold survive exactly.
+    const mixed = {
+      titles: ["Start", "Spark", ...oldTitles.slice(2)],
+      thresholds: [0, 2, 20, 65, 155, 515, 2015, 8015, 99999],
+    };
+    const cfg = parseLevelConfig(JSON.stringify(mixed));
+    expect(cfg.titles).toEqual(["Start", "Spark", ...DEFAULT_LEVEL_CONFIG.titles.slice(2)]);
+    expect(cfg.thresholds).toEqual(mixed.thresholds);
+    expect(cfg.titles).not.toContain("Draft");
+    expect(cfg.titles).not.toContain("Footnote");
+  });
+  test("old word at a different position is a custom title, kept", () => {
+    const moved = {
+      titles: ["Draft", ...DEFAULT_LEVEL_CONFIG.titles.slice(1)],
+      thresholds: [...DEFAULT_LEVEL_CONFIG.thresholds],
+    };
+    expect(parseLevelConfig(JSON.stringify(moved)).titles[0]).toBe("Draft");
+    expect(parseLevelConfig(JSON.stringify(custom)).titles[1]).toBe("Spark");
   });
 });
 

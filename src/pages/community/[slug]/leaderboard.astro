@@ -7,7 +7,7 @@ import Avatar from "../../../components/community/Avatar.astro";
 import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { leaderboard, leaderboardRank, levelDistribution, levelUnlocks, type LeaderboardPeriod } from "../../../../plugins/community/src/gamification";
-import { actionLevelAllowed, levelEmblem, levelProgress, parseLevelConfig, pointsToLevel } from "../../../../plugins/community/src/rules";
+import { actionLevelAllowed, levelProgress, parseLevelConfig, pointsToLevel } from "../../../../plugins/community/src/rules";
 import { countMembers } from "../../../../plugins/community/src/store";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -49,7 +49,7 @@ for (const [min, label] of [
 }
 const myLevel = me.level;
 const toNext = me.toNext;
-const ringPct = me.pct;
+const progressPct = me.pct;
 const boards = [
   { key: "7d", label: "7 days", title: "Leaderboard (7-day)", rows: week, plus: true },
   { key: "30d", label: "30 days", title: "Leaderboard (30-day)", rows: month, plus: true },
@@ -64,20 +64,18 @@ const boards = [
   <section class="top card cm-card">
     {user ? (
       <div class="self">
-        <span class="ring" style={`background: conic-gradient(var(--color-points) ${ringPct}%, color-mix(in srgb, currentColor 14%, transparent) 0)`}>
-          <Avatar name={user.name ?? "Member"} avatarUrl={avatarUrlFromIdentity(user)} size={56} level={myLevel} />
-        </span>
+        <Avatar name={user.name ?? "Member"} avatarUrl={avatarUrlFromIdentity(user)} size={64} level={myLevel} />
         <div>
           <strong class="self__name">{user.name || "Member"}</strong>
-          <p class="self__level"><img class="emblem emblem--self" src={levelEmblem(myLevel)} alt="" width="22" height="22" /> Level {myLevel} - {me.title} · {me.points} points</p>
+          <p class="self__level">Level {myLevel} - {me.title} · {me.points} points</p>
           <p class="self__next">
             {toNext === null ? "Top level" : `${toNext} points to Level ${myLevel + 1}`}
             <button type="button" class="help" id="points-help" aria-label="How points work">?</button>
           </p>
           {toNext !== null && (
-            <span class="self__bar" role="progressbar" aria-valuenow={ringPct} aria-valuemin="0" aria-valuemax="100"
+            <span class="self__bar" role="progressbar" aria-valuenow={progressPct} aria-valuemin="0" aria-valuemax="100"
               aria-label={`Progress to Level ${myLevel + 1}`}>
-              <span style={`width:${ringPct}%`}></span>
+              <span style={`width:${progressPct}%`}></span>
             </span>
           )}
         </div>
@@ -92,7 +90,7 @@ const boards = [
       <h2>Reach Level {boardMin} to see the leaderboards</h2>
       <p>Level {myLevel} · {me.points} points · {pointsToLevel(me.points, boardMin, levelConfig)} to go.
         Likes, lessons and quests earn points.</p>
-      <span class="self__bar" role="progressbar" aria-valuenow={ringPct} aria-valuemin="0" aria-valuemax="100"
+      <span class="self__bar" role="progressbar" aria-valuenow={progressPct} aria-valuemin="0" aria-valuemax="100"
         aria-label={`Progress to Level ${boardMin}`}>
         <span style={`width:${Math.min(100, Math.round((me.points / Math.max(1, levelConfig.thresholds[boardMin - 1])) * 100))}%`}></span>
       </span>
@@ -123,9 +121,9 @@ const boards = [
           {b.rows.map((r, i) => (
             <li class:list={[{ "row--me": user?.id === r.user_id }]}>
               <span class:list={["rank", i < 3 && `rank--${i + 1}`]}>{i + 1}</span>
-              <Avatar name={r.display_name} avatarUrl={r.avatar_url} size={34} />
+              <Avatar name={r.display_name} avatarUrl={r.avatar_url} size={34} level={r.level ?? null} />
               <span class="name"><span class="name__main">{r.display_name || "Member"}{r.is_owner === 1 && <span title="Owner"> <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-1.5 10h-15z"/><path d="M5 21h14"/></svg></span>}
-                {user?.id === r.user_id && <small class="you">You</small>}</span>{r.level_title && <small class="name__title"><img class="emblem" src={r.level_emblem} alt="" width="16" height="16" />{r.level_title}</small>}</span>
+                {user?.id === r.user_id && <small class="you">You</small>}</span>{r.level_title && <small class="name__title">{r.level_title}</small>}</span>
               <strong class="pts">{b.plus && r.points > 0 ? `+${r.points}` : r.points}</strong>
             </li>
           ))}
@@ -157,7 +155,10 @@ const boards = [
     <ol class="ladder">
       {levelConfig.titles.map((title, i) => (
         <li class:list={[{ "ladder--on": user && myLevel >= i + 1 }]}>
-          <span class="ladder__badge"><img class="emblem emblem--ladder" src={levelEmblem(i + 1)} alt="" width="34" height="34" />{user && myLevel >= i + 1 ? "" : <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="sr-only">Locked</span></>}</span>
+          <span class="ladder__badge">
+            <Avatar name={title} size={40} level={i + 1} badge={false} class={user && myLevel >= i + 1 ? undefined : "frame-locked"} />
+            {!(user && myLevel >= i + 1) && <span class="ladder__lock"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="sr-only">Locked</span></span>}
+          </span>
           <span class="ladder__main"><strong>Level {i + 1} - {title}</strong>
             <small>{dist[i]}% of members{ladderUnlocks[i + 1]?.length
               ? ` · Unlocks ${ladderUnlocks[i + 1].join(", ")}` : ""}</small></span>
@@ -204,13 +205,11 @@ const boards = [
   .lb-wrap { max-width: 1180px; margin: 0 auto; padding: 8px clamp(16px, 3vw, 32px) 32px; display: flex; flex-direction: column; gap: 20px; box-sizing: border-box; }
   .lb-wrap .top { margin: 0 auto; width: 100%; }
   .lb-wrap .ladder-card { margin-top: 0; }
-  .emblem { border-radius: 5px; vertical-align: -3px; flex: none; }
-  .emblem--self { border-radius: 6px; vertical-align: -5px; margin-right: 2px; }
   .name__main { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name__title { display: flex; align-items: center; gap: 5px; color: var(--color-muted); font-size: 11.5px; font-weight: 600; margin-top: 1px; }
-  .ladder__badge { position: relative; overflow: hidden; }
-  .emblem--ladder { width: 34px; height: 34px; border-radius: 50%; display: block; }
-  .ladder li:not(.ladder--on) .emblem--ladder { filter: grayscale(1); opacity: 0.45; }
+  .ladder__badge { position: relative; flex: none; display: grid; place-items: center; }
+  .ladder__lock { position: absolute; right: -4px; bottom: -4px; z-index: 3; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--color-surface); color: var(--color-muted); border: 1px solid color-mix(in srgb, currentColor 25%, transparent); box-sizing: border-box; }
+  :global(.frame-locked) { filter: grayscale(1); opacity: 0.55; }
   .board li:focus-within, .own-rank__periods a:focus-visible, .help:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
   .card { padding: var(--card-pad,20px); } /* border/radius: .cm-card primitive (D4) */
   /* Batch D: compact profile card — content-sized, no huge
@@ -221,7 +220,6 @@ const boards = [
   .ladder-card__title::-webkit-details-marker { display: none; }
   .self { display: flex; gap: 16px; align-items: center; min-width: 0; }
   .self > div { min-width: 0; flex: 1; }
-  .ring { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; flex: none; }
   .self__name { font-size: 18px; overflow-wrap: anywhere; }
   .self__level { margin: 2px 0; color: var(--color-points); font-weight: 650; font-size: 14.5px; }
   .self__next { margin: 0; font-size: 13.5px; opacity: 0.75; display: flex; align-items: center; gap: 6px; }
@@ -232,8 +230,6 @@ const boards = [
   @media (max-width: 640px) { .ladder { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
   .ladder li { display: flex; gap: 12px; align-items: center; opacity: 0.55; }
   .ladder--on { opacity: 1; }
-  .ladder__badge { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 13px; background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
-  .ladder--on .ladder__badge { background: color-mix(in srgb, var(--color-highlight) 22%, var(--color-surface)); color: var(--color-text); }
   .ladder__main strong { display: block; font-size: 14.5px; }
   .ladder__main small { color:var(--color-muted);; font-size: 12.5px; }
   .self__bar { display: block; margin-top: 8px; height: 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; width: 100%; }
@@ -272,7 +268,7 @@ const boards = [
   .points li { display: flex; justify-content: space-between; padding: 7px 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); font-size: 14px; }
   .points__close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; cursor: pointer; }
   .points__ok { width: 100%; padding: 11px; border: 0; border-radius: 9px; background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
-@media(max-width:640px){.boards{gap:var(--card-gap,12px)}.ladder{gap:8px}.points__close{width:44px;height:44px}.card{padding:var(--card-pad,16px)}.self{gap:12px}.ring{width:72px;height:72px}.ring :global(.cavatar){width:56px !important;height:56px !important;font-size:19px !important}}
+@media(max-width:640px){.boards{gap:var(--card-gap,12px)}.ladder{gap:8px}.points__close{width:44px;height:44px}.card{padding:var(--card-pad,16px)}.self{gap:12px}}
   /* U3 segmented board (phone only) + ladder collapse affordance. */
   .board-seg { display: none; }
   .boards__top { display: none; }

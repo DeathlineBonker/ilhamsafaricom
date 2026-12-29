@@ -5,10 +5,11 @@ import { COMMUNITY_PATH, lessonPath } from "../../../../../plugins/community/src
 import { checkoutPath } from "../../../../../plugins/community/src/intent";
 import { canRoleNumber } from "../../../../../plugins/community/src/capability";
 import { continueLearning, listCoursesPage, listCourseTopics } from "../../../../../plugins/community/src/classroom";
-import { bloomBand, gateLabel, levelEmblem, parseLevelConfig, resolveGate } from "../../../../../plugins/community/src/rules";
+import { bloomBand, gateLabel, parseLevelConfig, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
 import { itemListJsonLd } from "../../../../../plugins/community/src/seo";
 import { countMembers } from "../../../../../plugins/community/src/store";
+import Avatar from "../../../../components/community/Avatar.astro";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
@@ -140,21 +141,22 @@ const jsonLd = courses.length ? itemListJsonLd({
       </p>
     )}
   </div>
-  <section class="titles" aria-label="Level titles">
-    <h2 class="titles__h">Titles</h2>
-    <div class="grid titles__grid">
-      {levelConfig.titles.slice(1).map((title, i) => {
-        const lvl = i + 2; const unlockedTitle = myLevel >= lvl;
+  <section class="frames" aria-label="Level frames">
+    <h2 class="frames__h">Level frames</h2>
+    <p class="frames__sub">Your avatar ring grows with your level. You are Level {myLevel} - {levelConfig.titles[myLevel - 1]}.</p>
+    <ol class="frames__strip">
+      {levelConfig.titles.map((title, i) => {
+        const lvl = i + 1; const unlockedFrame = myLevel >= lvl;
         return (
-        <article class:list={["course", "title-tile", { "title-tile--locked": !unlockedTitle }]}>
-          <span class="cover title-tile__cover">
-            <img src={levelEmblem(lvl)} alt="" loading="lazy" decoding="async" />
-            {!unlockedTitle && <span class="locked-chip locked-chip--center">Unlock at Level {lvl}</span>}
-          </span>
-          <p class="course__title">TITLE UNLOCK — {title}</p>
-          <p class="course__desc">Level {lvl} title · {levelConfig.thresholds[lvl - 1].toLocaleString("en-US")} points. A title only, no course content.</p>
-        </article>);})}
-    </div>
+        <li class:list={["frames__item", { "frames__item--locked": !unlockedFrame }]}>
+          <Avatar name={title} size={56} level={lvl} badge={false} class={unlockedFrame ? undefined : "frame-locked"} />
+          <strong>Level {lvl}</strong>
+          <span>{title}</span>
+          <small>{unlockedFrame
+            ? `${levelConfig.thresholds[i].toLocaleString("en-US")} points`
+            : `Unlock at Level ${lvl}`}</small>
+        </li>);})}
+    </ol>
   </section>
   {courses.length > 0 && (
     <div class="courses-more">
@@ -262,10 +264,16 @@ const jsonLd = courses.length ? itemListJsonLd({
   .course__upgrade { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; font-size: 13.5px; font-weight: 700; color: var(--color-brand); }
   .course__lessons { margin: 0; font-size: 13px; color: var(--color-muted); font-weight: 600; }
   .cover:focus-visible { outline: 2px solid var(--color-highlight); outline-offset: 2px; }
-  .titles { margin-top: 36px; }
-  .titles__h { font-size: 20px; margin: 0 0 16px; }
-  .title-tile__cover { display: grid; place-items: center; background: var(--color-text); }
-  .title-tile__cover img { width: 96px; height: 96px; object-fit: contain; }
-  .title-tile--locked .title-tile__cover img { filter: grayscale(1); opacity: 0.5; }
-  .title-tile .course__title { display: block; }
+  .frames { margin-top: 36px; }
+  .frames__h { font-size: 20px; margin: 0 0 6px; }
+  .frames__sub { margin: 0 0 16px; color: var(--color-muted); font-size: 14px; line-height: 1.55; }
+  .frames__strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0,1fr)); gap: 12px; }
+  @media (max-width: 1024px) { .frames__strip { grid-template-columns: repeat(5, minmax(0,1fr)); } }
+  @media (max-width: 640px) { .frames__strip { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+  .frames__item { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; padding: 14px 6px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 14px; min-width: 0; }
+  .frames__item strong { margin-top: 8px; font-size: 13.5px; }
+  .frames__item span { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .frames__item small { color: var(--color-muted); font-size: 11.5px; line-height: 1.4; }
+  .frames__item--locked strong, .frames__item--locked span { opacity: 0.6; }
+  :global(.frame-locked) { filter: grayscale(1); opacity: 0.55; }
 </style>

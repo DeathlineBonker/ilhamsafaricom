@@ -488,8 +488,9 @@ export async function getPost(idOrSlug: string): Promise<PostRow | null> {
 }
 
 /** Modal-only post read (contract A): exactly the columns PostModal
- *  renders + liked_by_me. The feed POST_SELECT drags two GROUP_CONCAT
- *  commenter subqueries and author bio/tier/joined/points into every
+ *  renders + liked_by_me + author_points (level frame). The feed
+ *  POST_SELECT drags two GROUP_CONCAT
+ *  commenter subqueries and author bio/tier/joined into every
  *  modal open; none of it is shown there. getPost stays for MCP and
  *  internal callers that need the full row. */
 export async function getPostForModal(
@@ -505,6 +506,7 @@ export async function getPostForModal(
             c.gate_level AS category_gate_level, c.gate_read_only AS category_read_only,
             p.title, p.body, p.body_pt, p.status, p.pinned, p.created_at,
             p.image_url, p.edited_at, p.like_count, p.comment_count,
+            COALESCE(am.points_total, 0) AS author_points,
             p.last_comment_at, NULL AS commenter_names,
             EXISTS (SELECT 1 FROM community_likes lk
                     WHERE lk.target_type = 'post' AND lk.target_id = p.id
@@ -512,6 +514,7 @@ export async function getPostForModal(
        FROM community_posts p
        LEFT JOIN community_profiles pr ON pr.user_id = p.author_id
        LEFT JOIN community_categories c ON c.id = p.category_id
+       LEFT JOIN community_memberships am ON am.community_id = p.community_id AND am.user_id = p.author_id
       WHERE (p.id = ? OR p.slug = ?) AND p.deleted_at IS NULL`,
   ).bind(viewerId ?? "", idOrSlug, idOrSlug).first<PostRow>();
 }

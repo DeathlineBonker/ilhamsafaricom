@@ -115,24 +115,43 @@ describe("Stage 7 slice C: leaderboard rail level gate", () => {
   });
 });
 
-// Emblem opsi C guards: leaderboard container centred with spacing,
-// emblem+gelar rows, rail Settings text-only (no border).
-describe("emblem level UI guards", () => {
+// Level frame guards (Tahap 2): leaderboard rows carry the frame on
+// the avatar + gelar as plain text, self has no second ring system,
+// ladder specimens show the frame with a visible lock, classroom has
+// no fake course tiles. Rail Settings text-only (no border).
+describe("level frame UI guards", () => {
   const read = (p: string) => readFileSync(p, "utf8");
-  test("leaderboard wrap centred, emblem rows", () => {
+  test("leaderboard wrap centred, row avatar level, gelar text only", () => {
     const s = read("src/pages/community/[slug]/leaderboard.astro");
     expect(s).toContain("lb-wrap");
     expect(s).toContain("margin: 0 auto");
-    expect(s).toContain("level_emblem");
+    expect(s).toContain("level={r.level ?? null}");
+    expect(s).toContain('<small class="name__title">{r.level_title}</small>');
+    expect(s).not.toContain("level_emblem");
+    expect(s).not.toContain("brand/levels");
+    expect(s).not.toContain("conic-gradient");
+  });
+  test("ladder specimen avatar frame, lock visible not clipped", () => {
+    const s = read("src/pages/community/[slug]/leaderboard.astro");
+    expect(s).toContain("level={i + 1} badge={false}");
+    expect(s).toContain("ladder__lock");
+    expect(s).not.toContain(".ladder__badge { position: relative; overflow: hidden");
   });
   test("rail Settings text-only clickable", () => {
     const s = read("src/layouts/CommunityLayout.astro");
     expect(s).toContain(".cm__settings-btn{display:block;width:100%;margin-top:6px;padding:10px;border:0;");
     expect(s).toContain("text-decoration:underline");
+    // Header + rail board avatars carry the level frame.
+    expect(s).toContain("level={isMember ? gateCtx.level : null}");
+    expect(s).toContain("level={row.level ?? null} badge={false}");
   });
-  test("classroom TITLE UNLOCK tiles locked per level", () => {
+  test("classroom Level frames strip, no fake TITLE UNLOCK tiles", () => {
     const s = read("src/pages/community/[slug]/classroom/index.astro");
-    expect(s).toContain("TITLE UNLOCK");
-    expect(s).toContain("Unlock at Level");
+    expect(s).not.toContain("TITLE UNLOCK");
+    expect(s).not.toContain("brand/levels");
+    expect(s).toContain("Level frames");
+    expect(s).toContain("level={lvl} badge={false}");
+    expect(s).toContain("Unlock at Level {lvl}");
+    expect(s).toContain("frame-locked");
   });
 });
