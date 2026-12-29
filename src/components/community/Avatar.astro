@@ -8,8 +8,11 @@
 // shapes (dashed ring, pentagon, hexagon+laurel, heptagon, octagon,
 // sunburst, crown+wings, decagon, dodecagon) from public-domain/CC0
 // Wikimedia assets recolored sage/gold, served as
-// /brand/levels/frame-{level}.svg and overlaid centered on the avatar
-// (absolute, zero layout shift). The number badge stays; specimen
+// /brand/levels/frame-{level}.svg and overlaid centered AROUND the
+// avatar: the face disc shrinks into the frame's hole and the frame
+// is the top layer wrapping it — the photo never covers the frame
+// (Henry, 2026-12-29, all levels 1-9, every size/surface).
+// The number badge stays above the frame; specimen
 // surfaces (ladder, classroom strip) pass badge={false}.
 import { safeAvatarUrl } from "../../../plugins/community/src/rules";
 import { MEDIA_PATH_RE, kindFromSrc } from "../../../plugins/community/src/media/registry";
@@ -43,19 +46,23 @@ const frameLevel = level === null || level === undefined
   aria-hidden="true"
   data-level={frameLevel ?? undefined}
 >
-  {initials}
-  {src && (
+  <span class="cavatar-face">
+    {initials}
+    {/* Photo img always renders (src only when known) so client
+        code updating the photo finds THIS img first, never the
+        frame img above it. */}
     <img
-      src={src}
-      alt=""
-      width={size}
-      height={size}
-      loading="lazy"
-      decoding="async"
-      referrerpolicy="no-referrer"
-      onerror="this.remove()"
-    />
-  )}
+        class="cavatar-photo"
+        src={src || undefined}
+        alt=""
+        width={size}
+        height={size}
+        loading="lazy"
+        decoding="async"
+        referrerpolicy="no-referrer"
+        onerror="this.removeAttribute('src')"
+      />
+  </span>
   {frameLevel !== null && (
     <img class="cavatar-frame" src={`/brand/levels/frame-${frameLevel}.svg`} alt="" loading="lazy" decoding="async" />
   )}
@@ -70,7 +77,6 @@ const frameLevel = level === null || level === undefined
     border-radius: 50%;
     font-weight: 700;
     line-height: 1;
-    background: color-mix(in srgb, currentColor 12%, transparent);
     flex: none;
     overflow: visible;
     isolation: isolate;
@@ -79,7 +85,21 @@ const frameLevel = level === null || level === undefined
     box-sizing: border-box;
   }
   .cavatar:first-child { margin-left: 0; }
-  .cavatar img {
+  /* Face disc (initials + photo) is the BOTTOM layer. With a level
+     frame it shrinks to 76% so it sits inside the frame's hole;
+     the frame wraps around it instead of hiding behind the photo. */
+  .cavatar-face {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    overflow: hidden;
+    z-index: 0;
+  }
+  .cavatar[data-level] .cavatar-face { inset: 12%; font-size: 0.82em; }
+  .cavatar-face img {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -88,19 +108,19 @@ const frameLevel = level === null || level === undefined
     border-radius: 50%;
     object-fit: cover;
     display: block;
-    z-index: 0;
   }
   /* Locked specimen: grayscale is fine, but opacity must never
      erase the frame shape itself. */
   .cavatar.frame-locked { opacity: 1; }
-  /* Level frame overlay: shape itself changes per level, centered on
-     the avatar, larger than the box so crown/wings/laurel read; the
-     avatar box never grows (zero layout shift). */
+  /* Level frame: TOP layer wrapping the face disc, shape itself
+     changes per level, larger than the box so crown/wings/laurel
+     read; the avatar box never grows (zero layout shift). */
   .cavatar img.cavatar-frame {
+    position: absolute;
     inset: auto;
     left: 50%;
     top: 50%;
-    width: 175%;
+    width: 165%;
     height: auto;
     max-width: none;
     border-radius: 0;
