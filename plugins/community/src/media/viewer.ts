@@ -92,6 +92,11 @@ const FS_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" str
 /** Bungkus player (facade/video/iframe) dalam stage kita: lapisan
  *  watermark + tombol fullscreen wadah + tanpa unduh/PiP. Idempoten. */
 function enhanceVideoFigure(fig: HTMLElement, root: Document) {
+  // Allplay (contract classroom bersih 2026-12-30): player-nya
+  // sendiri yang memegang fullscreen + watermark pill di dalam;
+  // stage kita (watermark nama + tombol fullscreen SDQ) tidak
+  // dipasang sama sekali supaya tidak dobel di atas video.
+  if (fig.dataset.mediaProvider === "allplay") return;
   if (fig.dataset.wmStage) return;
   const player = fig.querySelector<HTMLElement>(
     ":scope > .media__facade, :scope > .media__video, :scope > .media__frame");
@@ -157,6 +162,7 @@ function enhanceVideoFigures(scope: ParentNode, root: Document) {
     // Presentasi (Slides/Canva) bukan video: tanpa watermark.
     const provider = fig.dataset.mediaProvider as EmbedProvider | undefined;
     if (provider && embedCategory(provider) !== "video") return;
+    if (provider === "allplay") return;
     enhanceVideoFigure(fig, root);
   });
 }
@@ -210,6 +216,7 @@ type MediaEl = {
   closest?: (selector: string) => unknown;
   contains?: (node: unknown) => boolean;
   replaceWith?: (node: unknown) => void;
+  remove?: () => void;
   pause?: () => void;
   getAttribute?: (name: string) => string | null;
   setAttribute?: (name: string, value: string) => void;
@@ -402,6 +409,11 @@ export function stopMediaIn(
       frame.src = "about:blank";
       frame.replaceWith(buildMediaFacade(
         doc, provider, providerId, figure?.dataset?.mediaThumb));
+      // Spinner loading Allplay milik klik yang baru di-stop:
+      // facade kembali bersih, spinner tidak tertinggal.
+      if (figure)
+        for (const spin of figure.querySelectorAll?.(".media__loading") ?? [])
+          asMediaEl(spin)?.remove?.();
       // Facade kembali = belum play: watermark sembunyi lagi.
       if (figure) setWatermarkVisible(figure, false);
     } else {
@@ -494,16 +506,35 @@ export function installMediaLifecycle(root: Document = document) {
     // watermark + tombol fullscreen wadah membungkus playernya.
     enhanceVideoFigure(fig, root);
     const frame = root.createElement("iframe");
-    frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
     frame.title = "Video";
-    // Tanpa izin fullscreen iframe: fullscreen embed membuang
-    // watermark; jalurnya tombol fullscreen stage kita.
-    frame.allow = "accelerometer; autoplay; encrypted-media";
+    // Provider biasa tanpa izin fullscreen iframe: fullscreen
+    // embed membuang watermark; jalurnya tombol fullscreen
+    // stage kita. Allplay kebalikannya: nol stage/watermark
+    // kita, fullscreen satu-satunya dari tombol player Allplay,
+    // jadi iframe-nya yang diberi izin fullscreen.
+    frame.allow = provider === "allplay"
+      ? "accelerometer; autoplay; encrypted-media; fullscreen"
+      : "accelerometer; autoplay; encrypted-media";
     frame.referrerPolicy = "strict-origin-when-cross-origin";
     frame.className = "media__frame";
-    facade.replaceWith(frame);
-    // Klik play sudah terjadi: watermark nama boleh tampil.
-    setWatermarkVisible(fig, true);
+    if (provider === "allplay") {
+      // Loading sejak klik pertama: spinner kita di atas figure
+      // sampai dokumen Allplay termuat; sesudah itu spinner
+      // Allplay sendiri yang lanjut sampai frame pertama main.
+      // Listener dipasang sebelum src supaya load tidak terlewat.
+      const spin = root.createElement("span");
+      spin.className = "media__loading";
+      spin.setAttribute("aria-hidden", "true");
+      frame.addEventListener("load", () => spin.remove(), { once: true });
+      frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
+      facade.replaceWith(frame);
+      fig.appendChild(spin);
+    } else {
+      frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
+      facade.replaceWith(frame);
+      // Klik play sudah terjadi: watermark nama boleh tampil.
+      setWatermarkVisible(fig, true);
+    }
     // Play INLINE with the player's own controls (Henry
     // 2026-12-17): never force fullscreen or landscape — the
     // member chooses fullscreen from the player if they want it.
