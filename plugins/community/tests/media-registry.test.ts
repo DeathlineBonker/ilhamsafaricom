@@ -1,6 +1,6 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview, mediaPlain, renderMediaEmailHtml } from "../src/media/registry";
+import { recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview, mediaPlain, renderMediaEmailHtml, embedSrc, embedPageUrl } from "../src/media/registry";
 import { validatePortableText, renderPortableHtml, legacyTextToPortable } from "../src/portable";
 
 describe("media registry R1", () => {
@@ -101,5 +101,26 @@ describe("phase E presentation embeds + rich files", () => {
       src: "/api/community/media/community/abc123.pptx", name: "Materi.pptx", size: 4096 });
     expect(pptx).not.toContain("<iframe"); expect(pptx).toContain("download");
     expect(pptx).toContain("Materi.pptx");
+  });
+});
+
+describe("allplay provider (alternative-DRM embed)", () => {
+  const ID = "280afa44e0f2";
+  test("recognized as header video; lookalike hosts and watch slugs rejected", () => {
+    expect(recognizeEmbed(`https://allplay.nulis.in/v/${ID}`))
+      .toMatchObject({ provider: "allplay", providerId: ID });
+    expect(recognizeVideoEmbed(`https://allplay.nulis.in/v/${ID}`)?.provider).toBe("allplay");
+    expect(recognizeEmbed(`https://allplay.nulis.in.evil.example/v/${ID}`)).toBeNull();
+    expect(recognizeEmbed("https://allplay.nulis.in/w/demo")).toBeNull();
+    expect(recognizeEmbed("https://allplay.nulis.in/v/")).toBeNull();
+  });
+  test("facade renders provider markup; embed src is the Allplay player", () => {
+    const block = { _type: "media", _key: "a", kind: "embed", provider: "allplay", providerId: ID } as const;
+    const html = renderMediaHtml(block);
+    expect(html).toContain('data-media-provider="allplay"');
+    expect(html).toContain("data-media-facade"); expect(html).not.toContain("<iframe");
+    expect(embedSrc(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
+    expect(embedPageUrl(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
+    expect(mediaPlain(block as never)).toContain("allplay.nulis.in/v/");
   });
 });
