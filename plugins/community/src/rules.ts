@@ -309,8 +309,54 @@ export const moderationQueueInputSchema = z.object({
 // Brand color validation lives with the brand owner (brand.ts,
 // Batch B); this alias keeps existing callers/tests on one rule.
 export const accentContrastOk = brandContrastOk;
-export interface CommunityLink { label: string; url: string }
-export const COMMUNITY_LINKS_MAX = 8;
+/** Community links (contract 2026-12-30): one list, array order =
+ *  display order, shown as an icon row in the footer and on About
+ *  (<=1024px). Platform picks the icon; website/custom may carry an
+ *  uploaded logo (icon_url, media path only — never a hotlink).
+ *  Legacy stored items {label,url} stay readable: the platform is
+ *  guessed from a known hostname, otherwise custom. No schema
+ *  migration — the same links_json column. */
+export const COMMUNITY_LINK_PLATFORMS = [
+  "website", "facebook", "instagram", "threads", "linkedin",
+  "pinterest", "youtube", "tiktok", "telegram", "custom",
+] as const;
+export type CommunityLinkPlatform =
+  typeof COMMUNITY_LINK_PLATFORMS[number];
+export interface CommunityLink {
+  platform: CommunityLinkPlatform;
+  label: string;
+  url: string;
+  icon_url?: string;
+}
+export const COMMUNITY_LINKS_MAX = 12;
+const LINK_ICON_SRC =
+  /^\/api\/community\/media\/[\w-]+(?:\/[\w-]+)*\.(?:png|jpg|webp)$/;
+const PLATFORM_HOSTS: Record<string, CommunityLinkPlatform> = {
+  "facebook.com": "facebook", "fb.com": "facebook",
+  "instagram.com": "instagram",
+  "threads.net": "threads", "threads.com": "threads",
+  "linkedin.com": "linkedin",
+  "youtube.com": "youtube", "youtu.be": "youtube",
+  "tiktok.com": "tiktok",
+  "t.me": "telegram", "telegram.me": "telegram",
+  "telegram.org": "telegram",
+};
+/** The one platform door: a valid stored platform wins, a legacy
+ *  item is guessed from its hostname, anything else is custom. */
+export function communityLinkPlatform(
+  rawPlatform: unknown, url: string,
+): CommunityLinkPlatform {
+  if ((COMMUNITY_LINK_PLATFORMS as readonly string[])
+    .includes(String(rawPlatform ?? "")))
+    return rawPlatform as CommunityLinkPlatform;
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* custom */ }
+  host = host.replace(/^(?:www|m)\./, "");
+  if (/^pinterest\./.test(host)) return "pinterest";
+  for (const [domain, platform] of Object.entries(PLATFORM_HOSTS))
+    if (host === domain || host.endsWith(`.${domain}`)) return platform;
+  return "custom";
+}
 /** Lenient read of stored links JSON: corrupt/unsafe entries drop,
  *  never crash a render. Save-time validation is strict (schema). */
 export function parseCommunityLinks(raw: unknown): CommunityLink[] {
@@ -322,10 +368,20 @@ export function parseCommunityLinks(raw: unknown): CommunityLink[] {
   if (!Array.isArray(value)) return [];
   const out: CommunityLink[] = [];
   for (const item of value) {
+    if (out.length >= COMMUNITY_LINKS_MAX) break;
     const label = String((item as { label?: unknown })?.label ?? "").trim().slice(0, 40);
     const url = String((item as { url?: unknown })?.url ?? "").trim();
-    if (label && url.length <= 500 && isSafeUrl(url, { httpsOnly: true })) out.push({ label, url });
-    if (out.length >= COMMUNITY_LINKS_MAX) break;
+    if (!label || url.length > 500
+      || !isSafeUrl(url, { httpsOnly: true })) continue;
+    const platform = communityLinkPlatform(
+      (item as { platform?: unknown })?.platform, url);
+    const iconUrl = String(
+      (item as { icon_url?: unknown })?.icon_url ?? "").trim();
+    out.push({
+      platform, label, url,
+      ...((platform === "website" || platform === "custom")
+        && LINK_ICON_SRC.test(iconUrl) ? { icon_url: iconUrl } : {}),
+    });
   }
   return out;
 }
@@ -466,8 +522,18 @@ export const updateInputSchema = z.object({
   tagline: z.string().trim().max(150).optional(),
   accent_color: z.string().trim().superRefine((v, ctx) => { const e = brandColorError(v); if (e) ctx.addIssue({ code: "custom", message: e }); }).optional(),
   links: z.array(z.object({
+    platform: z.enum(COMMUNITY_LINK_PLATFORMS).optional(),
     label: z.string().trim().min(1).max(40),
     url: z.string().trim().max(500).refine((v) => isSafeUrl(v, { httpsOnly: true }), "Link must start with https://"),
+    icon_url: z.string().trim().max(500).regex(LINK_ICON_SRC,
+      "Link logo must be an uploaded PNG, JPG or WebP file").optional(),
+  }).superRefine((link, ctx) => {
+    // icon_url is the website/custom logo only; known platforms
+    // render their own icon, a stored logo would be dead data.
+    const platform = communityLinkPlatform(link.platform, link.url);
+    if (link.icon_url && platform !== "website" && platform !== "custom")
+      ctx.addIssue({ code: "custom", path: ["icon_url"],
+        message: "Link logo (icon_url) is only for website/custom links" });
   })).max(COMMUNITY_LINKS_MAX).optional(),
   // About gallery slides (max 6); omitted = keep current gallery,
   // [] = clear it (About falls back to cover_url).

@@ -53,11 +53,12 @@ describe("personalization phase 1", () => {
 });
 
 describe("personalization phase 2", () => {
-  test("links https-only, max 8, label required", () => {
+  test("links https-only, max 12, label required", () => {
     expect(updateInputSchema.safeParse({ ...base, links: [{ label: "Site", url: "https://x.test" }] }).success).toBe(true);
     expect(updateInputSchema.safeParse({ ...base, links: [{ label: "Site", url: "http://x.test" }] }).success).toBe(false);
     expect(updateInputSchema.safeParse({ ...base, links: [{ label: "", url: "https://x.test" }] }).success).toBe(false);
-    expect(updateInputSchema.safeParse({ ...base, links: Array.from({ length: 9 }, (_, i) => ({ label: `L${i}`, url: "https://x.test" })) }).success).toBe(false);
+    expect(updateInputSchema.safeParse({ ...base, links: Array.from({ length: 12 }, (_, i) => ({ label: `L${i}`, url: "https://x.test" })) }).success).toBe(true);
+    expect(updateInputSchema.safeParse({ ...base, links: Array.from({ length: 13 }, (_, i) => ({ label: `L${i}`, url: "https://x.test" })) }).success).toBe(false);
   });
   test("stored links read leniently, unsafe dropped", () => {
     expect(parseCommunityLinks("not json")).toEqual([]);
@@ -65,7 +66,7 @@ describe("personalization phase 2", () => {
       { label: "Good", url: "https://x.test" },
       { label: "Bad", url: "javascript:alert(1)" },
       { label: "", url: "https://y.test" },
-    ]))).toEqual([{ label: "Good", url: "https://x.test" }]);
+    ]))).toEqual([{ platform: "custom", label: "Good", url: "https://x.test" }]);
   });
   test("welcome placeholders, both spellings", () => {
     expect(renderWelcomeMessage("Hi {name}, welcome to {community}!", "Henry", "SDQ"))

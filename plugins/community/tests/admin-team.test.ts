@@ -1,7 +1,8 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  banLimitDays, businessSettingChanges, canExportPii, canModerateCategory,
+  banLimitDays, BUSINESS_SETTING_FIELDS, businessSettingChanges,
+  canExportPii, canModerateCategory,
   isAdminActor, isModeratorActor, isStaffActor, SANCTION_DURATIONS,
   MODERATOR_BAN_MAX_DAYS, type ActorContext,
 } from "../src/admin-team";
@@ -99,5 +100,27 @@ describe("Contract 3 admin team & audit", () => {
     const q = moderationInputSchema.parse({ action: "restore", target_type: "post", target_id: "p1", reason: "false positive" });
     expect(q.action).toBe("restore");
     expect(moderationInputSchema.parse({ action: "hidden", page: 2 }).page).toBe(2);
+  });
+});
+
+describe("community links stay owner-only business settings", () => {
+  test("links in BUSINESS_SETTING_FIELDS; platform/icon edits count as changes", () => {
+    expect(BUSINESS_SETTING_FIELDS).toContain("links" as never);
+    const current = {
+      links_json: JSON.stringify([
+        { label: "Facebook", url: "https://www.facebook.com/x" },
+      ]),
+    };
+    // Same link, canonical platform spelled out: not a change, so a
+    // staff operational save never trips the owner-only gate.
+    expect(businessSettingChanges(current, { links: [
+      { platform: "facebook", label: "Facebook", url: "https://www.facebook.com/x" },
+    ] })).toEqual([]);
+    expect(businessSettingChanges(current, { links: [
+      { platform: "website", label: "Site", url: "https://x.example",
+        icon_url: "/api/community/media/community/is-1.png" },
+    ] })).toEqual(["links"]);
+    expect(businessSettingChanges(current, { links: [] }))
+      .toEqual(["links"]);
   });
 });

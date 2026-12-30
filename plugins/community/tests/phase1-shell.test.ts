@@ -5,6 +5,11 @@ import { readFileSync } from "node:fs";
 import { canReadInside } from "../src/rules";
 
 const layout = readFileSync("src/layouts/CommunityLayout.astro", "utf8");
+const about = readFileSync("src/pages/community/[slug]/about.astro", "utf8");
+const social = readFileSync(
+  "src/components/community/CommunitySocialLinks.astro", "utf8");
+const poweredBy = readFileSync(
+  "src/components/community/PoweredBy.astro", "utf8");
 
 describe("phase1 shell 1:1 Skool frame", () => {
   test("eight tabs stay (decision A), private non-member sees only open tabs", () => {
@@ -70,5 +75,54 @@ describe("phase1 shell 1:1 Skool frame", () => {
     expect(layout).not.toContain(".cm__rail{order:-1"); // single column: rail below posts (M1)
     expect(layout).toContain('class="cm__avatars" href={`${base}/members`}');
     expect(layout).toContain('class="cm__board-row" href={`${base}/leaderboard`}');
+  });
+
+  test("footer social + legal + Powered by; rail label only, no icon row", () => {
+    // Contract 2026-12-30: nine icons never crowd the 320px rail —
+    // the rail identity card carries only the fixed label, the
+    // footer (last element, every route) carries the icon row.
+    // Presence/order via indexOf (this file's pattern); absence via
+    // not.toContain — no new positive source locks (Kontrak I).
+    const at = (haystack: string, needle: string) => {
+      const i = haystack.indexOf(needle);
+      expect(i, needle).toBeGreaterThan(-1);
+      return i;
+    };
+    const footer = layout.slice(layout.indexOf('<footer class="cm__legal">'));
+    expect(at(footer, "<CommunitySocialLinks links={communityLinks} />"))
+      .toBeLessThan(at(footer, "Terms"));
+    expect(at(footer, "Terms")).toBeLessThan(at(footer, "<PoweredBy />"));
+    const rail = layout.slice(layout.indexOf('class="cm__rail"'),
+      layout.indexOf("</aside>"));
+    at(rail, '<PoweredBy variant="rail" />');
+    expect(rail).not.toContain("CommunitySocialLinks");
+    expect(layout).not.toContain("cm__links");
+    // Private community: outsiders get no social row (railPrivate
+    // gate), the label is system attribution and always shows.
+    at(layout,
+      "const communityLinks = railPrivate ? [] : parseCommunityLinks(community.links_json);");
+    // Guest has no profile menu; social never hides behind it.
+    at(layout, "{shellUser && (");
+    const menu = layout.slice(layout.indexOf('id="cm-me-menu"'),
+      layout.indexOf("cm__persona"));
+    expect(menu).not.toContain("CommunitySocialLinks");
+    // About: same component, <=1024px only, sameAs untouched.
+    at(about, "<CommunitySocialLinks links={communityLinks} />");
+    at(about, ".about-social { display: none; }");
+    at(about, "@media (max-width: 1024px)");
+    at(about, "sameAs: communityLinks.map((l) => l.url)");
+    expect(about).not.toContain("about-links");
+    // One component: 44px targets, aria-labels, website/custom
+    // labelled, uploaded logo or Phosphor icon, new tab safely.
+    at(social, "min-width:var(--tap-target)");
+    at(social, "min-height:var(--tap-target)");
+    at(social, "aria-label={labelled(link) ? undefined : link.label}");
+    at(social, 'rel="noopener noreferrer"');
+    at(social, '"ph:facebook-logo"');
+    at(social, '"ph:telegram-logo"');
+    // Powered by is fixed text, not a link and not a setting.
+    at(poweredBy, "Powered by nulis.in");
+    expect(poweredBy).not.toContain("<a ");
+    expect(poweredBy).not.toContain("Astro.props.links");
   });
 });

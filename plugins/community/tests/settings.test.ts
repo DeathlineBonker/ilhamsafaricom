@@ -1,7 +1,8 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
 import {
-  inviteUsable, parseAboutMedia, serializeAboutMedia, updateInputSchema,
+  communityLinksJson, inviteUsable, parseAboutMedia,
+  parseCommunityLinks, serializeAboutMedia, updateInputSchema,
 } from "../src/rules";
 
 describe("settings validation", () => {
@@ -93,6 +94,73 @@ describe("about gallery media (contract 2026-12-29)", () => {
     expect(parseAboutMedia(serializeAboutMedia([...items])))
       .toEqual([...items]);
     expect(serializeAboutMedia([])).toBe("[]");
+  });
+});
+
+describe("community links (contract 2026-12-30)", () => {
+  const parse = (links: unknown) =>
+    updateInputSchema.parse({ name: "SDQ", description: "", links });
+
+  test("legacy {label,url} items guess the platform from the hostname", () => {
+    expect(parseCommunityLinks(JSON.stringify([
+      { label: "Facebook", url: "https://www.facebook.com/ilhamsafaricom/" },
+      { label: "Threads", url: "https://www.threads.net/@sdq.is" },
+      { label: "Telegram Channel", url: "https://t.me/ilhamsafarichannel" },
+      { label: "Pinterest", url: "https://www.pinterest.com/ilhamsafaricom" },
+      { label: "Blog", url: "https://blog.example.com" },
+    ]))).toEqual([
+      { platform: "facebook", label: "Facebook", url: "https://www.facebook.com/ilhamsafaricom/" },
+      { platform: "threads", label: "Threads", url: "https://www.threads.net/@sdq.is" },
+      { platform: "telegram", label: "Telegram Channel", url: "https://t.me/ilhamsafarichannel" },
+      { platform: "pinterest", label: "Pinterest", url: "https://www.pinterest.com/ilhamsafaricom" },
+      { platform: "custom", label: "Blog", url: "https://blog.example.com" },
+    ]);
+  });
+
+  test("stored platform wins; icon_url only survives on website/custom media paths", () => {
+    const icon = "/api/community/media/community/is-123.png";
+    expect(parseCommunityLinks(JSON.stringify([
+      { platform: "website", label: "ilhamsafari.com", url: "https://ilhamsafari.com", icon_url: icon },
+      { platform: "facebook", label: "FB", url: "https://facebook.com/x", icon_url: icon },
+      { platform: "custom", label: "X", url: "https://x.example", icon_url: "https://evil.example/i.png" },
+      { platform: "myspace", label: "Old", url: "https://myspace.example" },
+      { label: "Bad", url: "javascript:alert(1)" },
+    ]))).toEqual([
+      { platform: "website", label: "ilhamsafari.com", url: "https://ilhamsafari.com", icon_url: icon },
+      { platform: "facebook", label: "FB", url: "https://facebook.com/x" },
+      { platform: "custom", label: "X", url: "https://x.example" },
+      { platform: "custom", label: "Old", url: "https://myspace.example" },
+    ]);
+    // Canonical form round-trips (Manage/MCP change check door).
+    const links = parseCommunityLinks(communityLinksJson([
+      { label: "YouTube", url: "https://www.youtube.com/@x" },
+    ]));
+    expect(links).toEqual([
+      { platform: "youtube", label: "YouTube", url: "https://www.youtube.com/@x" },
+    ]);
+    expect(parseCommunityLinks(Array.from({ length: 13 }, (_, i) => (
+      { label: `L${i}`, url: "https://x.example" })))).toHaveLength(12);
+  });
+
+  test("schema: max 12, unknown platform and hotlinked logo rejected", () => {
+    const nine = [
+      { platform: "website", label: "ilhamsafari.com", url: "https://ilhamsafari.com", icon_url: "/api/community/media/community/is-123.png" },
+      ...["facebook", "instagram", "threads", "linkedin", "pinterest", "youtube", "tiktok", "telegram"]
+        .map((platform) => ({ platform, label: platform, url: `https://${platform}.example` })),
+    ];
+    expect(parse(nine).links).toHaveLength(9);
+    expect(parse(Array(12).fill(nine[1])).links).toHaveLength(12);
+    // Legacy items without platform stay valid saves.
+    expect(parse([{ label: "Site", url: "https://x.example" }]).links)
+      .toHaveLength(1);
+    for (const bad of [
+      Array(13).fill(nine[1]),
+      [{ platform: "myspace", label: "Old", url: "https://x.example" }],
+      [{ platform: "website", label: "Site", url: "https://x.example", icon_url: "https://cdn.example/logo.png" }],
+      [{ platform: "website", label: "Site", url: "https://x.example", icon_url: "/brand/is-icon.png" }],
+      [{ platform: "facebook", label: "FB", url: "https://facebook.com/x", icon_url: "/api/community/media/community/a.png" }],
+      [{ label: "Site", url: "http://x.example" }],
+    ]) expect(() => parse(bad), JSON.stringify(bad)).toThrow();
   });
 });
 
