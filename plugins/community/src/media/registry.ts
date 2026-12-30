@@ -86,7 +86,7 @@ export function embedSrc(b: MediaBlock, autoplay = false): string {
   if (b.provider === "loom") return `https://www.loom.com/embed/${b.providerId}${autoplay?"?autoplay=1":""}`;
   if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/embed?start=false&loop=false&delayms=3000`;
   if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view?embed`;
-  if (b.provider === "allplay") return `https://allplay.nulis.in/v/${b.providerId}`;
+  if (b.provider === "allplay") return `https://allplay.nulis.in/v/${b.providerId}${autoplay?"?autoplay=1":""}`;
   return `https://www.youtube-nocookie.com/embed/${b.providerId}?rel=0${ap}`;
 }
 export function embedThumbnail(b: MediaBlock): string | null {
