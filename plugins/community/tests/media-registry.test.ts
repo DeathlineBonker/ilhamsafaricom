@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview, mediaPlain, renderMediaEmailHtml, embedSrc, embedPageUrl } from "../src/media/registry";
 import { validatePortableText, renderPortableHtml, legacyTextToPortable } from "../src/portable";
+import { setWatermarkVisible, watermarkStartsVisible } from "../src/media/viewer";
 
 describe("media registry R1", () => {
   test("recognizes youtube/vimeo/loom, rejects arbitrary iframe hosts", () => {
@@ -124,5 +125,24 @@ describe("allplay provider (alternative-DRM embed)", () => {
     expect(embedSrc(block as never, true)).toBe(`https://allplay.nulis.in/v/${ID}?autoplay=1`);
     expect(embedPageUrl(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
     expect(mediaPlain(block as never)).toContain("allplay.nulis.in/v/");
+  });
+});
+
+describe("watermark nama sesudah play saja (Fase 1C)", () => {
+  test("facade dan video belum play: sembunyi; iframe termuat: tampil", () => {
+    expect(watermarkStartsVisible("A", "media__facade")).toBe(false);
+    expect(watermarkStartsVisible("VIDEO", "media__video")).toBe(false);
+    expect(watermarkStartsVisible("IFRAME", "media__frame")).toBe(true);
+  });
+  test("setWatermarkVisible menyembunyikan sebelum play, menampilkan sesudah", () => {
+    const mark = { style: { display: "" } };
+    const stage = { querySelector: (sel: string) => (sel === ".media__watermark" ? mark : null) };
+    setWatermarkVisible(stage, false);
+    expect(mark.style.display).toBe("none");
+    setWatermarkVisible(stage, true);
+    expect(mark.style.display).toBe("");
+    // Stage tanpa watermark tidak melempar.
+    setWatermarkVisible({ querySelector: () => null }, true);
+    setWatermarkVisible(null, false);
   });
 });

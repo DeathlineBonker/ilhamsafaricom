@@ -37,6 +37,21 @@ function placeWatermark(stage: HTMLElement) {
   const offset = Number(stage.dataset.wmOffset ?? 0);
   mark.dataset.pos = WM_POSITIONS[(wmTick + offset) % WM_POSITIONS.length];
 }
+/** Watermark nama hanya sesudah play (Fase 1C): di atas facade
+ *  sebelum play ia bertumpuk dengan thumbnail/play host. Stage
+ *  facade/native belum main = sembunyi; iframe yang sudah dimuat
+ *  atau native yang sudah play = tampil. */
+export function setWatermarkVisible(stage: unknown, visible: boolean): void {
+  const el = stage as { querySelector?: (s: string) => unknown } | null;
+  const mark = el?.querySelector?.(".media__watermark") as
+    { style?: { display?: string } } | null;
+  if (mark?.style) mark.style.display = visible ? "" : "none";
+}
+export function watermarkStartsVisible(playerTag: string, playerClass: string): boolean {
+  // Hanya iframe player yang sudah termuat yang langsung bertanda;
+  // facade dan <video> yang belum play menunggu gestur play.
+  return playerTag === "IFRAME" && playerClass.split(/\s+/).includes("media__frame");
+}
 function ensureWatermarkTimer() {
   if (wmTimer) return;
   wmTimer = setInterval(() => {
@@ -99,7 +114,14 @@ function enhanceVideoFigure(fig: HTMLElement, root: Document) {
   const mark = root.createElement("span");
   mark.className = "media__watermark";
   mark.setAttribute("aria-hidden", "true");
+  if (!watermarkStartsVisible(player.tagName, player.className)) {
+    mark.style.display = "none";
+  }
   stage.appendChild(mark);
+  if (player.tagName === "VIDEO") {
+    player.addEventListener("play", () => setWatermarkVisible(stage, true));
+    if (!(player as HTMLVideoElement).paused) setWatermarkVisible(stage, true);
+  }
   const fs = root.createElement("button");
   fs.type = "button";
   fs.className = "media__fs";
@@ -380,6 +402,8 @@ export function stopMediaIn(
       frame.src = "about:blank";
       frame.replaceWith(buildMediaFacade(
         doc, provider, providerId, figure?.dataset?.mediaThumb));
+      // Facade kembali = belum play: watermark sembunyi lagi.
+      if (figure) setWatermarkVisible(figure, false);
     } else {
       stopFrameInPlace(frame);
     }
@@ -478,6 +502,8 @@ export function installMediaLifecycle(root: Document = document) {
     frame.referrerPolicy = "strict-origin-when-cross-origin";
     frame.className = "media__frame";
     facade.replaceWith(frame);
+    // Klik play sudah terjadi: watermark nama boleh tampil.
+    setWatermarkVisible(fig, true);
     // Play INLINE with the player's own controls (Henry
     // 2026-12-17): never force fullscreen or landscape — the
     // member chooses fullscreen from the player if they want it.
