@@ -130,6 +130,17 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string } = {}): st
         return `<figure class="media media--embed media--presentation" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}">` +
           `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="Presentation" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>${caption(b)}</figure>`;
       }
+      if (b.provider === "allplay") {
+        // Satu facade milik Allplay (contract refactor facade
+        // 2026-12-30): iframe langsung lazy tanpa autoplay,
+        // preseden presentasi di atas. Klik pertama terjadi di
+        // dalam iframe Allplay (gestur asli, autoplay bersuara
+        // sah); facade hitam + spinner SDQ tidak ada lagi.
+        // Allowlist/password/quota tetap jalan saat klik.
+        const vertical = b.height && b.width && b.height > b.width;
+        return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="allplay" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>` +
+          `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="Video" loading="lazy" allow="accelerometer; autoplay; encrypted-media; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>${caption(b)}</figure>`;
+      }
       const thumb = embedThumbnail(b);
       const vertical = b.height && b.width && b.height > b.width;
       return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>` +

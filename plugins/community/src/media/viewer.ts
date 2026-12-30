@@ -405,15 +405,19 @@ export function stopMediaIn(
     if (opts.soundingOnly && kind !== "video-embed") continue;
     const doc = frame.ownerDocument ?? rootEl.ownerDocument
       ?? (typeof document !== "undefined" ? document : undefined);
-    if (kind === "video-embed" && provider && providerId && doc && frame.replaceWith) {
+    if (kind === "video-embed" && provider === "allplay" && providerId) {
+      // Satu facade milik Allplay: stop = reset src ke embed
+      // tanpa autoplay (kembali ke facade Allplay), bukan
+      // bangkitkan facade SDQ. Src yang sudah facade tidak
+      // dimuat ulang.
+      const facadeSrc = embedSrc(
+        { _type: "media", _key: "", kind: "embed", provider, providerId });
+      const current = frame.getAttribute?.("src") ?? frame.src ?? "";
+      if (current !== facadeSrc) frame.src = facadeSrc;
+    } else if (kind === "video-embed" && provider && providerId && doc && frame.replaceWith) {
       frame.src = "about:blank";
       frame.replaceWith(buildMediaFacade(
         doc, provider, providerId, figure?.dataset?.mediaThumb));
-      // Spinner loading Allplay milik klik yang baru di-stop:
-      // facade kembali bersih, spinner tidak tertinggal.
-      if (figure)
-        for (const spin of figure.querySelectorAll?.(".media__loading") ?? [])
-          asMediaEl(spin)?.remove?.();
       // Facade kembali = belum play: watermark sembunyi lagi.
       if (figure) setWatermarkVisible(figure, false);
     } else {
@@ -517,24 +521,13 @@ export function installMediaLifecycle(root: Document = document) {
       : "accelerometer; autoplay; encrypted-media";
     frame.referrerPolicy = "strict-origin-when-cross-origin";
     frame.className = "media__frame";
-    if (provider === "allplay") {
-      // Loading sejak klik pertama: spinner kita di atas figure
-      // sampai dokumen Allplay termuat; sesudah itu spinner
-      // Allplay sendiri yang lanjut sampai frame pertama main.
-      // Listener dipasang sebelum src supaya load tidak terlewat.
-      const spin = root.createElement("span");
-      spin.className = "media__loading";
-      spin.setAttribute("aria-hidden", "true");
-      frame.addEventListener("load", () => spin.remove(), { once: true });
-      frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
-      facade.replaceWith(frame);
-      fig.appendChild(spin);
-    } else {
-      frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
-      facade.replaceWith(frame);
-      // Klik play sudah terjadi: watermark nama boleh tampil.
-      setWatermarkVisible(fig, true);
-    }
+    // Allplay tidak pernah sampai sini dari markup registry
+    // (iframe langsung, facade milik Allplay, nol spinner SDQ);
+    // jalur ini hanya facade provider video lain.
+    frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
+    facade.replaceWith(frame);
+    // Klik play sudah terjadi: watermark nama boleh tampil.
+    setWatermarkVisible(fig, true);
     // Play INLINE with the player's own controls (Henry
     // 2026-12-17): never force fullscreen or landscape — the
     // member chooses fullscreen from the player if they want it.

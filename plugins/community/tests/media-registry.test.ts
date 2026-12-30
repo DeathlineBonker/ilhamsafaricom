@@ -115,11 +115,19 @@ describe("allplay provider (alternative-DRM embed)", () => {
     expect(recognizeEmbed("https://allplay.nulis.in/w/demo")).toBeNull();
     expect(recognizeEmbed("https://allplay.nulis.in/v/")).toBeNull();
   });
-  test("facade renders provider markup; embed src is the Allplay player", () => {
+  test("direct lazy iframe, no SDQ facade; embed src is the Allplay player", () => {
     const block = { _type: "media", _key: "a", kind: "embed", provider: "allplay", providerId: ID } as const;
     const html = renderMediaHtml(block);
     expect(html).toContain('data-media-provider="allplay"');
-    expect(html).toContain("data-media-facade"); expect(html).not.toContain("<iframe");
+    // Satu facade milik Allplay: iframe langsung lazy tanpa
+    // autoplay, nol facade/play SDQ.
+    expect(html).toContain("<iframe"); expect(html).not.toContain("data-media-facade");
+    expect(html).not.toContain("media__play");
+    expect(html).toContain(`src="https://allplay.nulis.in/v/${ID}"`);
+    expect(html).not.toContain("autoplay=1");
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain("fullscreen");
+    expect(html).toContain('referrerpolicy="strict-origin-when-cross-origin"');
     expect(embedSrc(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
     expect(embedSrc(block as never, false)).toBe(`https://allplay.nulis.in/v/${ID}`);
     expect(embedSrc(block as never, true)).toBe(`https://allplay.nulis.in/v/${ID}?autoplay=1`);
