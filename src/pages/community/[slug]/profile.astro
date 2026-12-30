@@ -185,7 +185,14 @@ const joinedLabel = viewer?.joined_at
               img.alt = ""; img.width = 112; img.height = 112;
               img.referrerPolicy = "no-referrer";
               img.addEventListener("error", function () { img.removeAttribute("src"); });
-              avatarBox.querySelector(".cavatar-face").appendChild(img);
+              var face = avatarBox.querySelector(".cavatar-face");
+              // Stamp Avatar's scoped-style cid so .cavatar-face img
+              // rules apply to this client-made node too.
+              for (var ai = 0; ai < face.attributes.length; ai++) {
+                var at = face.attributes[ai];
+                if (at.name.indexOf("data-astro-cid") === 0) img.setAttribute(at.name, at.value);
+              }
+              face.appendChild(img);
             }
             img.src = saved.avatar_url;
           } else if (img) img.removeAttribute("src");
