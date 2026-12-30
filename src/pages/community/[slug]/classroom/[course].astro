@@ -73,7 +73,7 @@ const lessonVideoHtml = (() => {
   const ref = recognizeVideoEmbed(src);
   if (ref) return renderMediaHtml({ _type: "media", _key: "", kind: "embed",
     provider: ref.provider, providerId: ref.providerId,
-    ...(ref.vertical ? { width: 9, height: 16 } : {}) }, { eager: true });
+    ...((ref.vertical || current.video_aspect === "9/16") ? { width: 9, height: 16 } : {}) }, { eager: true });
   if (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "video")
     return renderMediaHtml({ _type: "media", _key: "", kind: "video", src }, { eager: true });
   return "";

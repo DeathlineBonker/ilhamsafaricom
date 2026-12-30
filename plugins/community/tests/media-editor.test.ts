@@ -76,6 +76,18 @@ describe("R4 insert validation reads registry, hotlink dead", () => {
   });
 });
 
+describe("Fase 2 container vertikal", () => {
+  test("Allplay 9/16 render media--vertical, horizontal tidak", () => {
+    const v = renderMediaHtml({ _type: "media", _key: "", kind: "embed",
+      provider: "allplay", providerId: "2edcc05e9530", width: 9, height: 16 });
+    expect(v).toContain("media--vertical");
+    expect(v).toContain("aspect-ratio:9/16");
+    const h = renderMediaHtml({ _type: "media", _key: "", kind: "embed",
+      provider: "allplay", providerId: "280afa44e0f2" });
+    expect(h).not.toContain("media--vertical");
+  });
+});
+
 describe("R4 paste: own media survives, external removed", () => {
   test("own image kept, hotlink removed and counted", () => {
     const kept = cleanPastedHtml(`<p>x</p><img src="${OWN}" alt="a">`);
