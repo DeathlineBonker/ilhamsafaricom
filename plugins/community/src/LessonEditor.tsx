@@ -20,6 +20,7 @@ import { initWysiwyg, normalizeMediaDoc, type Wysiwyg } from "./wysiwyg";
 import { EDITOR_PROFILES, charCountState } from "./editor-profiles";
 import { draftKey as makeDraftKey, loadJsonDraft, pruneDrafts, saveJsonDraft } from "./editor-drafts";
 import { renderPortableHtml } from "./portable";
+import { providerLabels } from "./media/registry";
 import { parseInternalUrl } from "./mention";
 import { Button } from "../../../src/components/ui/button";
 import { ResourcePicker } from "./admin/ResourcePicker";
@@ -223,7 +224,7 @@ export function LessonEditor({
         {btn("link", "Link", !!editor?.isActive("link"), () => wys?.command("link"))}
         {btn("mention", "Mention resource (@)", picker, () => setPicker(!picker))}
         {btn("image", "Attach media (image, video, audio, PDF, PPT or ZIP)", false, () => wys?.command("media"))}
-        {btn("video", "Embed video or presentation (YouTube, Vimeo, Loom, Slides or Canva)", false, () => wys?.command("video"))}
+        {btn("video", `Embed video or presentation (${providerLabels("editor")}) — link or embed code`, false, () => wys?.command("video"))}
         {sep}
         {btn("undo", "Undo", false, () => chain()?.undo().run())}
         {btn("redo", "Redo", false, () => chain()?.redo().run())}

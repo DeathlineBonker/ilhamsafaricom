@@ -15,7 +15,7 @@ import { TIER_LABELS, TIER_SLOTS, effectiveGateWithSource, gateDiffersFromParent
 import { COMMUNITY_PATH, coursePath, lessonPath, modulePath } from "../constants";
 import { parsePortableText, portableToTiptapJson, tiptapJsonToPortable } from "../portable";
 import { clearDraft, draftKey } from "../editor-drafts";
-import { MEDIA_PATH_RE, kindFromSrc, recognizeVideoEmbed } from "../media/registry";
+import { MEDIA_PATH_RE, kindFromSrc, parseEmbedInput, providerLabels } from "../media/registry";
 import type { BloomLevel, Category, CourseRow, GateFields, LessonRow, ModuleRow, TeaserMode } from "../rules";
 import { Button } from "../../../../src/components/ui/button";
 import { Card } from "../../../../src/components/ui/card";
@@ -57,18 +57,25 @@ const lessonBodyPt = (lessonJson: string): string => {
   // overwrite the stored lesson with nothing (P0 data loss).
   return JSON.stringify(tiptapJsonToPortable(JSON.parse(lessonJson)));
 };
-// Lesson header video (media R4): empty, a VIDEO provider link the
-// media registry recognizes (YouTube/Vimeo/Loom — Slides/Canva are
-// presentation embeds for the lesson body, never header video), or
-// a video file uploaded to our own media path — nothing else saves.
+// Lesson header video: empty, a VIDEO provider link or whole
+// iframe embed code parseEmbedInput recognizes (Slides/Canva are
+// presentation embeds for the lesson body, never header video),
+// or a video file uploaded to our own media path — nothing else
+// saves, and raw HTML is never stored (canonical URL only).
 // Returns "" when valid, else the human error to show.
 const lessonVideoError = (raw: string): string => {
   const value = raw.trim();
-  if (!value || recognizeVideoEmbed(value)) return "";
+  if (!value) return "";
   let path = value;
   try { path = new URL(value).pathname; } catch { /* relative path */ }
   if (MEDIA_PATH_RE.test(path) && kindFromSrc(path) === "video") return "";
-  return "Unsupported video link — YouTube, Vimeo, Loom, or upload. Not saved.";
+  const parsed = parseEmbedInput(value, "lesson-header");
+  return parsed.ok ? "" : `${parsed.error} Not saved.`;
+};
+/** Canonical stored form: embed input -> provider page URL. */
+const canonicalLessonVideo = (raw: string): string => {
+  const parsed = parseEmbedInput(raw.trim(), "lesson-header");
+  return parsed.ok ? parsed.url : raw.trim();
 };
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
@@ -550,7 +557,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const saveLessonInner = async (keepOpen: boolean) => {
     if (!editingLesson || !selected) return;
     const existingId = editingLesson === "new" ? lessonCreatedId.current : editingLesson.id;
-    const videoUrl = lessonVideo.trim();
+    const videoUrl = canonicalLessonVideo(lessonVideo);
     const videoError = lessonVideoError(videoUrl);
     if (videoError) { setError(videoError); return; }
     if (videoUrl !== lessonVideo) setLessonVideo(videoUrl);
@@ -1141,9 +1148,25 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           for everything else. One header field, not a second player. */}
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center font-medium">Header video (optional)</summary>
-        <Field label="Video URL (YouTube, Vimeo or Loom)" htmlFor="classroom-lesson-video">
-          <Input id="classroom-lesson-video" value={lessonVideo} placeholder="Paste YouTube, Vimeo or Loom link"
+        <Field label={`Video (${providerLabels("lesson-header")})`} htmlFor="classroom-lesson-video">
+          <Input id="classroom-lesson-video" value={lessonVideo}
+            placeholder={`Paste ${providerLabels("lesson-header")} link or embed code`}
+            onPaste={(e) => {
+              // Embed code normalizes on paste: the field shows
+              // the canonical link, never raw HTML.
+              const parsed = parseEmbedInput(
+                e.clipboardData.getData("text"), "lesson-header");
+              if (parsed.ok) { e.preventDefault(); setLessonVideo(parsed.url); }
+            }}
+            onBlur={() => setLessonVideo((v) => canonicalLessonVideo(v))}
             onChange={(e) => setLessonVideo(e.target.value)} />
+          {(() => {
+            const parsed = lessonVideo.trim()
+              ? parseEmbedInput(lessonVideo, "lesson-header") : null;
+            return parsed?.ok
+              ? <Badge variant="sage">{parsed.label} embed recognized</Badge>
+              : null;
+          })()}
         </Field>
       </details>
       {editingLesson !== "new" && (

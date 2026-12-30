@@ -182,7 +182,7 @@ const prerequisiteCourseId = id.nullable().optional();
 const categoryIds = z.array(id).max(20).optional();
 // Media R4: cover/image/video enter only through the media
 // registry (own uploads; lesson video may also be a recognized
-// YouTube/Vimeo/Loom embed). External hotlinks are refused for
+// video provider embed). External hotlinks are refused for
 // new writes; values already stored are untouched.
 const coverUrl = z.string().trim().max(500)
   .refine(isOwnMediaImageUrl,
@@ -194,10 +194,10 @@ const imageUrl = z.string().trim().max(300)
     "Image must be uploaded to this community first " +
     "(/api/community/media/...); external image links are not accepted")
   .optional();
-const videoUrl = z.string().trim().max(500)
+const videoUrl = z.string().trim().max(4000)
   .refine(isLessonVideoUrl,
-    `Video must be a ${providerLabels("lesson-header")} link, or a video ` +
-    "uploaded to this community (/api/community/media/...)")
+    `Video must be a ${providerLabels("lesson-header")} link or embed code, ` +
+    "or a video uploaded to this community (/api/community/media/...)")
   .optional();
 /** A gate change is complete or absent: inherit alone, or audience
  *  + level together (never a silent level reset to 0). */
@@ -1056,9 +1056,9 @@ const WRITE_DESCRIPTIONS: Record<WriteTool, string> = {
   delete_module:
     "Delete a module; its lessons are NOT deleted, they become ungrouped in the same course. Staff delete a free/member module directly in their role. Deleting a module of a paid/level-gated course is owner-only (staff rejected), and the owner confirms first: first call returns summary + confirm_token and deletes nothing; repeat identical fields plus confirm_token within 10 minutes to execute.",
   create_lesson:
-    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (YouTube/Vimeo/Loom link or uploaded community video), optional bloom (nullable), optional teaser_mode (first_paragraph/percent_30/none; null or omitted inherits the course teaser), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-only: staff are rejected, the owner proceeds directly.",
+    "Staff: create a lesson at the end of a course (optional module_id, body plain or body_pt Portable Text validated server-side - invalid Portable Text is an error, never an empty body - video_url (video provider link or whole iframe embed code, or uploaded community video), optional bloom (nullable), optional teaser_mode (first_paragraph/percent_30/none; null or omitted inherits the course teaser), optional complete gate). An explicit gate inside a paid/level-gated course, or an explicit free/premium/vip/level gate, is owner-only: staff are rejected, the owner proceeds directly.",
   update_lesson:
-    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (YouTube/Vimeo/Loom link or uploaded community video), bloom (null clears), teaser_mode (first_paragraph/percent_30/none; null inherits the course teaser), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-only: staff are rejected, the owner proceeds directly.",
+    "Staff: update a lesson title, body/body_pt (Portable Text validated; invalid is an error and the stored body is untouched), video_url (video provider link or whole iframe embed code, or uploaded community video), bloom (null clears), teaser_mode (first_paragraph/percent_30/none; null inherits the course teaser), module_id (null = ungrouped), and/or complete gate; omitted fields keep current values. A gate change touching free/paid/level access is owner-only: staff are rejected, the owner proceeds directly.",
   delete_lesson:
     "Delete a lesson and its member progress. Staff delete a free/member lesson directly in their role. Deleting a lesson whose effective gate is premium/vip or level > 0 is owner-only (staff rejected), and the owner confirms first: first call returns summary + confirm_token, repeat identical fields plus confirm_token within 10 minutes.",
   delete_course:

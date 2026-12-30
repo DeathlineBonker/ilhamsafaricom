@@ -1,202 +1,15 @@
 // Media viewer client (R2): ONE handler reading data-media-* markup.
 // Images open the viewer (zoom/pan/swipe gallery); video/embed play
 // INLINE everywhere with player controls — no forced fullscreen/landscape.
-import {
-  embedPageUrl, embedSrc, embedThumbnail, isEmbedProvider, providerContract,
-} from "./registry";
+import { embedSrc, isEmbedProvider, providerContract } from "./registry";
 import type { EmbedProvider } from "./model";
 import { closeDialog, openDialog } from "../dialog";
-
-// Watermark penonton (kontrak media 2026-12-22, keputusan Henry):
-// nama member sebagai lapisan samar di atas player video — embed
-// maupun file R2 — berpindah posisi berkala antar sudut dan tengah,
-// fullscreen wadah kita supaya lapisan ikut tampil, tanpa tombol
-// unduh. Bukan DRM: file asli bersih dan rekam layar tetap bisa;
-// fungsinya jejak bocoran ke penontonnya. Markup tidak membawa
-// penanda gated (konten terkunci tidak dirender sama sekali), jadi
-// semua video komunitas yang ditonton member bertanda namanya;
-// pengunjung anonim tidak punya nama, tidak ada watermark.
-// Nama penonton = nama sesi Better Auth (identity.ts menetapkan
-// viewer.name persis dari baUser.name): dibaca dari
-// [data-viewer-name] yang dirender CommunityLayout dari sesi
-// server (satu pintu fetch tetap terjaga: tidak ada fetch baru).
-const WM_POSITIONS = ["tl", "tr", "br", "bl", "c"] as const;
-const WM_CYCLE_MS = 18_000;
-function resolveViewerName(root: Document): Promise<string> {
-  const attr = root.querySelector<HTMLElement>("[data-viewer-name]")
-    ?.dataset.viewerName?.trim();
-  return Promise.resolve(attr ? attr.slice(0, 80) : "");
-}
-
-// Satu timer untuk semua watermark di halaman; stage yang sudah
-// lepas dari DOM (router swap, modal tutup) dibuang saat tick.
-const wmStages = new Set<HTMLElement>();
-let wmTick = 0, wmOffsetSeq = 0;
-let wmTimer: ReturnType<typeof setInterval> | null = null;
-function placeWatermark(stage: HTMLElement) {
-  const mark = stage.querySelector<HTMLElement>(".media__watermark");
-  if (!mark) return;
-  const offset = Number(stage.dataset.wmOffset ?? 0);
-  mark.dataset.pos = WM_POSITIONS[(wmTick + offset) % WM_POSITIONS.length];
-}
-/** Watermark nama hanya sesudah play (Fase 1C): di atas facade
- *  sebelum play ia bertumpuk dengan thumbnail/play host. Stage
- *  facade/native belum main = sembunyi; iframe yang sudah dimuat
- *  atau native yang sudah play = tampil. */
-export function setWatermarkVisible(stage: unknown, visible: boolean): void {
-  const el = stage as { querySelector?: (s: string) => unknown } | null;
-  const mark = el?.querySelector?.(".media__watermark") as
-    { style?: { display?: string } } | null;
-  if (mark?.style) mark.style.display = visible ? "" : "none";
-}
-export function watermarkStartsVisible(playerTag: string, playerClass: string): boolean {
-  // Hanya iframe player yang sudah termuat yang langsung bertanda;
-  // facade dan <video> yang belum play menunggu gestur play.
-  return playerTag === "IFRAME" && playerClass.split(/\s+/).includes("media__frame");
-}
-function ensureWatermarkTimer() {
-  if (wmTimer) return;
-  wmTimer = setInterval(() => {
-    wmTick++;
-    for (const stage of wmStages) {
-      if (!stage.isConnected) { wmStages.delete(stage); continue; }
-      placeWatermark(stage);
-    }
-    if (!wmStages.size && wmTimer) { clearInterval(wmTimer); wmTimer = null; }
-  }, WM_CYCLE_MS);
-  // Node/Bun test runtimes: the watermark tick must not hold the
-  // process open. Browsers return a number without unref.
-  (wmTimer as { unref?: () => void }).unref?.();
-}
-
-// Fullscreen native elemen (tombol bawaan Safari untuk <video>,
-// controlsList diabaikan di sana) kehilangan watermark: tukar ke
-// fullscreen wadah stage. Iframe embed tidak diberi izin
-// fullscreen sama sekali (lihat handler facade), jadi jalurnya
-// tombol fullscreen kita.
-let fsGuardInstalled = false;
-function installFullscreenGuard(root: Document) {
-  if (fsGuardInstalled) return;
-  fsGuardInstalled = true;
-  root.addEventListener("fullscreenchange", () => {
-    const el = root.fullscreenElement as HTMLElement | null;
-    if (!el || el.classList.contains("media__stage")) return;
-    const stage = el.closest<HTMLElement>(".media__stage");
-    if (!stage) return;
-    void root.exitFullscreen()
-      .then(() => stage.requestFullscreen())
-      .catch(() => { /* aktivasi habis: member tetap bisa pakai tombol kita */ });
-  });
-}
-
-const FS_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>`;
-
-/** Bungkus player (facade/video/iframe) dalam stage kita: lapisan
- *  watermark + tombol fullscreen wadah + tanpa unduh/PiP. Idempoten. */
-function enhanceVideoFigure(fig: HTMLElement, root: Document) {
-  // Provider contract: stage (watermark nama + tombol fullscreen
-  // SDQ) hanya untuk provider yang watermark-nya milik host.
-  // Player yang memegang watermark/fullscreen sendiri (dan
-  // presentasi tanpa watermark) tidak dipasangi stage sama sekali
-  // supaya tidak dobel di atas video.
-  const provider = fig.dataset.mediaProvider;
-  if (isEmbedProvider(provider)
-    && providerContract(provider).watermark !== "host") return;
-  if (fig.dataset.wmStage) return;
-  const player = fig.querySelector<HTMLElement>(
-    ":scope > .media__facade, :scope > .media__video, :scope > .media__frame");
-  if (!player) return;
-  fig.dataset.wmStage = "1";
-  const stage = root.createElement("div");
-  stage.className = "media__stage";
-  stage.dataset.wmOffset = String(wmOffsetSeq++ % WM_POSITIONS.length);
-  player.replaceWith(stage);
-  stage.appendChild(player);
-  if (player.tagName === "VIDEO") {
-    // Tanpa tombol unduh dan tanpa fullscreen elemen (watermark
-    // hilang di sana); PiP dan remote playback juga melewati
-    // lapisan, jadi dimatikan untuk video komunitas.
-    const native = player as HTMLVideoElement & { controlsList?: { add: (...t: string[]) => void } };
-    native.controlsList?.add("nodownload", "nofullscreen");
-    native.disablePictureInPicture = true;
-    native.disableRemotePlayback = true;
-  }
-  const mark = root.createElement("span");
-  mark.className = "media__watermark";
-  mark.setAttribute("aria-hidden", "true");
-  if (!watermarkStartsVisible(player.tagName, player.className)) {
-    mark.style.display = "none";
-  }
-  stage.appendChild(mark);
-  if (player.tagName === "VIDEO") {
-    player.addEventListener("play", () => setWatermarkVisible(stage, true));
-    if (!(player as HTMLVideoElement).paused) setWatermarkVisible(stage, true);
-  }
-  const fs = root.createElement("button");
-  fs.type = "button";
-  fs.className = "media__fs";
-  fs.setAttribute("aria-label", "Fullscreen");
-  fs.title = "Fullscreen";
-  fs.innerHTML = FS_ICON;
-  fs.addEventListener("click", () => {
-    if (root.fullscreenElement) { void root.exitFullscreen().catch(() => {}); return; }
-    // iPhone Safari tidak punya fullscreen elemen: satu-satunya
-    // jalan video native, watermark tidak ikut (batas jujur).
-    const video = stage.querySelector<HTMLVideoElement>("video.media__video");
-    const webkitEnter = (video as unknown as
-      { webkitEnterFullscreen?: () => void } | null)?.webkitEnterFullscreen;
-    if (typeof stage.requestFullscreen === "function") {
-      stage.requestFullscreen().catch(() => webkitEnter?.call(video));
-    } else webkitEnter?.call(video);
-  });
-  stage.appendChild(fs);
-  // Klik kanan ringan: cegah menu "Save video as" di atas player.
-  stage.addEventListener("contextmenu", (e) => e.preventDefault());
-  wmStages.add(stage);
-  placeWatermark(stage);
-  ensureWatermarkTimer();
-  installFullscreenGuard(root);
-  void resolveViewerName(root).then((name) => {
-    if (name && stage.isConnected) mark.textContent = name;
-  });
-}
-
-const VIDEO_FIGURE = "[data-media-kind='video'], [data-media-kind='embed']";
-function enhanceVideoFigures(scope: ParentNode, root: Document) {
-  scope.querySelectorAll<HTMLElement>(VIDEO_FIGURE).forEach((fig) => {
-    // enhanceVideoFigure membaca contract.watermark sendiri.
-    enhanceVideoFigure(fig, root);
-  });
-}
-
-// Konten yang datang belakangan (modal post, feed lanjutan) tetap
-// dapat stage: observer hanya memindai node yang baru masuk.
-let stageObserver: MutationObserver | null = null;
-function observeVideoFigures(root: Document) {
-  stageObserver?.disconnect();
-  if (!root.body || typeof MutationObserver === "undefined") return;
-  stageObserver = new MutationObserver((records) => {
-    for (const record of records) {
-      record.addedNodes.forEach((node) => {
-        if (!(node instanceof HTMLElement)) return;
-        if (node.matches(VIDEO_FIGURE)) enhanceVideoFigures((node.parentNode as ParentNode | null) ?? root, root);
-        else if (node.querySelector(VIDEO_FIGURE)) enhanceVideoFigures(node as unknown as ParentNode, root);
-      });
-    }
-  });
-  stageObserver.observe(root.body, { childList: true, subtree: true });
-}
 
 // ── Lifecycle media (contract 2026-12-29 §4.1): viewer.ts pemilik
 // tunggal play/stop semua surface. Close/hide/navigasi/play-lain
 // menghentikan media di containernya; surface hanya memanggil
 // stopMediaIn(root), tidak menulis logika stop sendiri.
 // Cara berhenti dibaca dari provider contract (contract.stop):
-// - restore-facade: iframe di-unload dan facade thumbnail host
-//   dikembalikan persis markup registry renderMediaHtml
-//   (href/thumbnail dari helper registry yang sama; posisi reset,
-//   klik play mulai dari awal — pause-API per provider tidak
-//   andal, jadi tidak dijanjikan).
 // - reload-iframe: iframe selalu dimuat ulang ke facade provider
 //   (suara mati walau play dimulai di dalam iframe).
 // - unload-in-place (presentasi + PDF): iframe di-unload di
@@ -271,46 +84,6 @@ export function classifyMediaFrame(frame: unknown): {
   };
 }
 
-const PLAY_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>`;
-/** Facade yang dikembalikan sesudah embed di-unload: struktur,
- *  class, dan data attr sama dengan facade registry
- *  renderMediaHtml; href + thumbnail dari helper registry yang
- *  sama (embedPageUrl/embedThumbnail), bukan salinan logika URL.
- *  thumbnail eksplisit = poster khusus yang distash saat play. */
-export function buildMediaFacade(
-  doc: Document, provider: EmbedProvider, providerId: string,
-  thumbnail?: string | null,
-): HTMLAnchorElement {
-  const block = { _type: "media", _key: "", kind: "embed", provider, providerId } as const;
-  const thumb = thumbnail ?? embedThumbnail(block);
-  const facade = doc.createElement("a");
-  facade.className = "media__facade";
-  facade.setAttribute("data-media-facade", "");
-  facade.setAttribute("href", embedPageUrl(block));
-  facade.setAttribute("target", "_blank");
-  facade.setAttribute("rel", "noopener noreferrer");
-  facade.setAttribute("aria-label", "Play video");
-  if (thumb) {
-    const img = doc.createElement("img");
-    img.setAttribute("src", thumb);
-    img.setAttribute("alt", "");
-    img.setAttribute("loading", "lazy");
-    facade.appendChild(img);
-  } else {
-    // Tanpa thumbnail: label provider, bukan blank hitam.
-    const label = doc.createElement("span");
-    label.className = "media__facade-label";
-    label.textContent = providerContract(provider).label;
-    facade.appendChild(label);
-  }
-  const play = doc.createElement("span");
-  play.className = "media__play";
-  play.setAttribute("aria-hidden", "true");
-  play.innerHTML = PLAY_ICON;
-  facade.appendChild(play);
-  return facade;
-}
-
 // Presentasi/PDF yang di-unload di tempat: src asli disimpan di
 // dataset, iframe diarahkan ke about:blank (dokumen lama benar-
 // benar dibongkar, tidak bisa bersuara/hidup diam-diam), lalu
@@ -360,8 +133,8 @@ function inClosedContainer(frame: MediaEl): boolean {
   return false;
 }
 /** Muat ulang presentasi/PDF yang pernah di-stop di dalam root
- *  (container dibuka/di-unhide lagi). Facade video tidak ikut:
- *  video embed tetap menunggu klik play. */
+ *  (container dibuka/di-unhide lagi). Video embed tidak ikut:
+ *  ia kembali ke facade provider lewat reload-iframe. */
 export function reloadStoppedFramesIn(
   root: ParentNode | HTMLElement | Document,
 ): void {
@@ -382,7 +155,7 @@ function stopFrameInPlace(frame: MediaEl) {
 }
 
 export interface StopMediaOptions {
-  /** Elemen yang sedang mulai main (figure facade / video native)
+  /** Elemen yang sedang mulai main (video native)
    *  beserta isinya tidak ikut dihentikan. */
   except?: unknown;
   /** Hanya media bersuara (embed video + native); presentasi/PDF
@@ -404,13 +177,11 @@ export function stopMediaIn(
       && (el.className ?? "").split(/\s+/).includes("media__frame"));
   for (const frame of frames) {
     if (isExcepted(frame, except)) continue;
-    const { kind, provider, providerId, figure } = classifyMediaFrame(frame);
+    const { kind, provider, providerId } = classifyMediaFrame(frame);
     if (opts.soundingOnly && kind !== "video-embed") continue;
-    const doc = frame.ownerDocument ?? rootEl.ownerDocument
-      ?? (typeof document !== "undefined" ? document : undefined);
     const stop = provider ? providerContract(provider).stop : "unload-in-place";
     if (stop === "reload-iframe" && provider && providerId) {
-      // Facade milik provider: stop = selalu reload iframe ke
+      // Embed murni: stop = selalu reload iframe ke
       // embed tanpa autoplay (kembali ke facade provider), bukan
       // bangkitkan facade SDQ. Reload wajib walau src parent
       // sudah facadeSrc: penonton yang klik facade di dalam
@@ -423,12 +194,6 @@ export function stopMediaIn(
         { _type: "media", _key: "", kind: "embed", provider, providerId });
       frame.src = "about:blank";
       frame.src = facadeSrc;
-    } else if (stop === "restore-facade" && provider && providerId && doc && frame.replaceWith) {
-      frame.src = "about:blank";
-      frame.replaceWith(buildMediaFacade(
-        doc, provider, providerId, figure?.dataset?.mediaThumb));
-      // Facade kembali = belum play: watermark sembunyi lagi.
-      if (figure) setWatermarkVisible(figure, false);
     } else {
       stopFrameInPlace(frame);
     }
@@ -497,46 +262,6 @@ export function installMediaLifecycle(root: Document = document) {
   // Navigasi router: halaman lama berhenti sebelum swap, modal
   // yang terbuka ikut (DOM-nya dibuang, player tidak boleh lolos).
   root.addEventListener("astro:before-swap", () => stopMediaIn(root));
-  // Klik facade: media lain berhenti dulu, baru facade diganti
-  // iframe autoplay inline. Di sini, bukan di cabang viewer
-  // gambar, supaya facade hidup di halaman tanpa image viewer.
-  root.addEventListener("click", (e) => {
-    const t = e.target as HTMLElement;
-    const facade = t.closest?.("[data-media-facade]") as HTMLAnchorElement | null;
-    if (!facade) return;
-    const fig = facade.closest("[data-media-kind='embed']") as HTMLElement | null;
-    const provider = fig?.dataset.mediaProvider;
-    const providerId = fig?.dataset.mediaProviderId;
-    // Hanya facade milik host yang diganti iframe di sini; facade
-    // provider sudah iframe langsung dari registry.
-    if (!fig || !isEmbedProvider(provider) || !providerId
-      || providerContract(provider).facade !== "host") return;
-    e.preventDefault();
-    stopMediaIn(root, { except: fig, soundingOnly: true });
-    // Poster khusus facade ini distash supaya facade yang
-    // dikembalikan saat stop nanti sama persis, bukan thumbnail
-    // default provider.
-    const thumb = facade.querySelector("img")?.getAttribute("src");
-    if (thumb) fig.dataset.mediaThumb = thumb;
-    // Stage harus ada sebelum facade diganti iframe, supaya
-    // watermark + tombol fullscreen wadah membungkus playernya.
-    enhanceVideoFigure(fig, root);
-    const frame = root.createElement("iframe");
-    frame.title = "Video";
-    // Izin iframe dari contract: provider watermark-host tidak
-    // diberi fullscreen iframe (fullscreen embed membuang
-    // watermark; jalurnya tombol fullscreen stage kita).
-    frame.allow = providerContract(provider).allow;
-    frame.referrerPolicy = "strict-origin-when-cross-origin";
-    frame.className = "media__frame";
-    frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
-    facade.replaceWith(frame);
-    // Klik play sudah terjadi: watermark nama boleh tampil.
-    setWatermarkVisible(fig, true);
-    // Play INLINE with the player's own controls (Henry
-    // 2026-12-17): never force fullscreen or landscape — the
-    // member chooses fullscreen from the player if they want it.
-  });
   // Container hide tanpa close: tab keep-alive Manage, form edit
   // yang di-hide, details yang ditutup. Carousel slide dan tab
   // Manage juga memanggil stopMediaIn langsung dari pemiliknya.
@@ -556,10 +281,6 @@ export function installMediaViewer(root: Document = document) {
   // membatalkannya (halaman tanpa image viewer tetap harus
   // menghentikan video saat dialog/container tutup).
   installMediaLifecycle(root);
-  // Stage watermark untuk semua player video di halaman, termasuk
-  // yang masuk belakangan; berjalan walau viewer gambar absen.
-  enhanceVideoFigures(root, root);
-  observeVideoFigures(root);
   const viewer = root.querySelector<HTMLDialogElement>("[data-media-viewer]");
   if (!viewer || viewer.dataset.installed) return;
   viewer.dataset.installed = "1";
@@ -605,9 +326,8 @@ export function installMediaViewer(root: Document = document) {
     // dokumennya harus diam, viewer halaman baru yang bekerja.
     if (!viewer.isConnected) return;
     const t = e.target as HTMLElement;
-    // Klik facade [data-media-facade] milik installMediaLifecycle
-    // (berjalan juga tanpa viewer gambar); handler ini hanya
-    // membuka viewer gambar.
+    // Handler ini hanya membuka viewer gambar; embed murni
+    // bermain di dalam iframe provider sendiri.
     const opener = t.closest?.("[data-media-open]") as HTMLImageElement | null;
     if (!opener || opener.closest("a")) return;
     const fig = opener.closest("[data-media-kind='image']") as HTMLElement | null;

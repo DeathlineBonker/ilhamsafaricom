@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  buildMediaFacade, handleMediaVisibilityMutations, installMediaLifecycle,
+  handleMediaVisibilityMutations, installMediaLifecycle,
   installMediaViewer, noteStoppedFrameVisibility, stopMediaIn,
 } from "../src/media/viewer";
 import { renderMediaHtml } from "../src/media/registry";
@@ -34,14 +34,18 @@ describe("media viewer R2 (old lightbox destroyed)", () => {
     expect(viewer).not.toContain("pushEscape");
     expect(viewer).not.toContain("lockScroll");
   });
-  test("one handler on data-media-*, watermark stage fullscreen, zoom/swipe/keyboard", () => {
+  test("one handler on data-media-*, embed murni nol lapisan SDQ, zoom/swipe/keyboard", () => {
     expect(viewer).toContain("[data-media-open]");
-    expect(viewer).toContain("[data-media-facade]");
-    // Media contract 2026-12-22 (Henry): viewer-name watermark
-    // moves over gated video; fullscreen is our stage container
-    // so the watermark stays; no download affordance.
-    for (const marker of ["media__watermark", "data-viewer-name", "stage.requestFullscreen", "nodownload"])
-      expect(viewer.includes(marker)).toBe(true);
+    // Embed murni global (2026-12-30): facade/watermark/stage/fs
+    // SDQ mati untuk semua provider, layout tidak lagi membawa
+    // data-viewer-name untuk watermark.
+    for (const marker of ["media__watermark", "media__stage", "media__fs",
+      "data-media-facade", "buildMediaFacade", "restore-facade"])
+      expect(viewer.includes(marker)).toBe(false);
+    expect(css).not.toContain(".media__watermark");
+    expect(css).not.toContain(".media__stage");
+    expect(css).not.toContain(".media__facade");
+    expect(layout).not.toContain("data-viewer-name");
     expect(viewer).not.toContain("orientation");
     // Post modal mobile: work-class rule must be a valid rule
     // (missing "{" once dropped it -> sheet geometry, top gap).
@@ -296,7 +300,7 @@ function pdfFigure(doc: FakeDocument) {
 }
 
 describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
-  test("close container: embed unload+facade kembali, native pause posisi utuh, presentasi/PDF unload di tempat", () => {
+  test("close container: embed reload ke facade provider, native pause posisi utuh, presentasi/PDF unload di tempat", () => {
     const doc = new FakeDocument();
     const dialog = makeEl(doc, "dialog");
     const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
@@ -310,24 +314,13 @@ describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
 
     stopMediaIn(asEl(dialog));
 
-    // Embed video: iframe dibongkar, facade thumbnail kembali.
-    expect(yt.frame!.src).toBe("about:blank");
-    expect(yt.frame!.parentElement).toBeNull();
-    const facade = yt.figure.querySelector("[data-media-facade]")!;
-    expect(facade.tagName).toBe("A");
-    expect(facade.className).toBe("media__facade");
-    expect(facade.getAttribute("href")).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-    expect(facade.getAttribute("target")).toBe("_blank");
-    expect(facade.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(facade.getAttribute("aria-label")).toBe("Play video");
-    const thumb = facade.children[0];
-    expect(thumb.tagName).toBe("IMG");
-    expect(thumb.getAttribute("src")).toBe("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
-    expect(thumb.getAttribute("alt")).toBe("");
-    expect(thumb.getAttribute("loading")).toBe("lazy");
-    expect(facade.children[1].className).toBe("media__play");
-    expect(facade.children[1].getAttribute("aria-hidden")).toBe("true");
-    expect(facade.children[1].innerHTML).toContain("M8 5v14l11-7z");
+    // Embed video murni: iframe yang sama dimuat ulang ke embed
+    // tanpa autoplay (facade provider kembali, suara mati),
+    // nol facade SDQ dibangkitkan.
+    expect(yt.frame!.parentElement).toBe(yt.figure);
+    expect(yt.frame!.src).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0");
+    expect(yt.figure.querySelector("[data-media-facade]")).toBeNull();
     // Native: pause saja, posisi + src tidak disentuh.
     for (const p of [video.player, audio.player]) {
       expect(p.pauseCalls).toBe(1);
@@ -344,55 +337,6 @@ describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
     expect(pdf.frame.dataset.mediaStoppedSrc).toBe("/api/community/media/community/materi.pdf");
   });
 
-  test("facade yang dikembalikan sama dengan facade registry renderMediaHtml", () => {
-    const doc = new FakeDocument();
-    const html = renderMediaHtml({
-      _type: "media", _key: "", kind: "embed",
-      provider: "youtube", providerId: "dQw4w9WgXcQ",
-    });
-    const registryHref = html.match(/href="([^"]+)"/)![1];
-    const registryThumb = html.match(/<img src="([^"]+)"/)![1];
-    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
-    stopMediaIn(asEl(yt.figure));
-    const facade = yt.figure.querySelector("[data-media-facade]")!;
-    expect(facade.getAttribute("href")).toBe(registryHref);
-    expect(facade.children[0].getAttribute("src")).toBe(registryThumb);
-    // Provider tanpa thumbnail (Vimeo/Loom): label provider sama
-    // seperti registry, bukan facade-blank hitam.
-    const vimeo = embedFigure(doc, "vimeo", "123456789");
-    stopMediaIn(asEl(vimeo.figure));
-    const vFacade = vimeo.figure.querySelector("[data-media-facade]")!;
-    expect(vFacade.getAttribute("href")).toBe("https://vimeo.com/123456789");
-    expect(vFacade.children[0].className).toBe("media__facade-label");
-    expect(vFacade.children[0].textContent).toBe("Vimeo");
-    expect(renderMediaHtml({
-      _type: "media", _key: "", kind: "embed",
-      provider: "vimeo", providerId: "123456789",
-    })).toContain("media__facade-label");
-  });
-
-  test("stage watermark tetap membungkus facade hasil restore; poster khusus dipakai lagi", () => {
-    const doc = new FakeDocument();
-    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
-    yt.figure.dataset.mediaThumb = "https://example.com/poster.jpg";
-    const stage = makeEl(doc, "div", "media__stage");
-    yt.figure.children = [];
-    stage.appendChild(yt.frame!);
-    const mark = makeEl(doc, "span", "media__watermark");
-    const fs = makeEl(doc, "button", "media__fs");
-    stage.appendChild(mark);
-    stage.appendChild(fs);
-    yt.figure.appendChild(stage);
-
-    stopMediaIn(asEl(yt.figure));
-
-    const facade = stage.querySelector("[data-media-facade]")!;
-    expect(facade.parentElement).toBe(stage);
-    expect(facade.children[0].getAttribute("src")).toBe("https://example.com/poster.jpg");
-    expect(stage.children).toContain(mark);
-    expect(stage.children).toContain(fs);
-  });
-
   test("idempoten + reload presentasi hanya sesudah pernah sembunyi", () => {
     const doc = new FakeDocument();
     const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
@@ -403,7 +347,8 @@ describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
 
     stopMediaIn(asEl(root));
     stopMediaIn(asEl(root));
-    expect(yt.figure.querySelectorAll("[data-media-facade]")).toHaveLength(1);
+    expect(yt.figure.querySelectorAll("iframe.media__frame")).toHaveLength(1);
+    expect(yt.frame!.src).toContain("youtube-nocookie.com/embed/");
     expect(slides.frame.dataset.mediaStoppedSrc).toContain("docs.google.com");
 
     // Masih terlihat saat di-stop (slide sedang bergeser keluar /
@@ -433,7 +378,7 @@ describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
 
     expect(playing.player.pauseCalls).toBe(0);
     expect(otherNative.player.pauseCalls).toBe(1);
-    expect(otherEmbed.figure.querySelector("[data-media-facade]")).not.toBeNull();
+    expect(otherEmbed.frame!.src).toBe("https://www.loom.com/embed/loomid1234567890ab");
     expect(slides.frame.src).toContain("docs.google.com");
     expect(pdf.frame.src).toContain("materi.pdf");
   });
@@ -445,7 +390,7 @@ describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
     expect(video.player.pauseCalls).toBe(1);
     const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
     stopMediaIn(asEl(yt.frame!));
-    expect(yt.figure.querySelector("[data-media-facade]")).not.toBeNull();
+    expect(yt.frame!.src).toContain("youtube-nocookie.com/embed/");
   });
 });
 
@@ -460,7 +405,7 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     details.appendChild(yt.figure);
     details.appendChild(video.figure);
     handleMediaVisibilityMutations([{ target: details, attributeName: "open" }]);
-    expect(yt.figure.querySelector("[data-media-facade]")).not.toBeNull();
+    expect(yt.frame!.src).toContain("youtube-nocookie.com/embed/");
     expect(video.player.pauseCalls).toBe(1);
     // Container di-hide (tab keep-alive Manage / form edit).
     const panel = makeEl(doc, "div");
@@ -472,7 +417,7 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     handleMediaVisibilityMutations([{ target: panel, attributeName: "hidden" }]);
     expect(audio.player.pauseCalls).toBe(1);
     expect(slides.frame.src).toBe("about:blank");
-    // Di-unhide: presentasi reload; facade video tetap menunggu klik.
+    // Di-unhide: presentasi reload; video embed tetap facade provider.
     panel.hidden = false;
     handleMediaVisibilityMutations([{ target: panel, attributeName: "hidden" }]);
     expect(slides.frame.src).toContain("docs.google.com");
@@ -500,7 +445,7 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     const doc = new FakeDocument();
     installMediaLifecycle(asDoc(doc));
     installMediaLifecycle(asDoc(doc));
-    for (const type of ["close", "play", "click", "astro:before-swap"])
+    for (const type of ["close", "play", "astro:before-swap"])
       expect(doc.listeners.filter((l) => l.type === type)).toHaveLength(1);
     // close + play tidak bubble: wajib capture dari document,
     // inilah yang menangkap form method="dialog" dan
@@ -518,7 +463,7 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     doc.body.appendChild(dialog);
     doc.body.appendChild(outside.figure);
     doc.dispatch("close", dialog);
-    expect(inside.figure.querySelector("[data-media-facade]")).not.toBeNull();
+    expect(inside.frame!.src).toContain("youtube-nocookie.com/embed/");
     expect(insideNative.player.pauseCalls).toBe(1);
     expect(outside.player.pauseCalls).toBe(0);
 
@@ -532,7 +477,7 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     doc.dispatch("play", first.player);
     expect(first.player.pauseCalls).toBe(0);
     expect(second.player.pauseCalls).toBe(1);
-    expect(embed.figure.querySelector("[data-media-facade]")).not.toBeNull();
+    expect(embed.frame!.src).toBe("https://player.vimeo.com/video/123456789?dnt=1");
 
     // Navigasi router: semua media halaman lama berhenti.
     const last = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
@@ -540,61 +485,31 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     doc.body.appendChild(last.figure);
     doc.body.appendChild(lastNative.figure);
     doc.dispatch("astro:before-swap", doc);
-    expect(last.figure.querySelector("[data-media-facade]")).not.toBeNull();
+    expect(last.frame!.src).toContain("youtube-nocookie.com/embed/");
     expect(lastNative.player.pauseCalls).toBe(1);
   });
 
-  test("klik facade: media lain berhenti dulu, iframe autoplay inline, round-trip poster", () => {
+  test("installMediaViewer tanpa image viewer tetap memasang lifecycle", () => {
     const doc = new FakeDocument();
-    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ", false);
-    const facade = buildMediaFacade(
-      asDoc(doc), "youtube", "dQw4w9WgXcQ", "https://example.com/poster.jpg",
-    ) as unknown as FakeEl;
-    yt.figure.appendChild(facade);
-    const other = embedFigure(doc, "vimeo", "123456789");
-    const native = nativeFigure(doc, "video");
-    doc.body.appendChild(yt.figure);
-    doc.body.appendChild(other.figure);
-    doc.body.appendChild(native.figure);
-    installMediaLifecycle(asDoc(doc));
-
-    const event = doc.dispatch("click", facade.children[1]);
-    expect(event.defaultPrevented).toBe(true);
-    expect(other.figure.querySelector("[data-media-facade]")).not.toBeNull();
-    expect(native.player.pauseCalls).toBe(1);
-    const frame = yt.figure.querySelector("iframe.media__frame")!;
-    expect(frame.src).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
-    expect(frame.src).toContain("autoplay=1");
-    expect(frame.parentElement!.className).toBe("media__stage");
-    expect(yt.figure.dataset.mediaThumb).toBe("https://example.com/poster.jpg");
-
-    stopMediaIn(asEl(yt.figure));
-    const restored = yt.figure.querySelector("[data-media-facade]")!;
-    expect(restored.children[0].getAttribute("src")).toBe("https://example.com/poster.jpg");
-  });
-
-  test("installMediaViewer tanpa image viewer tetap memasang lifecycle + facade hidup", () => {
-    const doc = new FakeDocument();
-    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ", false);
-    const facade = buildMediaFacade(
-      asDoc(doc), "youtube", "dQw4w9WgXcQ",
-    ) as unknown as FakeEl;
-    yt.figure.appendChild(facade);
+    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ");
     const native = nativeFigure(doc, "audio");
     doc.body.appendChild(yt.figure);
     doc.body.appendChild(native.figure);
-
     // Tidak ada [data-media-viewer] di dokumen ini: early-return
     // viewer gambar tidak boleh membatalkan lifecycle.
     installMediaViewer(asDoc(doc));
     expect(doc.listeners.some((l) => l.type === "close" && l.capture)).toBe(true);
-    doc.dispatch("click", facade);
-    expect(yt.figure.querySelector("iframe.media__frame")).not.toBeNull();
+    // Native play menghentikan embed lain (reload iframe).
+    const playing = nativeFigure(doc, "video");
+    doc.body.appendChild(playing.figure);
+    doc.dispatch("play", playing.player);
+    expect(yt.frame!.src).toContain("youtube-nocookie.com/embed/");
+    expect(yt.frame!.src).not.toContain("autoplay=1");
     expect(native.player.pauseCalls).toBe(1);
   });
 });
 
-describe("classroom bersih Allplay (contract 2026-12-30)", () => {
+describe("embed murni global (contract 2026-12-30 S2)", () => {
   test("iframe langsung allplay: nol stage/watermark/fs/facade/spinner SDQ", () => {
     const doc = new FakeDocument();
     const ap = embedFigure(doc, "allplay", "280afa44e0f2");
@@ -660,23 +575,31 @@ describe("classroom bersih Allplay (contract 2026-12-30)", () => {
     expect(ap.figure.querySelector("[data-media-facade]")).toBeNull();
   });
 
-  test("provider youtube tetap watermark + fs stage, tanpa fullscreen iframe, tanpa spinner", () => {
+  test("provider youtube/vimeo/loom murni sama seperti allplay: nol lapisan SDQ", () => {
     const doc = new FakeDocument();
-    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ", false);
-    const facade = buildMediaFacade(
-      asDoc(doc), "youtube", "dQw4w9WgXcQ",
-    ) as unknown as FakeEl;
-    yt.figure.appendChild(facade);
-    doc.body.appendChild(yt.figure);
-    installMediaLifecycle(asDoc(doc));
-    doc.dispatch("click", facade);
-    const frame = yt.figure.querySelector("iframe.media__frame")!;
-    expect(frame.parentElement!.className).toBe("media__stage");
-    expect(yt.figure.querySelector(".media__watermark")).not.toBeNull();
-    expect(yt.figure.querySelector(".media__fs")).not.toBeNull();
-    expect(frame.allow).not.toContain("fullscreen");
-    expect(yt.figure.querySelector(".media__loading")).toBeNull();
-    // Spinner SDQ sudah mati (satu facade milik Allplay);
-    // nol .media__loading di semua provider.
+    for (const [provider, id] of [
+      ["youtube", "dQw4w9WgXcQ"], ["vimeo", "123456789"],
+      ["loom", "loomid1234567890ab"],
+    ] as const) {
+      const fig = embedFigure(doc, provider, id);
+      doc.body.appendChild(fig.figure);
+      installMediaViewer(asDoc(doc));
+      expect(fig.figure.querySelector("iframe.media__frame")).toBe(fig.frame);
+      expect(fig.figure.querySelector(".media__stage")).toBeNull();
+      expect(fig.figure.querySelector(".media__watermark")).toBeNull();
+      expect(fig.figure.querySelector(".media__fs")).toBeNull();
+      expect(fig.figure.querySelector("[data-media-facade]")).toBeNull();
+      // Registry render: iframe lazy + fullscreen provider.
+      const html = renderMediaHtml({ _type: "media", _key: "",
+        kind: "embed", provider, providerId: id });
+      expect(html).toContain("<iframe");
+      expect(html).toContain('loading="lazy"');
+      expect(html).toContain("fullscreen");
+      expect(html).not.toContain("data-media-facade");
+      // Stop = reload iframe, suara mati, nol facade SDQ.
+      stopMediaIn(asEl(fig.figure));
+      expect(fig.frame!.src).not.toContain("autoplay=1");
+      expect(fig.figure.querySelector("[data-media-facade]")).toBeNull();
+    }
   });
 });

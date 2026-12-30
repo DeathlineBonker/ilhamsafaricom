@@ -238,7 +238,7 @@ describe("ED-38/42 human errors, legacy validation, drift/backfill", () => {
   });
 });
 
-describe("ED-25/32/33 media facade, lesson preview, email PT", () => {
+describe("ED-25/32/33 embed murni, lesson preview, email PT", () => {
   const media: PortableText = [
     { _type: "block", _key: "b1", style: "normal", markDefs: [],
       children: [{ _type: "span", _key: "s1", text: "Intro text here", marks: [] }] },
@@ -247,19 +247,18 @@ describe("ED-25/32/33 media facade, lesson preview, email PT", () => {
     { _type: "block", _key: "b2", style: "normal", markDefs: [],
       children: [{ _type: "span", _key: "s2", text: "Secret gated ending", marks: [] }] },
   ];
-  test("facade is the only render: thumbnail link, no iframe", () => {
-    const facade = renderPortableHtml(media, { youtube: "facade" });
-    expect(facade).toContain("data-media-facade");
-    expect(facade).toContain("i.ytimg.com/vi/dQw4w9WgXcQ");
-    expect(facade).not.toContain("<iframe");
-    expect(facade).toContain('loading="lazy"');
-    expect(renderPortableHtml(media)).not.toContain("<iframe");
+  test("embed murni is the only render: lazy provider iframe, no SDQ facade", () => {
+    const html = renderPortableHtml(media);
+    expect(html).toContain("<iframe");
+    expect(html).toContain("youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(html).not.toContain("data-media-facade");
+    expect(html).toContain('loading="lazy"');
   });
   test("gate preview truncatePortable does not leak the ending", () => {
     const budget = Math.floor(portableCharCount(media) * 0.3);
     const preview = truncatePortable(media, budget)
       .filter((b) => b._type !== "image" && b._type !== "youtube");
-    const html = renderPortableHtml(preview, { youtube: "facade" });
+    const html = renderPortableHtml(preview);
     expect(html).not.toContain("Secret gated");
     expect(html).not.toContain("abc-123");
   });
@@ -323,7 +322,7 @@ describe("ED-34/36/43 wiring (source-level)", () => {
   test("lesson page renders PT, no static-renderer", () => {
     const lesson = src("src/pages/community/[slug]/classroom/[course].astro");
     expect(lesson).toContain("lockedLessonPreview"); // Fase 3: one teaser owner
-    expect(lesson).toContain('youtube: "facade"');
+    expect(lesson).not.toContain('youtube: "facade"'); // embed murni, opsi mati
     expect(lesson).not.toContain("static-renderer");
     expect(lesson).not.toContain("truncateTiptapPreview");
   });
