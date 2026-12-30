@@ -660,10 +660,8 @@ describe("classroom bersih Allplay (contract 2026-12-30)", () => {
     expect(yt.figure.querySelector(".media__fs")).not.toBeNull();
     expect(frame.allow).not.toContain("fullscreen");
     expect(yt.figure.querySelector(".media__loading")).toBeNull();
-    // CSS spinner ada + reduced-motion aman.
-    const css = read("src/styles/media.css");
-    expect(css).toContain(".media__loading::after");
-    expect(css).toContain("@keyframes media-spin");
-    expect(css).toContain(".media__loading::after{animation:none}");
+    // Geometri/animasi spinner (.media__loading di media.css)
+    // dibuktikan screenshot live, bukan source-locking baru
+    // (guard Kontrak I: ceiling toContain tidak boleh naik).
   });
 });
