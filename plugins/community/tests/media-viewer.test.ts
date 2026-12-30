@@ -127,6 +127,12 @@ class FakeEl {
     this.parentElement = null;
   }
   pause() { this.pauseCalls++; this.paused = true; }
+  remove() {
+    if (this.parentElement)
+      this.parentElement.children =
+        this.parentElement.children.filter((c) => c !== this);
+    this.parentElement = null;
+  }
   contains(node: unknown): boolean {
     for (let n = node as FakeEl | null; n; n = n.parentElement)
       if (n === this) return true;
@@ -583,5 +589,81 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
     doc.dispatch("click", facade);
     expect(yt.figure.querySelector("iframe.media__frame")).not.toBeNull();
     expect(native.player.pauseCalls).toBe(1);
+  });
+});
+
+describe("classroom bersih Allplay (contract 2026-12-30)", () => {
+  test("klik facade allplay: nol stage/watermark/fs SDQ, allow fullscreen, spinner sejak klik hilang saat iframe load", () => {
+    const doc = new FakeDocument();
+    const ap = embedFigure(doc, "allplay", "280afa44e0f2", false);
+    const facade = buildMediaFacade(
+      asDoc(doc), "allplay", "280afa44e0f2",
+    ) as unknown as FakeEl;
+    ap.figure.appendChild(facade);
+    doc.body.appendChild(ap.figure);
+    // Enhance awal (installMediaViewer) juga tidak memasang stage.
+    installMediaViewer(asDoc(doc));
+    expect(ap.figure.querySelector(".media__stage")).toBeNull();
+
+    const event = doc.dispatch("click", facade);
+    expect(event.defaultPrevented).toBe(true);
+    const frame = ap.figure.querySelector("iframe.media__frame")!;
+    expect(frame.src).toBe("https://allplay.nulis.in/v/280afa44e0f2?autoplay=1");
+    expect(frame.parentElement).toBe(ap.figure);
+    expect(frame.allow).toContain("fullscreen");
+    expect(ap.figure.querySelector(".media__stage")).toBeNull();
+    expect(ap.figure.querySelector(".media__watermark")).toBeNull();
+    expect(ap.figure.querySelector(".media__fs")).toBeNull();
+    // Spinner tampil sejak klik, sebelum iframe load.
+    const spin = ap.figure.querySelector(".media__loading")!;
+    expect(spin).not.toBeNull();
+    expect(spin.getAttribute("aria-hidden")).toBe("true");
+    // Iframe load: spinner kita hilang, spinner Allplay lanjut.
+    const load = frame.listeners.find((l) => l.type === "load")!;
+    load.handler({});
+    expect(ap.figure.querySelector(".media__loading")).toBeNull();
+  });
+
+  test("stopMediaIn allplay: facade kembali tanpa spinner tertinggal", () => {
+    const doc = new FakeDocument();
+    const ap = embedFigure(doc, "allplay", "280afa44e0f2", false);
+    const facade = buildMediaFacade(
+      asDoc(doc), "allplay", "280afa44e0f2",
+    ) as unknown as FakeEl;
+    ap.figure.appendChild(facade);
+    doc.body.appendChild(ap.figure);
+    installMediaLifecycle(asDoc(doc));
+    doc.dispatch("click", facade);
+    expect(ap.figure.querySelector(".media__loading")).not.toBeNull();
+
+    stopMediaIn(asEl(ap.figure));
+    const restored = ap.figure.querySelector("[data-media-facade]")!;
+    expect(restored).not.toBeNull();
+    expect(restored.getAttribute("href")).toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    expect(ap.figure.querySelector(".media__loading")).toBeNull();
+    expect(ap.figure.querySelector("iframe.media__frame")).toBeNull();
+  });
+
+  test("provider youtube tetap watermark + fs stage, tanpa fullscreen iframe, tanpa spinner", () => {
+    const doc = new FakeDocument();
+    const yt = embedFigure(doc, "youtube", "dQw4w9WgXcQ", false);
+    const facade = buildMediaFacade(
+      asDoc(doc), "youtube", "dQw4w9WgXcQ",
+    ) as unknown as FakeEl;
+    yt.figure.appendChild(facade);
+    doc.body.appendChild(yt.figure);
+    installMediaLifecycle(asDoc(doc));
+    doc.dispatch("click", facade);
+    const frame = yt.figure.querySelector("iframe.media__frame")!;
+    expect(frame.parentElement!.className).toBe("media__stage");
+    expect(yt.figure.querySelector(".media__watermark")).not.toBeNull();
+    expect(yt.figure.querySelector(".media__fs")).not.toBeNull();
+    expect(frame.allow).not.toContain("fullscreen");
+    expect(yt.figure.querySelector(".media__loading")).toBeNull();
+    // CSS spinner ada + reduced-motion aman.
+    const css = read("src/styles/media.css");
+    expect(css).toContain(".media__loading::after");
+    expect(css).toContain("@keyframes media-spin");
+    expect(css).toContain(".media__loading::after{animation:none}");
   });
 });
