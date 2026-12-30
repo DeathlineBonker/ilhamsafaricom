@@ -4,6 +4,14 @@ import { brandColorError, brandContrastOk, brandMediaExt } from "./brand";
 import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
 export { TIER_SLOTS, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
+import {
+  providerAllowedOn, providerLabels, providersForSurface,
+} from "./media/registry";
+import type { EmbedProvider } from "./media/model";
+// One definition in media/model (breaks the registry import
+// cycle); re-exported here as the public door other surfaces use.
+export { isPrivateCommunity } from "./media/model";
+import { isPrivateCommunity } from "./media/model";
 export type { TierSlot } from "./constants";
 // Pure types and validation for the Community plugin. No I/O, no bindings.
 // Testable with `bun test plugins/community/tests`.
@@ -398,7 +406,7 @@ export function communityLinksJson(raw: unknown): string {
 export type AboutMediaItem =
   | { kind: "image"; src: string }
   | { kind: "video"; src: string }
-  | { kind: "embed"; provider: "youtube" | "vimeo" | "loom"; providerId: string };
+  | { kind: "embed"; provider: EmbedProvider; providerId: string };
 export const ABOUT_MEDIA_MAX = 6;
 const ABOUT_MEDIA_IMAGE_SRC =
   /^\/api\/community\/media\/[\w-]+(?:\/[\w-]+)*\.(?:png|jpg|webp)$/;
@@ -429,10 +437,10 @@ export function parseAboutMedia(json: unknown): AboutMediaItem[] {
       && ABOUT_MEDIA_VIDEO_SRC.test(src.trim()))
       out.push({ kind, src: src.trim() });
     else if (kind === "embed"
-      && (provider === "youtube" || provider === "vimeo" || provider === "loom")
+      && providerAllowedOn(provider, "about")
       && typeof providerId === "string"
       && ABOUT_MEDIA_PROVIDER_ID.test(providerId.trim()))
-      out.push({ kind, provider, providerId: providerId.trim() });
+      out.push({ kind, provider: provider as EmbedProvider, providerId: providerId.trim() });
   }
   return out;
 }
@@ -455,9 +463,10 @@ export const aboutMediaItemSchema = z.union([
   }).strict(),
   z.object({
     kind: z.literal("embed"),
-    provider: z.enum(["youtube", "vimeo", "loom"]),
+    // Whitelist dari provider contract registry (surface about).
+    provider: z.enum(providersForSurface("about") as [EmbedProvider, ...EmbedProvider[]]),
     providerId: z.string().trim().regex(ABOUT_MEDIA_PROVIDER_ID,
-      "About gallery embed needs a YouTube, Vimeo or Loom video id"),
+      `About gallery embed needs a ${providerLabels("about")} video id`),
   }).strict(),
 ]);
 /** Owner welcome template: {name}/{community} plus Skool-style
@@ -1483,10 +1492,6 @@ export const isPaidTier = (tier: string | null | undefined): tier is "premium" |
   tier === "premium" || tier === "vip";
 export const isPublicGate = (gate: EffectiveGate): boolean =>
   gate.tier === "free" && gate.level === 0;
-export const isPrivateCommunity = (
-  community: { visibility: string } | string | null | undefined,
-): boolean =>
-  (typeof community === "string" ? community : community?.visibility) === "private";
 export const isPublicCommunity = (
   community: { visibility: string } | string | null | undefined,
 ): boolean =>

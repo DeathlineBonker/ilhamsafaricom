@@ -357,16 +357,18 @@ describe("media lifecycle: stopMediaIn (contract 2026-12-29 §4.1)", () => {
     const facade = yt.figure.querySelector("[data-media-facade]")!;
     expect(facade.getAttribute("href")).toBe(registryHref);
     expect(facade.children[0].getAttribute("src")).toBe(registryThumb);
-    // Provider tanpa thumbnail (Vimeo/Loom): blank sama seperti registry.
+    // Provider tanpa thumbnail (Vimeo/Loom): label provider sama
+    // seperti registry, bukan facade-blank hitam.
     const vimeo = embedFigure(doc, "vimeo", "123456789");
     stopMediaIn(asEl(vimeo.figure));
     const vFacade = vimeo.figure.querySelector("[data-media-facade]")!;
     expect(vFacade.getAttribute("href")).toBe("https://vimeo.com/123456789");
-    expect(vFacade.children[0].className).toBe("media__facade-blank");
+    expect(vFacade.children[0].className).toBe("media__facade-label");
+    expect(vFacade.children[0].textContent).toBe("Vimeo");
     expect(renderMediaHtml({
       _type: "media", _key: "", kind: "embed",
       provider: "vimeo", providerId: "123456789",
-    })).toContain("media__facade-blank");
+    })).toContain("media__facade-label");
   });
 
   test("stage watermark tetap membungkus facade hasil restore; poster khusus dipakai lagi", () => {

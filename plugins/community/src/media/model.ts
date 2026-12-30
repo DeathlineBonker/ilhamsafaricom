@@ -1,6 +1,14 @@
 // One media model for every surface (media redesign R1). Legacy
-import { isPrivateCommunity as isPrivateCommunityOwner } from "../rules";
 // image/youtube blocks are read forever as media; new writes are media.
+/** Visibility predicate, defined here (the lowest media module) so
+ *  rules.ts can read the provider contract table in media/registry
+ *  without an import cycle (registry -> model -> rules -> registry
+ *  would read the table before it exists). rules.ts re-exports this
+ *  as its public door; there is exactly one definition. */
+export const isPrivateCommunity = (
+  community: { visibility: string } | string | null | undefined,
+): boolean =>
+  (typeof community === "string" ? community : community?.visibility) === "private";
 export type MediaKind = "image" | "video" | "audio" | "file" | "embed" | "link";
 export type EmbedProvider = "youtube" | "vimeo" | "loom" | "slides" | "canva" | "allplay";
 export interface MediaBlock {
@@ -236,7 +244,7 @@ export async function mediaAccessForKey(
   key: string, community: MediaCommunityRef, viewer: MediaViewer | null,
   deps: MediaAccessDeps,
 ): Promise<MediaAccessDecision> {
-  const isPrivateCommunity = isPrivateCommunityOwner(community);
+  const privateCommunity = isPrivateCommunity(community);
   // Brand first, before any DB work: logo/cover stay public (and
   // keep working) even if the reference scan below would fail.
   const brand = [community.logo_url, community.cover_url]
@@ -250,7 +258,7 @@ export async function mediaAccessForKey(
     tier: ctx.tier, level: ctx.level, staff,
   };
   // Member-class answer for this viewer (private community overlay).
-  const memberAllowed = !isPrivateCommunity || staff || ctx.activeMember;
+  const memberAllowed = !privateCommunity || staff || ctx.activeMember;
 
   const db = await deps.getDb();
   const pattern = key;
@@ -339,14 +347,14 @@ export async function mediaAccessForKey(
       contextAllowed = deps.resolveEffectiveGate(gate as { tier: "free" | "member" | "standard" | "premium" | "vip"; level: number },
         { ...actor, override }).allowed && memberAllowed;
       // Public = the gate owner opens it for a visitor.
-      contextPublic = !isPrivateCommunity
+      contextPublic = !privateCommunity
         && deps.resolveEffectiveGate(gate as { tier: "free" | "member" | "standard" | "premium" | "vip"; level: number },
           { loggedIn: false, activeMember: false, tier: "standard",
             level: 0, staff: false, override: false }).allowed;
     } else {
       // Review / community description / rules: member class.
       contextAllowed = memberAllowed;
-      contextPublic = !isPrivateCommunity;
+      contextPublic = !privateCommunity;
     }
     if (contextAllowed) {
       allowed = true;

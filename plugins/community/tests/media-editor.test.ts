@@ -25,6 +25,7 @@ describe("R4 slash Media/Video one door", () => {
     expect(filterSlashCommands("vimeo", false)[0]?.id).toBe("video");
     expect(filterSlashCommands("loom", false)[0]?.id).toBe("video");
     expect(filterSlashCommands("slides", false)[0]?.id).toBe("video");
+    expect(filterSlashCommands("allplay", false)[0]?.id).toBe("video");
     expect(filterSlashCommands("presentasi", false)[0]?.id).toBe("media");
   });
   test("accept comes from registry per role: member no video file, staff all kinds", () => {
@@ -51,9 +52,15 @@ describe("R4 insert validation reads registry, hotlink dead", () => {
       "https://docs.google.com/presentation/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit").ok).toBe(true);
     expect(validateInsertUrl("video",
       "https://www.canva.com/design/DAGabc123_-x/view").ok).toBe(true);
+    expect(validateInsertUrl("video",
+      "https://allplay.nulis.in/v/280afa44e0f2").ok).toBe(true);
     const bad = validateInsertUrl("video", "https://example.com/movie.mp4");
     expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toContain("Google Slides or Canva");
+    if (!bad.ok) {
+      expect(bad.error).toContain("Allplay");
+      expect(bad.error).toContain("Google Slides");
+      expect(bad.error).toContain("Canva");
+    }
   });
   test("media accepts own upload only, external hotlink rejected", () => {
     expect(validateInsertUrl("media", OWN).ok).toBe(true);
@@ -81,7 +88,7 @@ describe("R4 paste: own media survives, external removed", () => {
 describe("R4 media node = publish markup, round-trips", () => {
   test("registry markup is what the editor node renders", () => {
     const wys = src("plugins/community/src/wysiwyg.ts");
-    expect(wys).toContain("renderMediaHtml(block)");
+    expect(wys).toContain('renderMediaHtml(block, { surface: "editor" })');
     expect(wys).toContain('name: "media"');
   });
   test("media tiptap node converts to media block per kind", () => {
