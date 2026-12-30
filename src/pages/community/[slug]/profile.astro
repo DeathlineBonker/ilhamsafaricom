@@ -177,17 +177,18 @@ const joinedLabel = viewer?.joined_at
         if (clearBtn) clearBtn.hidden = !isCustom;
         var avatarBox = document.querySelector(".profile-card .cavatar");
         if (avatarBox) {
-          var img = avatarBox.querySelector("img");
+          var img = avatarBox.querySelector(".cavatar-photo");
           if (saved.avatar_url) {
             if (!img) {
               img = document.createElement("img");
+              img.className = "cavatar-photo";
               img.alt = ""; img.width = 112; img.height = 112;
               img.referrerPolicy = "no-referrer";
-              img.addEventListener("error", function () { img.remove(); });
-              avatarBox.appendChild(img);
+              img.addEventListener("error", function () { img.removeAttribute("src"); });
+              avatarBox.querySelector(".cavatar-face").appendChild(img);
             }
             img.src = saved.avatar_url;
-          } else if (img) img.remove();
+          } else if (img) img.removeAttribute("src");
         }
         if (status) status.textContent = isCustom || saved.avatar_url
           ? "Saved."

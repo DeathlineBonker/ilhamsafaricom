@@ -99,6 +99,10 @@ const frameLevel = level === null || level === undefined
     z-index: 0;
   }
   .cavatar[data-level] .cavatar-face { inset: 12%; font-size: 0.82em; }
+  /* No photo (or photo failed and onerror removed src): hide the
+     img entirely, else Chrome paints a broken-image icon over the
+     initials (classroom Level frames, Henry 2026-12-30). */
+  .cavatar-face img:not([src]) { display: none; }
   .cavatar-face img {
     position: absolute;
     inset: 0;

@@ -112,17 +112,21 @@ describe("phase1 shell 1:1 Skool frame", () => {
     at(about, "@media (max-width: 1024px)");
     at(about, "sameAs: communityLinks.map((l) => l.url)");
     expect(about).not.toContain("about-links");
-    // One component: 44px targets, aria-labels, website/custom
-    // labelled, uploaded logo or Phosphor icon, new tab safely.
+    // One component: 44px targets, every platform icon-only
+    // (Henry 2026-12-30, uniform row), label as aria-label+title,
+    // uploaded logo or Phosphor icon, new tab safely.
     at(social, "min-width:var(--tap-target)");
     at(social, "min-height:var(--tap-target)");
-    at(social, "aria-label={labelled(link) ? undefined : link.label}");
+    at(social, "aria-label={link.label}");
+    at(social, "title={link.label}");
+    expect(social).not.toContain("labelled");
+    expect(social).not.toContain("<span>{link.label}</span>");
     at(social, 'rel="noopener noreferrer"');
     at(social, '"ph:facebook-logo"');
     at(social, '"ph:telegram-logo"');
-    // Powered by is fixed text, not a link and not a setting.
-    at(poweredBy, "Powered by nulis.in");
-    expect(poweredBy).not.toContain("<a ");
+    // Powered by is a fixed hyperlink to nulis.in (Henry
+    // 2026-12-30), still not a setting.
+    at(poweredBy, '<a href="https://nulis.in">Powered by nulis.in</a>');
     expect(poweredBy).not.toContain("Astro.props.links");
   });
 });
