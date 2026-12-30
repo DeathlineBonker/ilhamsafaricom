@@ -5,11 +5,10 @@ import {
   recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview,
   mediaPlain, renderMediaEmailHtml, embedSrc, embedPageUrl,
   EMBED_PROVIDER_CONTRACTS, EMBED_PROVIDER_IDS, providerAllowedOn,
-  providersForSurface,
+  providersForSurface, parseEmbedInput,
 } from "../src/media/registry";
 import { parseAboutMedia, aboutMediaItemSchema } from "../src/rules";
 import { validatePortableText, renderPortableHtml, legacyTextToPortable } from "../src/portable";
-import { setWatermarkVisible, watermarkStartsVisible } from "../src/media/viewer";
 
 describe("media registry R1", () => {
   test("recognizes youtube/vimeo/loom, rejects arbitrary iframe hosts", () => {
@@ -19,12 +18,14 @@ describe("media registry R1", () => {
     expect(recognizeEmbed("https://www.loom.com/share/abcdef0123456789abcdef01")).toMatchObject({ provider: "loom" });
     expect(recognizeEmbed("https://evil.example/embed/x")).toBeNull();
   });
-  test("every kind renders data-media markup, facade has no iframe", () => {
+  test("every kind renders data-media markup, embed is pure iframe", () => {
     const img = renderMediaHtml({ _type: "media", _key: "a", kind: "image", src: "/api/community/media/community/x.png", width: 800, height: 600, caption: "cap" }, { group: "g1" });
     expect(img).toContain('data-media-kind="image"'); expect(img).toContain("data-media-open");
     expect(img).toContain('width="800"'); expect(img).toContain("cap");
     const emb = renderMediaHtml({ _type: "media", _key: "b", kind: "embed", provider: "vimeo", providerId: "123456789" });
-    expect(emb).toContain("data-media-facade"); expect(emb).not.toContain("<iframe");
+    expect(emb).toContain("<iframe"); expect(emb).not.toContain("data-media-facade");
+    expect(emb).toContain("player.vimeo.com/video/123456789");
+    expect(emb).toContain('loading="lazy"'); expect(emb).toContain("fullscreen");
     expect(renderMediaHtml({ _type: "media", _key: "c", kind: "video", src: "/api/community/media/community/x.mp4" })).toContain("<video");
     expect(renderMediaHtml({ _type: "media", _key: "d", kind: "audio", src: "/api/community/media/community/x.mp3" })).toContain("<audio");
     expect(renderMediaHtml({ _type: "media", _key: "e", kind: "file", src: "/api/community/media/community/x.pdf", name: "a.pdf", size: 2048 })).toContain("download");
@@ -143,22 +144,74 @@ describe("allplay provider (alternative-DRM embed)", () => {
   });
 });
 
-describe("watermark nama sesudah play saja (Fase 1C)", () => {
-  test("facade dan video belum play: sembunyi; iframe termuat: tampil", () => {
-    expect(watermarkStartsVisible("A", "media__facade")).toBe(false);
-    expect(watermarkStartsVisible("VIDEO", "media__video")).toBe(false);
-    expect(watermarkStartsVisible("IFRAME", "media__frame")).toBe(true);
+describe("parseEmbedInput satu pintu (S1)", () => {
+  test("URL YouTube semua bentuk + Allplay diterima, hasil kanonik", () => {
+    for (const url of [
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42",
+      "https://youtu.be/dQw4w9WgXcQ?si=abc",
+      "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+      "https://www.youtube.com/live/dQw4w9WgXcQ",
+      "https://www.youtube.com/embed/dQw4w9WgXcQ",
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+      "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+      "youtube.com/watch?v=dQw4w9WgXcQ",
+    ]) {
+      const r = parseEmbedInput(url, "lesson-header");
+      expect(r.ok).toBe(true);
+      if (r.ok) {
+        expect(r.ref.provider).toBe("youtube");
+        expect(r.url).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        expect(r.label).toBe("YouTube");
+      }
+    }
+    const ap = parseEmbedInput("https://allplay.nulis.in/v/280afa44e0f2");
+    expect(ap.ok && ap.ref.provider).toBe("allplay");
+    expect(ap.ok && ap.url).toBe("https://allplay.nulis.in/v/280afa44e0f2");
   });
-  test("setWatermarkVisible menyembunyikan sebelum play, menampilkan sesudah", () => {
-    const mark = { style: { display: "" } };
-    const stage = { querySelector: (sel: string) => (sel === ".media__watermark" ? mark : null) };
-    setWatermarkVisible(stage, false);
-    expect(mark.style.display).toBe("none");
-    setWatermarkVisible(stage, true);
-    expect(mark.style.display).toBe("");
-    // Stage tanpa watermark tidak melempar.
-    setWatermarkVisible({ querySelector: () => null }, true);
-    setWatermarkVisible(null, false);
+  test("iframe HTML utuh: src diekstrak, HTML mentah tidak disimpan", () => {
+    const code = '<iframe width="560" height="315" ' +
+      'src="https://www.youtube.com/embed/dQw4w9WgXcQ?si=x" ' +
+      'title="YouTube video player" frameborder="0" ' +
+      'allow="accelerometer; autoplay" allowfullscreen></iframe>';
+    const r = parseEmbedInput(code, "lesson-header");
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.url).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    const ap = parseEmbedInput(
+      "<iframe src='https://allplay.nulis.in/v/280afa44e0f2' " +
+      'style="width:100%;aspect-ratio:16/9;border:0" allowfullscreen></iframe>');
+    expect(ap.ok && ap.url).toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    const amp = parseEmbedInput(
+      '<iframe src="https://player.vimeo.com/video/123456789?h=abc&amp;autoplay=0"></iframe>');
+    expect(amp.ok && amp.ref.provider).toBe("vimeo");
+  });
+  test("tolak script/srcdoc/on*/javascript/host mirip/multi-iframe + error manusia", () => {
+    for (const bad of [
+      '<script src="https://evil.example/x.js"></script>',
+      '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+      '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" onload="alert(1)"></iframe>',
+      "javascript:alert(1)",
+      '<iframe src="javascript:alert(1)"></iframe>',
+      "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+      "https://allplay.nulis.in.evil.example/v/280afa44e0f2",
+      '<iframe src="https://youtu.be/dQw4w9WgXcQ"></iframe>' +
+        '<iframe src="https://youtu.be/dQw4w9WgXcQ"></iframe>',
+      '<div><iframe src="https://youtu.be/dQw4w9WgXcQ"></iframe></div>',
+      "https://example.com/video",
+      "",
+    ]) {
+      const r = parseEmbedInput(bad, "lesson-header");
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.error).toContain("Example:");
+        expect(r.error).toContain("Allplay");
+      }
+    }
+  });
+  test("surface: presentasi hanya editor, bukan header/About", () => {
+    const slides = "https://docs.google.com/presentation/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit";
+    expect(parseEmbedInput(slides, "editor").ok).toBe(true);
+    expect(parseEmbedInput(slides, "lesson-header").ok).toBe(false);
+    expect(parseEmbedInput(slides, "about").ok).toBe(false);
   });
 });
 
@@ -179,6 +232,14 @@ describe("provider contract satu tabel (Tahap 3)", () => {
       fullscreen: "provider", loading: "provider",
       stop: "reload-iframe", thumbnail: "provider",
     });
+    // Embed murni global: nol lapisan host untuk provider video.
+    for (const provider of ["youtube", "vimeo", "loom", "allplay"] as const)
+      expect(EMBED_PROVIDER_CONTRACTS[provider]).toMatchObject({
+        facade: "provider", fullscreen: "provider",
+        loading: "provider", stop: "reload-iframe",
+      });
+    for (const provider of ["youtube", "vimeo", "loom"] as const)
+      expect(EMBED_PROVIDER_CONTRACTS[provider].watermark).toBe("none");
     expect(providersForSurface("about")).toContain("allplay");
     expect(providersForSurface("about")).not.toContain("slides");
     expect(providersForSurface("lesson-header")).toContain("allplay");
@@ -214,17 +275,17 @@ describe("provider contract satu tabel (Tahap 3)", () => {
     expect(aboutMediaItemSchema.safeParse(
       { kind: "embed", provider: "canva", providerId: ID }).success).toBe(false);
   });
-  test("editor preview statis, facade tanpa thumbnail berlabel bukan blank hitam", () => {
+  test("editor preview statis berlabel untuk semua provider", () => {
     const editor = renderMediaHtml({ _type: "media", _key: "a", kind: "embed",
       provider: "allplay", providerId: ID }, { surface: "editor" });
     expect(editor).not.toContain("<iframe");
     expect(editor).toContain("media__embed-static");
     expect(editor).toContain("Allplay");
     const vimeo = renderMediaHtml({ _type: "media", _key: "v", kind: "embed",
-      provider: "vimeo", providerId: "123456789" });
-    expect(vimeo).toContain("media__facade-label");
+      provider: "vimeo", providerId: "123456789" }, { surface: "editor" });
+    expect(vimeo).toContain("media__embed-static");
     expect(vimeo).toContain("Vimeo");
-    expect(vimeo).not.toContain("facade-blank");
+    expect(vimeo).not.toContain("<iframe");
   });
   test("grep gate: nol special-case allplay / whitelist salinan di surface", () => {
     const read = (f: string) =>

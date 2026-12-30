@@ -6,7 +6,7 @@ import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
 import { ABOUT_MEDIA_MAX, COMMUNITY_LINKS_MAX, COMMUNITY_LINK_PLATFORMS, POSTING_GATES, parseAboutMedia, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type AboutMediaItem, type CommunityLink, type CommunityLinkPlatform, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
-import { embedThumbnail, recognizeVideoEmbed, uploadAccept } from "../media/registry";
+import { embedThumbnail, parseEmbedInput, providerLabels, uploadAccept } from "../media/registry";
 import { uploadMediaWithRetry } from "../media/upload-client";
 import type { EmbedProvider } from "../media/model";
 import { dryRunPreview, parseDomainList } from "../automod";
@@ -404,11 +404,12 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
       return next;
     });
   const addAboutVideoLink = () => {
-    const ref = recognizeVideoEmbed(aboutVideoUrl.trim());
-    if (!ref) {
-      setAboutMediaError("Paste a YouTube, Vimeo or Loom video link.");
+    const parsed = parseEmbedInput(aboutVideoUrl, "about");
+    if (!parsed.ok) {
+      setAboutMediaError(parsed.error);
       return;
     }
+    const ref = parsed.ref;
     appendAboutMedia({
       kind: "embed",
       provider: ref.provider as Extract<AboutMediaItem, { kind: "embed" }>["provider"],
@@ -500,14 +501,21 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
               guidance="Recommended 1084×576, same as the cover."
               onChange={(url) => { if (url) appendAboutMedia({ kind: "image", src: url }); }} />
             <div className="flex items-center gap-2">
-              <Input disabled={!isOwner} value={aboutVideoUrl} maxLength={500}
-                placeholder="YouTube, Vimeo or Loom link"
+              <Input disabled={!isOwner} value={aboutVideoUrl} maxLength={4000}
+                placeholder={`${providerLabels("about")} link or embed code`}
                 aria-label="Video link for About gallery"
                 onChange={(e) => setAboutVideoUrl(e.target.value)} />
               <Button type="button" variant="outline" size="sm"
                 disabled={!isOwner || !aboutVideoUrl.trim()}
                 onClick={addAboutVideoLink}>Add video link</Button>
             </div>
+            {(() => {
+              const parsed = aboutVideoUrl.trim()
+                ? parseEmbedInput(aboutVideoUrl, "about") : null;
+              return parsed?.ok
+                ? <p className={mutedClass} role="status">{parsed.label} embed recognized</p>
+                : null;
+            })()}
             <div className="flex flex-col gap-2">
               <Label htmlFor="settings-about-video-upload">Add video upload</Label>
               <input id="settings-about-video-upload" type="file"

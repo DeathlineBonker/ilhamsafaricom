@@ -1173,8 +1173,6 @@ export interface PortableRenderOptions {
    *  null when the member is no longer active (render plain @label text,
    *  not a dead chip). Ids absent from the map keep their stored label. */
   mentionNames?: ReadonlyMap<string, string | null> | Record<string, string | null>;
-  /** ED-25: "facade" renders a thumbnail link; no iframe until clicked. */
-  youtube?: "iframe" | "facade";
   /** ED-32: "kind:id" keys of gated resource mentions (lock prefix). */
   lockedMentions?: ReadonlySet<string>;
 }

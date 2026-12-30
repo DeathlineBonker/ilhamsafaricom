@@ -15,6 +15,7 @@ import {
 } from "./rules";
 import { assertActiveMember, chunkBinds, getDb } from "./store";
 import { assertPlanCanWrite, gateContext } from "./tiers";
+import { MEDIA_PATH_RE, kindFromSrc, parseEmbedInput } from "./media/registry";
 import { onLessonToggled } from "./gamification";
 import {
   normalizeRichBody, portableCharCount, truncatePortable,
@@ -64,8 +65,24 @@ export function lockedLessonPreview(
     ? [para] : truncatePortable([para], 599);
 }
 
+/** Lesson header video, canonicalized at the one server door:
+ * provider link or whole iframe embed code -> canonical page
+ * URL (raw HTML never stored); own uploaded video path stays;
+ * anything else refuses with the human parse error. Empty
+ * stays empty. Already-stored values are only rewritten when
+ * the lesson is saved again through this door. */
+export function canonicalLessonVideoUrl(videoUrl?: string): string {
+  const value = (videoUrl ?? "").trim();
+  if (!value) return "";
+  let path = value;
+  try { path = new URL(value).pathname; } catch { /* relative path */ }
+  if (MEDIA_PATH_RE.test(path) && kindFromSrc(path) === "video") return value;
+  const parsed = parseEmbedInput(value, "lesson-header");
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.url;
+}
 function assertLessonUrls(bodyPt?: string, videoUrl?: string) {
-  if (videoUrl && !isSafeUrl(videoUrl)) throw new Error("Video URL must be http(s)");
+  if (videoUrl) canonicalLessonVideoUrl(videoUrl);
   if (bodyPt) {
     let parsed: unknown;
     try { parsed = JSON.parse(bodyPt); } catch { throw new Error("Lesson content is invalid"); }
@@ -903,7 +920,7 @@ export async function createLesson(input: {
       `INSERT INTO community_lessons (id, community_id, course_id, module_id, title, body, body_pt, video_url, sort_order, created_at, bloom, teaser_mode, gate_tier, gate_level, gate_mode)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM community_lessons WHERE course_id = ?), ?, ?, ?, NULL, 0, 'inherit')`,
     )
-    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, input.video_url ?? "", input.course_id, new Date().toISOString(), normalizeBloom(input.bloom), normalizeTeaserMode(input.teaser_mode))
+    .bind(id, COMMUNITY_ID, input.course_id, input.module_id ?? null, input.title, rich.body, rich.body_pt, canonicalLessonVideoUrl(input.video_url), input.course_id, new Date().toISOString(), normalizeBloom(input.bloom), normalizeTeaserMode(input.teaser_mode))
     .run();
   return { id };
 }
@@ -1047,7 +1064,7 @@ export async function updateLesson(
   await db.prepare(`UPDATE community_lessons SET title = ?, body = ?, body_pt = ?, video_url = ?, module_id = ?,
       bloom = CASE WHEN ? THEN ? ELSE bloom END,
       teaser_mode = CASE WHEN ? THEN ? ELSE teaser_mode END WHERE id = ?`)
-    .bind(input.title, rich.body, rich.body_pt, input.video_url ?? "", input.module_id || null,
+    .bind(input.title, rich.body, rich.body_pt, canonicalLessonVideoUrl(input.video_url), input.module_id || null,
       input.bloom === undefined ? 0 : 1, normalizeBloom(input.bloom),
       // Lesson teaser: undefined keeps, explicit null = inherit course.
       input.teaser_mode === undefined ? 0 : 1,

@@ -59,10 +59,10 @@ const lessonPosition = current ? `Lesson ${nav.index + 1} of ${nav.total}` : "";
 const currentGate = current ? gateFor(current) : courseGate;
 const showLocked = !currentGate.allowed && lessons.length === 0;
 const showLayout = lessons.length > 0 || currentGate.allowed;
-// Media R4: lesson video renders through the one media registry,
-// same data-media-* markup as body media (viewer in the layout
-// swaps the facade for the real embed on play; Shorts stay
-// vertical). A recognized YouTube/Vimeo/Loom VIDEO link (Slides/
+// Lesson video renders through the one media registry, same
+// data-media-* markup as body media: embed murni, the provider
+// iframe directly (Shorts stay vertical). A recognized video
+// provider link (Slides/
 // Canva presentation embeds render in the body, never as header
 // video) or our own uploaded video file; anything else renders
 // nothing. Gate
@@ -102,8 +102,7 @@ let lessonHtml = "";
     const locks = await mentionLocks(mentions,
       { loggedIn: !!user, activeMember: ctx.activeMember, tier: ctx.tier, level: ctx.level, staff,
         overrides: ctx.overrides });
-    // ED-25: YouTube facade (thumbnail link), lazy images.
-    lessonHtml = renderPortableHtml(visible, { youtube: "facade", lockedMentions: locks });
+    lessonHtml = renderPortableHtml(visible, { lockedMentions: locks });
   }
 }
 const deny = currentGate.denyReason;

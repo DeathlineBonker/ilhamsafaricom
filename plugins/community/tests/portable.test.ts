@@ -388,8 +388,8 @@ describe("renderPortableHtml XSS safety", () => {
     expect(html).toContain("<blockquote><p>quoted</p></blockquote>");
     expect(html).toContain("<ul><li>one<ul><li>nested</li></ul></li></ul>");
     expect(html).toContain(`data-media-kind="image"`); expect(html).toContain(`src="${MEDIA}"`);
-    expect(html).toContain(
-      "data-media-facade");
+    expect(html).toContain("<iframe");
+    expect(html).not.toContain("data-media-facade");
     expect(html).toContain("<h2>Title</h2>");
     expect(html).toContain('<ul class="pt-task-list">');
     expect(html).toContain('<input type="checkbox" disabled checked> done');

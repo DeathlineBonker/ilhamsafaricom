@@ -66,7 +66,7 @@ import {
   uploadImages, validateUploadFile,
 } from "./media/upload-client";
 import {
-  MEDIA_PATH_RE, embedPageUrl, kindFromSrc, providerLabels,
+  MEDIA_PATH_RE, embedPageUrl, kindFromSrc, parseEmbedInput, providerLabels,
   providersForSurface, recognizeEmbed, renderMediaHtml, uploadAccept,
 } from "./media/registry";
 import type { MediaBlock, UploadKind, UploadedMedia } from "./media/model";
@@ -213,13 +213,14 @@ export function validateInsertUrl(
   const v = raw.trim();
   if (!v) return { ok: false, error: "Paste a URL first." };
   if (kind === "video") {
-    // One embed door: video + presentation providers (Slides/Canva
-    // enter here, no second slash command). Header-video callers
-    // use recognizeVideoEmbed instead and stay video-only.
-    const ref = recognizeEmbed(v) ?? recognizeEmbed(normalizeUrl(v) ?? "");
-    if (!ref)
-      return { ok: false, error: `That is not a video or presentation link. Paste a ${providerLabels("editor")} URL.` };
-    return { ok: true, url: embedPageUrl(ref as never) };
+    // One embed door (parseEmbedInput): provider URL in any form
+    // or the whole iframe embed code; video + presentation
+    // providers (Slides/Canva enter here, no second slash
+    // command). Result is always the canonical page URL — raw
+    // HTML is never stored.
+    const parsed = parseEmbedInput(v, "editor");
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    return { ok: true, url: parsed.url };
   }
   const url = normalizeUrl(v);
   if (!url)
@@ -493,7 +494,7 @@ function injectStyles() {
 .wys__sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .wys__box mark{background:color-mix(in srgb,#f5c542 45%,transparent);color:inherit;border-radius:3px;padding:0 var(--spacing-0-5)}
 .wys__box img[data-uploading]{opacity:.55}.wys__upload-preview{display:flex;flex-wrap:wrap;gap:var(--spacing-2);margin:var(--spacing-2) 0}.wys__upload-preview img{max-width:100%;border-radius:var(--radius-input)}.wys__bubble[popover]{margin:0;inset:auto}
-.wys__box .media{margin:var(--spacing-2) 0}.wys__box .media__img{margin:0}.wys__box .media__video{width:100%;border-radius:var(--radius-input);background:#000}.wys__box .media__audio{width:100%}.wys__box .media--embed{position:relative;border-radius:var(--radius-input);overflow:hidden;background:#000;aspect-ratio:16/9}.wys__box .media--embed.media--vertical{aspect-ratio:9/16;max-width:320px}.wys__box .media__facade{display:block;height:100%}.wys__box .media__facade-label{display:grid;place-items:center;height:100%;background:var(--color-brand);color:var(--color-on-brand);font-weight:650}.wys__box .media__embed-static{display:grid;place-items:center;height:100%;background:var(--color-brand);color:var(--color-on-brand);font-weight:650;text-decoration:none}.wys__box .media__facade img{width:100%;height:100%;object-fit:cover;margin:0;border-radius:0}.wys__box .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:var(--font-size-4xl);text-shadow:0 2px 14px rgba(0,0,0,.65)}.wys__box .media__file{display:inline-flex;gap:var(--spacing-2);padding:var(--spacing-2-5) var(--spacing-3-5);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-input);text-decoration:none}.wys__box .media--presentation .media__frame,.wys__box .media--embed .media__frame{display:block;width:100%;height:100%;border:0}.wys__box .media--pdf .media__pdf{display:block;width:100%;height:min(70dvh,560px);border:0;border-radius:var(--radius-input);background:#fff}
+.wys__box .media{margin:var(--spacing-2) 0}.wys__box .media__img{margin:0}.wys__box .media__video{width:100%;border-radius:var(--radius-input);background:#000}.wys__box .media__audio{width:100%}.wys__box .media--embed{position:relative;border-radius:var(--radius-input);overflow:hidden;background:#000;aspect-ratio:16/9}.wys__box .media--embed.media--vertical{aspect-ratio:9/16;max-width:320px}.wys__box .media__embed-static{display:grid;place-items:center;height:100%;background:var(--color-brand);color:var(--color-on-brand);font-weight:650;text-decoration:none}.wys__box .media__file{display:inline-flex;gap:var(--spacing-2);padding:var(--spacing-2-5) var(--spacing-3-5);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--radius-input);text-decoration:none}.wys__box .media--presentation .media__frame,.wys__box .media--embed .media__frame{display:block;width:100%;height:100%;border:0}.wys__box .media--pdf .media__pdf{display:block;width:100%;height:min(70dvh,560px);border:0;border-radius:var(--radius-input);background:#fff}
 .wys__box [data-wys-media].ProseMirror-selectednode{outline:2px solid color-mix(in srgb,currentColor 55%,transparent);outline-offset:var(--spacing-0-5)}
 [data-surface="comment"] .wys__box{padding-right:var(--spacing-13)}
 .wys__meta{display:flex;align-items:center;gap:var(--spacing-2-5);flex-wrap:wrap;margin-top:var(--spacing-0-5);font-size:var(--font-size-ui-sm)}
@@ -1086,7 +1087,7 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
 
   const openVideoPanel = () => openFormPanel({
     title: "Embed video",
-    fields: [{ name: "url", label: "Video link", placeholder: `Paste ${providerLabels("editor")} link` }],
+    fields: [{ name: "url", label: "Video link or embed code", placeholder: `Paste ${providerLabels("editor")} link or embed code` }],
     submitLabel: "Embed",
     onSubmit: ({ url }) => {
       const check = validateInsertUrl("video", url);
@@ -1563,6 +1564,18 @@ export function initWysiwyg(root: HTMLElement, opts: WysiwygOptions = {}): Wysiw
           return true;
         }
         const text = (event.clipboardData?.getData("text/plain") ?? "").trim();
+        // Whole iframe embed code pasted into the body becomes
+        // the embed itself (parseEmbedInput reads only its src;
+        // raw HTML never enters the document). Bad code falls
+        // through to normal paste, never silently swallowed.
+        if (text.includes("<iframe")) {
+          const parsed = parseEmbedInput(text, "editor");
+          if (parsed.ok) {
+            event.preventDefault();
+            insertEmbed(parsed.url);
+            return true;
+          }
+        }
         if (text && !/\s/.test(text)) {
         const internal = parseInternalUrl(text);
         if (internal && opts.pasteInternalUrl) {

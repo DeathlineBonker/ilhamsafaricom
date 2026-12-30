@@ -20,9 +20,25 @@ describe("lesson video via media registry (R4, videoEmbedUrl dead)", () => {
     expect(embed("https://example.com/video")).toBeNull();
     expect(embed("")).toBeNull();
   });
+  test("canonicalLessonVideoUrl: embed code -> canonical, raw HTML never stored", () => {
+    expect(canonicalLessonVideoUrl(
+      '<iframe src="https://allplay.nulis.in/v/280afa44e0f2" allowfullscreen></iframe>'))
+      .toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    expect(canonicalLessonVideoUrl("https://youtu.be/dQw4w9WgXcQ"))
+      .toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    expect(canonicalLessonVideoUrl("")).toBe("");
+    expect(canonicalLessonVideoUrl(
+      "/api/community/media/community/abc123.mp4"))
+      .toBe("/api/community/media/community/abc123.mp4");
+    expect(() => canonicalLessonVideoUrl(
+      '<iframe src="https://evil.example/v/x" onload="alert(1)"></iframe>'))
+      .toThrow("Example:");
+    expect(() => canonicalLessonVideoUrl("https://example.com/video"))
+      .toThrow("Example:");
+  });
 });
 
-import { lessonNeighbors, orderedLessons, withLessonDone } from "../src/classroom";
+import { canonicalLessonVideoUrl, lessonNeighbors, orderedLessons, withLessonDone } from "../src/classroom";
 import { coursePath, lessonPath, modulePath } from "../src/constants";
 
 describe("orderedLessons + lessonNeighbors (Gate Stage 4)", () => {

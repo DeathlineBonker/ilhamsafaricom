@@ -118,8 +118,8 @@ describe("R4 media node = publish markup, round-trips", () => {
     expect(html).toContain("<iframe");
   });
   test("header video stays video-only in Manage, MCP and course page", () => {
-    // Behavior (recognizeVideoEmbed) is proven in media-registry;
-    // this guard only locks the three header callers to that door.
+    // Behavior (parseEmbedInput) is proven in media-registry;
+    // this guard only locks the header callers to that door.
     for (const f of ["plugins/community/src/admin/ClassroomTab.tsx",
       "plugins/community/src/mcp/guard.ts",
       "src/pages/community/[slug]/classroom/[course].astro"])
@@ -189,7 +189,7 @@ describe("R4 deletions cannot return", () => {
   test("MCP media validation via registry", () => {
     const guard = src("plugins/community/src/mcp/guard.ts");
     const tools = src("plugins/community/src/mcp/tools.ts");
-    expect(guard + tools).toContain("recognizeVideoEmbed");
+    expect(guard + tools).toContain("parseEmbedInput");
     expect(guard + tools).toContain("MEDIA_PATH_RE");
   });
 });

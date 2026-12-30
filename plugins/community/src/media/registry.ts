@@ -26,30 +26,27 @@ export interface EmbedRef { provider: EmbedProvider; providerId: string; vertica
  * this table — no surface keeps its own provider whitelist and no
  * code special-cases a provider by name outside this table.
  *
- *  facade     host     = SDQ renders the click-to-play facade and
- *                        swaps in the iframe on click;
- *             provider = the player inside the iframe owns its
- *                        facade, SDQ renders figure+iframe only;
+ *  Embed murni (Henry 2026-12-30, scope global): SDQ renders
+ *  figure + lazy iframe + caption only, for every provider.
+ *  No SDQ facade, watermark, stage or fullscreen button sits
+ *  over any player — classroom, feed and About alike.
+ *  facade     provider = the player inside the iframe owns its
+ *                        facade;
  *             none     = direct iframe, no facade at all.
- *  watermark  host     = SDQ viewer-name stage over the player;
- *             provider = the player's own watermark;
+ *  watermark  provider = the player's own watermark;
  *             none     = no watermark layer.
- *  fullscreen host     = SDQ stage button (iframe gets no
- *                        fullscreen permission, so the watermark
- *                        cannot be left behind);
- *             provider = the player's own fullscreen control
+ *  fullscreen provider = the player's own fullscreen control
  *                        (iframe allow includes fullscreen);
  *             none     = no fullscreen affordance.
- *  loading    host     = nothing loads until the facade click;
- *             provider = lazy iframe, the player owns its
+ *  loading    provider = lazy iframe, the player owns its
  *                        loading state (no SDQ spinner).
- *  stop       restore-facade  = unload iframe, host facade returns;
- *             reload-iframe   = always reload the iframe to its
+ *  stop       reload-iframe   = always reload the iframe to its
  *                        non-autoplay src (the provider facade
  *                        returns; sound dies even when playback
  *                        started inside the iframe);
  *             unload-in-place = park src, reload when visible.
- *  thumbnail  host     = SDQ can build a thumbnail URL itself;
+ *  thumbnail  host     = SDQ can build a thumbnail URL itself
+ *                        (email/preview only, never a facade);
  *             provider = thumbnail lives inside the player;
  *             poster   = only an author-supplied poster.
  *  surfaces   where the provider may appear: body (rich text),
@@ -63,11 +60,11 @@ export type EmbedSurface = "body" | "lesson-header" | "about" | "editor" | "emai
 export interface EmbedProviderContract {
   label: string;
   category: EmbedCategory;
-  facade: "host" | "provider" | "none";
-  watermark: "host" | "provider" | "none";
-  fullscreen: "host" | "provider" | "none";
-  loading: "host" | "provider";
-  stop: "restore-facade" | "reload-iframe" | "unload-in-place";
+  facade: "provider" | "none";
+  watermark: "provider" | "none";
+  fullscreen: "provider" | "none";
+  loading: "provider";
+  stop: "reload-iframe" | "unload-in-place";
   thumbnail: "host" | "provider" | "poster";
   surfaces: readonly EmbedSurface[];
   /** iframe `allow` attribute when the iframe is rendered. */
@@ -80,15 +77,15 @@ export interface EmbedProviderContract {
 }
 const VIDEO_SURFACES: readonly EmbedSurface[] =
   ["body", "lesson-header", "about", "editor", "email"];
-const HOST_VIDEO = {
-  category: "video", facade: "host", watermark: "host",
-  fullscreen: "host", loading: "host", stop: "restore-facade",
+const PURE_VIDEO = {
+  category: "video", facade: "provider", watermark: "none",
+  fullscreen: "provider", loading: "provider", stop: "reload-iframe",
   surfaces: VIDEO_SURFACES,
-  allow: "accelerometer; autoplay; encrypted-media",
+  allow: "accelerometer; autoplay; encrypted-media; fullscreen",
 } as const;
 export const EMBED_PROVIDER_CONTRACTS: Record<EmbedProvider, EmbedProviderContract> = {
   youtube: {
-    ...HOST_VIDEO, label: "YouTube", thumbnail: "host",
+    ...PURE_VIDEO, label: "YouTube", thumbnail: "host",
     recognize: (u, host) => {
       if (host === "youtu.be") {
         const id = u.pathname.split("/")[1] ?? "";
@@ -110,7 +107,7 @@ export const EMBED_PROVIDER_CONTRACTS: Record<EmbedProvider, EmbedProviderContra
       `https://i.ytimg.com/vi/${id}/${variant === "preview" ? "mqdefault" : "hqdefault"}.jpg`,
   },
   vimeo: {
-    ...HOST_VIDEO, label: "Vimeo", thumbnail: "poster",
+    ...PURE_VIDEO, label: "Vimeo", thumbnail: "poster",
     recognize: (u, host) => {
       if (host !== "vimeo.com" && host !== "player.vimeo.com") return null;
       const id = u.pathname.match(/\/(?:video\/)?(\d{5,})/)?.[1] ?? "";
@@ -121,7 +118,7 @@ export const EMBED_PROVIDER_CONTRACTS: Record<EmbedProvider, EmbedProviderContra
       `https://player.vimeo.com/video/${id}?dnt=1${autoplay ? "&autoplay=1" : ""}`,
   },
   loom: {
-    ...HOST_VIDEO, label: "Loom", thumbnail: "poster",
+    ...PURE_VIDEO, label: "Loom", thumbnail: "poster",
     recognize: (u, host) => {
       if (host !== "loom.com") return null;
       const id = u.pathname.match(/\/(?:share|embed)\/([A-Za-z0-9]{16,})/)?.[1] ?? "";
@@ -206,7 +203,7 @@ export const providerLabels = (
 export function recognizeEmbed(url: string): EmbedRef | null {
   let u: URL; try { u = new URL(url); } catch { return null; }
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  const host = u.hostname.replace(/^www\.|^m\./, "");
+  const host = u.hostname.replace(/^(?:www|m|music)\./, "");
   for (const provider of EMBED_PROVIDER_IDS) {
     const ref = EMBED_PROVIDER_CONTRACTS[provider].recognize(u, host);
     if (ref) return { provider, ...ref };
@@ -220,6 +217,75 @@ export const embedCategory = (provider: EmbedProvider): EmbedCategory =>
 export function recognizeVideoEmbed(url: string): EmbedRef | null {
   const ref = recognizeEmbed(url);
   return ref && providerAllowedOn(ref.provider, "lesson-header") ? ref : null;
+}
+/** ── parseEmbedInput: the ONE door for pasted embed input ─────
+ * Accepts a provider URL in every common form (YouTube watch /
+ * youtu.be / shorts / live / embed / v, Allplay /v/…, Vimeo,
+ * Loom, Slides, Canva) AND the whole iframe embed code a
+ * provider hands out. Only the src is read from the HTML; the
+ * raw HTML is never stored — the result is the canonical page
+ * URL plus the recognized ref. Anything else is refused with a
+ * human error + example: script, srcdoc, on* handlers,
+ * javascript: URLs, look-alike hosts, multiple iframes. */
+export type EmbedParseResult =
+  | { ok: true; ref: EmbedRef; url: string; label: string }
+  | { ok: false; error: string };
+const EMBED_EXAMPLE =
+  "Example: https://youtu.be/dQw4w9WgXcQ or the embed code " +
+  '<iframe src="https://allplay.nulis.in/v/abc123"></iframe>';
+export function parseEmbedInput(
+  raw: string, surface: EmbedSurface = "lesson-header",
+): EmbedParseResult {
+  const labels = providerLabels(surface);
+  const fail = (why: string): EmbedParseResult => ({
+    ok: false,
+    error: `${why} Paste a ${labels} link, or the whole embed code. ` +
+      EMBED_EXAMPLE,
+  });
+  const value = (raw ?? "").trim();
+  if (!value) return fail("Nothing pasted yet.");
+  let candidate = value;
+  if (value.includes("<")) {
+    // Whole embed code: exactly one iframe, nothing else.
+    if (/<script\b/i.test(value)) return fail("Embed code with a script is not accepted.");
+    const frames = value.match(/<iframe\b[^>]*>/gi) ?? [];
+    if (frames.length !== 1)
+      return fail(frames.length > 1
+        ? "That code has more than one video in it."
+        : "That HTML has no video iframe in it.");
+    const rest = value
+      .replace(/<iframe\b[^>]*>/i, "")
+      .replace(/<\/iframe\s*>/i, "").trim();
+    if (rest) return fail("That code has extra HTML around the video.");
+    const tag = frames[0];
+    if (/\bsrcdoc\s*=/i.test(tag)) return fail("Embed code with srcdoc is not accepted.");
+    if (/\son\w+\s*=/i.test(tag)) return fail("Embed code with event handlers is not accepted.");
+    const src = tag.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const rawSrc = (src?.[1] ?? src?.[2] ?? src?.[3] ?? "")
+      .replace(/&amp;/gi, "&").trim();
+    if (!rawSrc) return fail("That embed code has no video address (src).");
+    candidate = rawSrc;
+  }
+  if (/^javascript:/i.test(candidate)) return fail("That is not a video link.");
+  if (candidate.startsWith("//")) candidate = `https:${candidate}`;
+  else if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate))
+    candidate = `https://${candidate}`;
+  const ref = recognizeEmbed(candidate);
+  if (!ref) {
+    let host = "";
+    try { host = new URL(candidate).hostname; } catch { /* not a URL */ }
+    return fail(host
+      ? `“${host}” is not one of the supported video hosts — check the address is exactly right.`
+      : "That does not look like a video link.");
+  }
+  if (!providerAllowedOn(ref.provider, surface))
+    return fail(`${providerContract(ref.provider).label} cannot be used here.`);
+  return {
+    ok: true, ref,
+    url: embedPageUrl({ _type: "media", _key: "", kind: "embed",
+      provider: ref.provider, providerId: ref.providerId }),
+    label: providerContract(ref.provider).label,
+  };
 }
 export const youtubeIdFromUrl = (url: string): string | null => {
   const r = recognizeEmbed(url); return r?.provider === "youtube" ? r.providerId : null;
@@ -274,28 +340,18 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string; surface?: 
       const vertical = b.height && b.width && b.height > b.width;
       const figure = (inner: string) =>
         `<figure class="media media--embed${contract.category === "presentation" ? " media--presentation" : ""}${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>${inner}${caption(b)}</figure>`;
-      if (contract.facade !== "host") {
-        // Thin host (provider contract): the player/presentation
-        // owns facade, watermark, fullscreen and loading, so SDQ
-        // renders figure + lazy iframe + caption only — no SDQ
-        // facade, stage, watermark, fullscreen button or spinner.
-        // In the editor the preview stays static: a live player
-        // iframe inside the editing surface would play, steal
-        // clicks and run the provider's gate while authoring.
-        if (opts.surface === "editor")
-          return figure(
-            `<a class="media__embed-static" href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer">` +
-            `<span class="media__embed-static-label">${escapeHtml(contract.label)}</span></a>`);
+      // Embed murni: figure + lazy iframe + caption only. The
+      // provider owns facade, watermark, fullscreen and loading;
+      // SDQ adds no layer over any player. In the editor the
+      // preview stays static: a live player iframe inside the
+      // editing surface would play, steal clicks and run the
+      // provider's gate while authoring.
+      if (opts.surface === "editor")
         return figure(
-          `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="${contract.category === "presentation" ? "Presentation" : "Video"}" loading="lazy" allow="${contract.allow}"${contract.sandbox ? ` sandbox="${contract.sandbox}"` : ""} allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`);
-      }
-      const thumb = embedThumbnail(b);
+          `<a class="media__embed-static" href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer">` +
+          `<span class="media__embed-static-label">${escapeHtml(contract.label)}</span></a>`);
       return figure(
-        `<a class="media__facade" data-media-facade href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer" aria-label="Play video">` +
-        (thumb
-          ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />`
-          : `<span class="media__facade-label">${escapeHtml(contract.label)}</span>`) +
-        `<span class="media__play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span></a>`);
+        `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="${contract.category === "presentation" ? "Presentation" : "Video"}" loading="lazy" allow="${contract.allow}"${contract.sandbox ? ` sandbox="${contract.sandbox}"` : ""} allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`);
     }
     case "video": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";

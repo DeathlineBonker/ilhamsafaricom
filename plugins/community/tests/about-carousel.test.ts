@@ -41,15 +41,16 @@ describe("about gallery data door", () => {
     expect(parseAboutMedia(JSON.stringify(many))).toHaveLength(6);
   });
 
-  test("embed slide facade: data-media-* figure, no iframe before click", () => {
+  test("embed slide murni: data-media-* figure + lazy iframe provider", () => {
     const html = renderMediaHtml({
       _type: "media", _key: "about-gallery-0", kind: "embed",
       provider: "youtube", providerId: "dQw4w9WgXcQ",
     });
     expect(has(html, 'data-media-kind="embed"')).toBe(true);
     expect(has(html, 'data-media-provider="youtube"')).toBe(true);
-    expect(has(html, "data-media-facade")).toBe(true);
-    expect(html).not.toContain("<iframe");
+    expect(has(html, "data-media-facade")).toBe(false);
+    expect(html).toContain("<iframe");
+    expect(html).toContain('loading="lazy"');
     // The editor's link door recognizes video providers only.
     expect(recognizeVideoEmbed("https://youtu.be/dQw4w9WgXcQ")?.provider).toBe("youtube");
     expect(recognizeVideoEmbed("https://docs.google.com/presentation/d/abcdefghijklmnopqrst/edit")).toBeNull();
@@ -85,7 +86,7 @@ describe("about carousel surface", () => {
     expect(has(about, "width: var(--tap-target); height: var(--tap-target)")).toBe(true);
   });
 
-  test("video slide is native; embed slide is the registry facade", () => {
+  test("video slide is native; embed slide is the registry pure iframe", () => {
     expect(has(about, 'data-media-kind="video"')).toBe(true);
     expect(has(about, "controls playsinline preload=\"metadata\"")).toBe(true);
     expect(has(about, "renderMediaHtml({ _type: \"media\"")).toBe(true);
@@ -130,7 +131,7 @@ describe("about gallery editor (Manage Settings)", () => {
   test("add photo / video link / video upload, cap 6, reorder, remove", () => {
     expect(has(settings, "ABOUT_MEDIA_MAX, COMMUNITY_LINKS_MAX")).toBe(true);
     expect(has(settings, '<MediaPicker label="Add photo" value=""')).toBe(true);
-    expect(has(settings, "recognizeVideoEmbed(aboutVideoUrl.trim())")).toBe(true);
+    expect(has(settings, "parseEmbedInput(aboutVideoUrl, \"about\")")).toBe(true);
     expect(has(settings, 'uploadMediaWithRetry(file, { isStaff: true, kinds: ["video"] })')).toBe(true);
     expect(has(settings, "moveAboutMedia(i, -1)")).toBe(true);
     expect(has(settings, "moveAboutMedia(i, 1)")).toBe(true);

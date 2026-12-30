@@ -44,7 +44,7 @@ describe("ED-13/26/27 render PT unconditionally", () => {
     const html = renderBodyHtml(plainProjection, linkPt);
     expect(html.indexOf("E2E test")).toBeLessThan(html.indexOf("data-media-kind=\"image\""));
     expect(html.indexOf("data-media-kind=\"image\"")).toBeLessThan(html.indexOf("data-media-kind=\"embed\""));
-    expect(html).toContain("data-media-facade"); expect(html).not.toContain("<iframe");
+    expect(html).toContain("<iframe"); expect(html).not.toContain("data-media-facade");
   });
 
   test("plain-only post (no list/quote/heading) still renders PT", () => {

@@ -5,6 +5,7 @@ import { TIER_SLOTS, tierRank, type TierSlot } from "./constants";
 export { TIER_SLOTS, tierRank } from "./constants";
 import { canRoleNumber } from "./capability";
 import {
+  MEDIA_PATH_RE, kindFromSrc, parseEmbedInput,
   providerAllowedOn, providerLabels, providersForSurface,
 } from "./media/registry";
 import type { EmbedProvider } from "./media/model";
@@ -1926,7 +1927,12 @@ export const classroomInputSchema = z.object({
   course_id: z.string().max(80).optional(),
   lesson_id: z.string().max(80).optional(),
   body: z.string().trim().max(20000).optional(),
-  video_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Video URL must be http(s)").optional(),
+  // Link or whole iframe embed code; canonicalized at the
+  // classroom door, raw HTML never stored.
+  video_url: z.string().trim().max(4000).refine((v) => !v
+    || (MEDIA_PATH_RE.test(v) && kindFromSrc(v) === "video")
+    || parseEmbedInput(v, "lesson-header").ok,
+  `Video must be a ${providerLabels("lesson-header")} link or embed code`).optional(),
   cover_url: z.string().trim().max(500).refine((v) => isSafeUrl(v), "Cover must be an http(s) or site-relative URL").optional(),
   module_id: z.string().max(80).optional(),
   body_pt: z.string().max(200000).optional(),
