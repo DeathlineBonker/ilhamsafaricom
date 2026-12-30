@@ -218,7 +218,7 @@ const isExcepted = (el: MediaEl, except: MediaEl | null): boolean =>
   !!except && (el === except || !!except.contains?.(el) || !!el.contains?.(except));
 
 export type MediaFrameKind = "video-embed" | "presentation" | "pdf" | "unknown";
-const STOP_KNOWN_PROVIDERS: readonly string[] = ["youtube", "vimeo", "loom", "slides", "canva"];
+const STOP_KNOWN_PROVIDERS: readonly string[] = ["youtube", "vimeo", "loom", "slides", "canva", "allplay"];
 /** Klasifikasi satu iframe media dari figure pemiliknya
  *  (data-media-provider/-id yang dirender registry). */
 export function classifyMediaFrame(frame: unknown): {

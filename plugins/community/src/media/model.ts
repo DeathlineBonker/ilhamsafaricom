@@ -2,7 +2,7 @@
 import { isPrivateCommunity as isPrivateCommunityOwner } from "../rules";
 // image/youtube blocks are read forever as media; new writes are media.
 export type MediaKind = "image" | "video" | "audio" | "file" | "embed" | "link";
-export type EmbedProvider = "youtube" | "vimeo" | "loom" | "slides" | "canva";
+export type EmbedProvider = "youtube" | "vimeo" | "loom" | "slides" | "canva" | "allplay";
 export interface MediaBlock {
   _type: "media"; _key: string; kind: MediaKind;
   src?: string; provider?: EmbedProvider; providerId?: string;

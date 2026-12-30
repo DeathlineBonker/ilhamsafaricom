@@ -37,6 +37,12 @@ export function recognizeEmbed(url: string): EmbedRef | null {
     const id = u.pathname.match(/\/(?:video\/)?(\d{5,})/)?.[1] ?? "";
     return id ? { provider:"vimeo", providerId:id } : null;
   }
+  // Allplay (alternative-DRM player): embed URL only; the player
+  // itself enforces the owner's domain allowlist server-side.
+  if (host === "allplay.nulis.in") {
+    const id = u.pathname.match(/^\/v\/([A-Za-z0-9_-]{5,64})$/)?.[1] ?? "";
+    return id ? { provider:"allplay", providerId:id } : null;
+  }
   if (host === "loom.com") {
     const id = u.pathname.match(/\/(?:share|embed)\/([A-Za-z0-9]{16,})/)?.[1] ?? "";
     return id ? { provider:"loom", providerId:id } : null;
@@ -71,6 +77,7 @@ export function embedPageUrl(b: MediaBlock): string {
   if (b.provider === "loom") return `https://www.loom.com/share/${b.providerId}`;
   if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/edit`;
   if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view`;
+  if (b.provider === "allplay") return `https://allplay.nulis.in/v/${b.providerId}`;
   return `https://www.youtube.com/watch?v=${b.providerId}`;
 }
 export function embedSrc(b: MediaBlock, autoplay = false): string {
@@ -79,6 +86,7 @@ export function embedSrc(b: MediaBlock, autoplay = false): string {
   if (b.provider === "loom") return `https://www.loom.com/embed/${b.providerId}${autoplay?"?autoplay=1":""}`;
   if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/embed?start=false&loop=false&delayms=3000`;
   if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view?embed`;
+  if (b.provider === "allplay") return `https://allplay.nulis.in/v/${b.providerId}`;
   return `https://www.youtube-nocookie.com/embed/${b.providerId}?rel=0${ap}`;
 }
 export function embedThumbnail(b: MediaBlock): string | null {
