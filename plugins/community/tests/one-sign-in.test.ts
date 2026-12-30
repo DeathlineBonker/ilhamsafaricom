@@ -275,7 +275,7 @@ describe("community shell recognizes Better Auth viewer", () => {
     // computed by the page ritual and passed in (no layout fallback).
     expect(layout).not.toContain("viewerBundleFor(");
     expect(layout).toContain("viewerBundle: ViewerBundle | null");
-    expect(layout).toContain("isActiveMemberOf(viewer?.status, effectiveRole)");
+    expect(layout).toContain("isActiveMemberOf(viewerStatusProp ?? bundle?.status ?? null, effectiveRole)");
   });
   test("post header: only who-block flexes, avatar never stretches", () => {
     const classes = new Set([...card.matchAll(/class="([^"]+)"/g)]

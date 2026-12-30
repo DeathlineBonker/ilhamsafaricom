@@ -121,19 +121,19 @@ describe("Fase 6 community cepat terukur", () => {
     }
   });
   test("6b/6c: gateOfferTruth one wave, skipped focus/non-member; pending cached", () => {
-    expect(layout).toContain("isMember && !focus");
-    expect(layout).toContain('sharedCached("pending-counts"');
+    expect(layout.includes("isMember && !focus")).toBe(true);
+    expect(layout.includes('sharedCached("pending-counts"')).toBe(true);
     const board = read("../../../src/pages/community/[slug]/leaderboard.astro");
     expect(board.indexOf("const boardAllowed")).toBeLessThan(board.indexOf('leaderboard("7d"'));
-    expect(board).toContain("boardAllowed ? leaderboard");
+    expect(board.includes("boardAllowed ? leaderboard")).toBe(true);
   });
   test("6d: idle-warm bounded 3 tabs + 3 posts", () => {
     const tabNav = read("../src/tab-nav.ts");
-    expect(tabNav).toContain("if (warmed >= 3) return;");
-    expect(layout).toContain("let budget = 3;");
+    expect(tabNav.includes("if (warmed >= 3) return;")).toBe(true);
+    expect(layout.includes("let budget = 3;")).toBe(true);
   });
   test("6f: course detail anon route rule present", () => {
     const config = read("../../../astro.config.mjs");
-    expect(config).toContain('"/community/[slug]/classroom/[course]"');
+    expect(config.includes('"/community/[slug]/classroom/[course]"')).toBe(true);
   });
 });
