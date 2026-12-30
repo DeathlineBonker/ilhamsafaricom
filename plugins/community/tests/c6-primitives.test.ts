@@ -267,5 +267,8 @@ describe("level frame primitive (public assets)", () => {
     expect(avatar.indexOf("cavatar-face")).toBeLessThan(avatar.indexOf("cavatar-frame"));
     expect(avatar.indexOf("z-index: 0")).toBeLessThan(avatar.indexOf("z-index: 2"));
     expect(avatar.indexOf("z-index: 2")).toBeLessThan(avatar.indexOf("z-index: 3"));
+    // No photo => no broken-image icon over the initials
+    // (classroom Level frames, Henry 2026-12-30).
+    expect(avatar.indexOf(".cavatar-face img:not([src]) { display: none; }")).toBeGreaterThan(-1);
   });
 });

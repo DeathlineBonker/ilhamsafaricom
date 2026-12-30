@@ -148,6 +148,14 @@ hostname.
    the site itself are created by hand — the deploy registers the
    custom-domain routes, their DNS records and certificates, and
    the `www` -> apex redirect is code (`src/worker.ts`).
+   **Always Use HTTPS**: turn it ON for the deployment zone
+   (Cloudflare dashboard SSL/TLS -> Edge Certificates, or API
+   `PATCH /zones/<id>/settings/always_use_https` value `on`), so
+   typing the bare hostname never lands on http. One zone setting
+   covers every subdomain deployment. Verify
+   `curl -I http://<hostname>` answers 301 to https. Add HSTS
+   only later, gradually, after Always Use HTTPS is proven —
+   HSTS locks browsers to https and cannot be pulled back fast.
 3. **One-time resource setup**: locally, logged in to the copy's
    Cloudflare account (`npx wrangler login`), run
    `npm run setup:copy -- --name <slug> --domain <apex-domain>`

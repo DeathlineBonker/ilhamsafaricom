@@ -162,6 +162,12 @@ describe("Fase 3A profile door (human = MCP, one owner)", () => {
     // Uploaded photos render through the one Avatar component.
     const avatar = src("src/components/community/Avatar.astro");
     expect(count(avatar, "MEDIA_PATH_RE")).toBeGreaterThanOrEqual(1);
+    // Photo updates target the photo img only, never the frame
+    // img (residual cleaned 2026-12-30); clearing removes src,
+    // the hidden img stays for the next save.
+    expect(count(page, 'querySelector(".cavatar-photo")')).toBe(1);
+    expect(count(page, 'querySelector("img")')).toBe(0);
+    expect(count(page, 'img.removeAttribute("src")')).toBeGreaterThanOrEqual(1);
   });
 });
 
