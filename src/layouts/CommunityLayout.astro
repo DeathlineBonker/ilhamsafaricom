@@ -100,7 +100,11 @@ const railBoardAllowed = rail
   && (railViewerIsOwner
     || actionLevelAllowed(effectiveRole, gateCtx.level, community.leaderboard_min_level ?? 0));
 const settingsIsTeam = canRoleNumber(effectiveRole, "moderation.queue", { isOwner: viewerIsOwner || bundle?.is_owner === 1 || (!!community.owner_user_id && community.owner_user_id === personId) });
-const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice] = await Promise.all([
+// Fase 6b: membership truth is known from props/bundle before the
+// wave, so gateOfferTruth (upgrade CTA, members only) rides the
+// same Promise.all and is skipped entirely on focus/non-member.
+const isMember = isMemberProp || isActiveMemberOf(viewerStatusProp ?? bundle?.status ?? null, effectiveRole);
+const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, railJoinPrice, offerTruth] = await Promise.all([
   // Rail + board are identical for every viewer: shared KV cache
   // TTL 300s instead of D1 statements per member render.
   rail ? sharedCached("rail", () => railData(), undefined, { waitUntil: defer }) : Promise.resolve(null),
@@ -114,8 +118,11 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
           joined_at: bundle.joined_at ?? undefined }
       : null),
   // Slice 4: staff see queue badges on the tabs where they act.
+  // Fase 6c: queue badges are viewer-independent; short shared
+  // cache (60s KV floor) instead of two D1 counts per staff render.
   !focus && settingsIsTeam
-    ? pendingCounts().catch(() => ({ moderation: 0, quests: 0 }))
+    ? sharedCached("pending-counts", () => pendingCounts(), undefined, { ttlSeconds: 60, waitUntil: defer })
+        .catch(() => ({ moderation: 0, quests: 0 }))
     : Promise.resolve({ moderation: 0, quests: 0 }),
   Promise.resolve(!focus && bundle ? bundle.unread : 0),
   Promise.resolve(!focus && personId && bundle
@@ -142,11 +149,13 @@ const [railInfo, railBoard, viewerGate, viewer, pending, unread, viewerActor, ra
   }, undefined, { waitUntil: defer }).catch(() => "") : Promise.resolve(""),
   // Perf Stage C: bell items / referral are lazy — loaded
   // from /api/community/shell on first open, not on every render.
+  isMember && !focus
+    ? gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }))
+    : Promise.resolve({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }),
 ]);
 // Manage menu only for staff/owner/assigned moderators — never ordinary
 // members (truthful role from membership + moderator assignment, not a
 // stale page prop).
-const isMember = isMemberProp || isActiveMemberOf(viewer?.status, effectiveRole);
 const canManage = !!viewerActor && isModeratorActor(viewerActor);
 const longBase = `/community/${community.slug}`;
 // Brand hostname (Fase 1B): on the community hostname every
@@ -204,7 +213,6 @@ const railPrivate = isPrivate && !canInside;
 // outsiders exactly like the old rail links. Powered by is fixed
 // system attribution and always shows.
 const communityLinks = railPrivate ? [] : parseCommunityLinks(community.links_json);
-const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
 const upgradeTarget = upgradeTargetTier(viewerTier, offerTruth);
 // Rail Skool pattern: guest Join and member Upgrade/Invite/Settings
 // live in the rail; the header carries no CTA.
@@ -1293,7 +1301,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   }
   // Viewport prefetch (contract A): cards already on screen are the
   // posts a member is about to open, so their fragments load at idle
-  // before any hover. Bounded: max 8 posts, 2 at a time, never on
+  // before any hover. Bounded: max 3 posts (Fase 6d, was 8), 2 at a time, never on
   // Save-Data / 2G. Hover intent above is unbounded (explicit).
   let postIo: IntersectionObserver | null = null;
   (() => {
@@ -1303,7 +1311,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     const queue: string[] = [];
     const queued = new Set<string>();
     let active = 0;
-    let budget = 8;
+    let budget = 3;
     const pump = () => {
       while (active < 2 && queue.length) {
         const slug = queue.shift()!;

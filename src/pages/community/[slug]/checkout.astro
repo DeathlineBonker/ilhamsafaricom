@@ -12,7 +12,6 @@ import { communityPageContext } from "../../../../plugins/community/src/page-con
 import { COMMUNITY_PATH, tierRank } from "../../../../plugins/community/src/constants";
 import { dayFirstDate, formatIdr } from "../../../lib/format";
 import { TIER_LABELS, pendingPaidPlanWarning, priceWithPeriod, type TierSlot } from "../../../../plugins/community/src/rules";
-import { countMembers } from "../../../../plugins/community/src/store";
 import { listOffers, listTiers, memberEntitlement } from "../../../../plugins/community/src/tiers";
 import { checkoutDecision, defaultCheckoutOffer, previewCommunityOrder } from "../../../../plugins/community/src/payment-adapter";
 import { payPath } from "../../../../plugins/payment/src/public";
@@ -28,7 +27,7 @@ if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, memberStatus, isActiveMember, isOwner, bundle, gateCtx } = pageCtx;
 const user = pageCtx.user!;
 const tierParam = Astro.url.searchParams.get("tier");
-const [memberCount, tiers, offersResult] = await Promise.all([countMembers(community.id), listTiers(),
+const [tiers, offersResult] = await Promise.all([listTiers(),
   // A failed offers read is an error, never "no price set" (Batch I).
   listOffers(true).then((offers) => ({ offers, error: false }))
     .catch(() => ({ offers: [] as Awaited<ReturnType<typeof listOffers>>, error: true }))]);
@@ -116,7 +115,7 @@ const summaryRows: [string, string][] = confirmTier && confirmOffer ? [
   ["Refund", "Verified mistaken payments are refunded or credited."],
 ] : [];
 ---
-<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Confirm plan" community={community}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false} focus={true} router={false} analyticsZone="conversion" analyticsSurface="checkout">
   <p class="co-back"><a href={`${COMMUNITY_PATH}/plans`}>← Back to plans</a></p>
   <h1 class="co-title">{title}</h1>

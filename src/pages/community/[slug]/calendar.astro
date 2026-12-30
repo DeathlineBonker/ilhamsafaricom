@@ -14,7 +14,6 @@ import RichBody from "../../../components/community/RichBody.astro";
 import { bodyExcerpt, parsePortableText, renderBodyHtml } from "../../../../plugins/community/src/portable";
 import { eventJsonLd } from "../../../../plugins/community/src/seo";
 import { collectMemberMentions, mentionNameMap } from "../../../../plugins/community/src/member-mentions";
-import { countMembers } from "../../../../plugins/community/src/store";
 import { eventFull, spotsLeft } from "../../../../plugins/community/src/tier-experience";
 import { calendarGridWindow, dateKeyInTimeZone, parseCalendarMonth, validTimeZone } from "../../../lib/format";
 
@@ -45,8 +44,7 @@ const viewHref = (v: string) =>
   `${COMMUNITY_PATH}/calendar?month=${monthKey}${v === "list" ? "&cv=list" : ""}`;
 const todayKey = dateKeyInTimeZone(now);
 
-const [memberCount, eventRange] = await Promise.all([
-  countMembers(community.id),
+const [eventRange] = await Promise.all([
   // Query the displayed month's grid window with NO silent cap
   // (pagination phase 2): every published event overlapping the
   // grid comes back with its exact total, so event 201 in a busy
@@ -143,7 +141,7 @@ const calendarJsonLd = freeEvents.length ? {
 } : null;
 ---
 
-<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Calendar" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Calendar" community={community}
   isMember={isActiveMember} role={user?.role ?? 0} jsonLd={calendarJsonLd} activeTab="calendar">
   <h1 class="sr-only">Calendar</h1>
   <div class="cal-card">
@@ -215,7 +213,7 @@ const calendarJsonLd = freeEvents.length ? {
           <article class="event cm-card">
             <button type="button" class="event__thumb" data-event={e.id} aria-label={e.title}>
               {coverOf(e)
-                ? <img class:list={[{ "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" loading="lazy" decoding="async" />
+                ? <img class:list={[{ "locked-cover": !unlocked[i] }]} src={coverOf(e)} alt="" width="1280" height="720" loading="lazy" decoding="async" />
                 : <span class:list={["event__thumb-fallback", { "locked-cover": !unlocked[i] }]}>{fmtDay(e.starts_at, e.timezone)}</span>}
               {!unlocked[i] && (
                 <span class="locked-chip locked-chip--center locked-chip--sm">
@@ -245,7 +243,7 @@ const calendarJsonLd = freeEvents.length ? {
   <dialog class="event-modal cm-work" id="event-modal" aria-label="Event">
     <form method="dialog"><button class="event-modal__close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></form>
     <div class="event-modal__cover-wrap" data-modal-cover-wrap hidden>
-      <img class="event-modal__cover" data-modal-cover src="" alt="" loading="lazy" decoding="async" />
+      <img class="event-modal__cover" data-modal-cover src="" alt="" width="1280" height="720" loading="lazy" decoding="async" />
       <span class="locked-chip locked-chip--corner" data-modal-gate-chip hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-2px"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> <span data-modal-gate></span></span>
     </div>
     <h2 data-modal-title></h2>

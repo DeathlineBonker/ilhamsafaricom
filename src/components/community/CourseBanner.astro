@@ -26,7 +26,7 @@ const { coverUrl, locked = false, gateLabel, description, descriptionPt,
   <div class="course-banner-wrap">
     {coverUrl && (
       <figure class="course-banner">
-        <img class:list={[{ "locked-cover": locked }]} src={coverUrl} alt=""
+        <img class:list={[{ "locked-cover": locked }]} src={coverUrl} alt="" width="1600" height="900"
           fetchpriority="high" decoding="async" />
         {locked && gateLabel && (
           <span class="locked-chip locked-chip--corner">

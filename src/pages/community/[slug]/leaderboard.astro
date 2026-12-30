@@ -8,7 +8,6 @@ import { avatarUrlFromIdentity } from "../../../../plugins/community/src/rules";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { leaderboard, leaderboardRank, levelDistribution, levelUnlocks, type LeaderboardPeriod } from "../../../../plugins/community/src/gamification";
 import { actionLevelAllowed, levelProgress, parseLevelConfig, pointsToLevel } from "../../../../plugins/community/src/rules";
-import { countMembers } from "../../../../plugins/community/src/store";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
@@ -23,21 +22,22 @@ const me = levelProgress(bundle?.status === "active" ? bundle.points : 0, levelC
 const periodParam = Astro.url.searchParams.get("period");
 const rankPeriod: LeaderboardPeriod =
   periodParam === "7d" || periodParam === "all" ? periodParam : "30d";
-const [memberCount, dist, unlocks, week, month, all, ownRank] = await Promise.all([
-  countMembers(community.id),
-  levelDistribution(),
-  levelUnlocks().catch(() => ({} as Record<number, string[]>)),
-  leaderboard("7d", 10),
-  leaderboard("30d", 10),
-  leaderboard("all", 10),
-  user ? leaderboardRank(rankPeriod, user.id).catch(() => null) : Promise.resolve(null),
-]);
 const boardMin = community.leaderboard_min_level ?? 0;
 // Owner bypass matches the rail gate (Stage 7 slice C): an owner
 // whose numeric role is below staff must not see the rail board
 // and then be level-gated on this page.
+// Fase 6c: gate decided BEFORE the board queries — below-level
+// viewers never pay for rankings they cannot see.
 const boardAllowed = isOwner || bundle?.is_owner === 1
   || actionLevelAllowed(user?.role ?? 0, me.level, boardMin);
+const [dist, unlocks, week, month, all, ownRank] = await Promise.all([
+  levelDistribution(),
+  levelUnlocks().catch(() => ({} as Record<number, string[]>)),
+  boardAllowed ? leaderboard("7d", 10) : Promise.resolve([]),
+  boardAllowed ? leaderboard("30d", 10) : Promise.resolve([]),
+  boardAllowed ? leaderboard("all", 10) : Promise.resolve([]),
+  boardAllowed && user ? leaderboardRank(rankPeriod, user.id).catch(() => null) : Promise.resolve(null),
+]);
 // Action gates also open at their level: name them on the ladder.
 const ladderUnlocks: Record<number, string[]> = { ...unlocks };
 for (const [min, label] of [
@@ -57,7 +57,7 @@ const boards = [
 ];
 ---
 
-<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Leaderboards" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Leaderboards" community={community}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="leaderboard" rail={false}>
   <h1 class="sr-only">Leaderboards</h1>
   <div class="lb-wrap">

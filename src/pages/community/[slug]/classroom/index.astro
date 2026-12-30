@@ -8,7 +8,6 @@ import { continueLearning, listCoursesPage, listCourseTopics } from "../../../..
 import { bloomBand, gateLabel, parseLevelConfig, resolveGate } from "../../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../../plugins/community/src/portable";
 import { itemListJsonLd } from "../../../../../plugins/community/src/seo";
-import { countMembers } from "../../../../../plugins/community/src/store";
 import Avatar from "../../../../components/community/Avatar.astro";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -22,8 +21,7 @@ const courseCursor = Astro.url.searchParams.get("cursor");
 const searchQ = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
 const topicSlug = (Astro.url.searchParams.get("topic") ?? "").trim().slice(0, 80);
 const filtered = !!(searchQ || topicSlug);
-const [memberCount, coursePage, topics, continueCourses] = await Promise.all([
-  countMembers(community.id),
+const [coursePage, topics, continueCourses] = await Promise.all([
   listCoursesPage(user?.id ?? null, {
     cursor: courseCursor, limit: 24,
     topicSlugs: topicSlug ? [topicSlug] : [], search: searchQ,
@@ -60,7 +58,7 @@ const jsonLd = courses.length ? itemListJsonLd({
 }) : null;
 ---
 
-<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Classroom" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Classroom" community={community}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false}
   description={community.tagline || `Courses in ${community.name}: browse the catalog, open a course outline, and preview free lessons before joining.`}
   jsonLd={jsonLd}>
@@ -102,7 +100,7 @@ const jsonLd = courses.length ? itemListJsonLd({
         <a class="cover" href={`${COMMUNITY_PATH}/classroom/${course.id}`}
           aria-label={unlocked[i] ? course.title : `${course.title} — ${gateLabel(gates[i].gate)}${course.has_preview ? ", free preview inside" : ""}`}>
           {course.cover_url
-            ? <img src={course.cover_url} alt={`${course.title} cover`} loading="lazy" decoding="async" class:list={[{ "locked-cover": !unlocked[i] }]} />
+            ? <img src={course.cover_url} alt={`${course.title} cover`} width="1280" height="720" loading="lazy" decoding="async" class:list={[{ "locked-cover": !unlocked[i] }]} />
             : <span class:list={["cover__blank", { "locked-cover": !unlocked[i] }]} />}
           {!unlocked[i] && (
             <span class="locked-chip locked-chip--center">

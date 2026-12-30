@@ -114,6 +114,10 @@ export default defineConfig({
 		"/community/[slug]/about": { maxAge: 30, swr: 60, tags: ["community", "community-about"] },
 		"/community/[slug]/search": { maxAge: 30, swr: 60, tags: ["community", "community-search"] },
 		"/community/[slug]/classroom": { maxAge: 30, swr: 60, tags: ["community", "community-classroom"] },
+		// Fase 6f: course detail anon = same pattern as tabs; auth-cookie
+		// renders stay private/no-store (seo.cacheHeadersFor), gate reads
+		// happen inside the anon render itself, never shared to members.
+		"/community/[slug]/classroom/[course]": { maxAge: 30, swr: 60, tags: ["community", "community-classroom"] },
 		"/community/[slug]/calendar": { maxAge: 30, swr: 60, tags: ["community", "community-calendar"] },
 		"/community/[slug]/members": { maxAge: 30, swr: 60, tags: ["community", "community-members"] },
 		"/community/[slug]/quests": { maxAge: 30, swr: 60, tags: ["community", "community-quests"] },

@@ -103,3 +103,37 @@ describe("perf contract A-D", () => {
     expect(layout).toContain("/api/community/shell?part=settings");
   });
 });
+
+describe("Fase 6 community cepat terukur", () => {
+  // Reason: dead memberCount queries and unbounded idle-warm were
+  // measured render cost with zero rendered output (contract
+  // community-10x-cepat Fase 6); these locks keep them dead.
+  test("6a: dead memberCount gone from the eight surfaces", () => {
+    for (const p of ["index", "calendar", "quests", "leaderboard", "checkout", "profile"]) {
+      const page = read(`../../../src/pages/community/[slug]/${p}.astro`);
+      expect(page).not.toContain("countMembers");
+      expect(page).not.toContain("memberCount=");
+    }
+    for (const p of ["classroom/index", "classroom/[course]"]) {
+      const page = read(`../../../src/pages/community/[slug]/${p}.astro`);
+      expect(page).not.toContain("countMembers");
+      expect(page).not.toContain("memberCount=");
+    }
+  });
+  test("6b/6c: gateOfferTruth one wave, skipped focus/non-member; pending cached", () => {
+    expect(layout).toContain("isMember && !focus");
+    expect(layout).toContain('sharedCached("pending-counts"');
+    const board = read("../../../src/pages/community/[slug]/leaderboard.astro");
+    expect(board.indexOf("const boardAllowed")).toBeLessThan(board.indexOf('leaderboard("7d"'));
+    expect(board).toContain("boardAllowed ? leaderboard");
+  });
+  test("6d: idle-warm bounded 3 tabs + 3 posts", () => {
+    const tabNav = read("../src/tab-nav.ts");
+    expect(tabNav).toContain("if (warmed >= 3) return;");
+    expect(layout).toContain("let budget = 3;");
+  });
+  test("6f: course detail anon route rule present", () => {
+    const config = read("../../../astro.config.mjs");
+    expect(config).toContain('"/community/[slug]/classroom/[course]"');
+  });
+});
