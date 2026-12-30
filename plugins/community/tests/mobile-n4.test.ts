@@ -99,10 +99,10 @@ describe("N4 classroom sisa", () => {
     expect(lesson["flex-direction"]).toBe("column");
   });
 
-  test("mark-as-done repeated above prev/next, one synced state", () => {
-    expect(course.match(/data-lesson=\{current\.id\}/g)?.length).toBe(2);
+  test("mark-as-done once, below the lesson only (Henry 2026-12-30: hapus Done atas)", () => {
+    expect(course.match(/data-lesson=\{current\.id\}/g)?.length).toBe(1);
     expect(course.match(/class="done-row"/g)?.length).toBeGreaterThanOrEqual(1);
-    // Both copies sync through one siblings loop.
+    // The one button syncs through the siblings loop.
     expect(course.match(/siblings\.forEach/g)?.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -112,13 +112,16 @@ describe("N4 classroom sisa", () => {
     expect(gates).toEqual(["next", "prev"]);
   });
 
-  test("lesson video is registry markup, no eager iframe, gate first (R4)", () => {
+  test("lesson video is registry markup, eager header only, gate first (R4)", () => {
     expect(course).not.toContain("lesson-video");
     expect(course).not.toContain("videoEmbedUrl");
     // Denied readers never receive the embed URL: the gate check
     // exists exactly as a branch condition, counted not string-locked.
     expect(course.match(/if \(!currentGate\.allowed\b/g)?.length)
       .toBeGreaterThanOrEqual(1);
+    // Eager hanya video header lesson (embed + upload); body
+    // media tetap lazy lewat default registry.
+    expect(course.match(/\{ eager: true \}/g)?.length).toBe(2);
   });
 
   test("dead CSS + dead previewText removed, fade anchored", () => {

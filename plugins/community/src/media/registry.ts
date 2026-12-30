@@ -324,7 +324,7 @@ const fmtSize = (n?: number) => !n ? "" :
   n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n/1024)} KB` : `${(n/1048576).toFixed(1)} MB`;
 
 /** One markup for every surface; viewer reads data-media-* only. */
-export function renderMediaHtml(raw: unknown, opts: { group?: string; surface?: EmbedSurface } = {}): string {
+export function renderMediaHtml(raw: unknown, opts: { group?: string; surface?: EmbedSurface; eager?: boolean } = {}): string {
   const b = legacyToMedia(raw); if (!b) return "";
   const g = opts.group ? ` data-media-group="${escapeHtml(opts.group)}"` : "";
   switch (b.kind) {
@@ -340,7 +340,8 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string; surface?: 
       const vertical = b.height && b.width && b.height > b.width;
       const figure = (inner: string) =>
         `<figure class="media media--embed${contract.category === "presentation" ? " media--presentation" : ""}${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>${inner}${caption(b)}</figure>`;
-      // Embed murni: figure + lazy iframe + caption only. The
+      // Embed murni: figure + iframe + caption only (lazy by
+      // default; eager only for the lesson header video). The
       // provider owns facade, watermark, fullscreen and loading;
       // SDQ adds no layer over any player. In the editor the
       // preview stays static: a live player iframe inside the
@@ -351,12 +352,12 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string; surface?: 
           `<a class="media__embed-static" href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer">` +
           `<span class="media__embed-static-label">${escapeHtml(contract.label)}</span></a>`);
       return figure(
-        `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="${contract.category === "presentation" ? "Presentation" : "Video"}" loading="lazy" allow="${contract.allow}"${contract.sandbox ? ` sandbox="${contract.sandbox}"` : ""} allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`);
+        `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="${contract.category === "presentation" ? "Presentation" : "Video"}" loading="${opts.eager ? "eager" : "lazy"}"${opts.eager ? ' fetchpriority="high"' : ""} allow="${contract.allow}"${contract.sandbox ? ` sandbox="${contract.sandbox}"` : ""} allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`);
     }
     case "video": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
       return `<figure class="media media--video" data-media-kind="video"${ratio(b)}>` +
-        `<video class="media__video" data-media-video src="${escapeHtml(b.src.trim())}"${b.poster && isSafeMediaSrc(b.poster) ? ` poster="${escapeHtml(b.poster)}"` : ""}${dims(b)} controls playsinline preload="metadata"></video>${caption(b)}</figure>`;
+        `<video class="media__video" data-media-video src="${escapeHtml(b.src.trim())}"${b.poster && isSafeMediaSrc(b.poster) ? ` poster="${escapeHtml(b.poster)}"` : ""}${dims(b)} controls playsinline preload="${opts.eager ? "auto" : "metadata"}"></video>${caption(b)}</figure>`;
     }
     case "audio": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";

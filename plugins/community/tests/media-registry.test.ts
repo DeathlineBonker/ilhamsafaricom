@@ -134,8 +134,16 @@ describe("allplay provider (alternative-DRM embed)", () => {
     expect(html).toContain(`src="https://allplay.nulis.in/v/${ID}"`);
     expect(html).not.toContain("autoplay=1");
     expect(html).toContain('loading="lazy"');
-    expect(html).toContain("fullscreen");
+    expect(html).not.toContain("fetchpriority");
+    expect(html).toContain("allowfullscreen");
     expect(html).toContain('referrerpolicy="strict-origin-when-cross-origin"');
+    // Eager hanya dari opsi eksplisit (video header lesson):
+    // loading eager + fetchpriority high, allowfullscreen sama.
+    const eager = renderMediaHtml(block, { eager: true });
+    expect(eager).toContain('loading="eager"');
+    expect(eager).toContain('fetchpriority="high"');
+    expect(eager).toContain("allowfullscreen");
+    expect(eager).not.toContain('loading="lazy"');
     expect(embedSrc(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
     expect(embedSrc(block as never, false)).toBe(`https://allplay.nulis.in/v/${ID}`);
     expect(embedSrc(block as never, true)).toBe(`https://allplay.nulis.in/v/${ID}?autoplay=1`);

@@ -73,9 +73,9 @@ const lessonVideoHtml = (() => {
   const ref = recognizeVideoEmbed(src);
   if (ref) return renderMediaHtml({ _type: "media", _key: "", kind: "embed",
     provider: ref.provider, providerId: ref.providerId,
-    ...(ref.vertical ? { width: 9, height: 16 } : {}) });
+    ...(ref.vertical ? { width: 9, height: 16 } : {}) }, { eager: true });
   if (MEDIA_PATH_RE.test(src) && kindFromSrc(src) === "video")
-    return renderMediaHtml({ _type: "media", _key: "", kind: "video", src });
+    return renderMediaHtml({ _type: "media", _key: "", kind: "video", src }, { eager: true });
   return "";
 })();
 const lessonBody = current ? await getLessonBody(current.id) : null;
@@ -302,8 +302,6 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
           <>
             <div class="lesson__head">
               <h3>{current.title}</h3>
-              {currentGate.allowed && <button type="button" class:list={["done", { on: !!current.done }]} data-lesson={current.id}
-                title={current.done ? "Completed" : "Done"} aria-pressed={!!current.done}><span class="done__check" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span data-done-label>{current.done ? "Completed" : "Done"}</span></button>}
             </div>
             {lessonVideoHtml && <div class="body rich-body" set:html={lessonVideoHtml} />}
             {currentGate.allowed ? (
