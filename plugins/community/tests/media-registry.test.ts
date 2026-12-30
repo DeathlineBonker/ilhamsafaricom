@@ -120,6 +120,8 @@ describe("allplay provider (alternative-DRM embed)", () => {
     expect(html).toContain('data-media-provider="allplay"');
     expect(html).toContain("data-media-facade"); expect(html).not.toContain("<iframe");
     expect(embedSrc(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
+    expect(embedSrc(block as never, false)).toBe(`https://allplay.nulis.in/v/${ID}`);
+    expect(embedSrc(block as never, true)).toBe(`https://allplay.nulis.in/v/${ID}?autoplay=1`);
     expect(embedPageUrl(block as never)).toBe(`https://allplay.nulis.in/v/${ID}`);
     expect(mediaPlain(block as never)).toContain("allplay.nulis.in/v/");
   });
