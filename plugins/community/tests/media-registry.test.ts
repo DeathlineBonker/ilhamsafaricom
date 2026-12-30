@@ -1,6 +1,13 @@
 // @ts-ignore - bun:test types are supplied by Bun.
 import { describe, expect, test } from "bun:test";
-import { recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview, mediaPlain, renderMediaEmailHtml, embedSrc, embedPageUrl } from "../src/media/registry";
+import { readFileSync } from "node:fs";
+import {
+  recognizeEmbed, recognizeVideoEmbed, renderMediaHtml, mediaPreview,
+  mediaPlain, renderMediaEmailHtml, embedSrc, embedPageUrl,
+  EMBED_PROVIDER_CONTRACTS, EMBED_PROVIDER_IDS, providerAllowedOn,
+  providersForSurface,
+} from "../src/media/registry";
+import { parseAboutMedia, aboutMediaItemSchema } from "../src/rules";
 import { validatePortableText, renderPortableHtml, legacyTextToPortable } from "../src/portable";
 import { setWatermarkVisible, watermarkStartsVisible } from "../src/media/viewer";
 
@@ -152,5 +159,91 @@ describe("watermark nama sesudah play saja (Fase 1C)", () => {
     // Stage tanpa watermark tidak melempar.
     setWatermarkVisible({ querySelector: () => null }, true);
     setWatermarkVisible(null, false);
+  });
+});
+
+describe("provider contract satu tabel (Tahap 3)", () => {
+  const ID = "280afa44e0f2";
+  test("setiap provider menyatakan facade/watermark/fullscreen/loading/stop/thumbnail/surfaces", () => {
+    for (const provider of EMBED_PROVIDER_IDS) {
+      const c = EMBED_PROVIDER_CONTRACTS[provider];
+      for (const key of ["facade", "watermark", "fullscreen", "loading",
+        "stop", "thumbnail"] as const)
+        expect(typeof c[key]).toBe("string");
+      expect(c.surfaces.length).toBeGreaterThan(0);
+      expect(c.label.length).toBeGreaterThan(0);
+    }
+    // Host tipis Allplay: semua milik provider, stop reload iframe.
+    expect(EMBED_PROVIDER_CONTRACTS.allplay).toMatchObject({
+      facade: "provider", watermark: "provider",
+      fullscreen: "provider", loading: "provider",
+      stop: "reload-iframe", thumbnail: "provider",
+    });
+    expect(providersForSurface("about")).toContain("allplay");
+    expect(providersForSurface("about")).not.toContain("slides");
+    expect(providersForSurface("lesson-header")).toContain("allplay");
+    expect(providerAllowedOn("evil", "body")).toBe(false);
+  });
+  test("body embed Allplay lolos portable; provider asing ditolak", () => {
+    const v = validatePortableText([
+      { _type: "media", _key: "a", kind: "embed",
+        provider: "allplay", providerId: ID, caption: "cap" },
+    ], "lesson");
+    expect(v.ok).toBe(true);
+    const bad = validatePortableText([
+      { _type: "media", _key: "x", kind: "embed",
+        provider: "evil", providerId: ID },
+    ], "lesson");
+    expect(bad.ok).toBe(false);
+    // Render body: figure+iframe lazy+caption, nol facade SDQ.
+    const html = renderMediaHtml({ _type: "media", _key: "a", kind: "embed",
+      provider: "allplay", providerId: ID, caption: "cap" });
+    expect(html).toContain("<figcaption");
+    expect(html).not.toContain("data-media-facade");
+    expect(html).not.toContain("media__stage");
+    expect(html).not.toContain("media__watermark");
+    expect(html).not.toContain("media__fs");
+  });
+  test("About Allplay lolos rules; presentasi tetap ditolak", () => {
+    expect(parseAboutMedia([
+      { kind: "embed", provider: "allplay", providerId: ID },
+      { kind: "embed", provider: "slides", providerId: ID },
+    ])).toEqual([{ kind: "embed", provider: "allplay", providerId: ID }]);
+    expect(aboutMediaItemSchema.safeParse(
+      { kind: "embed", provider: "allplay", providerId: ID }).success).toBe(true);
+    expect(aboutMediaItemSchema.safeParse(
+      { kind: "embed", provider: "canva", providerId: ID }).success).toBe(false);
+  });
+  test("editor preview statis, facade tanpa thumbnail berlabel bukan blank hitam", () => {
+    const editor = renderMediaHtml({ _type: "media", _key: "a", kind: "embed",
+      provider: "allplay", providerId: ID }, { surface: "editor" });
+    expect(editor).not.toContain("<iframe");
+    expect(editor).toContain("media__embed-static");
+    expect(editor).toContain("Allplay");
+    const vimeo = renderMediaHtml({ _type: "media", _key: "v", kind: "embed",
+      provider: "vimeo", providerId: "123456789" });
+    expect(vimeo).toContain("media__facade-label");
+    expect(vimeo).toContain("Vimeo");
+    expect(vimeo).not.toContain("facade-blank");
+  });
+  test("grep gate: nol special-case allplay / whitelist salinan di surface", () => {
+    const read = (f: string) =>
+      readFileSync(new URL(`../../../${f}`, import.meta.url), "utf8");
+    for (const f of [
+      "plugins/community/src/media/viewer.ts",
+      "plugins/community/src/portable.ts",
+      "plugins/community/src/rules.ts",
+      "plugins/community/src/wysiwyg.ts",
+      "plugins/community/src/mcp/tools.ts",
+      "src/styles/media.css",
+    ]) {
+      const text = read(f);
+      expect(text).not.toContain('=== "allplay"');
+      expect(text).not.toContain("STOP_KNOWN_PROVIDERS");
+      expect(text).not.toContain("facade-blank");
+      expect(text).not.toContain('"youtube","vimeo"');
+      expect(text).not.toContain('"youtube", "vimeo"');
+      expect(text).not.toContain("youtube|vimeo|loom");
+    }
   });
 });

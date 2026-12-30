@@ -18,81 +18,226 @@ export function kindFromSrc(src: string): MediaKind | null {
   return EXT_KIND[ext] ?? null;
 }
 export interface EmbedRef { provider: EmbedProvider; providerId: string; vertical?: boolean }
+
+/** ── Provider contract (Tahap 3 rombak player, 2026-12-30) ──────
+ * ONE table states, per embed provider, who owns every player
+ * concern. Every surface (body render, viewer stage/stop, portable
+ * validation, About rules, MCP copy, editor insert/preview) reads
+ * this table — no surface keeps its own provider whitelist and no
+ * code special-cases a provider by name outside this table.
+ *
+ *  facade     host     = SDQ renders the click-to-play facade and
+ *                        swaps in the iframe on click;
+ *             provider = the player inside the iframe owns its
+ *                        facade, SDQ renders figure+iframe only;
+ *             none     = direct iframe, no facade at all.
+ *  watermark  host     = SDQ viewer-name stage over the player;
+ *             provider = the player's own watermark;
+ *             none     = no watermark layer.
+ *  fullscreen host     = SDQ stage button (iframe gets no
+ *                        fullscreen permission, so the watermark
+ *                        cannot be left behind);
+ *             provider = the player's own fullscreen control
+ *                        (iframe allow includes fullscreen);
+ *             none     = no fullscreen affordance.
+ *  loading    host     = nothing loads until the facade click;
+ *             provider = lazy iframe, the player owns its
+ *                        loading state (no SDQ spinner).
+ *  stop       restore-facade  = unload iframe, host facade returns;
+ *             reload-iframe   = always reload the iframe to its
+ *                        non-autoplay src (the provider facade
+ *                        returns; sound dies even when playback
+ *                        started inside the iframe);
+ *             unload-in-place = park src, reload when visible.
+ *  thumbnail  host     = SDQ can build a thumbnail URL itself;
+ *             provider = thumbnail lives inside the player;
+ *             poster   = only an author-supplied poster.
+ *  surfaces   where the provider may appear: body (rich text),
+ *             lesson-header (classroom header video), about
+ *             (About gallery), editor (insert door), email.
+ *
+ * Adding a provider = one row here (recognize/pageUrl/src included);
+ * every whitelist, label list and stop/stage decision follows. */
+export type EmbedCategory = "video" | "presentation";
+export type EmbedSurface = "body" | "lesson-header" | "about" | "editor" | "email";
+export interface EmbedProviderContract {
+  label: string;
+  category: EmbedCategory;
+  facade: "host" | "provider" | "none";
+  watermark: "host" | "provider" | "none";
+  fullscreen: "host" | "provider" | "none";
+  loading: "host" | "provider";
+  stop: "restore-facade" | "reload-iframe" | "unload-in-place";
+  thumbnail: "host" | "provider" | "poster";
+  surfaces: readonly EmbedSurface[];
+  /** iframe `allow` attribute when the iframe is rendered. */
+  allow: string;
+  sandbox?: string;
+  recognize: (u: URL, host: string) => { providerId: string; vertical?: boolean } | null;
+  pageUrl: (providerId: string) => string;
+  src: (providerId: string, autoplay: boolean) => string;
+  thumbnailUrl?: (providerId: string, variant?: "facade" | "preview") => string;
+}
+const VIDEO_SURFACES: readonly EmbedSurface[] =
+  ["body", "lesson-header", "about", "editor", "email"];
+const HOST_VIDEO = {
+  category: "video", facade: "host", watermark: "host",
+  fullscreen: "host", loading: "host", stop: "restore-facade",
+  surfaces: VIDEO_SURFACES,
+  allow: "accelerometer; autoplay; encrypted-media",
+} as const;
+export const EMBED_PROVIDER_CONTRACTS: Record<EmbedProvider, EmbedProviderContract> = {
+  youtube: {
+    ...HOST_VIDEO, label: "YouTube", thumbnail: "host",
+    recognize: (u, host) => {
+      if (host === "youtu.be") {
+        const id = u.pathname.split("/")[1] ?? "";
+        return /^[\w-]{11}$/.test(id) ? { providerId: id } : null;
+      }
+      if (host !== "youtube.com" && host !== "youtube-nocookie.com") return null;
+      if (u.pathname === "/watch") {
+        const id = u.searchParams.get("v") ?? "";
+        return /^[\w-]{11}$/.test(id) ? { providerId: id } : null;
+      }
+      const m = u.pathname.match(/^\/(shorts|live|embed|v)\/([^/?#]+)/);
+      return m && /^[\w-]{11}$/.test(m[2])
+        ? { providerId: m[2], vertical: m[1] === "shorts" } : null;
+    },
+    pageUrl: (id) => `https://www.youtube.com/watch?v=${id}`,
+    src: (id, autoplay) =>
+      `https://www.youtube-nocookie.com/embed/${id}?rel=0${autoplay ? "&autoplay=1" : ""}`,
+    thumbnailUrl: (id, variant) =>
+      `https://i.ytimg.com/vi/${id}/${variant === "preview" ? "mqdefault" : "hqdefault"}.jpg`,
+  },
+  vimeo: {
+    ...HOST_VIDEO, label: "Vimeo", thumbnail: "poster",
+    recognize: (u, host) => {
+      if (host !== "vimeo.com" && host !== "player.vimeo.com") return null;
+      const id = u.pathname.match(/\/(?:video\/)?(\d{5,})/)?.[1] ?? "";
+      return id ? { providerId: id } : null;
+    },
+    pageUrl: (id) => `https://vimeo.com/${id}`,
+    src: (id, autoplay) =>
+      `https://player.vimeo.com/video/${id}?dnt=1${autoplay ? "&autoplay=1" : ""}`,
+  },
+  loom: {
+    ...HOST_VIDEO, label: "Loom", thumbnail: "poster",
+    recognize: (u, host) => {
+      if (host !== "loom.com") return null;
+      const id = u.pathname.match(/\/(?:share|embed)\/([A-Za-z0-9]{16,})/)?.[1] ?? "";
+      return id ? { providerId: id } : null;
+    },
+    pageUrl: (id) => `https://www.loom.com/share/${id}`,
+    src: (id, autoplay) =>
+      `https://www.loom.com/embed/${id}${autoplay ? "?autoplay=1" : ""}`,
+  },
+  // Allplay is a whole player of our own (alternative DRM): the
+  // SDQ host stays thin — figure + lazy iframe + caption + gate.
+  // Facade, watermark, fullscreen, loading and thumbnail are the
+  // player's; the domain allowlist/password/quota run inside it.
+  allplay: {
+    label: "Allplay", category: "video", facade: "provider",
+    watermark: "provider", fullscreen: "provider", loading: "provider",
+    stop: "reload-iframe", thumbnail: "provider", surfaces: VIDEO_SURFACES,
+    allow: "accelerometer; autoplay; encrypted-media; fullscreen",
+    recognize: (u, host) => {
+      if (host !== "allplay.nulis.in") return null;
+      const id = u.pathname.match(/^\/v\/([A-Za-z0-9_-]{5,64})$/)?.[1] ?? "";
+      return id ? { providerId: id } : null;
+    },
+    pageUrl: (id) => `https://allplay.nulis.in/v/${id}`,
+    src: (id, autoplay) =>
+      `https://allplay.nulis.in/v/${id}${autoplay ? "?autoplay=1" : ""}`,
+  },
+  // Presentation embeds: direct lazy iframe, never the video
+  // facade, never a lesson header video or About slide.
+  slides: {
+    label: "Google Slides", category: "presentation", facade: "none",
+    watermark: "none", fullscreen: "provider", loading: "provider",
+    stop: "unload-in-place", thumbnail: "poster",
+    surfaces: ["body", "editor", "email"],
+    allow: "accelerometer; autoplay; encrypted-media; fullscreen",
+    sandbox: "allow-scripts allow-same-origin allow-popups",
+    recognize: (u, host) => {
+      if (host !== "docs.google.com") return null;
+      const id = u.pathname.match(/^\/presentation\/d\/([\w-]{20,64})(?:\/|$)/)?.[1] ?? "";
+      return id ? { providerId: id } : null;
+    },
+    pageUrl: (id) => `https://docs.google.com/presentation/d/${id}/edit`,
+    src: (id) =>
+      `https://docs.google.com/presentation/d/${id}/embed?start=false&loop=false&delayms=3000`,
+  },
+  canva: {
+    label: "Canva", category: "presentation", facade: "none",
+    watermark: "none", fullscreen: "provider", loading: "provider",
+    stop: "unload-in-place", thumbnail: "poster",
+    surfaces: ["body", "editor", "email"],
+    allow: "accelerometer; autoplay; encrypted-media; fullscreen",
+    sandbox: "allow-scripts allow-same-origin allow-popups",
+    recognize: (u, host) => {
+      if (host !== "canva.com") return null;
+      const id = u.pathname.match(/^\/design\/([A-Za-z0-9_-]{8,32})(?:\/|$)/)?.[1] ?? "";
+      return id ? { providerId: id } : null;
+    },
+    pageUrl: (id) => `https://www.canva.com/design/${id}/view`,
+    src: (id) => `https://www.canva.com/design/${id}/view?embed`,
+  },
+};
+export const EMBED_PROVIDER_IDS = Object.keys(
+  EMBED_PROVIDER_CONTRACTS) as EmbedProvider[];
+export const isEmbedProvider = (v: unknown): v is EmbedProvider =>
+  typeof v === "string" && v in EMBED_PROVIDER_CONTRACTS;
+export const providerContract = (provider: EmbedProvider): EmbedProviderContract =>
+  EMBED_PROVIDER_CONTRACTS[provider];
+/** The one whitelist door: providers allowed on a surface. */
+export const providersForSurface = (surface: EmbedSurface): EmbedProvider[] =>
+  EMBED_PROVIDER_IDS.filter((p) => EMBED_PROVIDER_CONTRACTS[p].surfaces.includes(surface));
+export const providerAllowedOn = (provider: unknown, surface: EmbedSurface): boolean =>
+  isEmbedProvider(provider)
+  && EMBED_PROVIDER_CONTRACTS[provider].surfaces.includes(surface);
+/** Human label list for copy (editor hint, MCP description, errors),
+ *  always derived from the table so a new provider updates every
+ *  surface's words in the same change. */
+export const providerLabels = (
+  surface: EmbedSurface, joiner: ", " | "|" = ", ",
+): string => providersForSurface(surface)
+  .map((p) => EMBED_PROVIDER_CONTRACTS[p].label).join(joiner);
+
 export function recognizeEmbed(url: string): EmbedRef | null {
   let u: URL; try { u = new URL(url); } catch { return null; }
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
   const host = u.hostname.replace(/^www\.|^m\./, "");
-  if (host === "youtu.be") {
-    const id = u.pathname.split("/")[1] ?? "";
-    return /^[\w-]{11}$/.test(id) ? { provider:"youtube", providerId:id } : null;
-  }
-  if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (u.pathname === "/watch") { const id = u.searchParams.get("v") ?? "";
-      return /^[\w-]{11}$/.test(id) ? { provider:"youtube", providerId:id } : null; }
-    const m = u.pathname.match(/^\/(shorts|live|embed|v)\/([^/?#]+)/);
-    return m && /^[\w-]{11}$/.test(m[2])
-      ? { provider:"youtube", providerId:m[2], vertical: m[1]==="shorts" } : null;
-  }
-  if (host === "vimeo.com" || host === "player.vimeo.com") {
-    const id = u.pathname.match(/\/(?:video\/)?(\d{5,})/)?.[1] ?? "";
-    return id ? { provider:"vimeo", providerId:id } : null;
-  }
-  // Allplay (alternative-DRM player): embed URL only; the player
-  // itself enforces the owner's domain allowlist server-side.
-  if (host === "allplay.nulis.in") {
-    const id = u.pathname.match(/^\/v\/([A-Za-z0-9_-]{5,64})$/)?.[1] ?? "";
-    return id ? { provider:"allplay", providerId:id } : null;
-  }
-  if (host === "loom.com") {
-    const id = u.pathname.match(/\/(?:share|embed)\/([A-Za-z0-9]{16,})/)?.[1] ?? "";
-    return id ? { provider:"loom", providerId:id } : null;
-  }
-  // Presentation embeds (phase E): same embed kind, direct iframe
-  // render — never the video facade, never a lesson header video.
-  if (host === "docs.google.com") {
-    const id = u.pathname.match(/^\/presentation\/d\/([\w-]{20,64})(?:\/|$)/)?.[1] ?? "";
-    return id ? { provider:"slides", providerId:id } : null;
-  }
-  if (host === "canva.com") {
-    const id = u.pathname.match(/^\/design\/([A-Za-z0-9_-]{8,32})(?:\/|$)/)?.[1] ?? "";
-    return id ? { provider:"canva", providerId:id } : null;
+  for (const provider of EMBED_PROVIDER_IDS) {
+    const ref = EMBED_PROVIDER_CONTRACTS[provider].recognize(u, host);
+    if (ref) return { provider, ...ref };
   }
   return null;
 }
-/** Video vs presentation: the ONE category split every caller that
- *  means "video" (lesson header, MCP guard, slash Video) must use,
- *  so a Slides/Canva link can never pass as a header video. */
-export type EmbedCategory = "video" | "presentation";
+/** Video vs presentation: read from the contract table, so a
+ *  Slides/Canva link can never pass as a header video. */
 export const embedCategory = (provider: EmbedProvider): EmbedCategory =>
-  provider === "slides" || provider === "canva" ? "presentation" : "video";
+  EMBED_PROVIDER_CONTRACTS[provider].category;
 export function recognizeVideoEmbed(url: string): EmbedRef | null {
   const ref = recognizeEmbed(url);
-  return ref && embedCategory(ref.provider) === "video" ? ref : null;
+  return ref && providerAllowedOn(ref.provider, "lesson-header") ? ref : null;
 }
 export const youtubeIdFromUrl = (url: string): string | null => {
   const r = recognizeEmbed(url); return r?.provider === "youtube" ? r.providerId : null;
 };
 export function embedPageUrl(b: MediaBlock): string {
-  if (b.provider === "vimeo") return `https://vimeo.com/${b.providerId}`;
-  if (b.provider === "loom") return `https://www.loom.com/share/${b.providerId}`;
-  if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/edit`;
-  if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view`;
-  if (b.provider === "allplay") return `https://allplay.nulis.in/v/${b.providerId}`;
-  return `https://www.youtube.com/watch?v=${b.providerId}`;
+  return b.provider && b.providerId
+    ? EMBED_PROVIDER_CONTRACTS[b.provider].pageUrl(b.providerId) : "";
 }
 export function embedSrc(b: MediaBlock, autoplay = false): string {
-  const ap = autoplay ? "&autoplay=1" : "";
-  if (b.provider === "vimeo") return `https://player.vimeo.com/video/${b.providerId}?dnt=1${autoplay?"&autoplay=1":""}`;
-  if (b.provider === "loom") return `https://www.loom.com/embed/${b.providerId}${autoplay?"?autoplay=1":""}`;
-  if (b.provider === "slides") return `https://docs.google.com/presentation/d/${b.providerId}/embed?start=false&loop=false&delayms=3000`;
-  if (b.provider === "canva") return `https://www.canva.com/design/${b.providerId}/view?embed`;
-  if (b.provider === "allplay") return `https://allplay.nulis.in/v/${b.providerId}${autoplay?"?autoplay=1":""}`;
-  return `https://www.youtube-nocookie.com/embed/${b.providerId}?rel=0${ap}`;
+  return b.provider && b.providerId
+    ? EMBED_PROVIDER_CONTRACTS[b.provider].src(b.providerId, autoplay) : "";
 }
-export function embedThumbnail(b: MediaBlock): string | null {
+export function embedThumbnail(
+  b: MediaBlock, variant: "facade" | "preview" = "facade",
+): string | null {
   if (b.poster) return b.poster;
-  if (b.provider === "youtube") return `https://i.ytimg.com/vi/${b.providerId}/hqdefault.jpg`;
-  return null;
+  if (!b.provider || !b.providerId) return null;
+  return EMBED_PROVIDER_CONTRACTS[b.provider].thumbnailUrl?.(b.providerId, variant) ?? null;
 }
 export function isSafeMediaSrc(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
@@ -113,7 +258,7 @@ const fmtSize = (n?: number) => !n ? "" :
   n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n/1024)} KB` : `${(n/1048576).toFixed(1)} MB`;
 
 /** One markup for every surface; viewer reads data-media-* only. */
-export function renderMediaHtml(raw: unknown, opts: { group?: string } = {}): string {
+export function renderMediaHtml(raw: unknown, opts: { group?: string; surface?: EmbedSurface } = {}): string {
   const b = legacyToMedia(raw); if (!b) return "";
   const g = opts.group ? ` data-media-group="${escapeHtml(opts.group)}"` : "";
   switch (b.kind) {
@@ -123,30 +268,34 @@ export function renderMediaHtml(raw: unknown, opts: { group?: string } = {}): st
         `<img class="media__img" data-media-open src="${escapeHtml(b.src.trim())}" alt="${escapeHtml(b.alt ?? "")}"${dims(b)} loading="lazy" />${caption(b)}</figure>`;
     }
     case "embed": {
-      if (!b.provider || !b.providerId || !/^[\w-]{5,64}$/.test(b.providerId)) return "";
-      if (embedCategory(b.provider) === "presentation") {
-        // Direct lazy iframe, sandboxed; no facade (viewer only
-        // swaps video facades) and no autoplay machinery.
-        return `<figure class="media media--embed media--presentation" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}">` +
-          `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="Presentation" loading="lazy" sandbox="allow-scripts allow-same-origin allow-popups" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>${caption(b)}</figure>`;
-      }
-      if (b.provider === "allplay") {
-        // Satu facade milik Allplay (contract refactor facade
-        // 2026-12-30): iframe langsung lazy tanpa autoplay,
-        // preseden presentasi di atas. Klik pertama terjadi di
-        // dalam iframe Allplay (gestur asli, autoplay bersuara
-        // sah); facade hitam + spinner SDQ tidak ada lagi.
-        // Allowlist/password/quota tetap jalan saat klik.
-        const vertical = b.height && b.width && b.height > b.width;
-        return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="allplay" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>` +
-          `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="Video" loading="lazy" allow="accelerometer; autoplay; encrypted-media; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>${caption(b)}</figure>`;
+      if (!isEmbedProvider(b.provider) || !b.providerId
+        || !/^[\w-]{5,64}$/.test(b.providerId)) return "";
+      const contract = providerContract(b.provider);
+      const vertical = b.height && b.width && b.height > b.width;
+      const figure = (inner: string) =>
+        `<figure class="media media--embed${contract.category === "presentation" ? " media--presentation" : ""}${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>${inner}${caption(b)}</figure>`;
+      if (contract.facade !== "host") {
+        // Thin host (provider contract): the player/presentation
+        // owns facade, watermark, fullscreen and loading, so SDQ
+        // renders figure + lazy iframe + caption only — no SDQ
+        // facade, stage, watermark, fullscreen button or spinner.
+        // In the editor the preview stays static: a live player
+        // iframe inside the editing surface would play, steal
+        // clicks and run the provider's gate while authoring.
+        if (opts.surface === "editor")
+          return figure(
+            `<a class="media__embed-static" href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer">` +
+            `<span class="media__embed-static-label">${escapeHtml(contract.label)}</span></a>`);
+        return figure(
+          `<iframe class="media__frame" src="${escapeHtml(embedSrc(b))}" title="${contract.category === "presentation" ? "Presentation" : "Video"}" loading="lazy" allow="${contract.allow}"${contract.sandbox ? ` sandbox="${contract.sandbox}"` : ""} allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`);
       }
       const thumb = embedThumbnail(b);
-      const vertical = b.height && b.width && b.height > b.width;
-      return `<figure class="media media--embed${vertical ? " media--vertical" : ""}" data-media-kind="embed" data-media-provider="${b.provider}" data-media-provider-id="${escapeHtml(b.providerId)}"${ratio(b)}>` +
+      return figure(
         `<a class="media__facade" data-media-facade href="${escapeHtml(embedPageUrl(b))}" target="_blank" rel="noopener noreferrer" aria-label="Play video">` +
-        (thumb ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />` : `<span class="media__facade-blank"></span>`) +
-        `<span class="media__play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span></a>${caption(b)}</figure>`;
+        (thumb
+          ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" />`
+          : `<span class="media__facade-label">${escapeHtml(contract.label)}</span>`) +
+        `<span class="media__play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span></a>`);
     }
     case "video": {
       if (!b.src || !isSafeMediaSrc(b.src)) return "";
@@ -182,7 +331,7 @@ export function mediaPreview(raw: unknown): { src: string; video: boolean; alt?:
   const b = legacyToMedia(raw); if (!b) return null;
   if (b.kind === "image" && b.src && isSafeMediaSrc(b.src))
     return { src: b.src, video: false, ...(b.alt ? { alt: b.alt } : {}) };
-  if (b.kind === "embed") { const t = b.provider === "youtube" && b.providerId ? `https://i.ytimg.com/vi/${b.providerId}/mqdefault.jpg` : embedThumbnail(b); return t ? { src: t, video: true } : null; }
+  if (b.kind === "embed") { const t = embedThumbnail(b, "preview"); return t ? { src: t, video: true } : null; }
   if (b.kind === "video" && b.poster && isSafeMediaSrc(b.poster)) return { src: b.poster, video: true };
   return null;
 }
@@ -239,7 +388,7 @@ export function renderMediaEmailHtml(raw: unknown, origin: string): string {
 // 200 MB (member = embed), audio/PDF 25/50 MB, member daily envelope
 // 20 files / 50 MB across image+audio+file.
 import { canRoleNumber } from "../capability";
-import { isPrivateCommunity } from "../rules";
+import { isPrivateCommunity } from "./model";
 import type { UploadKind } from "./model";
 const MB = 1024 * 1024;
 export interface UploadSpec {

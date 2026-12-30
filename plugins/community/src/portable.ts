@@ -30,7 +30,7 @@
 // or drop unsafe pieces instead of trusting their input.
 import { MEDIA_PATH_RE } from "./richtext";
 import { legacyToMedia, MEDIA_KINDS, MEDIA_LIMITS, type MediaBlock } from "./media/model";
-import { recognizeEmbed, renderMediaHtml, renderMediaEmailHtml, mediaPreview, mediaPlain, isSafeMediaSrc, kindFromSrc } from "./media/registry";
+import { recognizeEmbed, renderMediaHtml, renderMediaEmailHtml, mediaPreview, mediaPlain, isSafeMediaSrc, kindFromSrc, providerAllowedOn } from "./media/registry";
 import { escapeHtml } from "../../../src/lib/format";
 export type PortableProfile = "member" | "admin" | "lesson";
 export type PortableStyle = "normal" | "h2" | "h3" | "blockquote";
@@ -354,9 +354,12 @@ export function validatePortableText(
         if (!m || !MEDIA_KINDS.includes(m.kind)) return fail(p, "invalid media block");
         checkFields(b, ["_type","_key","kind","src","provider","providerId","videoId","width","height","alt","caption","poster","name","size","mime","duration"], p);
         if (m.kind === "embed") {
-          if (!m.provider || !["youtube","vimeo","loom","slides","canva"].includes(m.provider) ||
+          // Whitelist dari provider contract registry (surface
+          // body): provider baru lolos di sini cukup dengan satu
+          // baris tabel, tanpa salinan daftar di portable.
+          if (!providerAllowedOn(m.provider, "body") ||
               !m.providerId || !/^[\w-]{5,64}$/.test(m.providerId))
-            return fail(p, "invalid youtube videoId");
+            return fail(p, "invalid embed providerId");
         } else if (!isSafeMediaSrc(m.src)) {
           return fail(p, "image src must be an https URL or /api/community/media/ path");
         }

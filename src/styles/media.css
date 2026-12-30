@@ -10,7 +10,8 @@
 .media--embed.media--vertical{aspect-ratio:9/16;max-width:min(100%,360px);margin-inline:auto}
 .media__facade{position:relative;display:block;width:100%;height:100%;border-radius:10px;overflow:hidden;background:#000}
 .media__facade img{width:100%;height:100%;object-fit:cover;display:block}
-.media__facade-blank{display:block;width:100%;height:100%;background:#111}
+.media__facade-label{display:grid;place-items:center;width:100%;height:100%;background:var(--color-brand);color:var(--color-on-brand);font-weight:650;letter-spacing:.02em}
+.media__embed-static{display:grid;place-items:center;width:100%;height:100%;border-radius:10px;background:var(--color-brand);color:var(--color-on-brand);font-weight:650;letter-spacing:.02em;text-decoration:none}
 .media__play{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:44px;text-shadow:0 2px 14px rgb(0 0 0/.65)}
 .media__frame,.media__video{width:100%;height:100%;border:0;border-radius:10px;display:block;background:#000}
 /* Watermark penonton (kontrak media 2026-12-22): stage adalah wadah

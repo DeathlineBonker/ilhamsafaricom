@@ -1,7 +1,9 @@
 // Media viewer client (R2): ONE handler reading data-media-* markup.
 // Images open the viewer (zoom/pan/swipe gallery); video/embed play
 // INLINE everywhere with player controls — no forced fullscreen/landscape.
-import { embedCategory, embedPageUrl, embedSrc, embedThumbnail } from "./registry";
+import {
+  embedPageUrl, embedSrc, embedThumbnail, isEmbedProvider, providerContract,
+} from "./registry";
 import type { EmbedProvider } from "./model";
 import { closeDialog, openDialog } from "../dialog";
 
@@ -92,11 +94,14 @@ const FS_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" str
 /** Bungkus player (facade/video/iframe) dalam stage kita: lapisan
  *  watermark + tombol fullscreen wadah + tanpa unduh/PiP. Idempoten. */
 function enhanceVideoFigure(fig: HTMLElement, root: Document) {
-  // Allplay (contract classroom bersih 2026-12-30): player-nya
-  // sendiri yang memegang fullscreen + watermark pill di dalam;
-  // stage kita (watermark nama + tombol fullscreen SDQ) tidak
-  // dipasang sama sekali supaya tidak dobel di atas video.
-  if (fig.dataset.mediaProvider === "allplay") return;
+  // Provider contract: stage (watermark nama + tombol fullscreen
+  // SDQ) hanya untuk provider yang watermark-nya milik host.
+  // Player yang memegang watermark/fullscreen sendiri (dan
+  // presentasi tanpa watermark) tidak dipasangi stage sama sekali
+  // supaya tidak dobel di atas video.
+  const provider = fig.dataset.mediaProvider;
+  if (isEmbedProvider(provider)
+    && providerContract(provider).watermark !== "host") return;
   if (fig.dataset.wmStage) return;
   const player = fig.querySelector<HTMLElement>(
     ":scope > .media__facade, :scope > .media__video, :scope > .media__frame");
@@ -159,10 +164,7 @@ function enhanceVideoFigure(fig: HTMLElement, root: Document) {
 const VIDEO_FIGURE = "[data-media-kind='video'], [data-media-kind='embed']";
 function enhanceVideoFigures(scope: ParentNode, root: Document) {
   scope.querySelectorAll<HTMLElement>(VIDEO_FIGURE).forEach((fig) => {
-    // Presentasi (Slides/Canva) bukan video: tanpa watermark.
-    const provider = fig.dataset.mediaProvider as EmbedProvider | undefined;
-    if (provider && embedCategory(provider) !== "video") return;
-    if (provider === "allplay") return;
+    // enhanceVideoFigure membaca contract.watermark sendiri.
     enhanceVideoFigure(fig, root);
   });
 }
@@ -189,16 +191,17 @@ function observeVideoFigures(root: Document) {
 // tunggal play/stop semua surface. Close/hide/navigasi/play-lain
 // menghentikan media di containernya; surface hanya memanggil
 // stopMediaIn(root), tidak menulis logika stop sendiri.
-// Cara berhenti yang mustahil gagal per jenis:
-// - embed video (YouTube/Vimeo/Loom): iframe di-unload dan facade
-//   thumbnail dikembalikan persis markup registry renderMediaHtml
+// Cara berhenti dibaca dari provider contract (contract.stop):
+// - restore-facade: iframe di-unload dan facade thumbnail host
+//   dikembalikan persis markup registry renderMediaHtml
 //   (href/thumbnail dari helper registry yang sama; posisi reset,
 //   klik play mulai dari awal — pause-API per provider tidak
-//   andal, terutama Loom, jadi tidak dijanjikan).
+//   andal, jadi tidak dijanjikan).
+// - reload-iframe: iframe selalu dimuat ulang ke facade provider
+//   (suara mati walau play dimulai di dalam iframe).
+// - unload-in-place (presentasi + PDF): iframe di-unload di
+//   tempat (src disimpan), dimuat ulang saat terlihat lagi.
 // - native video/audio: pause() saja, posisi dipertahankan.
-// - presentasi Slides/Canva + PDF: iframe di-unload di tempat
-//   (src disimpan), dimuat ulang saat container terlihat lagi —
-//   bukan facade video, reopen kembali seperti semula.
 // Semua helper di bawah struktural (querySelectorAll/dataset/
 // pause/replaceWith) supaya test perilaku bisa pakai fake DOM;
 // repo tidak punya jsdom/happy-dom.
@@ -247,7 +250,6 @@ const isExcepted = (el: MediaEl, except: MediaEl | null): boolean =>
   !!except && (el === except || !!except.contains?.(el) || !!el.contains?.(except));
 
 export type MediaFrameKind = "video-embed" | "presentation" | "pdf" | "unknown";
-const STOP_KNOWN_PROVIDERS: readonly string[] = ["youtube", "vimeo", "loom", "slides", "canva", "allplay"];
 /** Klasifikasi satu iframe media dari figure pemiliknya
  *  (data-media-provider/-id yang dirender registry). */
 export function classifyMediaFrame(frame: unknown): {
@@ -256,8 +258,7 @@ export function classifyMediaFrame(frame: unknown): {
   const el = asMediaEl(frame);
   const figure = asMediaEl(el?.closest?.("figure"));
   const rawProvider = figure?.dataset?.mediaProvider;
-  const provider = rawProvider && STOP_KNOWN_PROVIDERS.includes(rawProvider)
-    ? (rawProvider as EmbedProvider) : undefined;
+  const provider = isEmbedProvider(rawProvider) ? rawProvider : undefined;
   const providerId = figure?.dataset?.mediaProviderId;
   if (figure?.dataset?.mediaKind === "file"
     || (el?.className ?? "").split(/\s+/).includes("media__pdf"))
@@ -265,7 +266,7 @@ export function classifyMediaFrame(frame: unknown): {
   if (!provider || !providerId || !/^[\w-]{5,64}$/.test(providerId))
     return { kind: "unknown", provider, providerId, figure };
   return {
-    kind: embedCategory(provider) === "presentation" ? "presentation" : "video-embed",
+    kind: providerContract(provider).category === "presentation" ? "presentation" : "video-embed",
     provider, providerId, figure,
   };
 }
@@ -296,9 +297,11 @@ export function buildMediaFacade(
     img.setAttribute("loading", "lazy");
     facade.appendChild(img);
   } else {
-    const blank = doc.createElement("span");
-    blank.className = "media__facade-blank";
-    facade.appendChild(blank);
+    // Tanpa thumbnail: label provider, bukan blank hitam.
+    const label = doc.createElement("span");
+    label.className = "media__facade-label";
+    label.textContent = providerContract(provider).label;
+    facade.appendChild(label);
   }
   const play = doc.createElement("span");
   play.className = "media__play";
@@ -405,13 +408,14 @@ export function stopMediaIn(
     if (opts.soundingOnly && kind !== "video-embed") continue;
     const doc = frame.ownerDocument ?? rootEl.ownerDocument
       ?? (typeof document !== "undefined" ? document : undefined);
-    if (kind === "video-embed" && provider === "allplay" && providerId) {
-      // Satu facade milik Allplay: stop = selalu reload iframe
-      // ke embed tanpa autoplay (kembali ke facade Allplay),
-      // bukan bangkitkan facade SDQ. Reload wajib walau src
-      // parent sudah facadeSrc: penonton yang klik facade di
-      // dalam iframe sedang main tanpa src parent berubah dan
-      // nol postMessage, jadi membandingkan src saja membiarkan
+    const stop = provider ? providerContract(provider).stop : "unload-in-place";
+    if (stop === "reload-iframe" && provider && providerId) {
+      // Facade milik provider: stop = selalu reload iframe ke
+      // embed tanpa autoplay (kembali ke facade provider), bukan
+      // bangkitkan facade SDQ. Reload wajib walau src parent
+      // sudah facadeSrc: penonton yang klik facade di dalam
+      // iframe sedang main tanpa src parent berubah dan nol
+      // postMessage, jadi membandingkan src saja membiarkan
       // suara lanjut saat container tertutup. about:blank dulu
       // membongkar dokumen lama (suara mati mustahil gagal),
       // lalu facade dimuat lagi.
@@ -419,7 +423,7 @@ export function stopMediaIn(
         { _type: "media", _key: "", kind: "embed", provider, providerId });
       frame.src = "about:blank";
       frame.src = facadeSrc;
-    } else if (kind === "video-embed" && provider && providerId && doc && frame.replaceWith) {
+    } else if (stop === "restore-facade" && provider && providerId && doc && frame.replaceWith) {
       frame.src = "about:blank";
       frame.replaceWith(buildMediaFacade(
         doc, provider, providerId, figure?.dataset?.mediaThumb));
@@ -501,9 +505,12 @@ export function installMediaLifecycle(root: Document = document) {
     const facade = t.closest?.("[data-media-facade]") as HTMLAnchorElement | null;
     if (!facade) return;
     const fig = facade.closest("[data-media-kind='embed']") as HTMLElement | null;
-    const provider = fig?.dataset.mediaProvider as EmbedProvider | undefined;
+    const provider = fig?.dataset.mediaProvider;
     const providerId = fig?.dataset.mediaProviderId;
-    if (!fig || !provider || !providerId || embedCategory(provider) !== "video") return;
+    // Hanya facade milik host yang diganti iframe di sini; facade
+    // provider sudah iframe langsung dari registry.
+    if (!fig || !isEmbedProvider(provider) || !providerId
+      || providerContract(provider).facade !== "host") return;
     e.preventDefault();
     stopMediaIn(root, { except: fig, soundingOnly: true });
     // Poster khusus facade ini distash supaya facade yang
@@ -516,19 +523,12 @@ export function installMediaLifecycle(root: Document = document) {
     enhanceVideoFigure(fig, root);
     const frame = root.createElement("iframe");
     frame.title = "Video";
-    // Provider biasa tanpa izin fullscreen iframe: fullscreen
-    // embed membuang watermark; jalurnya tombol fullscreen
-    // stage kita. Allplay kebalikannya: nol stage/watermark
-    // kita, fullscreen satu-satunya dari tombol player Allplay,
-    // jadi iframe-nya yang diberi izin fullscreen.
-    frame.allow = provider === "allplay"
-      ? "accelerometer; autoplay; encrypted-media; fullscreen"
-      : "accelerometer; autoplay; encrypted-media";
+    // Izin iframe dari contract: provider watermark-host tidak
+    // diberi fullscreen iframe (fullscreen embed membuang
+    // watermark; jalurnya tombol fullscreen stage kita).
+    frame.allow = providerContract(provider).allow;
     frame.referrerPolicy = "strict-origin-when-cross-origin";
     frame.className = "media__frame";
-    // Allplay tidak pernah sampai sini dari markup registry
-    // (iframe langsung, facade milik Allplay, nol spinner SDQ);
-    // jalur ini hanya facade provider video lain.
     frame.src = embedSrc({ _type: "media", _key: "", kind: "embed", provider, providerId }, true);
     facade.replaceWith(frame);
     // Klik play sudah terjadi: watermark nama boleh tampil.
