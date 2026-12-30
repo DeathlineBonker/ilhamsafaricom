@@ -1,0 +1,54 @@
+---
+import { copy } from '../copy';
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+const { title = copy.meta.title, description = copy.meta.description } = Astro.props;
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    { '@type': 'WebSite', name: 'nulis.in', url: 'https://nulis.in/' },
+    { '@type': 'Organization', name: 'nulis.in', url: 'https://nulis.in/' },
+    {
+      '@type': 'SoftwareApplication',
+      name: 'nulis.in',
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Web',
+      description: copy.meta.description,
+      url: 'https://nulis.in/',
+    },
+  ],
+};
+---
+
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={copy.meta.canonical} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="nulis.in" />
+    <meta property="og:title" content={copy.meta.ogTitle} />
+    <meta property="og:description" content={copy.meta.ogDescription} />
+    <meta property="og:url" content={copy.meta.canonical} />
+    <meta property="og:image" content="https://nulis.in/og-nulis-in-1200x630.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+  </head>
+  <body class="bg-paper text-ink antialiased">
+    <a
+      href="#konten"
+      class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-sage focus:px-4 focus:py-2 focus:text-paper"
+    >
+      Lewati ke konten
+    </a>
+    <slot />
+  </body>
+</html>

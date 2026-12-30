@@ -1,0 +1,82 @@
+---
+interface Props {
+  id?: string;
+  heading?: string;
+  paragraphs?: readonly string[];
+  table?: { head: readonly string[]; rows: readonly (readonly string[])[] };
+  steps?: readonly { title: string; text: string }[];
+  link?: { label: string; href: string };
+  tone?: 'paper' | 'linen';
+}
+const { id, heading, paragraphs = [], table, steps, link, tone = 'paper' } = Astro.props;
+---
+
+<section id={id} class:list={['scroll-mt-24', tone === 'linen' && 'bg-linen/60']}>
+  <div class="mx-auto max-w-[85rem] px-4 py-12 sm:px-6 lg:py-16">
+    <div class="max-w-3xl min-w-0">
+      {heading && <h2 class="text-3xl leading-tight font-bold sm:text-4xl">{heading}</h2>}
+      {
+        paragraphs.map((p) => (
+          <p class="mt-5 text-lg leading-relaxed text-graphite">{p}</p>
+        ))
+      }
+      {
+        steps && (
+          <ol class="mt-8 space-y-6">
+            {steps.map((step, i) => (
+              <li class="flex gap-4">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sage font-semibold text-paper">
+                  {i + 1}
+                </span>
+                <div class="min-w-0">
+                  <h3 class="text-lg font-semibold">{step.title}</h3>
+                  <p class="mt-1 leading-relaxed text-graphite">{step.text}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )
+      }
+      {
+        link && (
+          <p class="mt-6">
+            <a class="font-semibold text-sage underline underline-offset-4 hover:text-sage-deep" href={link.href}>
+              {link.label}
+            </a>
+          </p>
+        )
+      }
+    </div>
+    {
+      table && (
+        <div class="mt-10 overflow-x-auto">
+          <table class="w-full min-w-[36rem] border-collapse text-left">
+            <thead>
+              <tr>
+                {table.head.map((h) => (
+                  <th class="border-b-2 border-sage/40 px-4 py-3 font-semibold">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row) => (
+                <tr>
+                  {row.map((cell, i) => (
+                    <td
+                      class:list={[
+                        'border-b border-ink/10 px-4 py-3 align-top',
+                        i === 0 ? 'font-semibold' : 'text-graphite',
+                      ]}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
+    }
+  </div>
+</section>

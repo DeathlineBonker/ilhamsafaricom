@@ -1,0 +1,1 @@
+{"dependencies":{"@tailwindcss/vite":"^4.3.5","astro":"^7.3.2","tailwindcss":"^4.3.5"},"devDependencies":{"wrangler":"^4.125.0"},"name":"nulis-in-marketing","private":true,"scripts":{"build":"astro build","test":"node --test tests/marketing.test.mjs"},"type":"module","version":"0.1.0"}
