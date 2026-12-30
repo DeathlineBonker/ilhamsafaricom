@@ -14,7 +14,7 @@ import { hydrateSearchPosts, listCategories, listPosts, moderationQueue, type Fe
 import { TIER_LABELS, actionLevelAllowed, effectiveGateAllows, gateForResource, paidBypassesPostingLevelGate, levelForPoints, levelTitle, parseLevelConfig, pointsToLevel, pointsToNextLevel, type TierSlot, postDisplay } from "../../../../plugins/community/src/rules";
 import { bodyExcerpt } from "../../../../plugins/community/src/portable";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers, makeDefer } from "../../../../plugins/community/src/store";
+import { makeDefer } from "../../../../plugins/community/src/store";
 import { peekInvite } from "../../../../plugins/community/src/invites";
 import { nextEvent } from "../../../../plugins/community/src/events";
 import { feedJsonLd } from "../../../../plugins/community/src/seo";
@@ -81,14 +81,13 @@ const sort: FeedSort = sortParam === "new" || sortParam === "top" ? sortParam : 
 // Instant post modal: a partial fragment must not pay for the whole
 // feed (list + categories + queue + rail counts) before rendering one
 // post — that was the slow open. PostModal loads its own gate/comments.
-const [upcomingEvent, memberCount, categories] = await Promise.all([
+// Fase 6b: one wave — event, categories, feed, pending queue are
+// independent; two sequential waves paid the slowest of each twice.
+const [upcomingEvent, categories, feed, pending] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve(null) : nextEvent(user?.id ?? null).catch(() => null),
-  postPartialEarly ? Promise.resolve(0) : countMembers(community.id),
   privateGate || postPartialEarly ? Promise.resolve([])
     : sharedCached("categories", () => listCategories(), undefined,
         { waitUntil: makeDefer(Astro.locals) }),
-]);
-const [feed, pending] = await Promise.all([
   privateGate || postPartialEarly ? Promise.resolve({ posts: [], total: 0, hasMore: false, nextCursor: null })
     : listPosts(category, 1, 30, q || null, sort,
       { userId: user?.id, tier: ctx.tier, level: ctx.level,
@@ -170,7 +169,6 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
 <CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id}
   title={community.name}
   community={community}
-  memberCount={memberCount}
   isMember={isActiveMember}
   role={user?.role ?? 0}
   activeTab="community"

@@ -28,7 +28,8 @@ const filter: DirectoryFilter = ["team","admin"].includes(Astro.url.searchParams
 // listDirectory clamps the page via pageMeta (pagination phase 1/2):
 // ?page=999 lands on the last real page, directory.page is the truth.
 const pageParam = Math.max(1, Number(Astro.url.searchParams.get("page") ?? 1) || 1);
-const [counts, directory] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam)]);
+// Fase 6b: offer truth rides the same wave as counts/directory.
+const [counts, directory, offerTruth] = await Promise.all([directoryCounts(), listDirectory(q, filter, pageParam), !isActiveMember ? gateOfferTruth().catch(() => null) : Promise.resolve(null)]);
 const members = directory.members;
 const joined = longDate;
 const pillHref = (t: string, page = 1) => {
@@ -41,13 +42,12 @@ const pillHref = (t: string, page = 1) => {
 };
 const filterKey = filter;
 const isStaff = canRoleNumber(user?.role, "member.manage", { isOwner });
-const offerTruth = !isActiveMember ? await gateOfferTruth().catch(() => null) : null;
 const joinLabel = offerTruth?.freeJoin ? "Join free"
   : offerTruth?.cheapestBuyable ? `Join ${TIER_LABELS[offerTruth.cheapestBuyable]}` : "Join";
 const levelConfig = parseLevelConfig(community.level_config);
 ---
 
-<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community} memberCount={counts.members}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={bundle} viewerStatus={community.owner_user_id ? memberStatus : undefined} viewerIsOwner={!!user && community.owner_user_id === user.id} title="Members" community={community}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="members">
   <h1 class="sr-only">Members</h1>
   <div class="toolbar">

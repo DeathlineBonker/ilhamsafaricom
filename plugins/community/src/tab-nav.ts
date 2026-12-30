@@ -333,13 +333,18 @@ export function installTabNav(): void {
         return;
       const generation = ++warmGeneration;
       const run = async () => {
+        // Fase 6d: idle-warm at most 3 tabs per page-load (was all
+        // ~7); hover/pointerdown intent warm stays unbounded.
+        let warmed = 0;
         for (const a of tabLinks()) {
+          if (warmed >= 3) return;
           if (generation !== warmGeneration) return;
           if (document.visibilityState !== "visible") return;
           if (pending.blocksTabClick()) return;
           const url = new URL(a.href, location.href);
           if (url.pathname === location.pathname) continue;
           if (cache.fresh(url.href)) continue;
+          warmed++;
           await cache.warm(url.href);
           await new Promise((r) => setTimeout(r, WARM_GAP_MS));
         }

@@ -8,7 +8,6 @@ import { canRoleNumber } from "../../../../plugins/community/src/capability";
 import { gateOfferTruth, listQuestsPage, listQuestTopics, listSubmissionsPage, normalizeQuestStatusFilter, questForViewer } from "../../../../plugins/community/src/gamification";
 import { bloomBand, gateForResource, gateLabel, isPaidTier, resolveEffectiveGate } from "../../../../plugins/community/src/rules";
 import RichBody from "../../../components/community/RichBody.astro";
-import { countMembers } from "../../../../plugins/community/src/store";
 import { itemListJsonLd } from "../../../../plugins/community/src/seo";
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { access: "inside", gate: { overrides: true }, cache: "public", headers: Astro.response.headers });
 if (pageCtx.response) return pageCtx.response;
@@ -22,10 +21,14 @@ const cursor = Astro.url.searchParams.get("cursor");
 const topicSlug = (Astro.url.searchParams.get("topic") ?? "").trim().slice(0, 80);
 const statusFilter = normalizeQuestStatusFilter(Astro.url.searchParams.get("status"));
 const filtered = !!(topicSlug || statusFilter !== "all");
-const [memberCount, questPage, topics] = await Promise.all([
-  countMembers(community.id),
+// Fase 6b: one wave — quests, topics, offer truth and the staff
+// review queue are independent reads.
+const [questPage, topics, offerTruth, queuePage] = await Promise.all([
   listQuestsPage(user?.id ?? null, cursor, 20, { topicSlug: topicSlug || null, status: statusFilter }),
   listQuestTopics(),
+  gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null })),
+  canRoleNumber(user?.role, "moderation.queue", { isOwner })
+    ? listSubmissionsPage("pending", 1, 100).catch(() => null) : Promise.resolve(null),
 ]);
 const filterHref = (topic: string | null, status: string, cur?: string | null) => {
   const params = new URLSearchParams();
@@ -42,7 +45,6 @@ const statusOptions = [
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Needs work" },
 ];
-const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
 const quests = questPage.quests;
 const gateOf = (q: (typeof quests)[number]) => gateForResource(q);
 const unlocked = quests.map((q) => {
@@ -54,8 +56,6 @@ const unlocked = quests.map((q) => {
 // Slice 4: mentor review queue right in the Quests tab (staff only).
 // Honest total from listSubmissionsPage (phase 1): the heading count
 // is the real backlog, not the length of the capped first page.
-const queuePage = canRoleNumber(user?.role, "moderation.queue", { isOwner })
-  ? await listSubmissionsPage("pending", 1, 100).catch(() => null) : null;
 const reviewQueue = queuePage?.submissions ?? [];
 const reviewTotal = queuePage?.total ?? 0;
 const statusLabel: Record<string, string> = {
@@ -63,7 +63,7 @@ const statusLabel: Record<string, string> = {
 };
 ---
 
-<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Quests" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} viewerStatus={memberStatus} viewerIsOwner={isOwner || bundle?.is_owner === 1} title="Quests" community={community}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="quests" rail={false}
   description={community.tagline || `Practice quests in ${community.name}: do real work, get mentor review, earn points.`}
   jsonLd={quests.length ? itemListJsonLd({

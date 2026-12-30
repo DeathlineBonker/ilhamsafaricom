@@ -14,7 +14,6 @@ import {
   renderPortableHtml,
 } from "../../../../../plugins/community/src/portable";
 import CourseBanner from "../../../../components/community/CourseBanner.astro";
-import { countMembers } from "../../../../../plugins/community/src/store";
 import { breadcrumbJsonLd, courseJsonLd } from "../../../../../plugins/community/src/seo";
 
 const { course: courseId } = Astro.params;
@@ -30,8 +29,14 @@ if (!course) return communityNotFound();
 const staff = canRoleNumber(user?.role, "gate.view", { isOwner });
 // Edit/add-lesson menu = classroom.manage (Editor 40+, Henry 2026-12-17).
 const canManageClassroom = canRoleNumber(user?.role, "classroom.manage", { isOwner });
-const [memberCount, lessons, modules] = await Promise.all([
-  countMembers(community.id),
+// Fase 6b: related/prerequisite start with lessons/modules and
+// ride alongside the lesson-body read below, not after it.
+const relatedPromise = Promise.all([
+  relatedCourses(course, user?.id ?? null),
+  course.prerequisite_course_id
+    ? getCourse(course.prerequisite_course_id, user?.id ?? null) : Promise.resolve(null),
+]);
+const [lessons, modules] = await Promise.all([
   listLessons(course.id, user?.id ?? null),
   listModules(course.id),
 ]);
@@ -153,11 +158,7 @@ const groups = [
 })).filter((g) => g.items.length > 0);
 // Phase H1: related derived from shared topics; prerequisite title
 // only when that course is published (getCourse is published-only).
-const [related, prerequisite] = await Promise.all([
-  relatedCourses(course, user?.id ?? null),
-  course.prerequisite_course_id
-    ? getCourse(course.prerequisite_course_id, user?.id ?? null) : Promise.resolve(null),
-]);
+const [related, prerequisite] = await relatedPromise;
 const courseUrl = `${Astro.url.origin}${COMMUNITY_PATH}/classroom/${course.id}`;
 const jsonLd = course.status === "published" ? {
   "@context": "https://schema.org",
@@ -194,7 +195,7 @@ const previewCta = !user && currentGate.allowed && course.has_preview === 1
   : null;
 ---
 
-<CommunityLayout gateCtx={ctx} viewerBundle={bundle} title={course.title} community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={ctx} viewerBundle={bundle} title={course.title} community={community}
   isMember={isActiveMember} role={user?.role ?? 0} activeTab="classroom" rail={false} focus indexable={course.status === "published"} jsonLd={jsonLd} description={course.outcome || bodyExcerpt(course.description, course.description_pt, 160)} image={course.cover_url}>
   <div class="course" data-course>
     

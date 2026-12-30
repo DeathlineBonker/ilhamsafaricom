@@ -7,7 +7,6 @@ import Avatar from "../../../components/community/Avatar.astro";
 import { COMMUNITY_PATH } from "../../../../plugins/community/src/constants";
 import { TIER_LABELS, avatarUrlFromIdentity, isPaidTier, levelProgress, parseLevelConfig, type TierSlot } from "../../../../plugins/community/src/rules";
 import { memberActivityCounts } from "../../../../plugins/community/src/gamification";
-import { countMembers } from "../../../../plugins/community/src/store";
 import { getOwnProfile } from "../../../../plugins/community/src/profile";
 
 const pageCtx = await communityPageContext(Astro.locals, Astro.params.slug, { requireUser: `${COMMUNITY_PATH}/sign-in?returnTo=${encodeURIComponent(`${COMMUNITY_PATH}/profile`)}` });
@@ -15,8 +14,7 @@ if (pageCtx.response) return pageCtx.response;
 if (pageCtx.redirect) return Astro.redirect(pageCtx.redirect);
 const { community, memberStatus, isActiveMember, isOwner, bundle: viewer, gateCtx } = pageCtx;
 const user = pageCtx.user!;
-const [memberCount, activity, profile] = await Promise.all([
-  countMembers(community.id),
+const [activity, profile] = await Promise.all([
   // Error is unknown, never a fake 0 (Batch O).
   memberActivityCounts(user.id).catch(() => null),
   // Fase 3A: name/bio/avatar read from community_profiles (the
@@ -41,7 +39,7 @@ const joinedLabel = viewer?.joined_at
   : "";
 ---
 
-<CommunityLayout gateCtx={gateCtx} viewerBundle={viewer} viewerStatus={memberStatus} viewerIsOwner={isOwner || viewer?.is_owner === 1} title="Profile" community={community} memberCount={memberCount}
+<CommunityLayout gateCtx={gateCtx} viewerBundle={viewer} viewerStatus={memberStatus} viewerIsOwner={isOwner || viewer?.is_owner === 1} title="Profile" community={community}
   isMember={isActiveMember} role={user.role ?? 0} activeTab="none" rail={false}>
   <section class="profile-card">
     <Avatar name={name} avatarUrl={avatarUrl} size={112} level={level.level} />
