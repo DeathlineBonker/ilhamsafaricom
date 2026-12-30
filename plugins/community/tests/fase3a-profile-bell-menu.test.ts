@@ -142,7 +142,7 @@ describe("Fase 3A profile door (human = MCP, one owner)", () => {
     expect(count(store,
       "AND community_profiles.avatar_source <> 'custom'"))
       .toBeGreaterThanOrEqual(1);
-    expect(SCHEMA_VERSION).toBe(56);
+    expect(SCHEMA_VERSION).toBe(57); // v57 Fase 2 video_aspect
     const { raw } = await freshProfileDb();
     const cols = raw.query("PRAGMA table_info(community_profiles)").all()
       .map((c: any) => c.name);

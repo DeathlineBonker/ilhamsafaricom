@@ -72,11 +72,9 @@ const lessonVideoError = (raw: string): string => {
   const parsed = parseEmbedInput(value, "lesson-header");
   return parsed.ok ? "" : `${parsed.error} Not saved.`;
 };
-/** Canonical stored form: embed input -> provider page URL. */
-const canonicalLessonVideo = (raw: string): string => {
-  const parsed = parseEmbedInput(raw.trim(), "lesson-header");
-  return parsed.ok ? parsed.url : raw.trim();
-};
+/** Raw trimmed input goes to the server door, which canonicalizes
+ *  URL + aspect together; canonicalizing here would drop aspect. */
+const canonicalLessonVideo = (raw: string): string => raw.trim();
 
 // Gate Stage 2: one-click gate control. Segmented Free·Members·Premium·VIP
 // (Members = gate_tier "member"), level stepper 0-9, Inherit toggle for

@@ -173,6 +173,7 @@ const CLASSROOM_DDL = [
      title TEXT NOT NULL,
      body TEXT NOT NULL DEFAULT '',
      video_url TEXT NOT NULL DEFAULT '',
+     video_aspect TEXT NOT NULL DEFAULT '',
      sort_order INTEGER NOT NULL DEFAULT 0,
      created_at TEXT NOT NULL
    )`,
@@ -300,7 +301,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 56;
+export const SCHEMA_VERSION = 57;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1796,6 +1797,10 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // the gallery in Manage.
     await addColumn("community", "about_media_json",
       "about_media_json TEXT NOT NULL DEFAULT ''");
+    // v57 (Fase 2 container vertikal): aspect fakta embed lesson
+    // header, ditangkap pintu parse, '' = landscape default jujur.
+    await addColumn("community_lessons", "video_aspect",
+      "video_aspect TEXT NOT NULL DEFAULT ''");
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

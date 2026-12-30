@@ -1913,6 +1913,7 @@ export interface LessonRow extends GateFields {
   body?: string;
   body_pt?: string;
   video_url: string;
+  video_aspect?: string;
   bloom?: BloomLevel | null;
   teaser_mode?: TeaserMode | null;
   done: boolean;

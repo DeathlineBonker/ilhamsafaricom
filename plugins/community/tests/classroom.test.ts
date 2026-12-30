@@ -23,12 +23,20 @@ describe("lesson video via media registry (R4, videoEmbedUrl dead)", () => {
   test("canonicalLessonVideoUrl: embed code -> canonical, raw HTML never stored", () => {
     expect(canonicalLessonVideoUrl(
       '<iframe src="https://allplay.nulis.in/v/280afa44e0f2" allowfullscreen></iframe>'))
-      .toBe("https://allplay.nulis.in/v/280afa44e0f2");
-    expect(canonicalLessonVideoUrl("https://youtu.be/dQw4w9WgXcQ"))
-      .toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-    expect(canonicalLessonVideoUrl("")).toBe("");
+      .toEqual({ url: "https://allplay.nulis.in/v/280afa44e0f2", aspect: "" });
+    // Fase 2: iframe 9/16 -> aspect captured at the parse door;
+    // plain URL -> aspect kosong jujur. Preserve-on-resave is
+    // locked in classroom.ts updateLesson (same URL, no signal
+    // keeps stored aspect; changed URL without signal clears).
     expect(canonicalLessonVideoUrl(
-      "/api/community/media/community/abc123.mp4"))
+      '<iframe src="https://allplay.nulis.in/v/2edcc05e9530" style="width:100%;aspect-ratio:9/16" allowfullscreen></iframe>'))
+      .toEqual({ url: "https://allplay.nulis.in/v/2edcc05e9530", aspect: "9/16" });
+    expect(canonicalLessonVideoUrl("https://allplay.nulis.in/v/2edcc05e9530").aspect).toBe("");
+    expect(canonicalLessonVideoUrl("https://youtu.be/dQw4w9WgXcQ").url)
+      .toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    expect(canonicalLessonVideoUrl("")).toEqual({ url: "", aspect: "" });
+    expect(canonicalLessonVideoUrl(
+      "/api/community/media/community/abc123.mp4").url)
       .toBe("/api/community/media/community/abc123.mp4");
     expect(() => canonicalLessonVideoUrl(
       '<iframe src="https://evil.example/v/x" onload="alert(1)"></iframe>'))

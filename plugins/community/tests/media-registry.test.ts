@@ -215,6 +215,18 @@ describe("parseEmbedInput satu pintu (S1)", () => {
       }
     }
   });
+  test("aspect ditangkap dari style/width-height, rusak = kosong bukan tebakan", () => {
+    const v = parseEmbedInput('<iframe src="https://allplay.nulis.in/v/2edcc05e9530" style="aspect-ratio:9/16"></iframe>');
+    expect(v.ok && v.aspect).toBe("9/16");
+    const wh = parseEmbedInput('<iframe width="540" height="960" src="https://allplay.nulis.in/v/2edcc05e9530"></iframe>');
+    expect(wh.ok && wh.aspect).toBe("9/16");
+    const hz = parseEmbedInput('<iframe width="560" height="315" src="https://allplay.nulis.in/v/280afa44e0f2"></iframe>');
+    expect(hz.ok && hz.aspect).toBe("16/9");
+    const plain = parseEmbedInput("https://allplay.nulis.in/v/2edcc05e9530");
+    expect(plain.ok && plain.aspect).toBe("");
+    const broken = parseEmbedInput('<iframe width="0" height="x" src="https://allplay.nulis.in/v/2edcc05e9530"></iframe>');
+    expect(broken.ok && broken.aspect).toBe("");
+  });
   test("surface: presentasi hanya editor, bukan header/About", () => {
     const slides = "https://docs.google.com/presentation/d/1AbC_dEfGhIjKlMnOpQrStUvWxYz0123456789abcd/edit";
     expect(parseEmbedInput(slides, "editor").ok).toBe(true);

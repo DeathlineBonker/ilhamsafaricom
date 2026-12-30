@@ -228,7 +228,7 @@ export function recognizeVideoEmbed(url: string): EmbedRef | null {
  * human error + example: script, srcdoc, on* handlers,
  * javascript: URLs, look-alike hosts, multiple iframes. */
 export type EmbedParseResult =
-  | { ok: true; ref: EmbedRef; url: string; label: string }
+  | { ok: true; ref: EmbedRef; url: string; label: string; aspect: "9/16" | "16/9" | "" }
   | { ok: false; error: string };
 const EMBED_EXAMPLE =
   "Example: https://youtu.be/dQw4w9WgXcQ or the embed code " +
@@ -245,6 +245,7 @@ export function parseEmbedInput(
   const value = (raw ?? "").trim();
   if (!value) return fail("Nothing pasted yet.");
   let candidate = value;
+  let aspect: "9/16" | "16/9" | "" = "";
   if (value.includes("<")) {
     // Whole embed code: exactly one iframe, nothing else.
     if (/<script\b/i.test(value)) return fail("Embed code with a script is not accepted.");
@@ -265,6 +266,18 @@ export function parseEmbedInput(
       .replace(/&amp;/gi, "&").trim();
     if (!rawSrc) return fail("That embed code has no video address (src).");
     candidate = rawSrc;
+    // Aspect is a fact of the embed code, captured at this one
+    // parse door: style aspect-ratio wins, else width/height.
+    // Broken/absent signal = "" (honest landscape default).
+    const style = tag.match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const ratioM = (style?.[1] ?? style?.[2] ?? "")
+      .match(/aspect-ratio\s*:\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/i);
+    const attr = (n: string) => Number(tag.match(
+      new RegExp(`\\b${n}\\s*=\\s*(?:"(\\d+)"|'(\\d+)'|(\\d+))`, "i"))
+      ?.slice(1).find(Boolean) ?? 0);
+    const w = ratioM ? Number(ratioM[1]) : attr("width");
+    const h = ratioM ? Number(ratioM[2]) : attr("height");
+    if (w > 0 && h > 0) aspect = h > w ? "9/16" : "16/9";
   }
   if (/^javascript:/i.test(candidate)) return fail("That is not a video link.");
   if (candidate.startsWith("//")) candidate = `https:${candidate}`;
@@ -281,7 +294,7 @@ export function parseEmbedInput(
   if (!providerAllowedOn(ref.provider, surface))
     return fail(`${providerContract(ref.provider).label} cannot be used here.`);
   return {
-    ok: true, ref,
+    ok: true, ref, aspect: aspect || (ref.vertical ? "9/16" : ""),
     url: embedPageUrl({ _type: "media", _key: "", kind: "embed",
       provider: ref.provider, providerId: ref.providerId }),
     label: providerContract(ref.provider).label,
