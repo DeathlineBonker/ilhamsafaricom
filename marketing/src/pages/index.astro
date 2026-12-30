@@ -1,0 +1,42 @@
+---
+import { copy } from '../copy';
+import MainLayout from '../layouts/MainLayout.astro';
+import Navbar from '../components/Navbar.astro';
+import HeroSection from '../components/HeroSection.astro';
+import StorySection from '../components/StorySection.astro';
+import PricingSection from '../components/PricingSection.astro';
+import FAQ from '../components/FAQ.astro';
+import FinalCTA from '../components/FinalCTA.astro';
+import FooterSection from '../components/FooterSection.astro';
+---
+
+<MainLayout>
+  <Navbar />
+  <main id="konten">
+    <HeroSection />
+    <StorySection paragraphs={copy.opini.paragraphs} tone="linen" />
+    <StorySection heading={copy.member.heading} paragraphs={copy.member.paragraphs} />
+    <StorySection heading={copy.owner.heading} paragraphs={copy.owner.paragraphs} tone="linen" />
+    <StorySection
+      id={copy.kenapa.id}
+      heading={copy.kenapa.heading}
+      paragraphs={copy.kenapa.paragraphs}
+      table={copy.kenapa.table}
+    />
+    <StorySection
+      id={copy.caraKerja.id}
+      heading={copy.caraKerja.heading}
+      steps={copy.caraKerja.steps}
+      tone="linen"
+    />
+    <PricingSection />
+    <StorySection
+      heading={copy.allplay.heading}
+      paragraphs={copy.allplay.paragraphs}
+      link={{ label: copy.allplay.linkLabel, href: copy.allplay.linkHref }}
+    />
+    <FAQ />
+    <FinalCTA />
+  </main>
+  <FooterSection />
+</MainLayout>

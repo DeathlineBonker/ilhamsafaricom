@@ -1,0 +1,14 @@
+---
+import { copy } from '../copy';
+import PrimaryCTA from './PrimaryCTA.astro';
+---
+
+<section class="bg-linen">
+  <div class="mx-auto max-w-3xl px-4 py-14 text-center sm:px-6 lg:py-20">
+    <h2 class="text-3xl leading-tight font-bold sm:text-4xl">{copy.finalCta.heading}</h2>
+    <p class="mt-5 text-lg leading-relaxed text-graphite">{copy.finalCta.text}</p>
+    <div class="mt-8">
+      <PrimaryCTA />
+    </div>
+  </div>
+</section>
