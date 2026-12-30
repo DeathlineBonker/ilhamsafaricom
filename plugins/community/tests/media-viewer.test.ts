@@ -593,55 +593,42 @@ describe("media lifecycle: pemicu (dialog/hide/navigasi/play-lain)", () => {
 });
 
 describe("classroom bersih Allplay (contract 2026-12-30)", () => {
-  test("klik facade allplay: nol stage/watermark/fs SDQ, allow fullscreen, spinner sejak klik hilang saat iframe load", () => {
+  test("iframe langsung allplay: nol stage/watermark/fs/facade/spinner SDQ", () => {
     const doc = new FakeDocument();
-    const ap = embedFigure(doc, "allplay", "280afa44e0f2", false);
-    const facade = buildMediaFacade(
-      asDoc(doc), "allplay", "280afa44e0f2",
-    ) as unknown as FakeEl;
-    ap.figure.appendChild(facade);
+    const ap = embedFigure(doc, "allplay", "280afa44e0f2");
+    ap.frame!.setAttribute("src", "https://allplay.nulis.in/v/280afa44e0f2");
     doc.body.appendChild(ap.figure);
-    // Enhance awal (installMediaViewer) juga tidak memasang stage.
+    // Enhance awal (installMediaViewer) tidak memasang stage:
+    // fullscreen + watermark pill milik player Allplay sendiri.
     installMediaViewer(asDoc(doc));
-    expect(ap.figure.querySelector(".media__stage")).toBeNull();
-
-    const event = doc.dispatch("click", facade);
-    expect(event.defaultPrevented).toBe(true);
-    const frame = ap.figure.querySelector("iframe.media__frame")!;
-    expect(frame.src).toBe("https://allplay.nulis.in/v/280afa44e0f2?autoplay=1");
-    expect(frame.parentElement).toBe(ap.figure);
-    expect(frame.allow).toContain("fullscreen");
+    expect(ap.figure.querySelector("iframe.media__frame")).toBe(ap.frame);
+    expect(ap.figure.querySelector("[data-media-facade]")).toBeNull();
     expect(ap.figure.querySelector(".media__stage")).toBeNull();
     expect(ap.figure.querySelector(".media__watermark")).toBeNull();
     expect(ap.figure.querySelector(".media__fs")).toBeNull();
-    // Spinner tampil sejak klik, sebelum iframe load.
-    const spin = ap.figure.querySelector(".media__loading")!;
-    expect(spin).not.toBeNull();
-    expect(spin.getAttribute("aria-hidden")).toBe("true");
-    // Iframe load: spinner kita hilang, spinner Allplay lanjut.
-    const load = frame.listeners.find((l) => l.type === "load")!;
-    load.handler({});
     expect(ap.figure.querySelector(".media__loading")).toBeNull();
   });
 
-  test("stopMediaIn allplay: facade kembali tanpa spinner tertinggal", () => {
+  test("stopMediaIn allplay: src iframe ter-reset ke facade Allplay, nol facade SDQ", () => {
     const doc = new FakeDocument();
-    const ap = embedFigure(doc, "allplay", "280afa44e0f2", false);
-    const facade = buildMediaFacade(
-      asDoc(doc), "allplay", "280afa44e0f2",
-    ) as unknown as FakeEl;
-    ap.figure.appendChild(facade);
+    const ap = embedFigure(doc, "allplay", "280afa44e0f2");
+    // Sedang main di dalam iframe Allplay.
+    ap.frame!.setAttribute("src", "https://allplay.nulis.in/v/280afa44e0f2?autoplay=1");
     doc.body.appendChild(ap.figure);
-    installMediaLifecycle(asDoc(doc));
-    doc.dispatch("click", facade);
-    expect(ap.figure.querySelector(".media__loading")).not.toBeNull();
 
     stopMediaIn(asEl(ap.figure));
-    const restored = ap.figure.querySelector("[data-media-facade]")!;
-    expect(restored).not.toBeNull();
-    expect(restored.getAttribute("href")).toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    // Iframe tetap, src kembali tanpa autoplay (facade Allplay),
+    // facade/stage/watermark/spinner SDQ tidak dibangkitkan.
+    expect(ap.figure.querySelector("iframe.media__frame")).toBe(ap.frame);
+    expect(ap.frame!.src).toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    expect(ap.figure.querySelector("[data-media-facade]")).toBeNull();
+    expect(ap.figure.querySelector(".media__stage")).toBeNull();
+    expect(ap.figure.querySelector(".media__watermark")).toBeNull();
     expect(ap.figure.querySelector(".media__loading")).toBeNull();
-    expect(ap.figure.querySelector("iframe.media__frame")).toBeNull();
+    // Idempoten: stop kedua tidak mengubah apa pun.
+    stopMediaIn(asEl(ap.figure));
+    expect(ap.frame!.src).toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    expect(ap.figure.querySelector("iframe.media__frame")).toBe(ap.frame);
   });
 
   test("provider youtube tetap watermark + fs stage, tanpa fullscreen iframe, tanpa spinner", () => {
@@ -660,8 +647,7 @@ describe("classroom bersih Allplay (contract 2026-12-30)", () => {
     expect(yt.figure.querySelector(".media__fs")).not.toBeNull();
     expect(frame.allow).not.toContain("fullscreen");
     expect(yt.figure.querySelector(".media__loading")).toBeNull();
-    // Geometri/animasi spinner (.media__loading di media.css)
-    // dibuktikan screenshot live, bukan source-locking baru
-    // (guard Kontrak I: ceiling toContain tidak boleh naik).
+    // Spinner SDQ sudah mati (satu facade milik Allplay);
+    // nol .media__loading di semua provider.
   });
 });
