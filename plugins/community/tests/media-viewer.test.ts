@@ -625,10 +625,37 @@ describe("classroom bersih Allplay (contract 2026-12-30)", () => {
     expect(ap.figure.querySelector(".media__stage")).toBeNull();
     expect(ap.figure.querySelector(".media__watermark")).toBeNull();
     expect(ap.figure.querySelector(".media__loading")).toBeNull();
-    // Idempoten: stop kedua tidak mengubah apa pun.
+    // Idempoten hasil akhir: stop kedua tetap facade yang sama,
+    // iframe yang sama, nol facade SDQ.
     stopMediaIn(asEl(ap.figure));
     expect(ap.frame!.src).toBe("https://allplay.nulis.in/v/280afa44e0f2");
     expect(ap.figure.querySelector("iframe.media__frame")).toBe(ap.frame);
+  });
+
+  test("stopMediaIn allplay src facade nyata: tetap reload, suara mati saat container tutup", () => {
+    const doc = new FakeDocument();
+    const ap = embedFigure(doc, "allplay", "280afa44e0f2");
+    // Keadaan nyata sesudah penonton klik facade di dalam iframe:
+    // video main di dalam, src parent tidak berubah dari facade
+    // tanpa autoplay, nol postMessage ke parent.
+    ap.frame!.setAttribute("src", "https://allplay.nulis.in/v/280afa44e0f2");
+    doc.body.appendChild(ap.figure);
+    const assignments: string[] = [];
+    let current = ap.frame!.src;
+    Object.defineProperty(ap.frame!, "src", {
+      get: () => current,
+      set: (value: string) => { assignments.push(value); current = value; },
+    });
+
+    stopMediaIn(asEl(ap.figure));
+    // Reload selalu: dokumen lama dibongkar ke about:blank lalu
+    // facade Allplay dimuat lagi, walau src awal sudah facade.
+    expect(assignments).toEqual([
+      "about:blank",
+      "https://allplay.nulis.in/v/280afa44e0f2",
+    ]);
+    expect(ap.frame!.src).toBe("https://allplay.nulis.in/v/280afa44e0f2");
+    expect(ap.figure.querySelector("[data-media-facade]")).toBeNull();
   });
 
   test("provider youtube tetap watermark + fs stage, tanpa fullscreen iframe, tanpa spinner", () => {

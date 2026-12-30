@@ -406,14 +406,19 @@ export function stopMediaIn(
     const doc = frame.ownerDocument ?? rootEl.ownerDocument
       ?? (typeof document !== "undefined" ? document : undefined);
     if (kind === "video-embed" && provider === "allplay" && providerId) {
-      // Satu facade milik Allplay: stop = reset src ke embed
-      // tanpa autoplay (kembali ke facade Allplay), bukan
-      // bangkitkan facade SDQ. Src yang sudah facade tidak
-      // dimuat ulang.
+      // Satu facade milik Allplay: stop = selalu reload iframe
+      // ke embed tanpa autoplay (kembali ke facade Allplay),
+      // bukan bangkitkan facade SDQ. Reload wajib walau src
+      // parent sudah facadeSrc: penonton yang klik facade di
+      // dalam iframe sedang main tanpa src parent berubah dan
+      // nol postMessage, jadi membandingkan src saja membiarkan
+      // suara lanjut saat container tertutup. about:blank dulu
+      // membongkar dokumen lama (suara mati mustahil gagal),
+      // lalu facade dimuat lagi.
       const facadeSrc = embedSrc(
         { _type: "media", _key: "", kind: "embed", provider, providerId });
-      const current = frame.getAttribute?.("src") ?? frame.src ?? "";
-      if (current !== facadeSrc) frame.src = facadeSrc;
+      frame.src = "about:blank";
+      frame.src = facadeSrc;
     } else if (kind === "video-embed" && provider && providerId && doc && frame.replaceWith) {
       frame.src = "about:blank";
       frame.replaceWith(buildMediaFacade(
