@@ -1,0 +1,14 @@
+---
+// Platform attribution (contract 2026-12-30): fixed system label,
+// never an owner setting — it does not live in links_json,
+// Manage, MCP or site.config. Plain text until the nulis.in
+// landing page exists; a click into an empty apex would break
+// trust. Consumers: rail identity card base + footer.
+interface Props { variant?: "rail" | "footer" }
+const { variant = "footer" } = Astro.props;
+---
+<p class:list={["cm-powered", { "cm-powered--rail": variant === "rail" }]}>Powered by nulis.in</p>
+<style>
+  .cm-powered{margin:0;font-size:var(--font-size-xs);color:var(--color-muted);white-space:nowrap}
+  .cm-powered--rail{margin-top:var(--spacing-3-5);padding-top:var(--spacing-3);border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);text-align:center}
+</style>

@@ -23,6 +23,8 @@ import { longDate } from "../lib/format";
 import { TIER_LABELS } from "../../plugins/community/src/rules";
 import { sharedCached } from "../../plugins/community/src/shared-cache";
 import Avatar from "../components/community/Avatar.astro";
+import CommunitySocialLinks from "../components/community/CommunitySocialLinks.astro";
+import PoweredBy from "../components/community/PoweredBy.astro";
 import NotificationList from "../components/community/NotificationList.astro";
 import MediaViewer from "../components/community/MediaViewer.astro";
 import "../styles/post-modal.css";
@@ -197,6 +199,11 @@ const joinLabel = joinPrice === "Free" ? "Join free"
 // Private community, non-member: rail is name + CTA only — cover,
 // tagline, links, counts and avatars must not leak (phase H1).
 const railPrivate = isPrivate && !canInside;
+// Footer social row (contract 2026-12-30): owner links render in
+// the footer, not the rail; a private community hides them from
+// outsiders exactly like the old rail links. Powered by is fixed
+// system attribution and always shows.
+const communityLinks = railPrivate ? [] : parseCommunityLinks(community.links_json);
 const offerTruth = await gateOfferTruth().catch(() => ({ freeJoin: false, buyable: [] as ("premium"|"vip")[], cheapestBuyable: null }));
 const upgradeTarget = upgradeTargetTier(viewerTier, offerTruth);
 // Rail Skool pattern: guest Join and member Upgrade/Invite/Settings
@@ -321,13 +328,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             <div class="cm__card-body">
             <p class="cm__card-url">{addressLabel}</p>
             {!railPrivate && <p class="cm__card-desc">{community.tagline || community.description}</p>}
-            {!railPrivate && parseCommunityLinks(community.links_json).length > 0 && (
-              <p class="cm__links">
-                {parseCommunityLinks(community.links_json).map((link) => (
-                  <a href={link.url} target="_blank" rel="noopener noreferrer">{link.label}</a>
-                ))}
-              </p>
-            )}
             {!railPrivate && <p class="cm__stats-row">
               <a href={`${base}/members`}><strong>{railInfo.members}</strong> Members</a>
               <span aria-hidden="true">|</span>
@@ -342,6 +342,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
             {!isMember && !isBanned && <a class="cm__upgrade cm__upgrade--join" href={shellUser ? `${base}/join` : personaHref} data-astro-reload>{hasLeft ? "Rejoin" : joinLabel}</a>}
             {isMember && <button type="button" class="cm__upgrade" data-settings-open="invite">INVITE MEMBERS</button>}
             {isMember && <button type="button" class="cm__settings-btn" data-settings-open="notifications">SETTINGS</button>}
+            <PoweredBy variant="rail" />
             </div>
           </div>
           {railBoardAllowed && railBoard.length > 0 && (
@@ -361,7 +362,13 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
     {/* Footer nav lives after the grid (not inside cm__main) so it
         is the last element at every breakpoint: desktop full-width
         below main+rail, tablet/mobile below the rail. */}
-    <footer class="cm__legal"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <button type="button" data-cookie-settings style="background:none;border:0;cursor:pointer;font:inherit;padding:0;color:inherit">Cookie settings</button>{canManage && <> · <a href="/_emdash/admin" data-astro-reload>Admin</a></>}</footer>
+    <footer class="cm__legal">
+      <CommunitySocialLinks links={communityLinks} />
+      <div class="cm__legal-row">
+        <p class="cm__legal-links"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <button type="button" data-cookie-settings style="background:none;border:0;cursor:pointer;font:inherit;padding:0;color:inherit">Cookie settings</button>{canManage && <> · <a href="/_emdash/admin" data-astro-reload>Admin</a></>}</p>
+        <PoweredBy />
+      </div>
+    </footer>
 
     {showJoinBar && (
     <div class="cm__join-bar">
@@ -1600,7 +1607,6 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
   .cm__card-body { padding: var(--card-pad); }
   .cm__cover { width: 100%; max-width: none; height: 110px; object-fit: cover; object-position: center; display: block; }
   .cm__avatars { display: flex; margin-top: var(--spacing-2-5); text-decoration:none; width:max-content; max-width:100%; --avatar-overlap: calc(-1 * var(--spacing-1-75)); --avatar-ring: 2px solid var(--color-bg); }
-  .cm__links{display:flex;flex-wrap:wrap;gap:var(--spacing-1-5) var(--spacing-3-5);margin:var(--spacing-2-5) 0 0;font-size:var(--font-size-sm);font-weight:600} .cm__links a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;min-height:var(--tap-target)} .cm__links a:hover{text-decoration:underline}
   .cm__card-desc { margin: var(--spacing-1-5) 0 0; font-size: var(--font-size-sm); opacity: 0.75; line-height: 1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 
   .cm__upgrade { display: block; margin-top: var(--spacing-3); text-align: center; padding: var(--spacing-2-5); border-radius: var(--radius-sm); font-size: var(--font-size-ui-sm); font-weight: 750; letter-spacing: 0.04em; text-decoration: none; background: var(--color-highlight); color: var(--color-on-highlight); }
@@ -1854,7 +1860,7 @@ const memberSince = (viewer as { joined_at?: string } | null)?.joined_at;
      bottom bar so the join door survives the rail moving below the
      feed; safe-area padded, content gets matching bottom room.
      Dialogs are top-layer and cover it; no bottom nav (not Skool). */
-  .cm__legal{width:100%;box-sizing:border-box;margin:var(--spacing-8) 0 var(--spacing-2);font-size:var(--font-size-xs);color:var(--color-muted);}.cm__legal a{color:inherit;text-decoration:none}.cm__legal a:hover{text-decoration:underline}.cm__join-bar{display:none}
+  .cm__legal{width:100%;box-sizing:border-box;margin:var(--spacing-8) 0 var(--spacing-2);padding-top:var(--spacing-4);border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);display:flex;flex-direction:column;gap:var(--spacing-2);font-size:var(--font-size-xs);color:var(--color-muted);}.cm__legal-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--spacing-1) var(--spacing-4)}.cm__legal-links{margin:0}.cm__legal-links a{color:inherit;text-decoration:none}.cm__legal-links a:hover{text-decoration:underline}@media(max-width:640px){.cm__legal-row{flex-direction:column;align-items:flex-start}}.cm__join-bar{display:none}
   @media (max-width:640px){
     .cm--join-bar{padding-bottom:calc(144px + var(--safe-bottom))}
     .cm__join-bar{position:fixed;left:0;right:0;bottom:0;z-index:calc(var(--cm-z-sticky) + 5);display:flex;align-items:center;gap:var(--spacing-3);padding:var(--spacing-2-5) max(var(--gutter),var(--safe-left)) calc(var(--spacing-2-5) + var(--safe-bottom)) max(var(--gutter),var(--safe-right));background:var(--color-surface);border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);box-shadow:0 -6px 24px rgb(0 0 0/.10);box-sizing:border-box}

@@ -2093,14 +2093,28 @@ describe("operator Fase 8 settings + analytics behavior (real DB)", () => {
         thresholds: [0, 10, 30, 70, 160, 520, 2020, 8020, 33020],
       },
     }).success).toBe(true);
+    // Community links (contract 2026-12-30): the owner's nine
+    // (website + 8 social) pass the one schema door.
+    expect(schema.safeParse({ links: [
+      { platform: "website", label: "ilhamsafari.com",
+        url: "https://ilhamsafari.com",
+        icon_url: "/api/community/media/community/is-123.png" },
+      ...["facebook", "instagram", "threads", "linkedin",
+        "pinterest", "youtube", "tiktok", "telegram"].map(
+        (platform) => ({ platform, label: platform,
+          url: `https://${platform}.example` })),
+    ] }).success).toBe(true);
     // Drift that used to pass MCP then die (or silently differ)
     // at the Manage door is rejected at the schema door: name
-    // max 80 (not 120), links max 8 https (not 10 any-url),
+    // max 80 (not 120), links max 12 https (not any-url),
     // logo/cover upload-only (not external URLs).
     for (const bad of [
       { name: "x".repeat(81) },
-      { links: Array(9).fill({ label: "L", url: "https://x.example" }) },
+      { links: Array(13).fill({ label: "L", url: "https://x.example" }) },
       { links: [{ label: "L", url: "http://x.example" }] },
+      { links: [{ platform: "myspace", label: "L", url: "https://x.example" }] },
+      { links: [{ platform: "website", label: "L", url: "https://x.example",
+        icon_url: "https://cdn.example/logo.png" }] },
       { logo_url: "https://cdn.example/logo.png" },
       { cover_url: "https://cdn.example/cover.jpg" },
       // About gallery: max 6, upload-only media, known embeds.

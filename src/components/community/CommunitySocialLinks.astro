@@ -1,0 +1,57 @@
+---
+import { Icon } from "astro-iconset/components";
+import type {
+  CommunityLink, CommunityLinkPlatform,
+} from "../../../plugins/community/src/rules";
+
+// One social/website icon row (contract 2026-12-30): the footer
+// and About (<=1024px) consume this, nothing else renders links.
+// Data is the owner's community links (Manage/MCP one door);
+// platform picks the Phosphor icon, website/custom may carry an
+// uploaded logo. Website and custom keep their text label; known
+// platforms are icon-only with the label as aria-label.
+interface Props { links: CommunityLink[] }
+const { links } = Astro.props;
+const ICONS: Record<CommunityLinkPlatform, string> = {
+  website: "ph:globe",
+  facebook: "ph:facebook-logo",
+  instagram: "ph:instagram-logo",
+  threads: "ph:threads-logo",
+  linkedin: "ph:linkedin-logo",
+  pinterest: "ph:pinterest-logo",
+  youtube: "ph:youtube-logo",
+  tiktok: "ph:tiktok-logo",
+  telegram: "ph:telegram-logo",
+  custom: "ph:globe",
+};
+const labelled = (link: CommunityLink) =>
+  link.platform === "website" || link.platform === "custom";
+---
+{links.length > 0 && (
+  <ul class="cm-social" aria-label="Community links">
+    {links.map((link) => (
+      <li>
+        <a
+          class:list={["cm-social__link", { "cm-social__link--labelled": labelled(link) }]}
+          href={link.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={labelled(link) ? undefined : link.label}
+        >
+          {link.icon_url
+            ? <img class="cm-social__logo" src={link.icon_url} alt="" width="20" height="20" loading="lazy" decoding="async" onerror="this.remove()" />
+            : <Icon name={ICONS[link.platform]} aria-hidden="true" />}
+          {labelled(link) && <span>{link.label}</span>}
+        </a>
+      </li>
+    ))}
+  </ul>
+)}
+<style>
+  .cm-social{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-1);list-style:none;margin:0;padding:0}
+  .cm-social__link{display:inline-flex;align-items:center;justify-content:center;gap:var(--spacing-2);min-width:var(--tap-target);min-height:var(--tap-target);box-sizing:border-box;padding:0 var(--spacing-2);border-radius:var(--radius-full);color:var(--color-muted);text-decoration:none;font-size:var(--font-size-sm);font-weight:600}
+  .cm-social__link:hover{color:var(--color-brand);background:color-mix(in srgb,currentColor 8%,transparent)}
+  .cm-social__link:focus-visible{outline:2px solid var(--color-brand);outline-offset:var(--spacing-0-5)}
+  .cm-social__link :global(svg){width:20px;height:20px;flex:none}
+  .cm-social__logo{width:20px;height:20px;flex:none;border-radius:var(--radius-sm);object-fit:cover}
+</style>

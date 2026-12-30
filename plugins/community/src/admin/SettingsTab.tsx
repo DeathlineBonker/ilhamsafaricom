@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "./api";
 import { MediaPicker } from "./MediaPicker";
 import { WysiwygField } from "./WysiwygField";
-import { ABOUT_MEDIA_MAX, COMMUNITY_LINKS_MAX, POSTING_GATES, parseAboutMedia, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type AboutMediaItem, type CommunityLink, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
+import { ABOUT_MEDIA_MAX, COMMUNITY_LINKS_MAX, COMMUNITY_LINK_PLATFORMS, POSTING_GATES, parseAboutMedia, parseCommunityLinks, parseLevelConfig, validateLevelConfig, type AboutMediaItem, type CommunityLink, type CommunityLinkPlatform, type CommunitySummary, type LevelConfig, type PostingGate } from "../rules";
 import { embedThumbnail, recognizeVideoEmbed, uploadAccept } from "../media/registry";
 import { uploadMediaWithRetry } from "../media/upload-client";
 import type { EmbedProvider } from "../media/model";
@@ -29,6 +29,12 @@ import {
 // Analytics subtab (owner only; route 403s everyone else and this
 // component never fetches for non-owners). Secrets are write-only:
 // the server returns secretsSet booleans, never values.
+const LINK_PLATFORM_LABELS: Record<CommunityLinkPlatform, string> = {
+  website: "Website", facebook: "Facebook", instagram: "Instagram",
+  threads: "Threads", linkedin: "LinkedIn", pinterest: "Pinterest",
+  youtube: "YouTube", tiktok: "TikTok", telegram: "Telegram",
+  custom: "Custom link",
+};
 const ANALYTICS_FIELDS: [string, string, boolean][] = [
   ["ga4Id", "GA4 measurement ID (G-…)", false],
   ["ga4ApiSecret", "GA4 API secret", true],
@@ -568,23 +574,47 @@ export function SettingsTab({ notify, onDirtyChange, summary: shellSummary, acti
             </>);
           })()}
         </Field>
-        <Field label={`Community links (max ${COMMUNITY_LINKS_MAX}, shown in rail and About)`}>
+        <Field label={`Community links (max ${COMMUNITY_LINKS_MAX}, shown in the footer and on About on mobile)`}>
+          <p className={mutedClass}>Order here is the order shown. Website and custom links show their label; social platforms show their icon. A private community hides these from visitors.</p>
           {links.map((link, i) => (
-            <div className="flex items-center gap-2" key={i}>
-              <Input disabled={!isOwner} value={link.label} maxLength={40} placeholder="Label"
-                aria-label={`Link ${i + 1} label`}
-                onChange={(e) => setLinks((cur) => cur.map((l, j) => j === i ? { ...l, label: e.target.value } : l))} />
-              <Input disabled={!isOwner} value={link.url} maxLength={500} placeholder="https://…"
-                aria-label={`Link ${i + 1} URL`}
-                onChange={(e) => setLinks((cur) => cur.map((l, j) => j === i ? { ...l, url: e.target.value } : l))} />
-              <Button type="button" variant="ghost" size="sm" disabled={!isOwner}
-                aria-label={`Remove link ${i + 1}`}
-                onClick={() => setLinks((cur) => cur.filter((_, j) => j !== i))}>Remove</Button>
+            <div className="flex flex-col gap-2" key={i}>
+              <div className="flex flex-wrap items-center gap-2">
+                <NativeSelect disabled={!isOwner} value={link.platform}
+                  aria-label={`Link ${i + 1} platform`}
+                  onChange={(e) => {
+                    const platform = e.target.value as CommunityLinkPlatform;
+                    setLinks((cur) => cur.map((l, j) => j === i
+                      ? { ...l, platform,
+                          ...(platform === "website" || platform === "custom"
+                            ? {} : { icon_url: undefined }) }
+                      : l));
+                  }}>
+                  {COMMUNITY_LINK_PLATFORMS.map((platform) => (
+                    <option key={platform} value={platform}>{LINK_PLATFORM_LABELS[platform]}</option>
+                  ))}
+                </NativeSelect>
+                <Input disabled={!isOwner} value={link.label} maxLength={40} placeholder="Label"
+                  aria-label={`Link ${i + 1} label`}
+                  onChange={(e) => setLinks((cur) => cur.map((l, j) => j === i ? { ...l, label: e.target.value } : l))} />
+                <Input disabled={!isOwner} value={link.url} maxLength={500} placeholder="https://…"
+                  aria-label={`Link ${i + 1} URL`}
+                  onChange={(e) => setLinks((cur) => cur.map((l, j) => j === i ? { ...l, url: e.target.value } : l))} />
+                <Button type="button" variant="ghost" size="sm" disabled={!isOwner}
+                  aria-label={`Remove link ${i + 1}`}
+                  onClick={() => setLinks((cur) => cur.filter((_, j) => j !== i))}>Remove</Button>
+              </div>
+              {(link.platform === "website" || link.platform === "custom") && (
+                <MediaPicker label={`Link ${i + 1} logo`} value={link.icon_url ?? ""}
+                  disabled={!isOwner} square
+                  guidance="Square logo, recommended 512×512. Empty shows a globe icon."
+                  onChange={(url) => setLinks((cur) => cur.map((l, j) => j === i
+                    ? { ...l, icon_url: url || undefined } : l))} />
+              )}
             </div>
           ))}
           {isOwner && links.length < COMMUNITY_LINKS_MAX && (
             <Button type="button" variant="outline" size="sm"
-              onClick={() => setLinks((cur) => [...cur, { label: "", url: "" }])}>Add link</Button>
+              onClick={() => setLinks((cur) => [...cur, { platform: "custom", label: "", url: "" }])}>Add link</Button>
           )}
         </Field>
         {summary && (
