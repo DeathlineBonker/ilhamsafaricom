@@ -10,6 +10,10 @@
       "answer": "Satu tahun Rp2.497.000. Setiap tambah satu tahun, tambah Rp500.000. Lifetime Rp9.997.000."
     },
     {
+      "question": "Benar gratis infra-nya? Batasnya apa? Kalau lewat batas bagaimana?",
+      "answer": "Mulai tanpa bayar infra bukan berarti bebas batas, dan bukan berarti semua biaya gratis. nulis.in jalan di akun Cloudflare milikmu dan bisa mulai di free plan. Batas free plan saat ini, dicek 31 Desember 2026: 100.000 request/hari, database total 5 GB, dan penyimpanan file 10 GB-bulan/bulan. Kalau batas harian lewat, layanan bisa berhenti sampai reset harian atau kamu upgrade akunmu sendiri; datanya tetap di akunmu, tidak terkunci di platform orang. Harga nulis.in tetap Rp2.497.000/tahun atau lifetime Rp9.997.000. Biaya pihak ketiga bila dipakai, seperti domain sendiri, email pengirim, Moota, dan Google, mengikuti akun dan pemakaianmu."
+    },
+    {
       "question": "Kalau masa aktif selesai, komunitas saya hilang?",
       "answer": "Tidak. Instalasi tetap di akun atau infrastrukturmu. Yang berhenti adalah update, support, dan maintenance dari team SDQ. Kamu boleh mengurusnya manual sendiri tanpa bayar lagi, atau perpanjang kalau mau terima beres."
     },

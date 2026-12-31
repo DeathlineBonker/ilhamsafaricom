@@ -14,7 +14,7 @@ export const en = {
   site: {
     /** Default `<meta name="description">` when a page sets none. */
     description:
-      'Course dibajak, materi terpencar, group kena banned? nulis.in memasang komunitas, classroom, dan pembayaran transfer bank di dedicated infrastructure milikmu. Mulai Rp2.497.000/tahun.',
+      'Course dibajak, materi terpencar, group kena banned? nulis.in memasang komunitas, classroom, dan pembayaran transfer bank di akunmu sendiri, bisa mulai tanpa bayar infra di free plan berbatas. Mulai Rp2.497.000/tahun.',
     /** schema.org `WebSite.description` in every page's `isPartOf`. */
     descriptionShort:
       'Sistem komunitas di akunmu sendiri.',
@@ -57,7 +57,7 @@ export const en = {
       hiringBadge: '',
       stayUpToDate: 'Sistem komunitas di akunmu sendiri.',
       stayUpToDateContent:
-        'Dedicated infrastructure per user. Data dipegang sendiri.',
+        'Akunmu sendiri. Datanya kamu pegang sendiri.',
       craftedBy: 'Sistem komunitas di akunmu sendiri',
     },
   },
@@ -77,7 +77,7 @@ export const en = {
       title:
         'Komunitasmu adalah aset. Simpan di <span class="text-yellow-500 dark:text-yellow-400">akunmu sendiri.</span>',
       subTitle:
-        'Course dibajak. Materi terpencar di WhatsApp, Drive, dan Zoom. Group yang kamu bangun bertahun-tahun bisa kena banned. nulis.in memasang feed, classroom, calendar, leaderboard, dan pembayaran transfer bank di dedicated infrastructure milikmu, di alamatmu sendiri. Datanya kamu pegang sendiri, full control di level infrastruktur. Mulai Rp2.497.000/tahun. Lifetime Rp9.997.000.',
+        'Course dibajak. Materi terpencar di WhatsApp, Drive, dan Zoom. Group yang kamu bangun bertahun-tahun bisa kena banned. nulis.in memasang feed, classroom, calendar, leaderboard, dan pembayaran transfer bank di alamatmu sendiri. Mulai tanpa bayar infra: jalan di akun Cloudflare milikmu dan bisa mulai di free plan berbatas (saat ini 100.000 request/hari, database 5 GB, penyimpanan file 10 GB/bulan; dicek 31 Desember 2026). Datanya kamu pegang sendiri. Mulai Rp2.497.000/tahun. Lifetime Rp9.997.000.',
       primaryBtn: 'Tanya lewat WhatsApp',
       secondaryBtn: 'Lihat contoh komunitas',
       rating: '',
@@ -104,13 +104,13 @@ export const en = {
         dashboard: {
           heading: 'Perjalanan owner',
           content:
-            'Paket berbayar kamu atur sendiri. Member membayar melalui transfer bank, pembayaran diverifikasi dengan Moota. Manage adalah dashboard-nya, atau hubungkan AI agent melalui MCP: 126 owner tools yang memakai pintu yang sama dengan Manage.',
+            'Paket berbayar kamu atur sendiri. Member membayar melalui transfer bank, pembayaran diverifikasi dengan Moota. Manage adalah dashboard-nya, atau hubungkan AI agent melalui MCP untuk pekerjaan owner yang sama dengan Manage, misalnya menyiapkan broadcast ke member atau memeriksa daftar member, lewat pintu yang sama.',
           alt: 'Halaman plans komunitas contoh: paket berbayar yang diatur owner',
         },
         features: {
           heading: 'Cara kerjanya',
           content:
-            'Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis.in. Untuk komunitasmu, team SDQ memasang feed, classroom, calendar, leaderboard, plans, pembayaran, email, Manage, dan MCP di dedicated infrastructure milikmu, dengan staging terpisah. Datanya kamu pegang sendiri, full control di level infrastruktur. Lalu undang member masuk dengan Google atau magic link. Selama masa aktif, update, support, dan maintenance diurus team SDQ.',
+            'Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis.in. Untuk komunitasmu, team SDQ memasang feed, classroom, calendar, leaderboard, plans, pembayaran, email, Manage, dan MCP di akunmu sendiri, dengan staging terpisah. Datanya kamu pegang sendiri, full control di level infrastruktur. Lalu undang member masuk dengan Google atau magic link. Selama masa aktif, update, support, dan maintenance diurus team SDQ.',
           alt: 'Daftar member komunitas contoh yang berjalan dengan nulis.in',
         },
       },

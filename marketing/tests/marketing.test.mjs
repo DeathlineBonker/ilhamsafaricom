@@ -89,9 +89,8 @@ test('dist: copy ter-render, Preline ada, nol proof palsu, JS dilaporkan', () =>
   assert.ok(js > 0, 'Preline JS harus ada');
 });
 
-test('Fase 0 ratchet: nol Cloudflare, nol GitHub button, nol url mati, badge persis', () => {
+test('Fase 0 ratchet: nol GitHub button, nol url mati, badge persis (Cloudflare diatur Fase 3)', () => {
   const copyData = ['src/copy/en.ts','src/data_files/pricing.json','src/data_files/faqs.json','src/data_files/features.json','src/data_files/constants.ts','src/data_files/navigation.ts','public/llms.txt'].map(read).join('\n');
-  assert.doesNotMatch(copyData, /cloudflare/i);
   assert.match(copyData, /dedicated infrastructure/i);
   const pricing = JSON.parse(read('src/data_files/pricing.json'));
   assert.equal(pricing.badge, 'Tanpa perpanjang');
@@ -107,13 +106,12 @@ test('Fase 0 ratchet: nol Cloudflare, nol GitHub button, nol url mati, badge per
   assert.ok(existsSync(join(root, 'public/favicon.ico')), 'favicon.ico harus ada');
 });
 
-test('Fase 0 dist: nol kontak plain text, nol Cloudflare, harga utuh ter-render', () => {
+test('Fase 0 dist: nol kontak plain text, harga utuh ter-render', () => {
   const dist = join(root, 'dist');
   if (!existsSync(dist)) return;
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.doesNotMatch(text, /\+62 859-1065-82237|hello@ilhamsafari\.com/);
-  assert.doesNotMatch(text, /cloudflare/i);
   assert.match(text, /Tanpa perpanjang/i);
   assert.match(text, /Rp2\.497\.000/);
   assert.match(text, /Tanya lewat WhatsApp/);
@@ -183,4 +181,74 @@ test('Fase 2 ratchet: branding nulis.in, Self Dev Quest maks 2 sebutan contoh, a
   const text = html.replace(/<[^>]+>/g, ' ');
   assert.ok((text.match(/Self Dev Quest/g) || []).length <= 2, 'rendered Self Dev Quest maks 2');
   for (const m of html.matchAll(/alt="([^"]*)"/g)) assert.doesNotMatch(m[1], /Self Dev Quest/);
+});
+
+test('Fase 3 ratchet: free plan berbatas, feature berkelompok, kartu dibedakan, nol overclaim', () => {
+  const files = ['src/copy/en.ts','src/data_files/pricing.json','src/data_files/faqs.json','src/data_files/features.json','src/data_files/constants.ts','src/data_files/navigation.ts','public/llms.txt'];
+  const copyData = files.map(read).join('\n');
+  // Dedicated infrastructure maksimal 2 di seluruh copy (termasuk constants Fase 2).
+  assert.ok((copyData.match(/dedicated infrastructure/gi) || []).length <= 2, 'dedicated infrastructure maks 2');
+  // Nol overclaim free plan.
+  assert.doesNotMatch(copyData, /gratis selamanya|selamanya gratis|tanpa batas|bebas biaya selamanya/i);
+  // Cloudflare hanya disebut terbatas, selalu dalam kalimat free plan/akun milik pembeli.
+  const mentions = copyData.match(/cloudflare/gi) || [];
+  assert.ok(mentions.length >= 1 && mentions.length <= 6, 'sebutan Cloudflare terbatas');
+  for (const sentence of copyData.split(/(?<=[.\n])/)) {
+    if (/cloudflare/i.test(sentence)) assert.match(sentence, /free plan/i, `Cloudflare di luar konteks free plan: ${sentence.slice(0, 80)}`);
+  }
+  // Angka free plan persis + tanggal cek di hero, FAQ, llms (dicek dokumen resmi 2026-12-31).
+  const en = read('src/copy/en.ts');
+  const faqsRaw = read('src/data_files/faqs.json');
+  const llms = read('public/llms.txt');
+  for (const s of [en, faqsRaw, llms]) {
+    assert.match(s, /100\.000 request\/hari/);
+    assert.match(s, /database( total)? 5 GB/);
+    assert.match(s, /penyimpanan file 10 GB/);
+    assert.match(s, /31 Desember 2026/);
+  }
+  const faqs = JSON.parse(faqsRaw);
+  const free = faqs.faqs.find((f) => /gratis infra/.test(f.question));
+  assert.ok(free, 'FAQ free plan ada');
+  assert.match(free.answer, /reset harian atau kamu upgrade akunmu sendiri/);
+  assert.match(free.answer, /domain sendiri, email pengirim, Moota, dan Google/);
+  // Feature gap lengkap berkelompok manfaat, bukan daftar belanja.
+  const features = JSON.parse(read('src/data_files/features.json'));
+  assert.equal(features.length, 6, 'enam kelompok manfaat');
+  const featText = features.map((f) => `${f.heading} ${f.content}`).join(' ');
+  for (const kw of ['mention','reply','search','progress','continue learning','teaser','RSVP','kapasitas','quest','review mentor','frame level','referral','masa tenggang','refund','upgrade prorata','broadcast','recap','export CSV','Editor','Moderator','branding','About','share preview','bahasa Inggris dan Indonesia']) {
+    assert.ok(featText.toLowerCase().includes(kw.toLowerCase()), `feature menyebut ${kw}`);
+  }
+  // MCP sebagai contoh pekerjaan selesai, bukan angka sendirian.
+  assert.doesNotMatch(en, /126 owner tools/);
+  assert.match(en, /MCP untuk pekerjaan owner yang sama dengan Manage, misalnya/);
+  // Pricing: kartu dibedakan durasi, biaya pihak ketiga di kedua kartu, risk line fakta offer saja.
+  const pricing = JSON.parse(read('src/data_files/pricing.json'));
+  assert.notEqual(pricing.starterKit.description, pricing.professionalToolbox.description);
+  assert.match(pricing.starterKit.features.join(' '), /maintenance 1 tahun/);
+  assert.match(pricing.professionalToolbox.features.join(' '), /maintenance lifetime/);
+  assert.match(pricing.professionalToolbox.features.join(' '), /Tanpa perpanjang masa aktif/);
+  for (const card of [pricing.starterKit, pricing.professionalToolbox]) {
+    const joined = card.features.join(' ');
+    assert.match(joined, /free plan berbatas/);
+    assert.match(joined, /Biaya pihak ketiga di akunmu bila dipakai: domain sendiri, email pengirim, Moota, Google/);
+  }
+  assert.match(pricing.thirdOption, /Instalasi diurus tim/);
+  assert.match(pricing.thirdOption, /Selama masa aktif, update, support, dan maintenance termasuk/);
+  assert.match(pricing.thirdOption, /instalasi tetap milikmu/);
+  // Nol timeline/support karangan, nol angka kompetitor baru di pricing.
+  assert.doesNotMatch(JSON.stringify(pricing) + faqsRaw, /hari kerja|jam respons|respons dalam|24 jam|timeline instalasi/i);
+  assert.doesNotMatch(JSON.stringify(pricing), /Skool|jutaan rupiah per bulan|\$\d/);
+  // Allplay tetap add-on (footer), bukan section sendiri.
+  assert.match(read('src/data_files/navigation.ts'), /https:\/\/allplay\.nulis\.in/);
+  assert.doesNotMatch(featText, /Allplay/);
+  const dist = join(root, 'dist');
+  if (!existsSync(dist)) return;
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /Mulai tanpa bayar infra/);
+  assert.match(text, /100\.000 request\/hari/);
+  assert.match(text, /free plan berbatas/);
+  assert.match(text, /Biaya pihak ketiga di akunmu bila dipakai/);
+  assert.doesNotMatch(text, /gratis selamanya|tanpa batas/i);
+  assert.ok((text.match(/dedicated infrastructure/gi) || []).length <= 2, 'rendered dedicated maks 2');
 });
