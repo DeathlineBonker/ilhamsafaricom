@@ -1662,6 +1662,102 @@ async function resolveReports(
   })());
 }
 
+/** THE one trust door (Fase 2): Overview "Trust author", Manage
+ *  Members trust/untrust, bulk trust/untrust and MCP
+ *  set_member_trusted all land here — same flag, same approved
+ *  floor, same queued-content approval, same notice, same audit
+ *  action. Trusting approves everything of theirs still queued
+ *  (never auto-hidden reported content); untrusting only clears
+ *  the flag, published content stays published. */
+export async function setMemberTrust(
+  actor: string, userId: string, trusted: boolean,
+  opts: { reason?: string; actorContext?: ActorContext; defer?: DeferFn } = {},
+): Promise<void> {
+  const db = await getDb();
+  if (opts.actorContext && !canModerateCategory(opts.actorContext, null) && !opts.actorContext.moderatorCategories.includes(""))
+    throw new Error("Category moderators cannot trust members globally.");
+  await db
+    .prepare(trusted
+      ? "UPDATE community_memberships SET trusted = 1, approved_count = MAX(approved_count, ?) WHERE community_id = ? AND user_id = ?"
+      : "UPDATE community_memberships SET trusted = 0 WHERE community_id = ? AND user_id = ?")
+    .bind(...(trusted ? [TRUST_APPROVALS, COMMUNITY_ID, userId] : [COMMUNITY_ID, userId]))
+    .run();
+  if (!trusted) {
+    await logAdmin(actor, "member.untrust", userId, "", opts.reason ?? "");
+    return;
+  }
+  // Trusting also approves everything of theirs still queued (audit M8),
+  // but never resurrects auto-hidden reported content. Held mentions
+  // notify only now that the content is published (ED-19).
+  const heldPosts = (await db.prepare(
+    `SELECT p.id, p.slug, p.title, p.body, p.body_pt, p.gate_tier, p.gate_level,
+            c.slug AS category_slug,
+            c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+       FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE p.community_id = ? AND p.author_id = ? AND p.status = 'pending'`,
+  ).bind(COMMUNITY_ID, userId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
+  const heldComments = (await db.prepare(
+    `SELECT cm.id, cm.post_id, cm.parent_id, cm.body, cm.body_pt, p.gate_tier, p.gate_level,
+            p.author_id AS post_author_id, p.slug AS post_slug, p.title AS post_title,
+            (SELECT author_id FROM community_comments WHERE id = cm.parent_id) AS parent_author_id,
+            c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
+       FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
+       LEFT JOIN community_categories c ON c.id = p.category_id
+      WHERE cm.community_id = ? AND cm.author_id = ? AND cm.status = 'pending'`,
+  ).bind(COMMUNITY_ID, userId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
+  await db.prepare("UPDATE community_posts SET status = 'published', hold_reason = '', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, userId).run();
+  await db.prepare("UPDATE community_comments SET status = 'published', hold_reason = '' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, userId).run();
+  for (const held of heldPosts) {
+    await notifyStoredMentions({ actorId: userId, body_pt: held.body_pt,
+      kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
+      contentKey: `post:${held.id}`, defer: opts.defer, postId: held.id,
+      gate: postGate(held), title: held.title, excerpt: held.body });
+    // Category-subscriber mail deleted in Batch 2 — nothing here.
+  }
+  for (const held of heldComments) {
+    await notifyStoredMentions({ actorId: userId, body_pt: held.body_pt,
+      kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_slug ?? held.post_id}?comment=${held.id}`,
+      contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer,
+      excludeIds: [held.post_author_id, held.parent_author_id].filter(Boolean),
+      title: held.post_title, excerpt: held.body });
+    // Stage 7: pending comment approved via trust — post/parent
+    // authors get the bell + email they missed while it was held.
+    await notifyCommentRecipients({ commentId: held.id, authorId: userId,
+      postId: held.post_id, postSlug: held.post_slug,
+      postAuthorId: held.post_author_id, parentAuthorId: held.parent_author_id,
+      hasParent: !!held.parent_id, defer: opts.defer,
+      postTitle: held.post_title, commentBody: held.body });
+  }
+  // Stage 7: the author themself hears their queued content was
+  // approved (single approve already bells + emails the author;
+  // trust used to publish silently). One summary, deduped per batch.
+  const heldCount = heldPosts.length + heldComments.length;
+  if (heldCount) {
+    const firstHeldId = heldPosts[0]?.id ?? heldComments[0]?.id;
+    const titles = [
+      ...heldPosts.map((h: any) => `post "${cleanTitle(h.title) || "Untitled post"}"`),
+      ...heldComments.map((h: any) => `comment on "${cleanTitle(h.post_title) || "a post"}"`),
+    ];
+    const shown = titles.slice(0, 5).join(", ")
+      + (titles.length > 5 ? `, and ${titles.length - 5} more` : "");
+    const firstHref = heldPosts[0]
+      ? `${COMMUNITY_PATH}/feed/${heldPosts[0].slug ?? heldPosts[0].id}`
+      : `${COMMUNITY_PATH}/feed/${heldComments[0].post_slug ?? heldComments[0].post_id}?comment=${heldComments[0].id}`;
+    const text = `You are now a trusted member — your queued ${heldCount === 1 ? "item was" : `${heldCount} items were`} approved and ${heldCount === 1 ? "is" : "are"} now visible: ${shown}.`;
+    const body = `${text} Your future posts publish immediately.${opts.reason?.trim() ? ` Reason: ${opts.reason.trim()}` : ""}`;
+    await sideEffect(opts, (async () => notifyEvent({
+      kind: "moderation", actorId: actor,
+      recipients: [{ user_id: userId, email: await emailForUser(userId).catch(() => "") }],
+      text, href: firstHref,
+      email: { subject: `Approved and now visible: ${shown}`,
+        body, ctaLabel: "View your content", ctaPath: firstHref },
+      emailKind: "moderation_decision",
+      dedupeKey: `trust-approve:${firstHeldId}:${heldCount}`,
+    }))().catch(() => {}));
+  }
+  await logAdmin(actor, trusted ? "member.trust" : "member.untrust", userId, "", opts.reason ?? "");
+}
+
 export async function moderate(
   action: "approve" | "hide" | "pin" | "unpin" | "trust" | "dismiss" | "restore",
   targetType: "post" | "comment" | "member",
@@ -1672,84 +1768,7 @@ export async function moderate(
 ): Promise<ModerationQueue> {
   const db = await getDb();
   if (action === "trust" && targetType === "member") {
-    if (opts.actorContext && !canModerateCategory(opts.actorContext, null) && !opts.actorContext.moderatorCategories.includes(""))
-      throw new Error("Category moderators cannot trust members globally.");
-    await db
-      .prepare(
-        "UPDATE community_memberships SET trusted = 1, approved_count = MAX(approved_count, ?) WHERE community_id = ? AND user_id = ?",
-      )
-      .bind(TRUST_APPROVALS, COMMUNITY_ID, targetId)
-      .run();
-    // Trusting also approves everything of theirs still queued (audit M8),
-    // but never resurrects auto-hidden reported content. Held mentions
-    // notify only now that the content is published (ED-19).
-    const heldPosts = (await db.prepare(
-      `SELECT p.id, p.slug, p.title, p.body, p.body_pt, p.gate_tier, p.gate_level,
-              c.slug AS category_slug,
-              c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
-         FROM community_posts p LEFT JOIN community_categories c ON c.id = p.category_id
-        WHERE p.community_id = ? AND p.author_id = ? AND p.status = 'pending'`,
-    ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
-    const heldComments = (await db.prepare(
-      `SELECT cm.id, cm.post_id, cm.parent_id, cm.body, cm.body_pt, p.gate_tier, p.gate_level,
-              p.author_id AS post_author_id, p.slug AS post_slug, p.title AS post_title,
-              (SELECT author_id FROM community_comments WHERE id = cm.parent_id) AS parent_author_id,
-              c.gate_tier AS category_gate_tier, c.gate_level AS category_gate_level
-         FROM community_comments cm JOIN community_posts p ON p.id = cm.post_id
-         LEFT JOIN community_categories c ON c.id = p.category_id
-        WHERE cm.community_id = ? AND cm.author_id = ? AND cm.status = 'pending'`,
-    ).bind(COMMUNITY_ID, targetId).all<any>().catch(() => ({ results: [] as any[] }))).results ?? [];
-    await db.prepare("UPDATE community_posts SET status = 'published', hold_reason = '', updated_at = ? WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(now(), COMMUNITY_ID, targetId).run();
-    await db.prepare("UPDATE community_comments SET status = 'published', hold_reason = '' WHERE community_id = ? AND author_id = ? AND status = 'pending'").bind(COMMUNITY_ID, targetId).run();
-    for (const held of heldPosts) {
-      await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
-        kind: "post", href: `${COMMUNITY_PATH}/feed/${held.slug ?? held.id}`,
-        contentKey: `post:${held.id}`, defer: opts.defer, postId: held.id,
-        gate: postGate(held), title: held.title, excerpt: held.body });
-      // Category-subscriber mail deleted in Batch 2 — nothing here.
-    }
-    for (const held of heldComments) {
-      await notifyStoredMentions({ actorId: targetId, body_pt: held.body_pt,
-        kind: "comment", href: `${COMMUNITY_PATH}/feed/${held.post_slug ?? held.post_id}?comment=${held.id}`,
-        contentKey: `comment:${held.id}`, gate: postGate(held), postId: held.post_id, defer: opts.defer,
-        excludeIds: [held.post_author_id, held.parent_author_id].filter(Boolean),
-        title: held.post_title, excerpt: held.body });
-      // Stage 7: pending comment approved via trust — post/parent
-      // authors get the bell + email they missed while it was held.
-      await notifyCommentRecipients({ commentId: held.id, authorId: targetId,
-        postId: held.post_id, postSlug: held.post_slug,
-        postAuthorId: held.post_author_id, parentAuthorId: held.parent_author_id,
-        hasParent: !!held.parent_id, defer: opts.defer,
-        postTitle: held.post_title, commentBody: held.body });
-    }
-    // Stage 7: the author themself hears their queued content was
-    // approved (single approve already bells + emails the author;
-    // trust used to publish silently). One summary, deduped per batch.
-    const heldCount = heldPosts.length + heldComments.length;
-    if (heldCount) {
-      const firstHeldId = heldPosts[0]?.id ?? heldComments[0]?.id;
-      const titles = [
-        ...heldPosts.map((h: any) => `post "${cleanTitle(h.title) || "Untitled post"}"`),
-        ...heldComments.map((h: any) => `comment on "${cleanTitle(h.post_title) || "a post"}"`),
-      ];
-      const shown = titles.slice(0, 5).join(", ")
-        + (titles.length > 5 ? `, and ${titles.length - 5} more` : "");
-      const firstHref = heldPosts[0]
-        ? `${COMMUNITY_PATH}/feed/${heldPosts[0].slug ?? heldPosts[0].id}`
-        : `${COMMUNITY_PATH}/feed/${heldComments[0].post_slug ?? heldComments[0].post_id}?comment=${heldComments[0].id}`;
-      const text = `You are now a trusted member — your queued ${heldCount === 1 ? "item was" : `${heldCount} items were`} approved and ${heldCount === 1 ? "is" : "are"} now visible: ${shown}.`;
-      const body = `${text} Your future posts publish immediately.${opts.reason?.trim() ? ` Reason: ${opts.reason.trim()}` : ""}`;
-      await sideEffect(opts, (async () => notifyEvent({
-        kind: "moderation", actorId: actor,
-        recipients: [{ user_id: targetId, email: await emailForUser(targetId).catch(() => "") }],
-        text, href: firstHref,
-        email: { subject: `Approved and now visible: ${shown}`,
-          body, ctaLabel: "View your content", ctaPath: firstHref },
-        emailKind: "moderation_decision",
-        dedupeKey: `trust-approve:${firstHeldId}:${heldCount}`,
-      }))().catch(() => {}));
-    }
-    await logAdmin(actor, "moderation.trust", targetId, "", opts.reason ?? "");
+    await setMemberTrust(actor, targetId, true, opts);
   } else if (targetType === "post" || targetType === "comment") {
     const table = targetType === "post" ? "community_posts" : "community_comments";
     const row = await db.prepare(

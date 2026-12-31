@@ -968,15 +968,15 @@ export async function leaveCommunity(userId: string): Promise<{ ok: boolean; err
   if (!me || me.status !== "active") return { ok: false, error: "Not a member" };
   if (me.is_owner === 1) return { ok: false, error: "The owner cannot leave their own community" };
   const db = await getDb();
-  // Leaving ends paid access: revoke every grant, mirror back to Standard.
+  // Leaving ends paid access through the SAME entitlement reset
+  // door as assign-Standard-immediate (Fase 2, dynamic import:
+  // tiers.ts reads store.ts): ledger grants revoked + plan reset
+  // in one place, no second copy of the reset SQL here. No plan
+  // email — the member chose to leave.
+  const { revokeTier } = await import("./tiers");
+  await revokeTier(userId, userId, { reason: "leave", replace_pending: true, notify: false });
   await db.prepare(
-    "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
-  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
-  await db.prepare(
-    `UPDATE community_memberships SET status = 'left', tier = 'standard', tier_expires_at = NULL,
-       pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
-       pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
-     WHERE community_id = ? AND user_id = ?`,
+    "UPDATE community_memberships SET status = 'left' WHERE community_id = ? AND user_id = ?",
   ).bind(COMMUNITY_ID, userId).run();
   await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
   return { ok: true };

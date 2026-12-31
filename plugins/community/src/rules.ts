@@ -255,6 +255,9 @@ export const membersInputSchema = z.object({
   all_filtered: z.boolean().optional(),
   bulk_action: z.enum(["tier", "trust", "untrust", "ban", "remove"]).optional(),
   slot: z.enum(["standard", "premium", "vip"]).optional(),
+  // Bulk Standard timing, same explicit choice as single assign
+  // (Fase 2): required when bulk tier slot is standard.
+  mode: z.enum(["scheduled", "immediate"]).optional(),
   // Explicit grant duration for bulk tier: days, or null = lifetime.
   // Required (not defaulted) when bulk_action is "tier" for a paid slot.
   duration_days: z.number().int().positive().max(3650).nullable().optional(),

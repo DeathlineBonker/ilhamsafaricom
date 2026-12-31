@@ -25,7 +25,7 @@ import { createPost, getPost } from "../feed";
 import { memberDetail, setStatus } from "../members";
 import { postGate, postImageUrlSchema } from "../rules";
 import { currentOwnerId } from "../store";
-import { assignTier, revokeTier, upsertOffer } from "../tiers";
+import { assignTier, upsertOffer } from "../tiers";
 import {
   assertOwnerCaller, assertWriteScope, callerCan,
   claimConfirmation, fail, findConfirmation, isOwnerCaller,
@@ -71,7 +71,11 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     reason,
   }).strict().refine(
     (v) => v.tier === "standard" || v.duration_days !== undefined,
-    "duration_days is required for a paid tier (days, or null for lifetime)"),
+    "duration_days is required for a paid tier (days, or null for lifetime)").refine(
+    // Fase 2: Standard timing is an explicit choice, same as
+    // Manage — no default that promises "now" and schedules.
+    (v) => v.tier !== "standard" || v.mode !== undefined,
+    "mode is required for standard: \"scheduled\" (at expiry) or \"immediate\" (end paid access now)"),
   revoke_tier: z.object({ user_id: id, reason }).strict(),
   ban_member: z.object({
     user_id: id,
@@ -134,6 +138,7 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     ids: z.array(id).min(1).max(500),
     bulk_action: z.enum(["tier", "trust", "untrust", "ban", "remove"]),
     slot: z.enum(["standard", "premium", "vip"]).optional(),
+    mode: z.enum(["scheduled", "immediate"]).optional(),
     duration_days: z.number().int().min(1).max(3650).nullable().optional(),
     hide_content: z.boolean().optional(),
     ban_days: z.number().int().min(1).max(3650).nullable().optional(),
@@ -143,7 +148,9 @@ export const sensitivePayloadSchemas: Record<SensitiveAction, z.ZodTypeAny> = {
     "slot is required for bulk tier").refine(
     (v) => v.bulk_action !== "tier" || v.slot === "standard"
       || v.duration_days !== undefined,
-    "duration_days is required for a paid bulk tier (days, or null for lifetime)"),
+    "duration_days is required for a paid bulk tier (days, or null for lifetime)").refine(
+    (v) => v.bulk_action !== "tier" || v.slot !== "standard" || v.mode !== undefined,
+    "mode is required for bulk standard: \"scheduled\" (at expiry) or \"immediate\" (end paid access now)"),
   transfer_owner: z.object({
     user_id: id,
     reason: requiredReason,
@@ -286,11 +293,15 @@ async function validateAndSummarize(
   if (action === "bulk_members") {
     const ids = [...new Set(p.ids as string[])];
     const what = p.bulk_action === "tier"
-      ? `set tier ${p.slot} (${durationLabel(p.duration_days)}) for`
+      ? p.slot === "standard"
+        ? p.mode === "immediate"
+          ? "end paid access now (Standard immediately, remaining paid time forfeited, refund manual) for"
+          : "schedule Standard at each member's current plan expiry for"
+        : `set tier ${p.slot} (${durationLabel(p.duration_days)}) for`
       : `${p.bulk_action} (bulk)`;
     return {
       target: `members:bulk:${ids.length}`,
-      summary: `Bulk ${what} ${ids.length} member(s) by explicit id${p.bulk_action === "ban" ? `, ban ${p.ban_days ? `${p.ban_days} day(s)` : "permanent"}` : ""}${p.hide_content ? ", hiding their content" : ""}. The owner and protected team targets are excluded by the domain. Reason: ${p.reason}`,
+      summary: `Bulk ${what} ${ids.length} member(s) by explicit id${p.bulk_action === "ban" ? `, ban ${p.ban_days ? `${p.ban_days} day(s)` : "permanent"}` : ""}${p.hide_content ? ", hiding their content" : ""}. Every id answers per-id in the result; refused ids (owner/protected/missing/inactive) are reported, never silently skipped. Reason: ${p.reason}`,
     };
   }
   if (action === "lift_sanction") {
@@ -357,7 +368,11 @@ async function validateAndSummarize(
       fail("FORBIDDEN", "That member is not active.");
     return {
       target: `member:${p.user_id}`,
-      summary: `Grant ${name} the ${p.tier} plan (${durationLabel(p.duration_days)}, mode ${p.mode ?? "scheduled"}). Current tier: ${member!.tier}. This is free paid access, no payment taken.`,
+      summary: p.tier === "standard"
+        ? p.mode === "immediate"
+          ? `End ${name}'s paid access now and move them to Standard immediately. Current tier: ${member!.tier}. Remaining paid time and any scheduled paid plan are forfeited; refund is manual.`
+          : `Schedule Standard for ${name} at their current plan expiry; paid access continues until then. Current tier: ${member!.tier}.`
+        : `Grant ${name} the ${p.tier} plan (${durationLabel(p.duration_days)}, mode ${p.mode ?? "scheduled"}). Current tier: ${member!.tier}. This is free paid access, no payment taken.`,
     };
   }
   if (action === "set_member_role") {
@@ -369,7 +384,7 @@ async function validateAndSummarize(
   if (action === "revoke_tier") {
     return {
       target: `member:${p.user_id}`,
-      summary: `Revoke ${name}'s paid access and reset them to Standard immediately. Current tier: ${member!.tier}.`,
+      summary: `Revoke ${name}'s paid access and reset them to Standard immediately (same as grant_tier standard mode immediate). Current tier: ${member!.tier}. Remaining paid time and any scheduled paid plan are forfeited; refund is manual.`,
     };
   }
   if (action === "transfer_owner") {
@@ -439,14 +454,21 @@ async function executeSensitive(
   const reason = String(p.reason ?? "");
   switch (action) {
     case "grant_tier": {
-      await assignTier(p.user_id, p.tier, p.duration_days ?? null,
+      const out = await assignTier(p.user_id, p.tier, p.duration_days ?? null,
         c.userId, p.mode ?? "scheduled", reason);
-      return { user_id: p.user_id, tier: p.tier,
-        duration_days: p.duration_days ?? null, mode: p.mode ?? "scheduled" };
+      return { user_id: p.user_id, tier: out.after.tier,
+        duration_days: p.duration_days ?? null, mode: p.mode ?? "scheduled",
+        before: out.before, after: out.after,
+        action: out.action, explanation: out.explanation };
     }
     case "revoke_tier": {
-      await revokeTier(p.user_id, c.userId, { reason });
-      return { user_id: p.user_id, tier: "standard" };
+      // Disatukan (Fase 2): one semantics — assign Standard
+      // immediate through the same door as grant_tier/Manage.
+      const out = await assignTier(p.user_id, "standard", null,
+        c.userId, "immediate", reason);
+      return { user_id: p.user_id, tier: out.after.tier,
+        before: out.before, after: out.after,
+        action: out.action, explanation: out.explanation };
     }
     case "ban_member": {
       const actor = await actorContext(c.userId, c.role);
@@ -533,11 +555,12 @@ async function executeSensitive(
       const { handleManageRoute } = await import("../manage-routes");
       const out = await handleManageRoute("members",
         { action: "bulk", ids: [...new Set(p.ids as string[])],
-          bulk_action: p.bulk_action, slot: p.slot,
+          bulk_action: p.bulk_action, slot: p.slot, mode: p.mode,
           duration_days: p.duration_days,
           hide_content: p.hide_content, ban_days: p.ban_days, reason },
         { id: c.userId, role: c.role }) as any;
-      return { bulk_action: p.bulk_action, count: out.count };
+      return { bulk_action: p.bulk_action, count: out.count,
+        failed: out.failed, results: out.results };
     }
     case "transfer_owner": {
       const { handleManageRoute } = await import("../manage-routes");

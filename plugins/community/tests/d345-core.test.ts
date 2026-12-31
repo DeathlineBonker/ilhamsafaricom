@@ -29,7 +29,7 @@ describe("D3 escape stack one owner", () => {
     // onEscapeKeyDown with a layer guard for confirm/editor/picker
     // above the window, never a hand-rolled keydown listener.
     const win = src("plugins/community/src/admin/window.tsx");
-    expect(win).toContain("onEscapeKeyDown={guardEscape}");
+    expect(win).toContain("onEscapeKeyDown={guardEscape(parked)}");
     expect(win).not.toContain("pushEscape");
     expect(win).not.toContain('addEventListener("keydown"');
   });

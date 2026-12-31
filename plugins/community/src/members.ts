@@ -5,7 +5,7 @@ import { clampLimit, pageMeta } from "../../../src/lib/pagination";
 import { assertActivatableEmail, currentOwnerId, getDb, logAdmin } from "./store";
 import { effectiveTierExpirySql, effectiveTierSql, ownerUserIdSql } from "./schema";
 import { requireExplicitDuration, type MemberDetail, type MemberListResult, type MemberRow, type TierSlot } from "./rules";
-import { grantEntitlement, revokeTier } from "./tiers";
+import { assignTier } from "./tiers";
 import { activeSanctions, assertMemberActionAllowed, banLimitDays, isModeratorActor, isStaffActor, protectedMemberIds, type ActorContext } from "./admin-team";
 import { membershipRoleOf, membershipStaffRoles, revokeBetterAuthSessionsForPerson, revokeBetterAuthSessionsForPersons } from "./identity";
 import { canRoleNumber } from "./capability";
@@ -242,16 +242,6 @@ async function writeTombstone(actor: string, userId: string, kind: "ban" | "remo
   return createdAt;
 }
 
-export async function setTrusted(actor: string, userId: string, trusted: boolean, reason = ""): Promise<MemberDetail | null> {
-  const db = await getDb();
-  await db
-    .prepare("UPDATE community_memberships SET trusted = ? WHERE community_id = ? AND user_id = ?")
-    .bind(trusted ? 1 : 0, COMMUNITY_ID, userId)
-    .run();
-  await logAdmin(actor, trusted ? "member.trust" : "member.untrust", userId, "", reason);
-  return memberDetail(userId);
-}
-
 /** Pure: the mandatory member-status email. ONE copy for single
  *  setStatus and bulkMembers (Stage 7 — bulk ban/remove used to send
  *  nothing). banDays is the EFFECTIVE duration (moderator default
@@ -326,7 +316,7 @@ export async function setMemberRole(
       WHERE community_id = ? AND user_id = ? AND status = 'active'`,
   ).bind(next, COMMUNITY_ID, userId).run() as { meta?: { changes?: number } };
   if (!res.meta?.changes) throw new Error("Active member not found.");
-  await logAdmin(actor, "member.role", userId, reason || next).catch(() => {});
+  await logAdmin(actor, "member.role", userId, next, reason).catch(() => {});
   if (before && before.role !== next) {
     const roleLabel = (r: string) => r === "editor" ? "Editor"
       : r === "moderator" ? "Moderator" : r === "member" ? "Member"
@@ -474,12 +464,33 @@ export function chunks<T>(items: T[], size = 89): T[][] {
 
 export type BulkMemberAction = "tier" | "trust" | "untrust" | "ban" | "remove";
 
-// Bulk member actions (audit C8). Targets: explicit ids, or every member
-// matching the filter when allFiltered. One admin-log entry with the count.
+/** Per-id bulk outcome (Fase 2): every requested id answers for
+ *  itself — applied with the server's explanation, or refused with
+ *  the reason. No silent skips, no count that lies. */
+export interface BulkMemberResult {
+  user_id: string;
+  ok: boolean;
+  action?: string;
+  explanation?: string;
+  error?: string;
+}
+export interface BulkMembersOutcome {
+  count: number;
+  failed: number;
+  results: BulkMemberResult[];
+}
+
+// Bulk member actions (audit C8). Targets: explicit ids, or every
+// member matching the filter when allFiltered. Tier and trust ride
+// the SAME single-member doors as Manage/MCP/self-service
+// (assignTier / setMemberTrust) per id; ban/remove keep the fast
+// batch write with the same tombstone/email semantics as single
+// setStatus. One summary admin-log entry, reason in the reason
+// column.
 export async function bulkMembers(
   actor: string,
-  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null; hideContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext },
-): Promise<{ count: number }> {
+  opts: { ids?: string[]; allFiltered?: boolean; query: MemberQuery; action: BulkMemberAction; slot?: string; durationDays?: number | null; mode?: "scheduled" | "immediate"; hideContent?: boolean; reason?: string; banDays?: number | null; actorContext?: ActorContext },
+): Promise<BulkMembersOutcome> {
   const db = await getDb();
   let ids = [...new Set(opts.ids ?? [])];
   if (opts.allFiltered) {
@@ -491,102 +502,143 @@ export async function bulkMembers(
       .all<{ user_id: string }>();
     ids = (rows.results ?? []).map((r) => r.user_id);
   }
-  // Bulk ban/remove never touches the explicit owner.
-  if (opts.action === "ban" || opts.action === "remove") {
-    const ownerId = await currentOwnerId();
-    if (ownerId) ids = ids.filter((id) => id !== ownerId);
-  }
-  if (!ids.length) return { count: 0 };
-  if (opts.actorContext && (opts.action === "ban" || opts.action === "remove")) {
-    // Kontrak D §9.3 in bulk, live roles only: protected targets
-    // (team for non-owner staff; staff+moderators for moderators)
-    // are excluded like the owner above — count stays truthful.
-    // Moderator limits (no remove, reason, <=7d, <=50) still throw.
-    const actor = opts.actorContext;
-    if (!isStaffActor(actor)) {
-      if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an editor or the owner.");
-      if (!isModeratorActor(actor)) throw new Error("Only moderators can ban members.");
-      if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
-      banLimitDays(actor, opts.banDays);
-      if (ids.length > 50) throw new Error("Moderator bulk ban is limited to 50 members.");
-    }
-    const protectedIds = await protectedMemberIds(actor, ids);
-    if (protectedIds.size) ids = ids.filter((id) => !protectedIds.has(id));
-    if (!ids.length) return { count: 0 };
-  }
+  const results: BulkMemberResult[] = [];
+  const finish = async (logAction: string, detail: string): Promise<BulkMembersOutcome> => {
+    const count = results.filter((r) => r.ok).length;
+    await logAdmin(actor, logAction, `${count} members`,
+      `${detail}; failed=${results.length - count}; ids=${ids.slice(0, 100).join(",")}`,
+      opts.reason ?? "");
+    return { count, failed: results.length - count, results };
+  };
+  if (!ids.length) return { count: 0, failed: 0, results };
   if (opts.action === "tier") {
-    // Bulk tier is a grant, not a silent lifetime set: explicit duration
-    // required for a paid slot (null = lifetime, chosen). Standard is an
-    // explicit reset. Only active members can be granted; others skip.
+    // Bulk tier = the single assign door per id, same semantics:
+    // paid needs an explicit duration, Standard needs an explicit
+    // mode (scheduled at expiry vs end paid access now) — refused
+    // up front, before anyone is touched, never a silent immediate
+    // revoke like the old bulk path.
     const slot = (opts.slot ?? "standard") as TierSlot;
+    if (slot === "standard" && opts.mode === undefined)
+      throw new Error("Choose when Standard starts: mode \"scheduled\" (at expiry) or \"immediate\" (end paid access now). Nothing was saved.");
     const duration = slot === "standard" ? null : requireExplicitDuration(opts.durationDays);
-    let count = 0;
     for (const id of ids) {
       try {
-        if (slot === "standard") await revokeTier(id, actor, { log: false });
-        else await grantEntitlement(id, slot, duration, actor, "bulk", { log: false });
-        count++;
-      } catch { /* non-active member: skipped, not counted */ }
+        const out = await assignTier(id, slot, duration, actor,
+          opts.mode ?? "scheduled", opts.reason ?? "");
+        results.push({ user_id: id, ok: true, action: out.action, explanation: out.explanation });
+      } catch (e) {
+        results.push({ user_id: id, ok: false,
+          error: e instanceof Error ? e.message : "Tier change failed." });
+      }
     }
-    await logAdmin(actor, `member.bulk-tier.${slot}`,
-      `${count} members ${duration === null ? "lifetime" : `${duration}d`}; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
-    return { count };
+    return finish(`member.bulk-tier.${slot}`,
+      `${slot} ${opts.mode ?? ""} ${duration === null ? "lifetime" : `${duration}d`}`.trim());
   }
+  if (opts.action === "trust" || opts.action === "untrust") {
+    // One trust door (feed.ts): flag + approved floor + queued
+    // approval + notice + audit, identical to single trust.
+    const { setMemberTrust } = await import("./feed");
+    for (const id of ids) {
+      try {
+        await setMemberTrust(actor, id, opts.action === "trust",
+          { reason: opts.reason, actorContext: opts.actorContext });
+        results.push({ user_id: id, ok: true });
+      } catch (e) {
+        results.push({ user_id: id, ok: false,
+          error: e instanceof Error ? e.message : "Trust change failed." });
+      }
+    }
+    return finish(`member.bulk-${opts.action}`, opts.action);
+  }
+  // ban / remove. Owner + protected targets are refused per id in
+  // the results, never silently filtered out of the count.
+  const refused = new Map<string, string>();
+  const ownerId = await currentOwnerId();
+  if (ownerId && ids.includes(ownerId))
+    refused.set(ownerId, "The community owner cannot be banned or removed; transfer ownership first.");
+  if (opts.actorContext) {
+    // Kontrak D §9.3 in bulk, live roles only. Moderator limits
+    // (no remove, reason, <=7d, <=50) still throw for the batch.
+    const actorCtx = opts.actorContext;
+    if (!isStaffActor(actorCtx)) {
+      if (opts.action === "remove") throw new Error("Moderators cannot remove members; ask an editor or the owner.");
+      if (!isModeratorActor(actorCtx)) throw new Error("Only moderators can ban members.");
+      if (!opts.reason?.trim()) throw new Error("A reason is required for a moderator ban.");
+      banLimitDays(actorCtx, opts.banDays);
+      if (ids.length > 50) throw new Error("Moderator bulk ban is limited to 50 members.");
+    }
+    const protectedIds = await protectedMemberIds(actorCtx, ids);
+    for (const id of protectedIds)
+      if (!refused.has(id))
+        refused.set(id, "Team members can only be banned or removed by the owner.");
+  }
+  // Existence per id: a stale id is a failed result, not a counted
+  // success. Emails are read here, before any delete (Stage 7).
+  const bulkEmails = new Map<string, string>();
+  const existing = new Set<string>();
+  for (const part of chunks(ids)) {
+    const rows = await db.prepare(
+      `SELECT user_id, email FROM community_memberships
+        WHERE community_id = ? AND user_id IN (${part.map(() => "?").join(",")})`,
+    ).bind(COMMUNITY_ID, ...part).all<{ user_id: string; email: string }>()
+      .catch(() => ({ results: [] as { user_id: string; email: string }[] }));
+    for (const r of rows.results ?? []) {
+      existing.add(r.user_id);
+      if (r.email) bulkEmails.set(r.user_id, r.email);
+    }
+  }
+  const eligible = ids.filter((id) => {
+    if (refused.has(id)) {
+      results.push({ user_id: id, ok: false, error: refused.get(id) });
+      return false;
+    }
+    if (!existing.has(id)) {
+      results.push({ user_id: id, ok: false, error: "Member not found." });
+      return false;
+    }
+    return true;
+  });
   // Stage 7: bulk ban/remove emails each target exactly like single
-  // setStatus. Emails are read BEFORE the mutation (remove deletes the
-  // membership row), and banDays is the effective duration — a
-  // moderator bulk ban without days is 7d like single, never a silent
-  // permanent tombstone the email would contradict.
+  // setStatus; banDays is the effective duration — a moderator bulk
+  // ban without days is 7d like single, never a silent permanent
+  // tombstone the email would contradict.
   const bulkBanDays = opts.action === "ban"
     ? (opts.actorContext ? banLimitDays(opts.actorContext, opts.banDays) : (opts.banDays ?? null))
     : null;
   const bulkExpiresAt = bulkBanDays
     ? new Date(Date.now() + bulkBanDays * 86400000).toISOString() : null;
-  const bulkEmails = new Map<string, string>();
   const banEventAt = new Map<string, string>();
-  if (opts.action === "ban" || opts.action === "remove") {
-    for (const part of chunks(ids)) {
-      const rows = await db.prepare(
-        `SELECT user_id, email FROM community_memberships
-          WHERE community_id = ? AND user_id IN (${part.map(() => "?").join(",")})`,
-      ).bind(COMMUNITY_ID, ...part).all<{ user_id: string; email: string }>()
-        .catch(() => ({ results: [] as { user_id: string; email: string }[] }));
-      for (const r of rows.results ?? []) if (r.email) bulkEmails.set(r.user_id, r.email);
-    }
-    for (const id of ids) {
-      banEventAt.set(id, await writeTombstone(actor, id, opts.action === "ban" ? "ban" : "removed", !!opts.hideContent, opts.reason ?? "",
-        bulkExpiresAt));
-      if (opts.hideContent) await hideMemberContent(id);
-    }
-    // Same session revoke as single ban/remove (Tahap 3 §3.5).
-    await revokeBetterAuthSessionsForPersons(ids, actor);
+  for (const id of eligible) {
+    banEventAt.set(id, await writeTombstone(actor, id,
+      opts.action === "ban" ? "ban" : "removed", !!opts.hideContent,
+      opts.reason ?? "", bulkExpiresAt));
+    if (opts.hideContent) await hideMemberContent(id);
   }
-  for (const part of chunks(ids)) {
+  // Same session revoke as single ban/remove (Tahap 3 §3.5).
+  if (eligible.length) await revokeBetterAuthSessionsForPersons(eligible, actor);
+  for (const part of chunks(eligible)) {
     const ph = part.map(() => "?").join(",");
     if (opts.action === "remove") {
       await db.prepare(`DELETE FROM community_overrides WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
       await db.prepare(`DELETE FROM community_entitlement_grants WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
       await db.prepare(`DELETE FROM community_memberships WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
     } else {
-      const set =
-        opts.action === "ban" ? "status = 'banned'" :
-        `trusted = ${opts.action === "trust" ? 1 : 0}`;
-      await db.prepare(`UPDATE community_memberships SET ${set} WHERE community_id = ? AND user_id IN (${ph})`).bind(COMMUNITY_ID, ...part).run();
+      await db.prepare(
+        `UPDATE community_memberships SET status = 'banned' WHERE community_id = ? AND user_id IN (${ph})`,
+      ).bind(COMMUNITY_ID, ...part).run();
     }
   }
-  if (opts.action === "ban" || opts.action === "remove") {
-    // Awaited (chunked) so the outbox rows exist before the response —
-    // a void promise can die with the isolate. Per-recipient failure
-    // never fails the bulk action, same best-effort as single.
-    for (const part of chunks(ids, 50))
-      await Promise.all(part.map((id) =>
-        notifyMemberStatus(actor, id, bulkEmails.get(id) ?? "",
-          opts.action === "ban" ? "banned" : "removed",
-          { reason: opts.reason, banDays: bulkBanDays,
-            expiresAt: bulkExpiresAt, eventAt: banEventAt.get(id) })));
-  }
-  await logAdmin(actor, `member.bulk-${opts.action}`, `${ids.length} members; ids=${ids.slice(0, 100).join(",")}`, opts.reason ?? "");
-  if (opts.action === "ban" || opts.action === "remove")
-    await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
-  return { count: ids.length };
+  // Awaited (chunked) so the outbox rows exist before the response —
+  // a void promise can die with the isolate. Per-recipient failure
+  // never fails the bulk action, same best-effort as single.
+  for (const part of chunks(eligible, 50))
+    await Promise.all(part.map((id) =>
+      notifyMemberStatus(actor, id, bulkEmails.get(id) ?? "",
+        opts.action === "ban" ? "banned" : "removed",
+        { reason: opts.reason, banDays: bulkBanDays,
+          expiresAt: bulkExpiresAt, eventAt: banEventAt.get(id) })));
+  for (const id of eligible) results.push({ user_id: id, ok: true });
+  const out = await finish(`member.bulk-${opts.action}`, opts.action);
+  await purgeMemberCountCaches(COMMUNITY_ID).catch(() => {});
+  return out;
 }

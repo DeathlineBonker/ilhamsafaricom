@@ -451,10 +451,16 @@ export function TreeAddRow({ label, open, onOpenChange, children }: {
 }
 
 /** Overflow menu (⋯) for low-frequency / destructive row actions.
- *  Children are DropdownMenuItem elements from the foundation. */
+ *  Children are DropdownMenuItem elements from the foundation.
+ *  Fase 2 satu overlay: the menu content portals to body, so it
+ *  closes when its tab parks (below) instead of floating over the
+ *  next tab. */
 export function OverflowMenu({ children }: { children: ReactNode }) {
+  const parked = useParkedOverlay();
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (parked) setOpen(false); }, [parked]);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button
           type="button" variant="ghost" size="icon"
@@ -479,32 +485,67 @@ const LAYER_ABOVE = "dialog[open], .wys__panel, .wys__menu, [data-resource-picke
 const layerAboveOpen = () =>
   typeof document !== "undefined" && !!document.querySelector(LAYER_ABOVE);
 
+// Fase 2 satu overlay: tabs are keep-alive (hidden, not unmounted)
+// but window content portals to body, so a panel used to float over
+// whatever tab Back/sidebar landed on. One park mechanism for every
+// overlay this owner renders (EditorWindow, SidePanel,
+// DecisionDialog, OverflowMenu): the overlay remembers the tab it
+// opened in; admin.tsx announces every accepted tab change on
+// MANAGE_TAB_EVENT (sidebar pushState fires no hashchange, and the
+// dirty guard must pass first, so the shell — not a raw hash
+// listener — is the one announcer). Parked = display:none + scroll
+// lock released + Escape/outside inert; children stay mounted, so
+// draft state survives and returning to the tab unparks the panel.
+// The native confirm dialog is the one top-layer exception: it is
+// modal, answers first, and never parks.
+export const MANAGE_TAB_EVENT = "manage:tab-change";
+function hashTab(): string {
+  if (typeof window === "undefined") return "overview";
+  return window.location.hash.replace("#", "").split(/[/?]/)[0] || "overview";
+}
+function useParkedOverlay(): boolean {
+  const [ownerTab] = useState(hashTab);
+  const [parked, setParked] = useState(false);
+  useEffect(() => {
+    const onTab = (e: Event) =>
+      setParked((e as CustomEvent<string>).detail !== ownerTab);
+    window.addEventListener(MANAGE_TAB_EVENT, onTab);
+    return () => window.removeEventListener(MANAGE_TAB_EVENT, onTab);
+  }, [ownerTab]);
+  return parked;
+}
+
 // Scroll lock is dialog.ts's one refcount (nested windows, a
 // confirm above a window, a viewer above a modal all share it);
 // focus return is manual with preventScroll so closing a window
-// never moves the page scroll (Radix's own return would).
-function useScrollLock() {
+// never moves the page scroll (Radix's own return would). A parked
+// window holds no lock — the visible tab scrolls normally.
+function useScrollLock(parked: boolean) {
   const [returnFocus] = useState<HTMLElement | null>(() =>
     typeof document !== "undefined" && document.activeElement instanceof HTMLElement
       && document.activeElement !== document.body
       ? document.activeElement : null);
   useEffect(() => {
+    if (parked) return;
     lockScroll();
-    return () => {
-      unlockScroll();
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-    };
+    return () => unlockScroll();
+  }, [parked]);
+  useEffect(() => () => {
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
   }, [returnFocus]);
 }
 const preventCloseAutoFocus = (e: Event) => e.preventDefault();
 
-function WindowOverlay({ onClick }: { onClick: () => void }) {
+function WindowOverlay({ onClick, parked }: { onClick: () => void; parked: boolean }) {
   // Portal to body: a fixed overlay inside the keep-alive tab tree
-  // would hide with the tab; the window content portals too.
+  // would hide with the tab; the window content portals too. Parked
+  // hides both halves together (one overlay, never a lone scrim).
   return createPortal(
     <div
       aria-hidden="true"
+      data-parked={parked || undefined}
       className="manage-root fixed inset-0 z-40 bg-[var(--scrim)]"
+      style={parked ? { display: "none" } : undefined}
       onClick={onClick}
     />,
     document.body,
@@ -523,13 +564,17 @@ function focusInitial(e: Event) {
   (target ?? content).focus({ preventScroll: true });
 }
 
-const guardEscape = (e: KeyboardEvent) => {
-  if (layerAboveOpen()) e.preventDefault();
+// Parked windows are inert: Escape/outside clicks on the visible
+// tab must never close (or dirty-veto) a panel parked in a hidden
+// tab — it wakes only when its own tab returns.
+const guardEscape = (parked: boolean) => (e: KeyboardEvent) => {
+  if (parked || layerAboveOpen()) e.preventDefault();
 };
-const guardOutside = (e: Event) => {
+const guardOutside = (parked: boolean) => (e: Event) => {
   const target = (e as CustomEvent<{ originalEvent: Event }>).detail?.originalEvent
     ?.target as HTMLElement | null;
-  if (layerAboveOpen() || target?.closest?.("[data-radix-popper-content-wrapper], [popover]"))
+  if (parked || layerAboveOpen()
+    || target?.closest?.("[data-radix-popper-content-wrapper], [popover]"))
     e.preventDefault();
 };
 
@@ -553,14 +598,17 @@ export function EditorWindow({ title, onClose, onBack, backLabel = "Back", foote
 }) {
   const [expanded, setExpanded] = useState(initialExpanded);
   const leave = onBack ?? onClose;
-  useScrollLock();
+  const parked = useParkedOverlay();
+  useScrollLock(parked);
   return (
     <Dialog open modal={false} onOpenChange={(open) => { if (!open) leave(); }}>
-      <WindowOverlay onClick={leave} />
+      <WindowOverlay onClick={leave} parked={parked} />
       <DialogContent
         aria-label={typeof title === "string" ? title : "Editor"}
-        onEscapeKeyDown={guardEscape}
-        onPointerDownOutside={guardOutside}
+        data-parked={parked || undefined}
+        style={parked ? { display: "none" } : undefined}
+        onEscapeKeyDown={guardEscape(parked)}
+        onPointerDownOutside={guardOutside(parked)}
         onFocusOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={focusInitial}
         onCloseAutoFocus={preventCloseAutoFocus}
@@ -623,15 +671,18 @@ export function SidePanel({ title, onClose, footer, children }: {
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  useScrollLock();
+  const parked = useParkedOverlay();
+  useScrollLock(parked);
   return (
     <Sheet open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <WindowOverlay onClick={onClose} />
+      <WindowOverlay onClick={onClose} parked={parked} />
       <SheetContent
         side="right"
         aria-label={typeof title === "string" ? title : "Panel"}
-        onEscapeKeyDown={guardEscape}
-        onPointerDownOutside={guardOutside}
+        data-parked={parked || undefined}
+        style={parked ? { display: "none" } : undefined}
+        onEscapeKeyDown={guardEscape(parked)}
+        onPointerDownOutside={guardOutside(parked)}
         onFocusOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={focusInitial}
         onCloseAutoFocus={preventCloseAutoFocus}
@@ -672,14 +723,17 @@ export function DecisionDialog({ title, onClose, children }: {
   onClose: () => void;
   children: ReactNode;
 }) {
-  useScrollLock();
+  const parked = useParkedOverlay();
+  useScrollLock(parked);
   return (
     <Dialog open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <WindowOverlay onClick={onClose} />
+      <WindowOverlay onClick={onClose} parked={parked} />
       <DialogContent
         aria-label={title}
-        onEscapeKeyDown={guardEscape}
-        onPointerDownOutside={guardOutside}
+        data-parked={parked || undefined}
+        style={parked ? { display: "none" } : undefined}
+        onEscapeKeyDown={guardEscape(parked)}
+        onPointerDownOutside={guardOutside(parked)}
         onFocusOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={focusInitial}
         onCloseAutoFocus={preventCloseAutoFocus}

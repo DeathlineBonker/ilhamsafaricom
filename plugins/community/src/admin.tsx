@@ -131,6 +131,16 @@ export function CommunityAdmin(props: {
   };
   const onSelect = (selection: string) => navigate(route.tab, selection);
 
+  // Fase 2 satu overlay: announce every ACCEPTED tab change (after
+  // the dirty guard, sidebar and Back alike) so admin/window.tsx
+  // parks panels/windows/menus opened in the tab being left —
+  // portal content must never float over another tab. The event
+  // name is window.tsx's MANAGE_TAB_EVENT; the shell cannot import
+  // that owner (bundle note above), so the literal lives here once.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("manage:tab-change", { detail: route.tab }));
+  }, [route.tab]);
+
   useEffect(() => {
     const onHash = async () => {
       const next = parseHash();

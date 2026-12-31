@@ -326,6 +326,23 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
 
   const bulk = async (action: string, label: string, danger = false, confirmed = false, reasonOverride?: string) => {
     if (!selectedCount) return;
+    // Bulk Standard = the same explicit choice as the sidebar
+    // (Fase 2): scheduled at each expiry, or end paid access now.
+    // The mode is always sent; the server refuses bulk Standard
+    // without it instead of silently revoking immediately.
+    let bulkMode: "scheduled" | "immediate" | undefined;
+    if (action === "tier" && bulkTier === "standard" && !confirmed) {
+      const choice = await choiceDialog({
+        title: `Move ${selectedCount} member${selectedCount === 1 ? "" : "s"} to Standard?`,
+        body: "Standard at expiry keeps each member's paid access until their own plan ends (members with a scheduled paid plan or lifetime access are refused per member and reported). End paid access now forfeits remaining paid time and any scheduled paid plan for every selected member; refund is manual.",
+        confirmLabel: "Standard at expiry",
+        altLabel: "End paid access now",
+        altDanger: true,
+      });
+      if (choice === "cancel") return;
+      bulkMode = choice === "alt" ? "immediate" : "scheduled";
+      confirmed = true;
+    }
     if (!confirmed && !(await ask({
       title: `${label} ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`,
       body: action === "remove"
@@ -338,18 +355,23 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     }))) return;
     setBusy(`bulk:${action}`);
     try {
-      const out = await call<{ count: number }>("members", {
+      const out = await call<{ count: number; failed?: number;
+        results?: { user_id: string; ok: boolean; error?: string }[] }>("members", {
         action: "bulk", hide_content: hideContent,
         reason: (reasonOverride ?? bulkReason) || undefined,
         ban_days: action === "ban" ? (banDays === "permanent" ? null : Number(banDays)) : undefined,
         bulk_action: action,
         slot: action === "tier" ? bulkTier : undefined,
+        mode: bulkMode,
         duration_days: action === "tier" ? grantDurationDays : undefined,
         ids: allFiltered ? undefined : [...checked],
         all_filtered: allFiltered || undefined,
         ...filter(),
       });
-      notify(`${label}: ${out.count} member${out.count === 1 ? "" : "s"} updated.`);
+      const firstFailure = out.results?.find((r) => !r.ok);
+      notify(out.failed
+        ? `${label}: ${out.count} updated, ${out.failed} refused${firstFailure?.error ? ` — ${firstFailure.error}` : ""}`
+        : `${label}: ${out.count} member${out.count === 1 ? "" : "s"} updated.`);
       setBulkReason("");
       setChecked(new Set());
       setAllFiltered(false);
@@ -527,7 +549,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           <Button type="button" variant="outline" size="sm" disabled={!!busy || !isOwner}
             title={!isOwner ? "Owner only" : undefined}
             onClick={() => void bulk("tier", bulkTier === "standard"
-              ? "End paid access now (Standard) for"
+              ? "Move to Standard"
               : `Grant ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} (${grantDurationLabel}) to`)}>
             Apply tier
           </Button>

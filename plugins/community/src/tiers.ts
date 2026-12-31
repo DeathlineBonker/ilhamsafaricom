@@ -323,8 +323,8 @@ export async function grantEntitlement(
         ? `access-granted:${source}:${opts.sourceRef}`
         : `access-granted:${userId}:${slot}:${grantExpiry ?? "lifetime"}:${dayKey()}`);
   if (!duplicate && opts.log !== false)
-    await logAdmin(actor, `member.plan.${transition.action}`,
-      `${userId} ${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`,
+    await logAdmin(actor, `member.plan.${transition.action}`, userId,
+      `${slot} ${duration === null ? "lifetime" : `${duration}d`} via ${source}: ${transition.explanation}`,
       opts.reason ?? "");
   return { ...plan, grant_expires_at: grantExpiry, duplicate,
     action: transition.action, credit_days: transition.credit_days,
@@ -391,9 +391,23 @@ export async function scheduleDowngrade(
   if (slot !== "standard") throw new Error("Paid downgrades go through checkout.");
   const { plan: current, active } = await materializePlan(userId);
   if (!active) throw new Error("That member is not active.");
+  // Immediate self-service ends paid access through the SAME reset
+  // door as assign-Standard-immediate (Fase 2): ledger grants are
+  // revoked, never left alive for a refund replay to resurrect.
+  // The downgrade notice below is the one notification.
+  if (mode === "immediate" && current.tier !== "standard") {
+    await revokeTier(userId, actor, { reason, replace_pending: true, notify: false });
+    const { plan } = await materializePlan(userId);
+    await notifyPlan(actor, userId, "downgrade_scheduled",
+      "Your Standard plan starts now",
+      "Paid access ended immediately; remaining paid time is forfeited. Refund is manual.",
+      `downgrade-immediate:${userId}:${dayKey()}`);
+    return plan;
+  }
   const transition = planTransition(current, { tier: "standard", duration_days: null, mode });
   await writePlan(userId, transition);
-  await logAdmin(actor, `member.plan.${transition.action}`, `${userId}: ${transition.explanation}`, reason);
+  await logAdmin(actor, `member.plan.${transition.action}`, userId,
+    transition.explanation, reason);
   await notifyPlan(actor, userId, "downgrade_scheduled",
     `Your ${TIER_LABELS[transition.pending_tier ?? slot]} plan is scheduled${transition.pending_starts_at ? ` from ${longDate(transition.pending_starts_at)}` : ""}`,
     transition.explanation,
@@ -425,7 +439,10 @@ export async function cancelPendingPlan(userId: string, actor = "member"): Promi
  *  confirms discarding it (replace_pending; assign-Standard-
  *  immediate passes it, bulk/revoke buttons do not) — P0-A. */
 export async function revokeTier(userId: string, actor = "admin",
-  opts: { log?: boolean; reason?: string; replace_pending?: boolean } = {}) {
+  opts: { log?: boolean; reason?: string; replace_pending?: boolean;
+    /** false when the caller sends its own one notice (self-service
+     *  downgrade, leave) — never two plan emails for one act. */
+    notify?: boolean } = {}) {
   if (!opts.replace_pending) {
     const { plan } = await materializePlan(userId);
     const warning = pendingPaidPlanWarning(plan);
@@ -445,7 +462,7 @@ export async function revokeTier(userId: string, actor = "admin",
      WHERE community_id = ? AND user_id = ?`,
   ).bind(COMMUNITY_ID, userId).run();
   if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId, "", opts.reason ?? "");
-  if (!String(opts.reason ?? "").startsWith("refund"))
+  if (opts.notify !== false && !String(opts.reason ?? "").startsWith("refund"))
     await notifyPlan(actor, userId, "access_revoked",
       beforePlan && beforePlan.tier !== "standard"
         ? `Your ${TIER_LABELS[beforePlan.tier]} access was removed`
@@ -477,8 +494,8 @@ export async function refundGrant(
   const offers = await listOffers(true).catch(() => [] as OfferRow[]);
   const plan = replayPlanGrants(rows.results ?? [], offers);
   await writePlan(userId, plan);
-  await logAdmin(actor, "member.plan.refund-replay",
-    `${userId} refund ${source}:${sourceRef} -> ${plan.tier}`
+  await logAdmin(actor, "member.plan.refund-replay", userId,
+    `refund ${source}:${sourceRef} -> ${plan.tier}`
     + `${plan.expires_at ? ` until ${plan.expires_at.slice(0, 10)}` : ""}`
     + `${plan.pending_tier ? ` then ${plan.pending_tier}` : ""}`);
   return plan;
@@ -526,7 +543,31 @@ export async function setOverride(
   reason = "",
 ): Promise<TierRow[]> {
   const db = await getDb();
+  // Fase 2 override validasi: the domain — not each surface —
+  // refuses an unknown resource type, a resource that does not
+  // exist in this community, or a grant to a non-active member.
+  // Revoke stays permissive about a since-deleted resource/member
+  // so a stale override row can always be cleaned up.
+  const resourceTables: Record<string, string> = {
+    course: "community_courses", lesson: "community_lessons",
+    post: "community_posts", event: "community_events",
+    quest: "community_quests",
+  };
+  const table = resourceTables[resourceType];
+  if (!table)
+    throw new Error(`Unknown override resource type "${resourceType}". Use course, lesson, post, event, or quest.`);
+  if (!resourceId?.trim()) throw new Error("Override needs a resource id.");
+  const resourceRow = await db.prepare(
+    `SELECT title FROM ${table} WHERE id = ? AND community_id = ?`,
+  ).bind(resourceId, COMMUNITY_ID).first<{ title: string }>().catch(() => null);
   if (grant) {
+    if (!resourceRow)
+      throw new Error(`That ${resourceType} does not exist in this community. Nothing was granted.`);
+    const member = await db.prepare(
+      "SELECT status FROM community_memberships WHERE community_id = ? AND user_id = ?",
+    ).bind(COMMUNITY_ID, userId).first<{ status: string }>().catch(() => null);
+    if (!member || member.status !== "active")
+      throw new Error("That member is not active. Nothing was granted.");
     await db
       .prepare(
         `INSERT OR IGNORE INTO community_overrides
@@ -538,23 +579,14 @@ export async function setOverride(
   } else {
     await db
       .prepare(
-        "DELETE FROM community_overrides WHERE user_id = ? AND resource_type = ? AND resource_id = ?",
+        "DELETE FROM community_overrides WHERE community_id = ? AND user_id = ? AND resource_type = ? AND resource_id = ?",
       )
-      .bind(userId, resourceType, resourceId)
+      .bind(COMMUNITY_ID, userId, resourceType, resourceId)
       .run();
   }
-  await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", `${userId} ${resourceType}:${resourceId}`, "", reason);
-  const resourceTables: Record<string, string> = {
-    course: "community_courses", lesson: "community_lessons",
-    post: "community_posts", event: "community_events",
-    quest: "community_quests",
-  };
-  const table = resourceTables[resourceType];
-  const resourceTitle = table
-    ? (await db.prepare(`SELECT title FROM ${table} WHERE id = ? AND community_id = ?`)
-        .bind(resourceId, COMMUNITY_ID).first<{ title: string }>()
-        .catch(() => null))?.title?.replace(/https?:\/\/\S+/g, "").trim()
-    : "";
+  await logAdmin(actor, grant ? "member.override-grant" : "member.override-revoke", userId,
+    `${resourceType}:${resourceId}`, reason);
+  const resourceTitle = resourceRow?.title?.replace(/https?:\/\/\S+/g, "").trim() ?? "";
   const resource = resourceTitle
     ? `the ${resourceType} "${resourceTitle}"` : `a specific ${resourceType}`;
   await notifyPlan(actor, userId, grant ? "override_granted" : "override_revoked",
