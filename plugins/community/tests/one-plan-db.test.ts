@@ -175,4 +175,36 @@ describe("v17 migration (real SQLite)", () => {
     expect(row()).toEqual(after);
     __resetSchemaReadyForTests();
   });
+  test("v58 event ledger: grants backfill as grant events, seq order", async () => {
+    const raw = new Database(":memory:");
+    const db = d1(raw);
+    __resetSchemaReadyForTests();
+    await ensureSchema(db);
+    const now = new Date().toISOString();
+    raw.query(`INSERT INTO community_entitlement_grants
+      (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at, amount_idr, credit_days)
+      VALUES ('g-old', 'sdq', 'member9', 'premium', 30, ?, 'payment', 'order-old', 'payment', ?, 100000, 0)`)
+      .run(iso(30), now);
+    // Roll back to v57: migration must create + backfill the ledger.
+    raw.query("DROP TABLE community_entitlement_events").run();
+    raw.query("UPDATE community_schema_meta SET value = '57' WHERE key = 'schema_version'").run();
+    __resetSchemaReadyForTests();
+    await ensureSchema(db);
+    const version = raw.query(
+      "SELECT value FROM community_schema_meta WHERE key = 'schema_version'").get() as any;
+    expect(version.value).toBe("58");
+    const events = raw.query(
+      `SELECT kind, tier, source, source_ref, grant_id, actor, reason
+         FROM community_entitlement_events WHERE user_id = 'member9'`).all() as any[];
+    expect(events).toEqual([{ kind: "grant", tier: "premium", source: "payment",
+      source_ref: "order-old", grant_id: "g-old", actor: "payment", reason: "" }]);
+    // Re-running migration never duplicates the backfilled event.
+    raw.query("UPDATE community_schema_meta SET value = '57' WHERE key = 'schema_version'").run();
+    __resetSchemaReadyForTests();
+    await ensureSchema(db);
+    const count = raw.query(
+      "SELECT COUNT(*) AS n FROM community_entitlement_events WHERE user_id = 'member9'").get() as any;
+    expect(count.n).toBe(1);
+    __resetSchemaReadyForTests();
+  });
 });

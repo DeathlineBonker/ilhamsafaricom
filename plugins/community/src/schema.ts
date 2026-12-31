@@ -301,7 +301,7 @@ const REVIEW_DDL = [
 // Bump when DDL/backfill below changes. Cold isolates check this first:
 // one tiny table + one SELECT instead of ~40 DDL/PRAGMA statements plus
 // full-table backfill scans over likes/progress on every new isolate.
-export const SCHEMA_VERSION = 57;
+export const SCHEMA_VERSION = 58;
 
 /**
  * SQL fragments for the member's ONE active plan (v17). The plan lives
@@ -1801,6 +1801,43 @@ export function ensureSchema(db: D1DatabaseLike): Promise<void> {
     // header, ditangkap pintu parse, '' = landscape default jujur.
     await addColumn("community_lessons", "video_aspect",
       "video_aspect TEXT NOT NULL DEFAULT ''");
+    // v58 (Manage Fase 3): complete entitlement event ledger.
+    // Grants alone could not replay a refund honestly: schedule /
+    // cancel / revoke left no ledger row, so replaying surviving
+    // grants resurrected a cancelled pending plan and dropped a
+    // scheduled Standard. One append-only event table, seq = total
+    // order, records grant/schedule/cancel/refund/revoke with actor
+    // + reason; refund replay walks it in seq order (rules.ts).
+    // Existing grants backfill as grant events (idempotent id), so
+    // history before v58 replays exactly as before; schedule/cancel
+    // before v58 were never recorded and cannot be recovered.
+    for (const statement of [
+      `CREATE TABLE IF NOT EXISTS community_entitlement_events (
+         seq INTEGER PRIMARY KEY AUTOINCREMENT,
+         id TEXT NOT NULL UNIQUE, community_id TEXT NOT NULL,
+         user_id TEXT NOT NULL, kind TEXT NOT NULL,
+         tier TEXT, duration_days REAL, amount_idr INTEGER,
+         credit_days REAL, action TEXT,
+         source TEXT NOT NULL DEFAULT '', source_ref TEXT,
+         grant_id TEXT, actor TEXT NOT NULL DEFAULT '',
+         reason TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
+         created_at TEXT NOT NULL)`,
+      "CREATE INDEX IF NOT EXISTS idx_entitlement_events_user ON community_entitlement_events (community_id, user_id, seq)",
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_entitlement_events_ref
+         ON community_entitlement_events (community_id, user_id, kind, source, source_ref)
+         WHERE source_ref IS NOT NULL AND kind IN ('grant', 'refund')`,
+    ]) await db.prepare(statement).run();
+    await db.prepare(
+      `INSERT OR IGNORE INTO community_entitlement_events
+         (id, community_id, user_id, kind, tier, duration_days,
+          amount_idr, credit_days, source, source_ref, grant_id,
+          actor, created_at)
+       SELECT 'grant:' || id, community_id, user_id, 'grant', tier,
+              duration_days, amount_idr, credit_days, source,
+              source_ref, id, actor, created_at
+         FROM community_entitlement_grants
+        ORDER BY created_at ASC, id ASC`,
+    ).run();
     await db.prepare(
       "INSERT INTO community_schema_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).bind(String(SCHEMA_VERSION)).run();

@@ -170,16 +170,76 @@ async function loadPlanRow(userId: string): Promise<PlanRow | null> {
   return db.prepare(PLAN_SELECT).bind(COMMUNITY_ID, userId).first<PlanRow>();
 }
 
-async function writePlan(userId: string, plan: ResolvedPlan | PlanTransition): Promise<void> {
-  const db = await getDb();
-  await db.prepare(
+function planStatement(
+  db: Awaited<ReturnType<typeof getDb>>, userId: string,
+  plan: ResolvedPlan | PlanTransition, guardGrantId?: string,
+) {
+  return db.prepare(
     `UPDATE community_memberships SET tier = ?, tier_expires_at = ?,
        pending_tier = ?, pending_duration_days = ?, pending_starts_at = ?,
        pending_price_idr = ?, plan_price_idr = ?, plan_duration_days = ?
-     WHERE community_id = ? AND user_id = ?`,
+     WHERE community_id = ? AND user_id = ?`
+    // Grant guard: the plan moves only when THIS grant row landed
+    // in the same batch — a duplicate/race loser writes nothing.
+    + (guardGrantId
+      ? " AND EXISTS (SELECT 1 FROM community_entitlement_grants WHERE id = ?)"
+      : ""),
   ).bind(plan.tier, plan.expires_at, plan.pending_tier, plan.pending_duration_days,
     plan.pending_starts_at, plan.pending_price_idr, plan.price_idr, plan.duration_days,
-    COMMUNITY_ID, userId).run();
+    COMMUNITY_ID, userId, ...(guardGrantId ? [guardGrantId] : []));
+}
+async function writePlan(userId: string, plan: ResolvedPlan | PlanTransition): Promise<void> {
+  const db = await getDb();
+  await planStatement(db, userId, plan).run();
+}
+
+/** Fase 3: one append-only entitlement event ledger (v58). Every
+ *  plan mutation — grant, schedule, cancel, refund, revoke — lands
+ *  one event with actor + reason in the SAME D1 batch as the plan
+ *  write, so ledger and plan can never split (crash = both or
+ *  neither; retry is honest, never a false "already applied"). */
+type LedgerKind = "grant" | "schedule" | "cancel" | "refund" | "revoke";
+function eventStatement(
+  db: Awaited<ReturnType<typeof getDb>>, userId: string, kind: LedgerKind,
+  fields: {
+    tier?: string | null; duration_days?: number | null;
+    amount_idr?: number | null; credit_days?: number | null;
+    action?: string | null; source?: string; source_ref?: string | null;
+    grant_id?: string | null; actor: string; reason?: string;
+    detail?: string; created_at?: string; guardGrantId?: string;
+  },
+) {
+  const cols = `(id, community_id, user_id, kind, tier, duration_days,
+    amount_idr, credit_days, action, source, source_ref, grant_id,
+    actor, reason, detail, created_at)`;
+  const values = [crypto.randomUUID(), COMMUNITY_ID, userId, kind,
+    fields.tier ?? null, fields.duration_days ?? null,
+    fields.amount_idr ?? null, fields.credit_days ?? null,
+    fields.action ?? null, fields.source ?? "", fields.source_ref ?? null,
+    fields.grant_id ?? null, fields.actor, (fields.reason ?? "").slice(0, 500),
+    (fields.detail ?? "").slice(0, 500),
+    fields.created_at ?? new Date().toISOString()];
+  return fields.guardGrantId
+    ? db.prepare(
+        `INSERT OR IGNORE INTO community_entitlement_events ${cols}
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM community_entitlement_grants WHERE id = ?)`,
+      ).bind(...values, fields.guardGrantId)
+    : db.prepare(
+        `INSERT OR IGNORE INTO community_entitlement_events ${cols}
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(...values);
+}
+/** D1 batch = one transaction. Sequential fallback only for test
+ *  shims without batch(); guarded statements keep it crash-safe. */
+async function runAtomic(
+  db: Awaited<ReturnType<typeof getDb>>, statements: ReturnType<typeof planStatement>[],
+): Promise<{ meta?: { changes?: number } }[]> {
+  if (typeof db.batch === "function")
+    return db.batch(statements) as Promise<{ meta?: { changes?: number } }[]>;
+  const out = [];
+  for (const st of statements) out.push(await st.run() as { meta?: { changes?: number } });
+  return out;
 }
 
 /** Resolve + materialize lazy transitions (pending due, grace end).
@@ -301,15 +361,28 @@ export async function grantEntitlement(
     : transition.expires_at;
   let duplicate = false;
   if (transition.action !== "noop") {
-    const inserted = await db.prepare(
-      `INSERT OR IGNORE INTO community_entitlement_grants
-         (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at, amount_idr, credit_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(crypto.randomUUID(), COMMUNITY_ID, userId, slot, duration, grantExpiry,
-      source, opts.sourceRef ?? null, actor, now.toISOString(),
-      opts.price_idr ?? null, transition.credit_days).run() as { meta?: { changes?: number } };
+    // Atomic: grant row + ledger event + plan move in one batch.
+    // Event/plan are guarded on this grant id, so a duplicate
+    // source_ref (race/retry) changes nothing at all.
+    const grantId = crypto.randomUUID();
+    const [inserted] = await runAtomic(db, [
+      db.prepare(
+        `INSERT OR IGNORE INTO community_entitlement_grants
+           (id, community_id, user_id, tier, duration_days, expires_at, source, source_ref, actor, created_at, amount_idr, credit_days)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(grantId, COMMUNITY_ID, userId, slot, duration, grantExpiry,
+        source, opts.sourceRef ?? null, actor, now.toISOString(),
+        opts.price_idr ?? null, transition.credit_days),
+      eventStatement(db, userId, "grant", {
+        tier: slot, duration_days: duration, amount_idr: opts.price_idr ?? null,
+        credit_days: transition.credit_days, action: transition.action,
+        source, source_ref: opts.sourceRef ?? null, grant_id: grantId,
+        actor, reason: opts.reason ?? "", detail: transition.explanation,
+        created_at: now.toISOString(), guardGrantId: grantId,
+      }),
+      planStatement(db, userId, transition, grantId),
+    ]);
     duplicate = !(inserted.meta?.changes ?? 0);
-    if (!duplicate) await writePlan(userId, transition);
   }
   const plan = duplicate ? current : resolvePlan(transition, now);
   // Payment sends its own money email; referral sends ONE combined
@@ -405,7 +478,14 @@ export async function scheduleDowngrade(
     return plan;
   }
   const transition = planTransition(current, { tier: "standard", duration_days: null, mode });
-  await writePlan(userId, transition);
+  const db = await getDb();
+  await runAtomic(db, [
+    planStatement(db, userId, transition),
+    eventStatement(db, userId, "schedule", {
+      tier: "standard", action: transition.action, actor, reason,
+      detail: transition.explanation,
+    }),
+  ]);
   await logAdmin(actor, `member.plan.${transition.action}`, userId,
     transition.explanation, reason);
   await notifyPlan(actor, userId, "downgrade_scheduled",
@@ -415,13 +495,26 @@ export async function scheduleDowngrade(
   return resolvePlan(transition);
 }
 
-export async function cancelPendingPlan(userId: string, actor = "member"): Promise<ResolvedPlan> {
+export async function cancelPendingPlan(
+  userId: string, actor = "member", reason = "",
+): Promise<ResolvedPlan> {
   const { plan, active } = await materializePlan(userId);
   if (!active) throw new Error("That member is not active.");
   const cleared = { ...plan, pending_tier: null, pending_duration_days: null,
     pending_starts_at: null, pending_price_idr: null };
-  await writePlan(userId, cleared);
-  await logAdmin(actor, "member.plan.pending-cancelled", userId);
+  const db = await getDb();
+  await runAtomic(db, [
+    planStatement(db, userId, cleared),
+    eventStatement(db, userId, "cancel", {
+      tier: plan.pending_tier, actor, reason,
+      detail: plan.pending_tier
+        ? `cancelled scheduled ${plan.pending_tier}`
+        + `${plan.pending_starts_at ? ` from ${plan.pending_starts_at.slice(0, 10)}` : ""}`
+        : "cancelled scheduled plan change",
+    }),
+  ]);
+  await logAdmin(actor, "member.plan.pending-cancelled", userId,
+    plan.pending_tier ? `cancelled scheduled ${plan.pending_tier}` : "", reason);
   await notifyPlan(actor, userId, "pending_cancelled",
     plan.pending_tier
       ? `Scheduled ${TIER_LABELS[plan.pending_tier]} plan cancelled`
@@ -452,15 +545,22 @@ export async function revokeTier(userId: string, actor = "admin",
   }
   const db = await getDb();
   const beforePlan = (await materializePlan(userId).catch(() => null))?.plan;
-  await db.prepare(
-    "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
-  ).bind(new Date().toISOString(), COMMUNITY_ID, userId).run();
-  await db.prepare(
-    `UPDATE community_memberships SET tier = 'standard', tier_expires_at = NULL,
-       pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
-       pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
-     WHERE community_id = ? AND user_id = ?`,
-  ).bind(COMMUNITY_ID, userId).run();
+  await runAtomic(db, [
+    db.prepare(
+      "UPDATE community_entitlement_grants SET revoked_at = ? WHERE community_id = ? AND user_id = ? AND revoked_at IS NULL",
+    ).bind(new Date().toISOString(), COMMUNITY_ID, userId),
+    db.prepare(
+      `UPDATE community_memberships SET tier = 'standard', tier_expires_at = NULL,
+         pending_tier = NULL, pending_duration_days = NULL, pending_starts_at = NULL,
+         pending_price_idr = NULL, plan_price_idr = NULL, plan_duration_days = NULL
+       WHERE community_id = ? AND user_id = ?`,
+    ).bind(COMMUNITY_ID, userId),
+    eventStatement(db, userId, "revoke", {
+      tier: "standard", actor, reason: opts.reason ?? "",
+      detail: beforePlan && beforePlan.tier !== "standard"
+        ? `revoked ${beforePlan.tier}` : "revoked paid access",
+    }),
+  ]);
   if (opts.log !== false) await logAdmin(actor, "member.plan.revoke", userId, "", opts.reason ?? "");
   if (opts.notify !== false && !String(opts.reason ?? "").startsWith("refund"))
     await notifyPlan(actor, userId, "access_revoked",
@@ -472,32 +572,62 @@ export async function revokeTier(userId: string, actor = "admin",
   return listTiers();
 }
 
-/** Refund one grant (payment order): mark only that ledger row
- *  revoked, then rebuild the plan by replaying the surviving grants.
- *  Earlier paid time / old grants / referral / later purchases survive;
- *  the refunded order's time does not. Idempotent: refunding an
- *  already-revoked grant replays the same surviving set. */
+/** Refund one grant (payment order): replay the whole event
+ *  ledger (v58) without that grant — schedule/cancel/revoke events
+ *  apply in ledger order, so a cancelled pending plan is never
+ *  resurrected and a scheduled Standard survives. Mark-revoked +
+ *  refund event + rebuilt plan land in ONE batch; a crash/retry
+ *  replays the same ledger to the same plan (idempotent). */
 export async function refundGrant(
   userId: string, source: string, sourceRef: string, actor = "admin",
+  reason = "",
 ): Promise<ResolvedPlan> {
   const db = await getDb();
-  await db.prepare(
-    `UPDATE community_entitlement_grants SET revoked_at = ?
-      WHERE community_id = ? AND user_id = ? AND source = ? AND source_ref = ?
-        AND revoked_at IS NULL`,
-  ).bind(new Date().toISOString(), COMMUNITY_ID, userId, source, sourceRef).run();
+  const grant = await db.prepare(
+    `SELECT id, tier FROM community_entitlement_grants
+      WHERE community_id = ? AND user_id = ? AND source = ? AND source_ref = ?`,
+  ).bind(COMMUNITY_ID, userId, source, sourceRef)
+    .first<{ id: string; tier: string }>();
   const rows = await db.prepare(
-    `SELECT tier, duration_days, amount_idr, created_at, revoked_at
-       FROM community_entitlement_grants
-      WHERE community_id = ? AND user_id = ? ORDER BY created_at ASC`,
+    `SELECT e.seq, e.kind, e.tier, e.duration_days, e.amount_idr,
+            e.credit_days, e.action, e.source, e.source_ref,
+            e.created_at, g.id AS grant_row_id, g.revoked_at
+       FROM community_entitlement_events e
+       LEFT JOIN community_entitlement_grants g ON g.id = e.grant_id
+      WHERE e.community_id = ? AND e.user_id = ? ORDER BY e.seq ASC`,
   ).bind(COMMUNITY_ID, userId).all<any>();
+  const events = (rows.results ?? []).map((r: any) => ({
+    ...r,
+    // A grant event whose grant row is gone (member deleted) or
+    // already revoked never contributes time again.
+    revoked_at: r.kind === "grant" && !r.grant_row_id
+      ? r.created_at : r.revoked_at,
+  }));
+  // This refund applies to the replay whether or not its event row
+  // already landed (retry), and even if the grant row is missing.
+  events.push({ kind: "refund", tier: grant?.tier ?? null,
+    duration_days: null, source, source_ref: sourceRef,
+    created_at: new Date().toISOString(), seq: Number.MAX_SAFE_INTEGER });
   const offers = await listOffers(true).catch(() => [] as OfferRow[]);
-  const plan = replayPlanGrants(rows.results ?? [], offers);
-  await writePlan(userId, plan);
+  const plan = replayPlanGrants(events, offers);
+  await runAtomic(db, [
+    db.prepare(
+      `UPDATE community_entitlement_grants SET revoked_at = ?
+        WHERE community_id = ? AND user_id = ? AND source = ? AND source_ref = ?
+          AND revoked_at IS NULL`,
+    ).bind(new Date().toISOString(), COMMUNITY_ID, userId, source, sourceRef),
+    eventStatement(db, userId, "refund", {
+      tier: grant?.tier ?? null, source, source_ref: sourceRef,
+      grant_id: grant?.id ?? null, actor, reason,
+      detail: `refund ${source}:${sourceRef} -> ${plan.tier}`,
+    }),
+    planStatement(db, userId, plan),
+  ]);
   await logAdmin(actor, "member.plan.refund-replay", userId,
     `refund ${source}:${sourceRef} -> ${plan.tier}`
     + `${plan.expires_at ? ` until ${plan.expires_at.slice(0, 10)}` : ""}`
-    + `${plan.pending_tier ? ` then ${plan.pending_tier}` : ""}`);
+    + `${plan.pending_tier ? ` then ${plan.pending_tier}` : ""}`,
+    reason);
   return plan;
 }
 
