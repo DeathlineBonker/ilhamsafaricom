@@ -38,6 +38,7 @@ const teamRoleValue = (role: string | undefined): MembershipRole =>
 const teamRoleLabel = (role: string | undefined): string | null => {
   const value = teamRoleValue(role);
   return value === "member" ? null
+    : value === "moderator" ? "Team moderator"
     : value.charAt(0).toUpperCase() + value.slice(1);
 };
 const teamRank = (role: string): number =>
@@ -349,7 +350,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
         ? "Their memberships and tiers are deleted. They may join again later as new Standard members. Use Ban to block them instead."
         : action === "ban"
           ? "They keep their accounts but cannot post, comment, use tier access, or rejoin until unbanned."
-          : "This applies immediately to every selected member.",
+          : action === "trust"
+            ? "Their queued posts and comments are approved; future posts publish immediately."
+            : action === "untrust"
+              ? "Future posts may wait for approval again. Published content stays published."
+              : "This applies immediately to every selected member.",
       confirmLabel: label,
       danger,
     }))) return;
@@ -557,8 +562,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           <Input id="members-bulk-reason" placeholder="Reason (audit log)"
             value={bulkReason} onChange={(e) => setBulkReason(e.target.value)}
             maxLength={500} />
-          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("trust", "Trust")}>Trust</Button>
-          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("untrust", "Remove trust from")}>Untrust</Button>
+          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("trust", "Trust")}>Trust members</Button>
+          <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("untrust", "Remove trust from")}>Remove trust</Button>
           <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={!!busy}
             onClick={() => { setRemoveMode("remove"); setRemoving({ bulk: true }); }}>Remove…</Button>
           <Button type="button" variant="ghost" size="sm" onClick={() => { setChecked(new Set()); setAllFiltered(false); }}>Clear</Button>
@@ -650,6 +655,11 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             {detailTab === "profile" && (
               <>
             <h4 className="mb-2 mt-6 text-sm font-semibold">Team role</h4>
+            <p className={mutedClass}>
+              Team moderator moderates every category. A category
+              moderator (Moderation tab) only moderates their assigned
+              categories and is not a team role.
+            </p>
             <div className={actionsClass}>
               <Label htmlFor="members-team-role">Team role</Label>
               <NativeSelect id="members-team-role" value={detail.is_owner ? "owner" : teamRoleValue(detail.role)}
@@ -663,7 +673,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 {detail.is_owner && <option value="owner">Owner</option>}
                 {MEMBERSHIP_ROLES.map((role) => (
                   <option key={role} value={role}>
-                    {role.charAt(0).toUpperCase() + role.slice(1)}
+                    {role === "moderator" ? "Moderator (team — all categories)"
+                      : role.charAt(0).toUpperCase() + role.slice(1)}
                   </option>
                 ))}
               </NativeSelect>
@@ -672,7 +683,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             <h4 className="mb-2 mt-6 text-sm font-semibold">Tier &amp; trust</h4>
             <p className={mutedClass}>
               Tier changes only here. Choosing Standard asks when it
-              starts: at expiry, or end paid access now.
+              starts: at expiry, or end paid access now. Trust member
+              approves their queued posts and comments; future posts
+              publish immediately.
             </p>
             <div className={actionsClass}>
               <Label htmlFor="members-tier">Tier</Label>
@@ -700,7 +713,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               <Button type="button" variant="outline" size="sm" disabled={!!busy}
                 onClick={() => void act(
                   { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted, reason: profileReason || undefined },
-                  detail.trusted ? "Trust removed." : "Member trusted.",
+                  detail.trusted ? "Trust removed; published content stays published." : "Member trusted; their queued items are approved.",
                 ).then(() => setProfileReason(""))}>
                 {detail.trusted ? "Remove trust" : "Trust member"}
               </Button>
@@ -758,20 +771,20 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 {sanctionKind === "warn" ? "Warn" : sanctionKind === "mute" ? "Mute" : "Timeout"}
               </Button>
             </div>
-            <h4 className="mb-2 mt-6 text-sm font-semibold">Moderator assignment</h4>
+            <h4 className="mb-2 mt-6 text-sm font-semibold">Category moderator assignment</h4>
             {teamError && <ErrorAlert>{teamError}{" "}
               <Button type="button" variant="outline" size="sm" onClick={() => void loadTeam()}>Retry</Button></ErrorAlert>}
             <p className={mutedClass}>
               {(detail.moderator_categories ?? []).length
-                ? `Moderator for: ${(detail.moderator_categories ?? []).map((c) => c === "" ? "all categories (global)" : (categories.find((x) => x.id === c)?.label ?? c)).join(", ")}`
-                : "Not a moderator."}
+                ? `Category moderator for: ${(detail.moderator_categories ?? []).map((c) => c === "" ? "all categories (global)" : (categories.find((x) => x.id === c)?.label ?? c)).join(", ")}. This assignment does not change their team role.`
+                : "Not a category moderator. This assignment does not change their team role."}
               {!isAdmin && <> <Badge variant="muted">Admin/owner only</Badge></>}
             </p>
             {isAdmin && (
               <div className={actionsClass}>
                 <Label htmlFor="members-mod-scope">Scope</Label>
                 <NativeSelect id="members-mod-scope" value={modCategory} onChange={(e) => setModCategory(e.target.value)}>
-                  <option value="">All categories (global)</option>
+                  <option value="">All categories (global category moderator)</option>
                   {categories.map((c) => <option key={c.id} value={c.id}>{c.label} only</option>)}
                 </NativeSelect>
                 <Button type="button" variant="outline" size="sm" disabled={!!busy}
@@ -779,20 +792,20 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                     try {
                       const r = await call<{ moderators: typeof moderators }>("members",
                         { action: "moderator", user_id: detail.user_id, category_id: modCategory, assign: true, reason: reason || undefined });
-                      setModerators(r.moderators); notify("Moderator assigned.");
+                      setModerators(r.moderators); notify("Category moderator assigned.");
                       setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
                     } catch (e) {
                       const m = e instanceof Error ? e.message : "Could not assign moderator.";
                       setError(m); notify(m);
                     }
-                  }}>Assign moderator</Button>
+                  }}>Assign category moderator</Button>
                 {(detail.moderator_categories ?? []).map((c) => (
                   <Button key={c || "global"} type="button" variant="ghost" size="sm" disabled={!!busy}
                     onClick={async () => {
                       try {
                         const r = await call<{ moderators: typeof moderators }>("members",
                           { action: "moderator", user_id: detail.user_id, category_id: c, assign: false, reason: reason || undefined });
-                        setModerators(r.moderators); notify("Moderator removed.");
+                        setModerators(r.moderators); notify("Category moderator removed.");
                         setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
                       } catch (e) {
                         const m = e instanceof Error ? e.message : "Could not remove moderator.";
@@ -803,7 +816,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
               </div>
             )}
             {moderators.length > 0 && (
-              <p className={mutedClass}>Team: {moderators.map((m) => `${m.display_name || m.user_id} (${m.category_id ? m.category_label || m.category_id : "global"})`).join(" · ")}</p>
+              <p className={mutedClass}>Category moderators: {moderators.map((m) => `${m.display_name || m.user_id} (${m.category_id ? m.category_label || m.category_id : "global"})`).join(" · ")}</p>
             )}
 
             <div className={dangerZoneClass}>

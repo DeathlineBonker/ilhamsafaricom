@@ -370,7 +370,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate, active = true }
     setBusy(true);
     try {
       await call("moderate", { action, target_type: targetType, target_id: targetId, reason: reason || undefined });
-      notify(action === "trust" ? "Author trusted; their queued items are approved." : "Done.");
+      notify(action === "trust" ? "Member trusted; their queued items are approved." : "Done.");
       setReviewing(null);
       setChecked(new Set());
       await load(queue?.page ?? 1);
@@ -493,7 +493,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate, active = true }
                     <Button type="button" variant="ghost" size="sm" disabled={busy}
                       onClick={(e) => { e.stopPropagation(); void moderate("hide", item.kind, item.id); }}>Hide</Button>
                     <Button type="button" variant="ghost" size="sm" disabled={busy}
-                      onClick={(e) => { e.stopPropagation(); void moderate("trust", "member", item.author_id); }}>Trust author</Button>
+                      onClick={(e) => { e.stopPropagation(); void moderate("trust", "member", item.author_id); }}>Trust member</Button>
                   </>}
                 />
               ))}
@@ -616,7 +616,7 @@ export function OverviewTab({ notify, moderatorOnly, onNavigate, active = true }
             </span>
             <Button type="button" variant="ghost" size="sm" disabled={busy}
               onClick={() => void moderate("trust", "member", reviewing.author_id)}>
-              Trust author
+              Trust member
             </Button>
             <Button type="button" variant="outline" size="sm" disabled={busy}
               onClick={() => void moderate("hide", reviewing.kind, reviewing.id)}>

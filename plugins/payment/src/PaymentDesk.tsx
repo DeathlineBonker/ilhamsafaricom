@@ -10,10 +10,6 @@ import { formatIdr } from "../../../src/lib/format";
 import { Badge } from "../../../src/components/ui/badge";
 import { Button } from "../../../src/components/ui/button";
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle,
-} from "../../../src/components/ui/dialog";
-import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "../../../src/components/ui/dropdown-menu";
@@ -86,10 +82,11 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<null | {
-    action: string; order: DeskOrder; title: string; body: string;
-    confirmLabel: string; danger?: boolean;
-  }>(null);
+  // Fase 4 satu pintu modal: no local Dialog. Every confirmation
+  // goes through the host confirm (Manage confirmDialog, the one
+  // confirm face); refund amount/reason live in an inline form
+  // under the order row, then the same host confirm decides.
+  const [refundFor, setRefundFor] = useState<string | null>(null);
   // Cashier settings (owner only; server refuses staff reads too).
   const [settings, setSettings] = useState<CashierSettings | null>(null);
   const [secrets, setSecrets] = useState({ apiToken: "", webhookSecret: "" });
@@ -188,15 +185,29 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
         body: "Buyer will need a new order.",
         confirmLabel: "Cancel order", danger: true,
       },
-      "refund": {
-        title: "Refund order?",
-        body: `Remaining refundable: ${formatIdr((order.amount_idr ?? order.total) - (order.refunded_amount ?? 0))}. Full remaining revokes access; partial keeps it. Money NOT auto-returned — send it back manually.`,
-        confirmLabel: "Refund", danger: true,
-      },
     };
+    if (action === "refund") {
+      // Fresh form per order: amount/reason never leak across rows.
+      setRefundAmount(""); setRefundReason("");
+      setRefundFor(refundFor === order.id ? null : order.id);
+      return;
+    }
     const confirm = confirms[action];
-    if (confirm) { setPending({ action, order, ...confirm }); return; }
+    if (confirm && !(await hostConfirm(confirm))) return;
     await runAction(action, order);
+  };
+
+  const confirmRefund = async (order: DeskOrder) => {
+    const remaining = (order.amount_idr ?? order.total) - (order.refunded_amount ?? 0);
+    const amount = refundAmount.trim() ? Number(refundAmount) : remaining;
+    const ok = await hostConfirm({
+      title: "Refund order?",
+      body: `Refund ${formatIdr(amount)} of ${formatIdr(remaining)} remaining. ${amount >= remaining ? "Full remaining revokes access." : "Partial refund keeps access."} Money NOT auto-returned — send it back manually.`,
+      confirmLabel: "Refund", danger: true,
+    });
+    if (!ok) return;
+    setRefundFor(null);
+    await runAction("refund", order);
   };
 
   const runAction = async (action: string, order: DeskOrder) => {
@@ -551,6 +562,37 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
                         </div>
                       </TableCell>
                     </TableRow>
+                    {refundFor === o.id && (
+                      <TableRow key={`${o.id}-refund`} className="block xl:table-row">
+                        <TableCell colSpan={6} className="block xl:table-cell">
+                          <div className="flex flex-wrap items-end gap-3">
+                            <label className="block text-sm font-medium">
+                              Refund amount (IDR, empty = full remaining)
+                              <Input type="number" min={1} value={refundAmount}
+                                onChange={(e) => setRefundAmount(e.target.value)}
+                                placeholder={String((o.amount_idr ?? o.total) - (o.refunded_amount ?? 0))} />
+                            </label>
+                            <label className="block text-sm font-medium">
+                              Reason
+                              <Input value={refundReason}
+                                onChange={(e) => setRefundReason(e.target.value)} />
+                            </label>
+                            <Button type="button" variant="outline" size="sm"
+                              onClick={() => setRefundFor(null)}>
+                              Cancel
+                            </Button>
+                            <Button type="button" variant="destructive" size="sm"
+                              disabled={!!busy}
+                              onClick={() => void confirmRefund(o)}>
+                              Refund…
+                            </Button>
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Remaining refundable: {formatIdr((o.amount_idr ?? o.total) - (o.refunded_amount ?? 0))}. Full remaining revokes access; partial keeps it.
+                          </p>
+                        </TableCell>
+                      </TableRow>
+                    )}
                     {audit[o.id] && (
                       <TableRow key={`${o.id}-audit`} className="block xl:table-row">
                         <TableCell colSpan={6} className="block xl:table-cell">
@@ -668,46 +710,6 @@ export function PaymentDesk({ call, notify, onDirtyChange, isOwner = false, conf
         </p>
       )}
 
-      <Dialog open={!!pending}
-        onOpenChange={(open) => { if (!open) setPending(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{pending?.title}</DialogTitle>
-            <DialogDescription>{pending?.body}</DialogDescription>
-          </DialogHeader>
-          {pending?.action === "refund" && (
-            <div className="space-y-3">
-              <label className="block text-sm font-medium">
-                Refund amount (IDR, empty = full remaining)
-                <Input type="number" min={1} value={refundAmount}
-                  onChange={(e) => setRefundAmount(e.target.value)}
-                  placeholder={String((pending.order.amount_idr ?? pending.order.total) - (pending.order.refunded_amount ?? 0))} />
-              </label>
-              <label className="block text-sm font-medium">
-                Reason
-                <Input value={refundReason}
-                  onChange={(e) => setRefundReason(e.target.value)} />
-              </label>
-            </div>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline"
-              onClick={() => setPending(null)}>
-              Cancel
-            </Button>
-            <Button type="button"
-              variant={pending?.danger ? "destructive" : "default"}
-              disabled={!!busy}
-              onClick={() => {
-                const p = pending;
-                setPending(null);
-                if (p) void runAction(p.action, p.order);
-              }}>
-              {pending?.confirmLabel}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
