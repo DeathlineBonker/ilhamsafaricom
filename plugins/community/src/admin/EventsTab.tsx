@@ -121,6 +121,25 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   };
   const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
 
+  // Gate satu pintu (Fase 3): existing event gate saves immediately via
+  // the one resources door (same as Access matrix); the form save
+  // never sends gate fields, so it cannot overwrite a gate changed
+  // elsewhere. A new event has no id yet: its gate rides the create.
+  const setGate = async (patch: { gate_tier?: string; gate_level?: number }) => {
+    if (!draft?.id || busy) return;
+    const next = { gate_tier: patch.gate_tier ?? draft.gate_tier,
+      gate_level: patch.gate_level ?? draft.gate_level };
+    setBusy(true); setError("");
+    try {
+      await call("resources", { action: "set", kind: "event", id: draft.id, ...next });
+      setDraft((d) => d && { ...d, ...next });
+      notify("Access gate saved.");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save gate.");
+    } finally { setBusy(false); }
+  };
+
   const save = async (publish = false) => {
     if (!draft || busy) return;
     setBusy(true); setError("");
@@ -131,7 +150,8 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        gate_tier: draft.gate_tier, gate_level: draft.gate_level, capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
+        ...(draft.id ? {} : { gate_tier: draft.gate_tier, gate_level: draft.gate_level }),
+        capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
       };
       await call("events", body);
       try { localStorage.setItem("sdq-last-event", JSON.stringify({
@@ -232,7 +252,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
                   </Field>
                   <Field label={<>Audience{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="events-audience">
                     <NativeSelect id="events-audience" value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
-                      onChange={(e) => edit({ gate_tier: e.target.value })}>
+                      onChange={(e) => draft.id ? void setGate({ gate_tier: e.target.value }) : edit({ gate_tier: e.target.value })}>
                       <option value="free">Free (visitor)</option>
                       <option value="member">Members (Standard+)</option>
                       <option value="premium">Premium</option>
@@ -241,7 +261,7 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
                   </Field>
                   <Field label="Minimum level" htmlFor="events-level">
                     <NativeSelect id="events-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
-                      onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                      onChange={(e) => draft.id ? void setGate({ gate_level: Number(e.target.value) }) : edit({ gate_level: Number(e.target.value) })}>
                       {Array.from({ length: 10 }, (_, i) => (
                         <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                       ))}

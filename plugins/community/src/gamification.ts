@@ -574,8 +574,10 @@ function checkedQuest(input: QuestInput) {
     ...(() => { const rich = normalizeRichBody(input.description ?? "", input.description_pt, "admin");
       return { description: rich.body, description_pt: rich.body_pt }; })(),
     points: input.points ?? 10,
-    gate_tier: input.gate_tier ?? "member",
-    gate_level: input.gate_level ?? 0,
+    // Undefined = caller does not own the gate (form save); create
+    // defaults below, update preserves the stored gate.
+    gate_tier: input.gate_tier,
+    gate_level: input.gate_level,
     status: input.status ?? "draft",
     bloom: normalizeBloom(input.bloom),
   };
@@ -600,7 +602,7 @@ export async function createQuest(input: QuestInput): Promise<{ id: string }> {
     `INSERT INTO community_quests (id, community_id, title, description, description_pt, points, gate_tier, gate_level, status, created_at, updated_at, sort_order, related_course_id, bloom)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
        COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM community_quests WHERE community_id = ?)), ?, ?)`,
-  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(), now(),
+  ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.points, v.gate_tier ?? "member", v.gate_level ?? 0, v.status, now(), now(),
     input.sort_order ?? null, COMMUNITY_ID, related, v.bloom).run();
   await setQuestTopics(id, input.category_ids);
   return { id };
@@ -615,12 +617,17 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
     ? undefined : await checkedRelatedCourse(input.related_course_id);
   await db.prepare(
     `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
-       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?,
+       gate_tier = CASE WHEN ? THEN ? ELSE gate_tier END,
+       gate_level = CASE WHEN ? THEN ? ELSE gate_level END,
+       status = ?, updated_at = ?,
        sort_order = COALESCE(?, sort_order),
        related_course_id = CASE WHEN ? THEN ? ELSE related_course_id END,
        bloom = CASE WHEN ? THEN ? ELSE bloom END
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(),
+  ).bind(v.title, v.description, v.description_pt, v.points,
+    v.gate_tier === undefined ? 0 : 1, v.gate_tier ?? null,
+    v.gate_level === undefined ? 0 : 1, v.gate_level ?? null,
+    v.status, now(),
     input.sort_order ?? null,
     related === undefined ? 0 : 1, related ?? null,
     input.bloom === undefined ? 0 : 1, v.bloom,

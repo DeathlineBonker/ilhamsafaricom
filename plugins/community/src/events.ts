@@ -123,8 +123,10 @@ function checked(input: EventInput) {
     location: input.location ?? "",
     join_url: input.join_url ?? "",
     cover_url: input.cover_url ?? "",
-    gate_tier: input.gate_tier ?? "member",
-    gate_level: input.gate_level ?? 0,
+    // Undefined = caller does not own the gate (form save); create
+    // defaults below, update preserves the stored gate.
+    gate_tier: input.gate_tier,
+    gate_level: input.gate_level,
     // Participant quota: null/0 = unlimited seats.
     capacity: input.capacity && input.capacity > 0 ? Math.floor(input.capacity) : null,
     status: input.status ?? "draft",
@@ -141,7 +143,7 @@ export async function createEvent(input: EventInput): Promise<{ id: string }> {
        timezone, location, join_url, cover_url, gate_tier, gate_level, capacity, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, COMMUNITY_ID, v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone,
-    v.location, v.join_url, v.cover_url, v.gate_tier, v.gate_level, v.capacity, v.status, now, now).run();
+    v.location, v.join_url, v.cover_url, v.gate_tier ?? "member", v.gate_level ?? 0, v.capacity, v.status, now, now).run();
   return { id };
 }
 
@@ -221,10 +223,15 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, description_pt = ?, starts_at = ?, ends_at = ?,
        timezone = ?, location = ?, join_url = ?, cover_url = ?,
-       gate_tier = ?, gate_level = ?, capacity = ?, status = ?, updated_at = ?
+       gate_tier = CASE WHEN ? THEN ? ELSE gate_tier END,
+       gate_level = CASE WHEN ? THEN ? ELSE gate_level END,
+       capacity = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone, v.location,
-    v.join_url, v.cover_url, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+    v.join_url, v.cover_url,
+    v.gate_tier === undefined ? 0 : 1, v.gate_tier ?? null,
+    v.gate_level === undefined ? 0 : 1, v.gate_level ?? null,
+    v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   if (before) await notifyEventChange(id, before, {
     title: v.title, starts_at: v.starts_at, ends_at: v.ends_at,
     timezone: v.timezone, location: v.location, join_url: v.join_url,

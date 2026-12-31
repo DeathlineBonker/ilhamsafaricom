@@ -279,3 +279,77 @@ describe("Manage grant-picker answer = resolveGate (server, not browser)", () =>
     expect(resolveGate([courseRow], member({ activeMember: false })).allowed).toBe(false);
   });
 });
+
+describe("Manage gate satu surface (Fase 3 ratchet)", () => {
+  const admin = (name: string) => readFileSync(
+    new URL(`../src/admin/${name}`, import.meta.url), "utf8");
+  const src = (name: string) => readFileSync(
+    new URL(`../src/${name}`, import.meta.url), "utf8");
+  const count = (text: string, needle: string) =>
+    text.split(needle).length - 1;
+
+  test("one GateControl per classroom resource on a surface", () => {
+    const tab = admin("ClassroomTab.tsx");
+    expect(count(tab, '<GateControl target="course"')).toBe(1);
+    expect(count(tab, '<GateControl target="module"')).toBe(1);
+    // Lesson: list row + lesson editor, never both — the editor
+    // replaces the course screen (detail ternary), so one surface
+    // shows exactly one lesson gate control.
+    expect(count(tab, '<GateControl target="lesson"')).toBe(2);
+    expect(tab).toContain("const detail = editingLesson ? lessonScreen");
+  });
+
+  test("course form + publish + lesson save never send a stale gate", () => {
+    const tab = admin("ClassroomTab.tsx");
+    expect(tab).toContain("form.id ? rest : next");
+    // Only the form snapshot reads c.gate_tier; no payload re-sends it.
+    expect(count(tab, "gate_tier: c.gate_tier")).toBe(1);
+    const lessonBody = tab.slice(tab.indexOf("const body = existingId"),
+      tab.indexOf("const ok = await act(body"));
+    expect(lessonBody).not.toContain("gate");
+  });
+
+  test("events/quests: existing gate is instant, form save omits gate", () => {
+    for (const [file, kind] of [["EventsTab.tsx", "event"],
+      ["QuestsTab.tsx", "quest"]] as const) {
+      const tab = admin(file);
+      expect(tab).toContain(`action: "set", kind: "${kind}"`);
+      // Gate fields ride only the create payload (no id yet).
+      expect(count(tab, "gate_tier: draft.gate_tier")).toBe(1);
+      expect(tab).toContain(
+        "draft.id ? {} : { gate_tier: draft.gate_tier");
+    }
+    // Quest reorder is a save too: it must not re-send the gate.
+    expect(admin("QuestsTab.tsx")).not.toContain("gate_tier: q.gate_tier");
+  });
+
+  test("Access is the only gate matrix; resources set has three doors", () => {
+    const dir = new URL("../src/admin/", import.meta.url).pathname;
+    const tabs = readdirSync(dir).filter((n) => n.endsWith(".tsx"))
+      .map((n) => ({ n, text: readFileSync(join(dir, n), "utf8") }));
+    expect(tabs.filter((t) => t.text.includes("resource × tier"))
+      .map((t) => t.n)).toEqual(["ResourcesTab.tsx"]);
+    expect(tabs.filter((t) => t.text.includes('"bulk-set"'))
+      .map((t) => t.n)).toEqual(["ResourcesTab.tsx"]);
+    // Instant per-resource gate: Access matrix + event/quest editor.
+    expect(tabs.filter((t) => /call(<[^>]*>)?\("resources"/.test(t.text))
+      .map((t) => t.n).sort())
+      .toEqual(["EventsTab.tsx", "QuestsTab.tsx", "ResourcesTab.tsx"]);
+  });
+
+  test("server update preserves gate when omitted, applies when sent", () => {
+    for (const file of ["events.ts", "gamification.ts"]) {
+      const text = src(file);
+      expect(text).toContain(
+        "gate_tier = CASE WHEN ? THEN ? ELSE gate_tier END");
+      expect(text).toContain(
+        "gate_level = CASE WHEN ? THEN ? ELSE gate_level END");
+      expect(text).toContain("v.gate_tier === undefined ? 0 : 1");
+    }
+    // Omitted gate is not a gate change: no false owner-only block
+    // for a staff form save after the owner moved the gate elsewhere.
+    expect(count(src("manage-routes.ts"), "const gateSent =")).toBe(2);
+    expect(src("manage-routes.ts"))
+      .toContain("i.gate_tier !== undefined && existing");
+  });
+});
