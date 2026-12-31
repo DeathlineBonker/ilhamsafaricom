@@ -1,8 +1,10 @@
 # nulis.in
 
-nulis.in adalah sistem komunitas yang dipasang di akun Cloudflare pemilik komunitas.
+nulis.in adalah sistem komunitas yang dipasang di akun Cloudflare pemilik komunitas, untuk creator, coach, dan mentor yang course-nya dibajak, materinya terpencar, atau komunitasnya berisiko kena banned di platform lain.
 Komunitas hidup di subdomain <nama>.nulis.in atau domain pemilik sendiri, dengan alamat staging terpisah.
-Fitur sistem meliputi feed dan kategori, classroom, calendar, leaderboard dan level, plans berbayar, pembayaran transfer bank dengan verifikasi Moota, email recap, Manage, dan pengelolaan lewat AI agent melalui MCP dengan 126 owner tools.
-Model bayar nulis.in adalah tahunan atau lifetime untuk codebase dan infrastruktur. Angka final belum dipublikasikan.
+Fitur meliputi feed dan kategori, classroom, calendar, leaderboard dan level, plans berbayar, pembayaran transfer bank dengan verifikasi Moota, email recap, Manage, dan pengelolaan lewat AI agent melalui MCP dengan 126 owner tools.
+Harga nulis.in: 1 tahun Rp2.497.000, setiap tambah 1 tahun +Rp500.000, lifetime Rp9.997.000. Selama masa aktif termasuk instalasi oleh team SDQ, update, support, dan maintenance.
+Masa aktif selesai: instalasi tetap di akun atau infrastruktur pembeli; update, support, dan maintenance berhenti. Pembeli boleh mengurus manual sendiri tanpa bayar lagi, atau memperpanjang untuk terima beres.
+Kontak: WhatsApp +62 859-1065-82237 (https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya.) dan email hello@ilhamsafari.com.
 Self Dev Quest di https://sdq.nulis.in adalah deployment pertama dan komunitas yang sudah berjalan dengan nulis.in.
-Allplay di https://allplay.nulis.in adalah add-on player video alternative-DRM yang hanya memutar video di domain yang diizinkan pemilik.
+Allplay di https://allplay.nulis.in adalah add-on player video alternative-DRM yang hanya memutar video di domain yang diizinkan pemilik. Screen recording tetap bisa menyalin video.
