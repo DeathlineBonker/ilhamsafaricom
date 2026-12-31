@@ -546,7 +546,12 @@ export async function handleManageRoute(
       }
       if (i.action === "offer-delete" && i.offer_id)
         return { tiers: await t.listTiers(), offers: await t.deleteOffer(i.offer_id, actorId, String((i as any).reason ?? "")) };
-      if (i.action === "revoke-tier" && i.user_id) return t.revokeTier(i.user_id, actorId, { reason: String((i as any).reason ?? "") });
+      // Fase 2 disatukan: revoke-tier is not a second semantics —
+      // it is assign Standard immediate through the one door
+      // (ends paid + scheduled paid access now, refund manual),
+      // returning the same before/after/explanation as assign.
+      if (i.action === "revoke-tier" && i.user_id)
+        return t.assignTier(i.user_id, "standard", null, actorId, "immediate", String((i as any).reason ?? ""));
       if (i.action === "update" && i.slot)
         return t.updateTier(i.slot, i, actorId, String((i as any).reason ?? ""));
       if (i.action === "assign" && i.slot && i.user_id) {
@@ -955,7 +960,11 @@ export async function handleManageRoute(
       if (i.action === "trusted" && i.user_id) {
         if (!isStaffActor(actor) && !actor.moderatorCategories.includes(""))
           throw new Error("Only staff or a global moderator can change trust.");
-        return m.setTrusted(actorId, i.user_id, i.trusted === true, i.reason ?? "");
+        // One trust door (feed.ts setMemberTrust), same as
+        // Overview trust-author and bulk trust.
+        await (await feed()).setMemberTrust(actorId, i.user_id, i.trusted === true,
+          { reason: i.reason ?? "", actorContext: actor });
+        return m.memberDetail(i.user_id);
       }
       if (i.action === "status" && i.user_id && i.status)
         return m.setStatus(actorId, i.user_id, i.status,
@@ -973,7 +982,7 @@ export async function handleManageRoute(
         return m.exportMembers(i, actorId, i.reason ?? "");
       }
       if (i.action === "bulk" && i.bulk_action)
-        return m.bulkMembers(actorId, { ids: i.ids, allFiltered: i.all_filtered, query: { ...i, search_email: !redact }, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext: actor });
+        return m.bulkMembers(actorId, { ids: i.ids, allFiltered: i.all_filtered, query: { ...i, search_email: !redact }, action: i.bulk_action, slot: i.slot, durationDays: i.duration_days, mode: i.mode, hideContent: i.hide_content, reason: i.reason, banDays: i.ban_days, actorContext: actor });
       if (i.action === "admin-list") {
         const admins = await at.listAdmins();
         return { admins: redact ? admins.map((r) => ({ ...r, email: "" })) : admins };

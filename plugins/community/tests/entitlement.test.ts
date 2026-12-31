@@ -248,3 +248,80 @@ describe("Fase 1 satu pintu: Members tier only in sidebar (ratchet)", () => {
       'action: "downgrade-immediate"', "then Standard."])).toBe(true);
   });
 });
+
+describe("Fase 2 satu pintu: panel parkir, bulk/MCP/self-service/leave, trust, override, reason", () => {
+  const hasAll = (s: string, parts: string[]) => parts.every((x) => s.includes(x));
+  test("panel mati saat tab berganti: satu overlay parkir di window owner", () => {
+    const win = src("plugins/community/src/admin/window.tsx");
+    const shell = src("plugins/community/src/admin.tsx");
+    // Shell announces accepted tab changes; window owner parks.
+    expect(hasAll(shell, ['new CustomEvent("manage:tab-change", { detail: route.tab })'])).toBe(true);
+    expect(shell).not.toContain("./admin/window"); // bundle: no Radix in shell
+    expect(hasAll(win, ['export const MANAGE_TAB_EVENT = "manage:tab-change"',
+      "function useParkedOverlay()", "data-parked={parked || undefined}",
+      "guardEscape(parked)", "guardOutside(parked)",
+      "useScrollLock(parked)"])).toBe(true);
+    // All three windows + overflow menu park through the one hook:
+    // definition + EditorWindow + SidePanel + DecisionDialog + menu.
+    expect(win.match(/useParkedOverlay\(\)/g)).toHaveLength(5);
+    expect(win.match(/<WindowOverlay onClick=\{(?:leave|onClose)\} parked=\{parked\} \/>/g))
+      .toHaveLength(3);
+  });
+  test("bulk tier lewat assignTier per id, standard wajib mode, hasil per-id", () => {
+    const members = src("plugins/community/src/members.ts");
+    const bulk = members.slice(members.indexOf("export async function bulkMembers"));
+    expect(hasAll(bulk, ["await assignTier(id, slot, duration, actor,",
+      'slot === "standard" && opts.mode === undefined',
+      "results.push({ user_id: id, ok: true, action: out.action, explanation: out.explanation })",
+      "error: refused.get(id)", '"Member not found."'])).toBe(true);
+    // Old silent immediate revoke bulk path is dead.
+    expect(bulk).not.toContain("revokeTier(");
+    expect(bulk).not.toContain("grantEntitlement(");
+    const tab = src("plugins/community/src/admin/MembersTab.tsx");
+    expect(hasAll(tab, ['confirmLabel: "Standard at expiry"',
+      'altLabel: "End paid access now"', "mode: bulkMode,",
+      "out.failed"])).toBe(true);
+  });
+  test("revoke-tier route + MCP revoke_tier disatukan ke assign standard immediate", () => {
+    const routes = src("plugins/community/src/manage-routes.ts");
+    expect(hasAll(routes, ['t.assignTier(i.user_id, "standard", null, actorId, "immediate"'])).toBe(true);
+    expect(routes).not.toContain("t.revokeTier(");
+    const sensitive = src("plugins/community/src/mcp/sensitive.ts");
+    expect(sensitive).not.toContain("revokeTier(");
+    expect(hasAll(sensitive, ['assignTier(p.user_id, "standard", null,'])).toBe(true);
+  });
+  test("self-service immediate + leave lewat pintu reset yang sama", () => {
+    const tiers = src("plugins/community/src/tiers.ts");
+    expect(hasAll(tiers, ["await revokeTier(userId, actor, { reason, replace_pending: true, notify: false })"])).toBe(true);
+    const store = src("plugins/community/src/store.ts");
+    expect(hasAll(store, ['await revokeTier(userId, userId, { reason: "leave", replace_pending: true, notify: false })'])).toBe(true);
+    // No second copy of the reset SQL in store.
+    expect(store).not.toContain("tier_expires_at = NULL");
+    expect(store).not.toContain("UPDATE community_entitlement_grants SET revoked_at");
+  });
+  test("trust satu fungsi: feed setMemberTrust, semua pintu delegasi", () => {
+    const feed = src("plugins/community/src/feed.ts");
+    expect(feed.match(/export async function setMemberTrust\(/g)).toHaveLength(1);
+    expect(hasAll(feed, ["await setMemberTrust(actor, targetId, true, opts)"])).toBe(true);
+    const members = src("plugins/community/src/members.ts");
+    expect(members).not.toContain("export async function setTrusted");
+    expect(hasAll(members, ["await setMemberTrust(actor, id, opts.action === \"trust\""])).toBe(true);
+    const routes = src("plugins/community/src/manage-routes.ts");
+    expect(hasAll(routes, ["setMemberTrust(actorId, i.user_id, i.trusted === true"])).toBe(true);
+    expect(routes).not.toContain("m.setTrusted(");
+  });
+  test("override validasi di domain, reason masuk kolom reason", () => {
+    const tiers = src("plugins/community/src/tiers.ts");
+    expect(hasAll(tiers, ["Unknown override resource type",
+      "does not exist in this community. Nothing was granted.",
+      "That member is not active. Nothing was granted."])).toBe(true);
+    // Reason column: target=userId, detail=facts, reason=reason.
+    expect(hasAll(tiers, ["await logAdmin(actor, `member.plan.${transition.action}`, userId,"])).toBe(true);
+    expect(tiers).not.toContain("`${userId} ${slot}");
+    expect(tiers).not.toContain("`${userId}: ${transition.explanation}`, reason");
+    const members = src("plugins/community/src/members.ts");
+    expect(hasAll(members, ['await logAdmin(actor, "member.role", userId, next, reason)'])).toBe(true);
+    expect(members).not.toContain("reason || next");
+    expect(members).not.toContain("`${count} members ${duration");
+  });
+});

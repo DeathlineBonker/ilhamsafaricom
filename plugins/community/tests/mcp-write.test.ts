@@ -721,9 +721,12 @@ describe("mcp write gates and audit", () => {
     expect(sensitiveSrc().includes('manageDoor(c, "resources"')).toBe(true);
     const s = sensitiveSrc();
     for (const fn of [
-      "assignTier(", "revokeTier(", "setStatus(", "issueSanction(",
+      "assignTier(", "setStatus(", "issueSanction(",
       "broadcastAnnouncement(", "upsertOffer(",
     ]) expect(calls(s).has(fn.slice(0, -1)), fn).toBe(true);
+    // Fase 2 disatukan: revoke_tier is assign Standard immediate,
+    // no second revoke semantics in the MCP door.
+    expect(calls(s).has("revokeTier")).toBe(false);
   });
 });
 
@@ -1920,7 +1923,12 @@ describe("operator Fase 7 plans/invites/access behavior (real DB)", () => {
     const plansAfter: any = await W.list_plans_admin(owner, {}, ctx);
     expect(plansAfter.offers.find((o: any) => o.id === "offer-zz")
       .active).toBe(0);
-    // Override grant + revoke, visible in member detail.
+    // Override grant + revoke, visible in member detail. Fase 2:
+    // the resource must really exist — seed the course first.
+    raw.query(`INSERT INTO community_courses
+      (id, community_id, title, status, created_at)
+      VALUES ('c-zz', 'sdq', 'ZZ Course', 'published', ?)`)
+      .run(new Date().toISOString());
     const grantPreview: any = await S.preview_sensitive_action(owner, {
       action: "set_member_override",
       payload: { user_id: "mem", resource_type: "course",
@@ -2469,14 +2477,27 @@ describe("operator Fase 10 member parity behavior (real DB)", () => {
   });
 });
 
-describe("Fase 1 satu pintu: MCP grant_tier mode parity with Manage", () => {
+describe("Fase 1+2 satu pintu: MCP grant_tier mode parity with Manage", () => {
   test("grant_tier forwards mode to the same assignTier door, summary names it", () => {
     const s = sensitiveSrc();
     expect(['mode: z.enum(["scheduled", "immediate"]).optional()',
       'c.userId, p.mode ?? "scheduled", reason)',
-      'mode ${p.mode ?? "scheduled"}']
+      "End ${name}'s paid access now",
+      "Schedule Standard for ${name} at their current plan expiry",
+      "explanation: out.explanation"]
       .every((x) => s.includes(x))).toBe(true);
     // Same domain door as Manage assign — no parallel tier writer.
     expect(calls(s).has("assignTier")).toBe(true);
+    expect(calls(s).has("revokeTier")).toBe(false);
+  });
+  test("standard wajib mode: grant + bulk refuse without it", () => {
+    const g = sensitivePayloadSchemas.grant_tier;
+    expect(g.safeParse({ user_id: "u2", tier: "standard" }).success).toBe(false);
+    expect(g.safeParse({ user_id: "u2", tier: "standard", mode: "scheduled" }).success).toBe(true);
+    expect(g.safeParse({ user_id: "u2", tier: "standard", mode: "immediate" }).success).toBe(true);
+    const b = sensitivePayloadSchemas.bulk_members;
+    expect(b.safeParse({ ids: ["u2"], bulk_action: "tier", slot: "standard", reason: "x" }).success).toBe(false);
+    expect(b.safeParse({ ids: ["u2"], bulk_action: "tier", slot: "standard", mode: "immediate", reason: "x" }).success).toBe(true);
+    expect(b.safeParse({ ids: ["u2"], bulk_action: "tier", slot: "premium", duration_days: 30, reason: "x" }).success).toBe(true);
   });
 });

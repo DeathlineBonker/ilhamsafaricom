@@ -134,7 +134,7 @@ describe("C1 toast above dialog + Escape layered (§2.4/§2.10)", () => {
     // Confirm stays the ONE native confirm-dialog.ts above them.
     const win = src("plugins/community/src/admin/window.tsx");
     expect(win).toContain("modal={false}");
-    expect(win).toContain("onEscapeKeyDown={guardEscape}");
+    expect(win).toContain("onEscapeKeyDown={guardEscape(parked)}");
     // Layer guard: confirm/editor/picker above the window own Escape.
     expect(win).toContain("dialog[open]");
     expect(win).not.toContain("showModal");
