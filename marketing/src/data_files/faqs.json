@@ -35,7 +35,9 @@
     },
     {
       "question": "Bagaimana cara mulai?",
-      "answer": "Lihat Self Dev Quest langsung, lalu pakai button Tanya lewat WhatsApp atau Kirim email di halaman ini."
+      "answer": "Chat WhatsApp dan ceritakan komunitasmu: topiknya apa, membernya berapa, dan alamat yang kamu mau. Team SDQ memasang nulis.in di infrastruktur milikmu, lalu kamu undang member masuk.",
+      "ctaTitle": "Tanya lewat WhatsApp",
+      "ctaUrl": "https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20mulai%20dengan%20nulis.in.%20Komunitas%20saya%20tentang%3A"
     }
   ]
 }

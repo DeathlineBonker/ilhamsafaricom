@@ -1,6 +1,7 @@
 ---
 // Import the necessary AccordionItem component and JSON data
 import AccordionItem from '@components/ui/blocks/AccordionItem.astro';
+import PrimaryCTA from '@components/ui/buttons/PrimaryCTA.astro';
 
 // Define props from Astro
 const { title, faqs } = Astro.props;
@@ -9,6 +10,8 @@ const { title, faqs } = Astro.props;
 interface Faq {
   question: string;
   answer: string;
+  ctaTitle?: string;
+  ctaUrl?: string;
 }
 
 interface FaqGroup {
@@ -54,12 +57,19 @@ const makeId = (base: any, index: any) => `${base}${index + 1}`;
           );
 
           return (
-            <AccordionItem
-              {...question}
-              id={id}
-              collapseId={collapseId}
-              first={i === 0}
-            />
+            <>
+              <AccordionItem
+                {...question}
+                id={id}
+                collapseId={collapseId}
+                first={i === 0}
+              />
+              {question.ctaTitle && question.ctaUrl && (
+                <div class="pb-6">
+                  <PrimaryCTA title={question.ctaTitle} url={question.ctaUrl} />
+                </div>
+              )}
+            </>
           );
         })}
       </div>
