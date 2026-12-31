@@ -928,6 +928,16 @@ describe("Fase A desk partial refund", () => {
       { refundAmount: 20000, refundReason: "goodwill" });
     expect(partial.order?.status).toBe("paid");
     expect(partial.order?.refunded_amount).toBe(20000);
+    // Fase 3: refund audit row landed with the money transition,
+    // reason in its own column (not buried in detail).
+    const audit = db.raw.query(
+      `SELECT action, detail, reason FROM payment_audit_log
+        WHERE order_id = ? AND action LIKE 'order.refund%' ORDER BY created_at, id`,
+    ).all(created.orderId) as any[];
+    expect(audit).toHaveLength(1);
+    expect(audit[0].action).toBe("order.refund-partial");
+    expect(audit[0].reason).toBe("goodwill");
+    expect(audit[0].detail).not.toContain("goodwill");
     const full = await deskOrderAction(owner, "refund", created.orderId);
     expect(full.order?.status).toBe("refunded");
     expect(full.order?.refunded_amount).toBe(50000);

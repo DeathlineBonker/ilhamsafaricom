@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
-  inviteGrantNeeded, planTransition, requireExplicitDuration, resolvePlan,
+  inviteGrantNeeded, planTransition, replayPlanGrants,
+  requireExplicitDuration, resolvePlan,
 } from "../src/rules";
 import {
   communityDedupeKey, communityOrderMetadata,
@@ -323,5 +324,67 @@ describe("Fase 2 satu pintu: panel parkir, bulk/MCP/self-service/leave, trust, o
     expect(hasAll(members, ['await logAdmin(actor, "member.role", userId, next, reason)'])).toBe(true);
     expect(members).not.toContain("reason || next");
     expect(members).not.toContain("`${count} members ${duration");
+  });
+});
+
+describe("Fase 3 ledger event replay (refund never resurrects)", () => {
+  const ev = (seq: number, kind: string, tier: string | null,
+    days: number | null, at: string, extra: object = {}) =>
+    ({ seq, kind, tier, duration_days: days, amount_idr: 100000,
+       created_at: at, source: "payment", source_ref: `o${seq}`, ...extra });
+  test("cancelled pending paid plan stays cancelled after refund replay", () => {
+    // VIP now, Premium scheduled, member cancels it, then the VIP
+    // order is refunded: replay must NOT bring Premium back.
+    const plan = replayPlanGrants([
+      ev(1, "grant", "vip", 30, "2026-12-01T00:00:00Z", { revoked_at: "2026-12-10T00:00:00Z" }),
+      ev(2, "grant", "premium", 30, "2026-12-02T00:00:00Z", { action: "downgrade-scheduled" }),
+      ev(3, "cancel", "premium", null, "2026-12-03T00:00:00Z"),
+      ev(4, "refund", "vip", null, "2026-12-10T00:00:00Z", { source_ref: "o1" }),
+    ], [], new Date("2026-12-11T00:00:00Z"));
+    expect(plan.tier).toBe("premium"); // surviving grant, active now
+    expect(plan.pending_tier).toBeNull(); // cancelled stays cancelled
+  });
+  test("scheduled Standard survives refund of an earlier order", () => {
+    const plan = replayPlanGrants([
+      ev(1, "grant", "premium", 30, "2026-12-01T00:00:00Z"),
+      ev(2, "grant", "premium", 30, "2026-12-05T00:00:00Z", { revoked_at: "2026-12-10T00:00:00Z" }),
+      ev(3, "schedule", "standard", null, "2026-12-06T00:00:00Z"),
+    ], [], new Date("2026-12-11T00:00:00Z"));
+    expect(plan.tier).toBe("premium");
+    expect(plan.pending_tier).toBe("standard");
+    expect(plan.pending_starts_at).toBe(plan.expires_at);
+  });
+  test("revoke resets in ledger order; later grant survives, earlier dies", () => {
+    const plan = replayPlanGrants([
+      ev(1, "grant", "vip", 365, "2026-12-01T00:00:00Z"),
+      ev(2, "revoke", "standard", null, "2026-12-05T00:00:00Z"),
+      ev(3, "grant", "premium", 30, "2026-12-06T00:00:00Z"),
+      ev(4, "refund", "premium", null, "2026-12-10T00:00:00Z", { source_ref: "o3" }),
+    ], [], new Date("2026-12-11T00:00:00Z"));
+    expect(plan.tier).toBe("standard"); // VIP never resurrects
+  });
+  test("stored credit days honored verbatim, never repriced from offers", () => {
+    const offers = [{ id: "v30", tier: "vip" as const, duration_days: 30,
+      price_idr: 999999999, active: 1, sort_order: 0 }];
+    const plan = replayPlanGrants([
+      ev(1, "grant", "premium", 30, "2026-12-01T00:00:00Z"),
+      ev(2, "grant", "vip", 30, "2026-12-11T00:00:00Z",
+        { action: "upgrade", credit_days: 10 }),
+    ], offers, new Date("2026-12-12T00:00:00Z"));
+    // 30d + stored 10 credit days from Dec 11, whatever offers say.
+    expect(plan.expires_at).toBe("2027-01-20T00:00:00.000Z");
+  });
+  test("ledger writes are atomic batches with actor+reason events", () => {
+    const tiers = src("plugins/community/src/tiers.ts");
+    const hasAll = (parts: string[]) => parts.every((x) => tiers.includes(x));
+    expect(hasAll(['eventStatement(db, userId, "grant"',
+      'eventStatement(db, userId, "schedule"',
+      'eventStatement(db, userId, "cancel"',
+      'eventStatement(db, userId, "refund"',
+      'eventStatement(db, userId, "revoke"',
+      "runAtomic(db, [", "guardGrantId: grantId",
+      // Audit reason column: refund/cancel pass reason as reason.
+      '"member.plan.pending-cancelled", userId,'])).toBe(true);
+    expect(tiers).not.toContain("logAdmin(actor, \"member.plan.pending-cancelled\", userId);");
   });
 });

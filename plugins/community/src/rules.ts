@@ -1071,6 +1071,9 @@ export interface PlanTransitionInput {
   replace_pending?: boolean;
   old_daily_price?: number | null;
   new_daily_price?: number | null;
+  /** Stored credit days (ledger replay): honored verbatim instead
+   *  of recomputing from today's offer prices. */
+  credit_days?: number | null;
 }
 export interface PlanTransition {
   action: PlanAction;
@@ -1256,8 +1259,10 @@ function planTransitionRaw(
       throw new Error(`You have lifetime ${TIER_LABELS[current.tier]} — only a lifetime ${TIER_LABELS[incoming.tier]} keeps that.`);
     const oldDaily = incoming.old_daily_price ?? dailyPrice(current.price_idr, current.duration_days);
     const newDaily = incoming.new_daily_price ?? dailyPrice(price, duration);
-    const credit = remaining > 0 && oldDaily && newDaily
-      ? remaining * oldDaily / newDaily : 0;
+    const credit = incoming.credit_days !== null && incoming.credit_days !== undefined
+      ? Math.max(0, incoming.credit_days)
+      : remaining > 0 && oldDaily && newDaily
+        ? remaining * oldDaily / newDaily : 0;
     const expires = new Date(now.getTime() + (duration + credit) * DAY_MS).toISOString();
     return { ...base, action: "upgrade", tier: incoming.tier, expires_at: expires,
       price_idr: price, duration_days: duration,
@@ -1287,27 +1292,62 @@ function planTransitionRaw(
 export interface ReplayGrant {
   tier: string; duration_days: number | null; amount_idr?: number | null;
   created_at: string; revoked_at?: string | null;
+  /** Ledger event kind (v58); absent = a plain grant row. */
+  kind?: string | null;
+  /** Transition action recorded at grant time (mode fidelity). */
+  action?: string | null;
+  /** Credit days stored at grant time; replay never reprices. */
+  credit_days?: number | null;
+  source?: string | null; source_ref?: string | null;
+  /** Ledger total order; falls back to created_at. */
+  seq?: number | null;
 }
-/** Rebuild the one plan from the surviving grant ledger (refund door):
- *  replay each unrevoked grant through the one planTransition at its
- *  grant time, in order. Refunding one order therefore removes only
- *  that order's contribution — earlier paid time, old grants, referral and
- *  later purchases all survive — instead of resetting to Standard or
- *  leaving the refunded time in place. Non-grant mutations (scheduled
- *  Standard, cancelled pending) are not in the ledger and are not
- *  replayed. A grant whose transition no longer applies (e.g. timed
- *  grant after a lifetime grant) is skipped, never thrown. */
+/** Rebuild the one plan from the entitlement event ledger (refund
+ *  door, v58): walk grant/schedule/cancel/revoke events in ledger
+ *  order, skipping revoked/refunded grants. Refunding one order
+ *  therefore removes only that order's contribution — earlier paid
+ *  time, other grants and later purchases survive — and a plan the
+ *  member/admin later cancelled or scheduled away is NEVER
+ *  resurrected by the replay. Stored credit_days/action are honored
+ *  verbatim, never recomputed from today's offers. A grant whose
+ *  transition no longer applies is skipped, never thrown. */
 export function replayPlanGrants(
   grants: ReplayGrant[], offers: OfferRow[] = [], now = new Date(),
 ): ResolvedPlan {
   let state: PlanState = { tier: "standard", expires_at: null };
-  const ordered = [...grants]
-    .filter((g) => !g.revoked_at && tierRank(g.tier) > 0)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const refunded = new Set(grants
+    .filter((g) => g.kind === "refund" && g.source_ref)
+    .map((g) => `${g.source ?? ""}:${g.source_ref}`));
+  const ordered = [...grants].sort((a, b) =>
+    (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER)
+    || a.created_at.localeCompare(b.created_at));
   for (const g of ordered) {
     const at = new Date(g.created_at);
     if (Number.isNaN(at.getTime())) continue;
+    const kind = g.kind ?? "grant";
     try {
+      if (kind === "refund") continue; // grant excluded below
+      if (kind === "revoke") {
+        state = { tier: "standard", expires_at: null };
+        continue;
+      }
+      if (kind === "cancel") {
+        const cur = resolvePlan(state, at);
+        state = { ...cur, pending_tier: null, pending_duration_days: null,
+          pending_starts_at: null, pending_price_idr: null };
+        continue;
+      }
+      if (kind === "schedule") {
+        const cur = resolvePlan(state, at);
+        if (cur.tier !== "standard" && cur.expires_at)
+          state = { ...cur, pending_tier: "standard",
+            pending_duration_days: null, pending_starts_at: cur.expires_at,
+            pending_price_idr: null };
+        continue;
+      }
+      // grant
+      if (g.revoked_at || tierRank(g.tier) === 0 || g.action === "noop") continue;
+      if (g.source_ref && refunded.has(`${g.source ?? ""}:${g.source_ref}`)) continue;
       const current = resolvePlan(state, at);
       state = planTransition(current, {
         // Replay reconstructs the ledger as it was applied, including
@@ -1316,12 +1356,14 @@ export function replayPlanGrants(
         replace_pending: true,
         tier: asTier(g.tier), duration_days: g.duration_days,
         price_idr: g.amount_idr ?? null,
+        mode: g.action === "downgrade-immediate" ? "immediate" : undefined,
+        credit_days: g.credit_days ?? null,
         old_daily_price: dailyPrice(current.price_idr, current.duration_days)
           ?? offerDailyPrice(offers, current.tier),
         new_daily_price: dailyPrice(g.amount_idr, g.duration_days)
           ?? offerDailyPrice(offers, g.tier),
       }, at);
-    } catch { /* grant no longer applicable against replayed plan */ }
+    } catch { /* event no longer applicable against replayed plan */ }
   }
   return resolvePlan(state, now);
 }

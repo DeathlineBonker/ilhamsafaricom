@@ -249,6 +249,12 @@ const getDb = async () => {
   await db.prepare(
     "CREATE INDEX IF NOT EXISTS idx_payment_audit_order ON payment_audit_log (order_id, created_at)",
   ).run();
+  // Fase 3: audit reason is its own column, never buried in detail.
+  const auditCols = await db.prepare("PRAGMA table_info(payment_audit_log)").all();
+  if (!(auditCols.results ?? []).some((r: any) => r.name === "reason"))
+    await db.prepare(
+      "ALTER TABLE payment_audit_log ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
+    ).run();
   await ensureCashierEmailTable(db);
   await ensurePaymentFactTable(db);
   // Bank-transfer totals are the matching key: enforce uniqueness for
@@ -275,15 +281,16 @@ const getDb = async () => {
  *  must never block or roll back the money transition itself. */
 async function logPaymentAudit(
   db: any, order: { id: string; amount_idr?: number; total?: number; method?: string },
-  actor: string, action: string, detail = "",
+  actor: string, action: string, detail = "", reason = "",
 ): Promise<void> {
   await db.prepare(
     `INSERT INTO payment_audit_log
-       (id, order_id, actor, action, detail, amount_idr, total, method, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, order_id, actor, action, detail, reason, amount_idr, total, method, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(crypto.randomUUID(), order.id, actor || "system", action,
-    detail.slice(0, 500), order.amount_idr ?? null, order.total ?? null,
-    order.method ?? null, new Date().toISOString()).run().catch(() => {});
+    detail.slice(0, 500), reason.slice(0, 500), order.amount_idr ?? null,
+    order.total ?? null, order.method ?? null,
+    new Date().toISOString()).run().catch(() => {});
 }
 
 
@@ -1435,6 +1442,11 @@ async function recordRefund(
     status: (full ? "refunded" : "paid") as OrderStatus };
   if (full) await dispatchRefund(confirmedOrderFromRow(projected), actor);
   else await dispatchPartialRefund(confirmedOrderFromRow(projected), actor);
+  // Atomic money+audit: order transition, refund fact and audit
+  // row (reason in its own column) land in one batch or none.
+  // Audit id is deterministic per refund and guarded on the
+  // post-transition row, so a race loser / retry never duplicates
+  // or births an audit row for a refund that did not happen.
   const [res] = await runBatch(db, [
     db.prepare(
       `UPDATE payment_orders SET refunded_amount = ?, status = ?
@@ -1446,14 +1458,25 @@ async function recordRefund(
         refundRemaining: order.amount_idr - cumulative,
         refundId, refundSource: source },
     })),
+    db.prepare(
+      `INSERT OR IGNORE INTO payment_audit_log
+         (id, order_id, actor, action, detail, reason, amount_idr, total, method, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM payment_orders
+                       WHERE id = ? AND refunded_amount = ? AND status = ?)`,
+    ).bind(`refund-audit:${refundId}`, order.id, actor || "system",
+      full ? "order.refunded" : "order.refund-partial",
+      `${source} refund ${amount} (cumulative ${cumulative}/${order.amount_idr}). `
+        + (source === "manual" ? MANUAL_REFUND_COPY : "Sent through the provider."),
+      (reason ?? "").slice(0, 500), order.amount_idr ?? null,
+      order.total ?? null, order.method ?? null, new Date().toISOString(),
+      order.id, cumulative, full ? "refunded" : "paid"),
   ]);
   if (!res.meta?.changes) {
     const now = await getOrder(order.id);
     throw new Error(
       `Refund did not change this order (it is ${now?.status ?? "missing"}). Nothing was marked refunded.`);
   }
-  await logPaymentAudit(db, order, actor, full ? "order.refunded" : "order.refund-partial",
-    `${source} refund ${amount} (cumulative ${cumulative}/${order.amount_idr})${reason ? `: ${reason.slice(0, 200)}` : ""}. ${source === "manual" ? MANUAL_REFUND_COPY : "Sent through the provider."}`);
   await enqueueCashier(db, "refund",
     { ...projected, refund_amount: amount, refund_source: source } as Order,
     { dedupeSuffix: refundId });

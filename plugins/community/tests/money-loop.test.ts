@@ -57,3 +57,16 @@ describe("money loop stage 2", () => {
     expect(src("plugins/payment/src/email.ts")).toContain("outcome_line");
   });
 });
+
+describe("Fase 3 ledger atomik (money loop)", () => {
+  test("grant+event+plan one batch; refund replay walks event ledger", () => {
+    const t = src("plugins/community/src/tiers.ts");
+    const o = src("plugins/payment/src/orders.ts");
+    expect(["community_entitlement_events", "ORDER BY e.seq ASC",
+      "replayPlanGrants(events, offers)"].every((x) => t.includes(x))).toBe(true);
+    // Old split write (insert, then separate writePlan) is dead.
+    expect(t).not.toContain("if (!duplicate) await writePlan(userId, transition)");
+    expect(["refund-audit:${refundId}", "ADD COLUMN reason TEXT"]
+      .every((x) => o.includes(x))).toBe(true);
+  });
+});
