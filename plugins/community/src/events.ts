@@ -218,13 +218,19 @@ export async function updateEvent(id: string, input: EventInput): Promise<{ id: 
   const v = checked(input);
   const before = await eventSnapshot(id);
   const db = await getDb();
+  // Gate satu pintu instant (Access/editor): gate absen = gate
+  // tersimpan dipertahankan, save konten tidak menimpanya ke member.
+  const gateSent = input.gate_tier !== undefined || input.gate_level !== undefined;
   await db.prepare(
     `UPDATE community_events SET title = ?, description = ?, description_pt = ?, starts_at = ?, ends_at = ?,
        timezone = ?, location = ?, join_url = ?, cover_url = ?,
-       gate_tier = ?, gate_level = ?, capacity = ?, status = ?, updated_at = ?
+       gate_tier = CASE WHEN ? THEN ? ELSE gate_tier END,
+       gate_level = CASE WHEN ? THEN ? ELSE gate_level END,
+       capacity = ?, status = ?, updated_at = ?
      WHERE id = ? AND community_id = ?`,
   ).bind(v.title, v.description, v.description_pt, v.starts_at, v.ends_at, v.timezone, v.location,
-    v.join_url, v.cover_url, v.gate_tier, v.gate_level, v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
+    v.join_url, v.cover_url, gateSent ? 1 : 0, v.gate_tier, gateSent ? 1 : 0, v.gate_level,
+    v.capacity, v.status, new Date().toISOString(), id, COMMUNITY_ID).run();
   if (before) await notifyEventChange(id, before, {
     title: v.title, starts_at: v.starts_at, ends_at: v.ends_at,
     timezone: v.timezone, location: v.location, join_url: v.join_url,

@@ -250,8 +250,9 @@ describe("curriculum outline behaviour", () => {
       [custom("standard"), custom("member")])).toBe(false);
     expect(gateDiffersFromParent(
       [custom("member"), custom("standard", 1)])).toBe(true);
-    // Both module and lesson rows ask the one helper; the gate itself
-    // stays reachable via the row menu.
+    // Both module and lesson rows ask the one helper; module gate
+    // stays reachable via its row menu, lesson gate lives in the
+    // lesson editor only (duplicate row control removed, Fase gate).
     expect(hasAll(tab, [
       "gateDiffersFromParent(chain)",
       "gateDiffersFromParent([selectedCourse, m])",

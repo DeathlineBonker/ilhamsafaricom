@@ -46,13 +46,15 @@ describe("manage focused", () => {
     expect(admin("PlansTab.tsx")).not.toContain("Save offer");
     expect(admin("EventsTab.tsx")).toContain('title="More options"');
     // Gate stays reachable at every level through the one
-    // GateControl door: course via "Change access", module/lesson
-    // via their row menu "Access gate".
+    // GateControl door: course via "Change access", module via its
+    // row menu "Access gate", lesson in its editor only (Fase gate:
+    // the duplicate lesson row control is dead).
     const classroom = admin("ClassroomTab.tsx");
     expect(classroom).toContain("Change access");
     for (const target of ['target="course"', 'target="module"', 'target="lesson"'])
-      expect(classroom).toContain(`<GateControl ${target}`);
-    expect(classroom.match(/>Access gate</g)?.length).toBeGreaterThanOrEqual(2);
+      expect(classroom.match(new RegExp(`<GateControl ${target}`, "g"))).toHaveLength(1);
+    expect(classroom.match(/>Access gate</g)).toHaveLength(1);
+    expect(classroom).not.toContain("openGateLesson");
   });
 
   test("Classroom outline tree: shared primitives, add rows, no text glyphs", () => {
@@ -163,5 +165,37 @@ describe("Fase 1 satu pintu: Members tier one control", () => {
       "notify(out.explanation)"])).toBe(true);
     expect(m).not.toContain("Revoke plan");
     expect(m).not.toContain("Tier for ${m.");
+  });
+});
+
+describe("Fase gate satu pintu: instant everywhere, no stale save", () => {
+  test("Classroom autosave/update never sends gate_tier; create sends initial only", () => {
+    const c = admin("ClassroomTab.tsx");
+    expect(hasAll(c, [
+      "const { gate_tier: _gateTier, ...rest } = next;",
+      "const { gate_tier: _gt, ...nextRest } = next;",
+    ])).toBe(true);
+    // Only the form-init copy remains; no update payload resends it.
+    expect(c.match(/gate_tier: c\.gate_tier/g)).toHaveLength(1);
+  });
+  test("Events/Quests gate instant via resources door; update omits gate", () => {
+    for (const [file, kind] of [["EventsTab.tsx", "event"], ["QuestsTab.tsx", "quest"]] as const) {
+      const s = admin(file);
+      expect(hasAll(s, [
+        `call("resources", { action: "set", kind: "${kind}"`,
+        "...(draft.id ? {} : { gate_tier: draft.gate_tier, gate_level: draft.gate_level })",
+        "(saves immediately)",
+      ])).toBe(true);
+      expect(s).not.toContain("edit({ gate_tier:");
+      expect(s).not.toContain("edit({ gate_level:");
+    }
+    // Quest reorder must not resend the list's possibly stale gate.
+    expect(admin("QuestsTab.tsx")).not.toContain("gate_tier: q.gate_tier");
+  });
+  test("Access is the only gate matrix (bulk-set lives there alone)", () => {
+    const r = admin("ResourcesTab.tsx");
+    expect(hasAll(r, ["The one gate matrix", 'action: "bulk-set"'])).toBe(true);
+    for (const file of ["ClassroomTab.tsx", "EventsTab.tsx", "QuestsTab.tsx"])
+      expect(admin(file)).not.toContain("bulk-set");
   });
 });
