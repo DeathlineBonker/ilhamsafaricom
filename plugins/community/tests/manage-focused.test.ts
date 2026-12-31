@@ -151,3 +151,17 @@ describe("manage focused", () => {
     expect(admin("ClassroomTab.tsx")).not.toContain(".catch(() => undefined)");
   });
 });
+
+describe("Fase 1 satu pintu: Members tier one control", () => {
+  test("sidebar is the only tier control; table badge; no Revoke button", () => {
+    const m = admin("MembersTab.tsx");
+    expect(m.match(/id="members-tier"/g)).toHaveLength(1);
+    expect(hasAll(m, ["<Badge variant={tierVariant(m.tier)}>",
+      "Standard at expiry (${expiry})",
+      'altLabel: "End paid access now"',
+      "duration_days: grantDurationDays, mode,",
+      "notify(out.explanation)"])).toBe(true);
+    expect(m).not.toContain("Revoke plan");
+    expect(m).not.toContain("Tier for ${m.");
+  });
+});

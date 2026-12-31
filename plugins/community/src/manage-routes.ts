@@ -553,6 +553,13 @@ export async function handleManageRoute(
         // No silent lifetime: paid assign requires a chosen duration.
         if (i.slot !== "standard" && i.duration_days === undefined)
           throw new Error("Choose an access duration (30 days, 365 days, or lifetime).");
+        // Standard needs the explicit choice (Fase 1 satu pintu):
+        // scheduled = at expiry, immediate = end paid access now.
+        // No default here — a surface that forgets the mode must
+        // fail loudly, never promise "now" and schedule.
+        if (i.slot === "standard" && i.mode === undefined)
+          throw new ManageRouteError(400,
+            "Choose when Standard starts: mode \"scheduled\" (at expiry) or \"immediate\" (end paid access now). Nothing was saved.");
         return t.assignTier(i.user_id, i.slot, i.duration_days ?? null, actorId, i.mode ?? "scheduled", String((i as any).reason ?? ""));
       }
       if (i.action === "override" || i.action === "revoke")

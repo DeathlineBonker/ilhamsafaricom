@@ -190,3 +190,61 @@ describe("one-plan wiring (source guards)", () => {
     expect(plans).toContain("Invite access duration");
   });
 });
+
+describe("Fase 1 satu pintu: Members tier only in sidebar (ratchet)", () => {
+  const fase1MembersTab = () => src("plugins/community/src/admin/MembersTab.tsx");
+  // Kontrak I: absence + counts + ordering, no new positive locks.
+  const fase1HasAll = (s: string, parts: string[]) => parts.every((x) => s.includes(x));
+  test("table tier column is a badge, zero tier dropdown in the table", () => {
+    const fase1Tab = fase1MembersTab();
+    expect(fase1HasAll(fase1Tab, ['<TableCell data-label="Tier">',
+      "<Badge variant={tierVariant(m.tier)}>"])).toBe(true);
+    // The old inline table select (aria-label "Tier for …") is dead.
+    expect(fase1Tab).not.toContain("Tier for ${m.");
+    // Exactly one single-member tier select remains: the sidebar.
+    expect(fase1Tab.match(/id="members-tier"/g)).toHaveLength(1);
+    expect(fase1Tab).not.toContain("Revoke plan");
+    expect(fase1Tab).not.toContain('action:"revoke-tier"');
+    expect(fase1Tab).not.toContain('action: "revoke-tier"');
+  });
+  test("Standard choice is explicit scheduled/immediate, mode always sent", () => {
+    const fase1Tab = fase1MembersTab();
+    expect(fase1HasAll(fase1Tab, ["choiceDialog({", "Standard at expiry (${expiry})",
+      'altLabel: "End paid access now"',
+      'mode = choice === "alt" ? "immediate" : "scheduled"',
+      "duration_days: grantDurationDays, mode,",
+      "reason: tierReason || undefined"])).toBe(true);
+    // The lying modal copy is dead: "now" only with immediate.
+    expect(fase1Tab).not.toContain("Paid access ends now.");
+  });
+  test("toast is server state; reason per action; duration visible in sidebar", () => {
+    const fase1Tab = fase1MembersTab();
+    expect(fase1HasAll(fase1Tab, ["notify(out.explanation)",
+      'id="members-tier-reason"', 'id="members-profile-reason"',
+      'id="members-bulk-reason"', 'id="members-export-reason"'])).toBe(true);
+    expect(fase1Tab).not.toContain("Tier reset to Standard.");
+    // Duration select sits in the sidebar tier block, after the
+    // tier select and before the tier reason — visible where used.
+    const tierAt = fase1Tab.indexOf('id="members-tier"');
+    const durAt = fase1Tab.indexOf('id="members-grant-duration"');
+    const reasonAt = fase1Tab.indexOf('id="members-tier-reason"');
+    expect(tierAt).toBeGreaterThan(-1);
+    expect(durAt).toBeGreaterThan(tierAt);
+    expect(reasonAt).toBeGreaterThan(durAt);
+  });
+  test("one-plan guard extended to MembersTab: no direct plan writes", () => {
+    const fase1Tab = fase1MembersTab();
+    for (const banned of ["tier_expires_at =", "community_memberships",
+      "grantEntitlement", "writePlan", "pending_tier ="])
+      expect(fase1Tab, banned).not.toContain(banned);
+    // The one door it may call is the tiers assign action.
+    expect(fase1Tab.indexOf('call<{ explanation: string }>("tiers"')).toBeGreaterThan(-1);
+  });
+  test("assignTier returns before/after/action/explanation", () => {
+    const fase1Tiers = src("plugins/community/src/tiers.ts");
+    expect(fase1HasAll(fase1Tiers, ["export interface AssignTierResult",
+      "before: ResolvedPlan", "after: ResolvedPlan",
+      "action: PlanAction", "explanation: string",
+      'action: "downgrade-immediate"', "then Standard."])).toBe(true);
+  });
+});

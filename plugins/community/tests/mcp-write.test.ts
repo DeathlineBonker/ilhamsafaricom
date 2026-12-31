@@ -2468,3 +2468,15 @@ describe("operator Fase 10 member parity behavior (real DB)", () => {
     expect(stored.size).toBe(1);
   });
 });
+
+describe("Fase 1 satu pintu: MCP grant_tier mode parity with Manage", () => {
+  test("grant_tier forwards mode to the same assignTier door, summary names it", () => {
+    const s = sensitiveSrc();
+    expect(['mode: z.enum(["scheduled", "immediate"]).optional()',
+      'c.userId, p.mode ?? "scheduled", reason)',
+      'mode ${p.mode ?? "scheduled"}']
+      .every((x) => s.includes(x))).toBe(true);
+    // Same domain door as Manage assign — no parallel tier writer.
+    expect(calls(s).has("assignTier")).toBe(true);
+  });
+});
