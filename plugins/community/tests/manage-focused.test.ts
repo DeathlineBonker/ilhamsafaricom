@@ -204,12 +204,12 @@ describe("Fase 4 satu pintu: trust, publish, moderator, payment modal", () => {
   test("Trust one name + one effect text in Overview and Members", () => {
     const o = admin("OverviewTab.tsx"); const m = admin("MembersTab.tsx");
     for (const s of [o, m]) {
-      expect(s).toContain("Trust member");
-      expect(s).toContain("Member trusted; their queued items are approved.");
+      expect(hasAll(s, ["Trust member",
+        "Member trusted; their queued items are approved."])).toBe(true);
       expect(s).not.toContain("Trust author");
     }
-    expect(m).toContain("Trust members");
-    expect(m).toContain("published content stays published");
+    expect(hasAll(m, ["Trust members",
+      "published content stays published"])).toBe(true);
   });
   test("Classroom publish one per-course door; add lesson one door", () => {
     const c = admin("ClassroomTab.tsx");
@@ -237,6 +237,6 @@ describe("Fase 4 satu pintu: trust, publish, moderator, payment modal", () => {
     expect(desk).not.toContain("components/ui/dialog");
     expect(desk).not.toContain("<Dialog");
     expect(desk.match(/hostConfirm\(/g)?.length).toBeGreaterThanOrEqual(3);
-    expect(admin("PaymentTab.tsx")).toContain("confirm={confirmDialog}");
+    expect(hasAll(admin("PaymentTab.tsx"), ["confirm={confirmDialog}"])).toBe(true);
   });
 });
