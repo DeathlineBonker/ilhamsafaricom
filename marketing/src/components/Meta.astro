@@ -1,6 +1,6 @@
 ---
 import { getImage } from 'astro:assets';
-import { OG, SITE } from '@data/constants';
+import { SITE } from '@data/constants';
 import faviconSvgSrc from '@images/icon.svg';
 import faviconSrc from '@images/icon.png';
 import type { PageMetadata } from '@utils/metadata';
@@ -16,12 +16,7 @@ interface Props {
 
 const { metadata } = Astro.props;
 
-const socialImageRes = await getImage({
-  src: OG.image,
-  width: 1200,
-  height: 600,
-});
-const socialImage = Astro.url.origin + socialImageRes.src;
+const socialImage = `${SITE.url}/og-nulis-in-1200x630.png`;
 
 const faviconSvg = await getImage({ src: faviconSvgSrc, format: 'svg' });
 const appleTouchIcon = await getImage({
@@ -57,7 +52,7 @@ const appleTouchIcon = await getImage({
 <meta property="og:description" content={metadata.ogDescription} />
 <meta property="og:image" content={socialImage} />
 <meta content="1200" property="og:image:width" />
-<meta content="600" property="og:image:height" />
+<meta content="630" property="og:image:height" />
 <meta content="image/png" property="og:image:type" />
 
 {/* Twitter Meta Tags */}
@@ -73,10 +68,10 @@ const appleTouchIcon = await getImage({
 
 {/* Site-wide head chrome: manifest, sitemap, favicons, theme colour */}
 <link rel="manifest" href="/manifest.json" />
-<link rel="sitemap" href="/sitemap-index.xml" />
+<link rel="sitemap" href="/sitemap.xml" />
 <link href="/favicon.ico" rel="icon" sizes="any" type="image/x-icon" />
 <link href={faviconSvg.src} rel="icon" type="image/svg+xml" sizes="any" />
 <meta name="mobile-web-app-capable" content="yes" />
 <link href={appleTouchIcon.src} rel="apple-touch-icon" />
 <link href={appleTouchIcon.src} rel="shortcut icon" />
-<meta name="theme-color" content="#facc15" />
+<meta name="theme-color" content="#3F5244" />
