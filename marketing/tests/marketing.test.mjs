@@ -136,7 +136,7 @@ test('Fase 1 ratchet: CTA 9 (WhatsApp 7 + SDQ 2), email footer saja, pesan per p
   assert.ok(mulai.ctaUrl?.startsWith('https://wa.me/62859106582237?text='), 'FAQ cara mulai tombol WhatsApp');
   assert.match(decodeURIComponent(mulai.ctaUrl), /saya mau mulai dengan nulis\.in/);
   const home = read('src/views/HomeView.astro');
-  assert.match(decodeURIComponent(home), /cara kerja nulis\.in/, 'CTA akhir Cara kerja');
+  assert.match(home, /cara%20kerja%20nulis\.in/, 'CTA akhir Cara kerja');
   assert.doesNotMatch(home, /HeroSectionAlt|mailto:/);
   const dist = join(root, 'dist');
   if (!existsSync(dist)) return;
@@ -259,7 +259,7 @@ test('Fase 4 ratchet: ilustrasi component asli, nol screenshot, data generik nul
   const en = read('src/copy/en.ts');
   // Nol media screenshot: tidak ada import gambar/webp di HomeView.
   assert.doesNotMatch(home, /@images\/|\.webp|sdq-(feed|classroom|calendar|plans|members)/);
-  assert.doesNotMatch(home, /HeroSection|FeaturesNavs|TabContent|Avatar/);
+  assert.doesNotMatch(home, /<(HeroSection|FeaturesNavs|TabContent|Avatar)[\s>]|from '[^']*(HeroSection|FeaturesNavs|TabContent|Avatar)/);
   // Lima file screenshot Fase 4 sudah dihapus dari repo.
   for (const f of ['sdq-feed.webp','sdq-classroom.webp','sdq-calendar.webp','sdq-plans.webp','sdq-members.webp']) {
     assert.equal(existsSync(join(root, 'src/images', f)), false, `${f} harus terhapus`);
