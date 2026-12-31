@@ -1,6 +1,6 @@
 # nulis.in
 
-nulis.in adalah sistem komunitas yang dipasang di akun Cloudflare pemilik komunitas, untuk creator, coach, dan mentor yang course-nya dibajak, materinya terpencar, atau komunitasnya berisiko kena banned di platform lain.
+nulis.in adalah sistem komunitas yang dipasang di dedicated infrastructure per user, dengan data dipegang sendiri oleh pemilik komunitas dan full control di level infrastruktur, untuk creator, coach, dan mentor yang course-nya dibajak, materinya terpencar, atau komunitasnya berisiko kena banned di platform lain.
 Komunitas hidup di subdomain <nama>.nulis.in atau domain pemilik sendiri, dengan alamat staging terpisah.
 Fitur meliputi feed dan kategori, classroom, calendar, leaderboard dan level, plans berbayar, pembayaran transfer bank dengan verifikasi Moota, email recap, Manage, dan pengelolaan lewat AI agent melalui MCP dengan 126 owner tools.
 Harga nulis.in: 1 tahun Rp2.497.000, setiap tambah 1 tahun +Rp500.000, lifetime Rp9.997.000. Selama masa aktif termasuk instalasi oleh team SDQ, update, support, dan maintenance.

@@ -15,8 +15,8 @@
     "svg": "frame"
   },
   {
-    "heading": "Tinggal di akunmu",
-    "content": "Sistem berjalan di Cloudflare kamu, di subdomain nulis.in atau domainmu sendiri. Masa aktif selesai, instalasi tetap milikmu.",
+    "heading": "Dedicated infrastructure milikmu",
+    "content": "Data kamu pegang sendiri, dengan full control di level infrastruktur, di subdomain nulis.in atau domainmu sendiri. Masa aktif selesai, instalasi tetap milikmu.",
     "svg": "books"
   }
 ]

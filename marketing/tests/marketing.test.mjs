@@ -41,8 +41,12 @@ test('harga persis, nol placeholder penawaran', () => {
 test('kontak WhatsApp dan email persis', () => {
   const all = ['src/copy/en.ts','src/data_files/navigation.ts','src/data_files/pricing.json','src/data_files/faqs.json','public/llms.txt'].map(read).join('\n');
   assert.ok(all.includes(WA), 'link WA persis tidak ada');
-  assert.match(all, /\+62 859-1065-82237/);
   assert.match(all, /mailto:hello@ilhamsafari\.com/);
+  // Kontak hanya di href button/link berlabel; llms.txt (file fakta mesin) dikecualikan.
+  const visible = ['src/copy/en.ts','src/data_files/pricing.json','src/data_files/faqs.json','src/data_files/features.json','src/data_files/constants.ts'].map(read).join('\n');
+  assert.doesNotMatch(visible, /\+62 859-1065-82237|hello@ilhamsafari\.com/);
+  assert.match(visible, /Tanya lewat WhatsApp/);
+  assert.match(visible, /Kirim email/);
 });
 
 test('component ScrewFast/Preline asli ada', () => {
@@ -82,4 +86,40 @@ test('dist: copy ter-render, Preline ada, nol proof palsu, JS dilaporkan', () =>
   const js = files.filter((p) => p.endsWith('.js')).reduce((n,p)=>n+statSync(p).size,0);
   console.log(`client JS bytes: ${js}`);
   assert.ok(js > 0, 'Preline JS harus ada');
+});
+
+test('Fase 0 ratchet: nol Cloudflare, nol GitHub button, nol url mati, badge persis', () => {
+  const copyData = ['src/copy/en.ts','src/data_files/pricing.json','src/data_files/faqs.json','src/data_files/features.json','src/data_files/constants.ts','src/data_files/navigation.ts','public/llms.txt'].map(read).join('\n');
+  assert.doesNotMatch(copyData, /cloudflare/i);
+  assert.match(copyData, /dedicated infrastructure/i);
+  const pricing = JSON.parse(read('src/data_files/pricing.json'));
+  assert.equal(pricing.badge, 'Tanpa perpanjang');
+  assert.equal(pricing.starterKit.billingFrequency, '/tahun');
+  const heroAlt = read('src/components/sections/landing/HeroSectionAlt.astro');
+  assert.doesNotMatch(heroAlt, /GithubBtn|name="github"/);
+  assert.match(heroAlt, /PrimaryCTA/);
+  assert.ok(heroAlt.includes(WA));
+  assert.match(heroAlt, /mailto:hello@ilhamsafari\.com/);
+  const pricingSection = read('src/components/sections/pricing/PricingSection.astro');
+  assert.doesNotMatch(pricingSection, /url="#"/);
+  assert.match(pricingSection, /https:\/\/sdq\.nulis\.in/);
+  assert.doesNotMatch(read('src/data_files/navigation.ts'), /socialLinks|github/);
+  assert.match(read('src/data_files/navigation.ts'), /https:\/\/allplay\.nulis\.in/);
+  assert.ok(existsSync(join(root, 'public/favicon.ico')), 'favicon.ico harus ada');
+});
+
+test('Fase 0 dist: nol kontak plain text, nol Cloudflare, harga utuh ter-render', () => {
+  const dist = join(root, 'dist');
+  if (!existsSync(dist)) return;
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.doesNotMatch(text, /\+62 859-1065-82237|hello@ilhamsafari\.com/);
+  assert.doesNotMatch(text, /cloudflare/i);
+  assert.match(text, /Tanpa perpanjang/i);
+  assert.match(text, /Rp2\.497\.000/);
+  assert.match(text, /Tanya lewat WhatsApp/);
+  assert.match(text, /Kirim email/);
+  assert.ok(html.includes(WA));
+  assert.match(html, /mailto:hello@ilhamsafari\.com/);
+  assert.doesNotMatch(html, /href="#"/);
 });

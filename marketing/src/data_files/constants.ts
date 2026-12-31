@@ -4,7 +4,7 @@ export const SITE = {
   title: 'nulis.in',
   tagline: 'Sistem komunitas di akunmu sendiri',
   description:
-    'Course dibajak, materi terpencar, group kena banned? nulis.in memasang komunitas, classroom, dan pembayaran transfer bank di Cloudflare kamu. Mulai Rp2.497.000/tahun.',
+    'Course dibajak, materi terpencar, group kena banned? nulis.in memasang komunitas, classroom, dan pembayaran transfer bank di dedicated infrastructure milikmu. Mulai Rp2.497.000/tahun.',
   description_short:
     'Sistem komunitas di akunmu sendiri.',
   url: 'https://nulis.in',
