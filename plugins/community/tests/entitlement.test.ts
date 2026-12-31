@@ -330,7 +330,7 @@ describe("Fase 2 satu pintu: panel parkir, bulk/MCP/self-service/leave, trust, o
 describe("Fase 3 ledger event replay (refund never resurrects)", () => {
   const ev = (seq: number, kind: string, tier: string | null,
     days: number | null, at: string, extra: object = {}) =>
-    ({ seq, kind, tier, duration_days: days, amount_idr: 100000,
+    ({ seq, kind, tier: tier ?? "standard", duration_days: days, amount_idr: 100000,
        created_at: at, source: "payment", source_ref: `o${seq}`, ...extra });
   test("cancelled pending paid plan stays cancelled after refund replay", () => {
     // VIP now, Premium scheduled, member cancels it, then the VIP
