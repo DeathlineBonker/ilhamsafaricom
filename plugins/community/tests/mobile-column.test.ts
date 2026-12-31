@@ -148,3 +148,12 @@ describe("M5 calendar / leaderboard / homepage / blog", () => {
     );
   });
 });
+
+describe("Fase 1 satu pintu: members table tier cell", () => {
+  test("tier cell is a labeled badge, never a select (mobile card safe)", () => {
+    expect(membersTab.indexOf('<TableCell data-label="Tier">')).toBeGreaterThan(-1);
+    expect(membersTab.indexOf("<Badge variant={tierVariant(m.tier)}>"))
+      .toBeGreaterThan(membersTab.indexOf('<TableCell data-label="Tier">'));
+    expect(membersTab).not.toContain("Tier for ${m.");
+  });
+});

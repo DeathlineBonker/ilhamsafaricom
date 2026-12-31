@@ -10,7 +10,7 @@ import {
   parseRecapCadence, pendingPaidPlanWarning,
   planTransition, replayPlanGrants, requireExplicitDuration, requireOfferDuration, resolvePlan,
   tierRank,
-  type OfferRow, type PlanState, type PlanTransition, type ResolvedPlan,
+  type OfferRow, type PlanAction, type PlanState, type PlanTransition, type ResolvedPlan,
   type TierRow, type TierSlot,
 } from "./rules";
 import { effectiveTierSql } from "./schema";
@@ -331,6 +331,17 @@ export async function grantEntitlement(
     explanation: transition.explanation };
 }
 
+/** Result of one admin assign: the plan before, the plan the
+ *  server actually left behind, what happened, and the honest
+ *  sentence for it. Callers toast `explanation` (server state),
+ *  never their own guess of the outcome. */
+export interface AssignTierResult {
+  before: ResolvedPlan;
+  after: ResolvedPlan;
+  action: PlanAction;
+  explanation: string;
+}
+
 /** Admin assign — one honest semantics (P0-B). Paid slot needs an
  *  explicit duration; a lower slot is a scheduled downgrade by
  *  default (mode immediate = forfeit now, still rejected if it
@@ -338,20 +349,36 @@ export async function grantEntitlement(
  *  current plan's expiry by default, keeping paid access until
  *  then; only an explicit mode "immediate" ends paid access now
  *  (including any scheduled paid plan). UI labels must say exactly
- *  this. */
+ *  this, and the Manage route requires the mode explicitly for
+ *  Standard so no surface can promise "now" and schedule. */
 export async function assignTier(
   userId: string, slot: TierSlot, durationDays: number | null, actor = "admin",
   mode: "scheduled" | "immediate" = "scheduled", reason = "",
   opts: { replace_pending?: boolean } = {},
-): Promise<TierRow[]> {
+): Promise<AssignTierResult> {
+  const { plan: before } = await materializePlan(userId);
   if (slot === "standard") {
-    if (mode === "scheduled") await scheduleDowngrade(userId, "standard", actor, "scheduled", reason);
-    else await revokeTier(userId, actor, { reason, replace_pending: true });
-    return listTiers();
+    if (mode === "scheduled") {
+      const after = await scheduleDowngrade(userId, "standard", actor, "scheduled", reason);
+      const scheduled = after.pending_tier === "standard" && after.pending_starts_at;
+      return {
+        before, after,
+        action: scheduled ? "downgrade-scheduled" : "noop",
+        explanation: scheduled
+          ? `${TIER_LABELS[after.tier]} until ${longDate(after.pending_starts_at!)}, then Standard.`
+          : "Already on Standard.",
+      };
+    }
+    await revokeTier(userId, actor, { reason, replace_pending: true });
+    const { plan: after } = await materializePlan(userId);
+    return {
+      before, after, action: "downgrade-immediate",
+      explanation: "Standard starts now; remaining paid time is forfeited. Refund is manual.",
+    };
   }
-  await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign",
+  const grant = await grantEntitlement(userId, slot, requireExplicitDuration(durationDays), actor, "assign",
     { mode, reason, replace_pending: opts.replace_pending });
-  return listTiers();
+  return { before, after: grant, action: grant.action, explanation: grant.explanation };
 }
 
 /** Free downgrade to Standard: scheduled at expiry by default, or

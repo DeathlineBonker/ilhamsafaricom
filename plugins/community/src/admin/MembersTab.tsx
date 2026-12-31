@@ -16,7 +16,7 @@ import { NativeSelect } from "../../../../src/components/ui/native-select";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "../../../../src/components/ui/table";
-import { confirmDialog } from "../confirm-dialog";
+import { choiceDialog, confirmDialog } from "../confirm-dialog";
 import { replaceUrl } from "../url-state";
 import {
   Badge, DecisionDialog, Disclosure, EmptyState, ErrorAlert, Row,
@@ -86,7 +86,17 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
   // SidePanel; Escape/backdrop cancel, one press closes only it.
   const [removeMode, setRemoveMode] = useState<"remove" | "ban">("remove");
   const [hideContent, setHideContent] = useState(true);
+  // Reason per action (Fase 1 satu pintu): each control reads its
+  // own field, so an audit reason typed for one action can never
+  // ride along on another. `reason` is moderation/remove only.
   const [reason, setReason] = useState("");
+  const [tierReason, setTierReason] = useState("");
+  const [profileReason, setProfileReason] = useState("");
+  const [bulkReason, setBulkReason] = useState("");
+  const [exportReason, setExportReason] = useState("");
+  // Bumped to reset the sidebar tier select after cancel/failure
+  // (controlled value = detail.tier does not repaint the DOM).
+  const [tierSelectKey, setTierSelectKey] = useState(0);
   const [banDays, setBanDays] = useState("7");
   const [sanctionKind, setSanctionKind] = useState<"warn" | "mute" | "timeout">("warn");
   const [sanctionHours, setSanctionHours] = useState("24");
@@ -222,6 +232,8 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
 
   const closeDetail = () => {
     setReason("");
+    setTierReason("");
+    setProfileReason("");
     setGranting(false);
     onSelect("");
   };
@@ -245,35 +257,66 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
       if (!ok) return;
     }
     await act(
-      { action: "set-role", user_id: detail.user_id, role, reason: reason || undefined },
+      { action: "set-role", user_id: detail.user_id, role, reason: profileReason || undefined },
       "Team role updated.",
     );
+    setProfileReason("");
     setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
   };
 
-  const assignTier = async (userId: string, slot: string, current?: string, name?: string) => {
-    if (slot === current) return;
-    // Guard instant-apply select (audit C10): confirm before changing a tier.
-    if (!(await ask({
-      title: `Change tier for ${name || "this member"}?`,
-      body: slot === "standard"
-        ? `${TIER_LABELS[current as keyof typeof TIER_LABELS] ?? current} → Standard. Paid access ends now.`
-        : `Grant ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot} for ${grantDurationLabel}. Same plan extends; upgrade converts remainder to credit; downgrade starts at expiry.`,
+  // Tier changes live ONLY in the sidebar (Fase 1 satu pintu):
+  // the table shows a badge, there is no separate Revoke button.
+  // Standard is one explicit choice — scheduled at expiry or end
+  // paid access now — and the mode is always sent; the toast is
+  // the server's explanation of the state it actually left.
+  const assignTier = async (slot: string) => {
+    if (!detail || slot === detail.tier) return;
+    const name = detail.display_name || detail.email || "this member";
+    const currentLabel = TIER_LABELS[detail.tier as keyof typeof TIER_LABELS] ?? detail.tier;
+    const pendingPaid = detail.pending_tier && detail.pending_tier !== "standard"
+      ? TIER_LABELS[detail.pending_tier as keyof typeof TIER_LABELS] ?? detail.pending_tier
+      : null;
+    let mode: "scheduled" | "immediate" = "scheduled";
+    if (slot === "standard" && !detail.tier_expires_at) {
+      // Lifetime paid plan: no expiry exists to schedule at, so
+      // the only honest choice is ending paid access now.
+      if (!(await ask({
+        title: `End paid access now for ${name}?`,
+        body: `Lifetime ${currentLabel} has no expiry, so Standard cannot be scheduled. Ending paid access now forfeits it${pendingPaid ? ` and ends the scheduled ${pendingPaid} plan` : ""}; refund is manual.`,
+        confirmLabel: "End paid access now",
+        danger: true,
+      }))) { setTierSelectKey((k) => k + 1); return; }
+      mode = "immediate";
+    } else if (slot === "standard") {
+      const expiry = longDate(detail.tier_expires_at!);
+      const choice = await choiceDialog({
+        title: `Move ${name} to Standard?`,
+        body: `Standard at expiry (${expiry}) keeps ${currentLabel} paid access until then. End paid access now forfeits the remaining paid time${pendingPaid ? ` and ends the scheduled ${pendingPaid} plan` : ""}; refund is manual.${pendingPaid ? ` Scheduling Standard while the scheduled ${pendingPaid} plan exists is refused by the server so that plan is not lost.` : ""}`,
+        confirmLabel: `Standard at expiry (${expiry})`,
+        altLabel: "End paid access now",
+        altDanger: true,
+      });
+      if (choice === "cancel") { setTierSelectKey((k) => k + 1); return; }
+      mode = choice === "alt" ? "immediate" : "scheduled";
+    } else if (!(await ask({
+      title: `Change tier for ${name}?`,
+      body: `Grant ${TIER_LABELS[slot as keyof typeof TIER_LABELS] ?? slot} for ${grantDurationLabel}. Same plan extends; upgrade converts remainder to credit; downgrade starts at expiry. If this would drop a scheduled paid plan, the server refuses and explains instead of overwriting it.`,
       confirmLabel: "Change tier",
-    }))) {
-      void load(); // reset the select to the real value
-      return;
-    }
-    setBusy(`tier:${userId}`);
+    }))) { setTierSelectKey((k) => k + 1); return; }
+    setBusy(`tier:${detail.user_id}`);
     try {
-      await call("tiers", { action: "assign", user_id: userId, slot, duration_days: grantDurationDays });
-      notify(slot === "standard" ? "Tier reset to Standard." : `${TIER_LABELS[slot as keyof typeof TIER_LABELS]} granted for ${grantDurationLabel}.`);
-      if (detail?.user_id === userId) {
-        setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: userId }));
-      }
+      const out = await call<{ explanation: string }>("tiers", {
+        action: "assign", user_id: detail.user_id, slot,
+        duration_days: grantDurationDays, mode,
+        reason: tierReason || undefined,
+      });
+      notify(out.explanation);
+      setTierReason("");
+      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
       void load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Assign failed.");
+      setTierSelectKey((k) => k + 1);
     } finally {
       setBusy("");
     }
@@ -281,7 +324,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
 
   const selectedCount = allFiltered ? (result?.total ?? 0) : checked.size;
 
-  const bulk = async (action: string, label: string, danger = false, confirmed = false) => {
+  const bulk = async (action: string, label: string, danger = false, confirmed = false, reasonOverride?: string) => {
     if (!selectedCount) return;
     if (!confirmed && !(await ask({
       title: `${label} ${selectedCount} member${selectedCount === 1 ? "" : "s"}?`,
@@ -297,7 +340,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     try {
       const out = await call<{ count: number }>("members", {
         action: "bulk", hide_content: hideContent,
-        reason: reason || undefined,
+        reason: (reasonOverride ?? bulkReason) || undefined,
         ban_days: action === "ban" ? (banDays === "permanent" ? null : Number(banDays)) : undefined,
         bulk_action: action,
         slot: action === "tier" ? bulkTier : undefined,
@@ -307,6 +350,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
         ...filter(),
       });
       notify(`${label}: ${out.count} member${out.count === 1 ? "" : "s"} updated.`);
+      setBulkReason("");
       setChecked(new Set());
       setAllFiltered(false);
       void load();
@@ -387,9 +431,10 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
     try {
       const { csv, count } = await call<{ csv: string; count: number }>("members", {
         action: "export",
-        reason: reason || undefined,
+        reason: exportReason || undefined,
         ...filter(),
       });
+      setExportReason("");
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
       const a = document.createElement("a");
       a.href = url;
@@ -448,7 +493,13 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           <option value="name">Name</option>
         </NativeSelect>
         {canExport
-          ? <Button type="button" variant="outline" size="sm" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${formatNumber(result.total)})` : ""}</Button>
+          ? <>
+              <Label htmlFor="members-export-reason">Export reason</Label>
+              <Input id="members-export-reason" placeholder="Reason (audit log)"
+                value={exportReason} onChange={(e) => setExportReason(e.target.value)}
+                maxLength={500} />
+              <Button type="button" variant="outline" size="sm" disabled={!!busy || !result?.total} onClick={() => void exportCsv()}>Export CSV{result ? ` (${formatNumber(result.total)})` : ""}</Button>
+            </>
           : <Badge variant="muted">Export: owner/admin only</Badge>}
       </div>
       </Disclosure>
@@ -476,10 +527,14 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
           <Button type="button" variant="outline" size="sm" disabled={!!busy || !isOwner}
             title={!isOwner ? "Owner only" : undefined}
             onClick={() => void bulk("tier", bulkTier === "standard"
-              ? "Reset tier to Standard for"
+              ? "End paid access now (Standard) for"
               : `Grant ${TIER_LABELS[bulkTier as keyof typeof TIER_LABELS]} (${grantDurationLabel}) to`)}>
             Apply tier
           </Button>
+          <Label htmlFor="members-bulk-reason">Bulk reason</Label>
+          <Input id="members-bulk-reason" placeholder="Reason (audit log)"
+            value={bulkReason} onChange={(e) => setBulkReason(e.target.value)}
+            maxLength={500} />
           <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("trust", "Trust")}>Trust</Button>
           <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void bulk("untrust", "Remove trust from")}>Untrust</Button>
           <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={!!busy}
@@ -523,11 +578,9 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 <TableCell data-label="Email">{m.email || "—"}</TableCell>
                 <TableCell data-label="Status"><Badge variant={statusVariant(m.status)}>{m.status}</Badge></TableCell>
                 <TableCell data-label="Tier">
-                  <NativeSelect value={m.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined} onClick={(e) => e.stopPropagation()} aria-label={`Tier for ${m.display_name || m.email}`} onChange={(e) => void assignTier(m.user_id, e.target.value, m.tier, m.display_name || m.email)}>
-                    {TIER_SLOTS.map((slot) => (
-                      <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
-                    ))}
-                  </NativeSelect>
+                  {/* Badge only: tier changes happen in the member
+                      sidebar, where duration + mode are visible. */}
+                  <Badge variant={tierVariant(m.tier)}>{TIER_LABELS[m.tier as keyof typeof TIER_LABELS] ?? m.tier}</Badge>
                 </TableCell>
                 <TableCell data-label="Trusted">{m.trusted ? <Badge variant="sage">Trusted</Badge> : "—"}</TableCell>
                 <TableCell data-label="Joined">{longDate(m.joined_at)}</TableCell>
@@ -595,10 +648,14 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
             </div>
 
             <h4 className="mb-2 mt-6 text-sm font-semibold">Tier &amp; trust</h4>
+            <p className={mutedClass}>
+              Tier changes only here. Choosing Standard asks when it
+              starts: at expiry, or end paid access now.
+            </p>
             <div className={actionsClass}>
               <Label htmlFor="members-tier">Tier</Label>
-              <NativeSelect id="members-tier" value={detail.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
-                onChange={(e) => void assignTier(detail.user_id, e.target.value, detail.tier, detail.display_name || detail.email)}>
+              <NativeSelect key={tierSelectKey} id="members-tier" value={detail.tier} disabled={!!busy || !isOwner} title={!isOwner ? "Owner only" : undefined}
+                onChange={(e) => void assignTier(e.target.value)}>
                 {TIER_SLOTS.map((slot) => (
                   <option key={slot} value={slot}>{TIER_LABELS[slot]}</option>
                 ))}
@@ -610,30 +667,21 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                 <option value="365">365 days</option>
                 <option value="lifetime">Lifetime</option>
               </NativeSelect>
+              <Label htmlFor="members-tier-reason">Tier reason</Label>
+              <Input id="members-tier-reason" placeholder="Reason for tier change (audit log)"
+                value={tierReason} onChange={(e) => setTierReason(e.target.value)}
+                maxLength={500} />
+              <Label htmlFor="members-profile-reason">Role/trust reason</Label>
+              <Input id="members-profile-reason" placeholder="Reason for role/trust change (audit log)"
+                value={profileReason} onChange={(e) => setProfileReason(e.target.value)}
+                maxLength={500} />
               <Button type="button" variant="outline" size="sm" disabled={!!busy}
                 onClick={() => void act(
-                  { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted, reason: reason || undefined },
+                  { action: "trusted", user_id: detail.user_id, trusted: !detail.trusted, reason: profileReason || undefined },
                   detail.trusted ? "Trust removed." : "Member trusted.",
-                )}>
+                ).then(() => setProfileReason(""))}>
                 {detail.trusted ? "Remove trust" : "Trust member"}
               </Button>
-              {detail.tier !== "standard" && (
-                <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={!!busy || !isOwner}
-                  title={!isOwner ? "Owner only" : undefined} onClick={async () => {
-                    if (!(await ask({title:"Revoke paid access?",body:"Tier returns to Standard immediately (refund is manual).",confirmLabel:"Revoke access",danger:true}))) return;
-                    try {
-                      await call("tiers",{action:"revoke-tier",user_id:detail.user_id});
-                      notify("Access revoked.");
-                      setDetail(await call<MemberDetail | null>("members", { action: "detail", user_id: detail.user_id }));
-                      void load();
-                    } catch (e) {
-                      const m = e instanceof Error ? e.message : "Could not revoke access.";
-                      setError(m); notify(m);
-                    }
-                  }}>
-                  Revoke plan
-                </Button>
-              )}
               {detail.status === "banned" && (
                 <Button type="button" variant="outline" size="sm" disabled={!!busy}
                   onClick={() => void act({ action: "status", user_id: detail.user_id, status: "active" }, "Member unbanned.")}>
@@ -889,7 +937,7 @@ export function MembersTab({ notify, selection, onSelect, onDirtyChange, isOwner
                   // bulk()/act() read `reason` synchronously above the
                   // first await, so clearing after dispatch is safe.
                   queueMicrotask(() => setReason(""));
-                  if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true);
+                  if (isBulk) void bulk(mode, mode === "ban" ? "Ban" : "Remove", true, true, reason);
                   else if (detail) void act(
                     { action: "status", user_id: detail.user_id, status: mode === "ban" ? "banned" : "removed", hide_content: hideContent,
                       reason: reason || undefined,

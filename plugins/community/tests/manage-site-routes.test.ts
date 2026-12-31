@@ -382,3 +382,24 @@ describe("email health display guards", () => {
     expect(all).not.toContain("cashierEmailStatus().catch(() => null)");
   });
 });
+
+describe("Fase 1 satu pintu: assign Standard requires explicit mode", () => {
+  const resolve = (ctx: ActorContext) => async () => ctx;
+  const user = { id: "u1", role: 10, email: "u1@example.com" };
+  test("standard without mode -> 400 naming both choices, nothing saved", async () => {
+    const err = (await handleManageRoute("tiers",
+      { action: "assign", slot: "standard", user_id: "u2" },
+      user, { resolveActor: resolve(owner) }).catch((e) => e)) as ManageRouteError;
+    expect(err).toBeInstanceOf(ManageRouteError);
+    expect(err.status).toBe(400);
+    expect(['mode "scheduled" (at expiry)',
+      '"immediate" (end paid access now)', "Nothing was saved."]
+      .every((x) => err.message.includes(x))).toBe(true);
+  });
+  test("route source: no silent scheduled default for Standard", () => {
+    const routes = src("plugins/community/src/manage-routes.ts");
+    expect(routes.indexOf('i.slot === "standard" && i.mode === undefined'))
+      .toBeGreaterThan(-1);
+    expect(routes.indexOf("Choose when Standard starts")).toBeGreaterThan(-1);
+  });
+});
