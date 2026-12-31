@@ -3,7 +3,7 @@
   "faqs": [
     {
       "question": "Apakah nulis.in SaaS?",
-      "answer": "nulis.in dipasang di akun Cloudflare kamu. Kamu membayar codebase, infrastruktur, instalasi, update, support, dan maintenance selama masa aktif. Komunitasmu hidup di subdomain nulis.in atau domainmu sendiri."
+      "answer": "nulis.in dipasang di dedicated infrastructure per user. Datanya kamu pegang sendiri, dengan full control di level infrastruktur. Kamu membayar codebase, infrastruktur, instalasi, update, support, dan maintenance selama masa aktif. Komunitasmu hidup di subdomain nulis.in atau domainmu sendiri."
     },
     {
       "question": "Berapa harganya?",
@@ -35,7 +35,7 @@
     },
     {
       "question": "Bagaimana cara mulai?",
-      "answer": "Lihat Self Dev Quest langsung, lalu tanya lewat WhatsApp +62 859-1065-82237 atau email hello@ilhamsafari.com."
+      "answer": "Lihat Self Dev Quest langsung, lalu pakai button Tanya lewat WhatsApp atau Kirim email di halaman ini."
     }
   ]
 }

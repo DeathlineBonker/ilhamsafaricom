@@ -40,17 +40,10 @@ export const footerSections: {
     id: 'company',
     links: [
       { id: 'about', path: 'https://sdq.nulis.in' },
-      { id: 'blog', path: '/#faq' },
+      { id: 'blog', path: 'https://allplay.nulis.in' },
       { id: 'careers', path: 'https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya.' },
       { id: 'customers', path: 'mailto:hello@ilhamsafari.com' },
     ],
   },
 ];
 
-export const socialLinks = {
-  facebook: 'https://www.facebook.com/',
-  x: 'https://twitter.com/',
-  github: 'https://sdq.nulis.in',
-  google: 'https://www.google.com/',
-  slack: 'https://slack.com/',
-};

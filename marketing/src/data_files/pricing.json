@@ -1,19 +1,19 @@
 {
   "title": "Rp2.497.000 setahun. Atau selesai sekali bayar.",
   "subTitle": "Bangun sistem seperti ini dari awal memakan waktu lama. Platform komunitas hosted yang serius bisa jutaan rupiah per bulan, ditambah fee dari penjualan member. nulis.in dibayar tahunan atau lifetime, dalam rupiah, tanpa sewa bulanan dolar.",
-  "badge": "Harga tertulis",
-  "thirdOption": "Masa aktif selesai, instalasi tetap di akun atau infrastrukturmu. Kamu boleh mengurusnya manual sendiri tanpa bayar lagi. Kalau mau terima beres lagi, perpanjang masa aktif atau ambil lifetime. Biaya pihak ketiga seperti Cloudflare, domain, Google, email, dan Moota mengikuti akun dan pemakaianmu.",
+  "badge": "Tanpa perpanjang",
+  "thirdOption": "Masa aktif selesai, instalasi tetap di dedicated infrastructure milikmu. Kamu boleh mengurusnya manual sendiri tanpa bayar lagi. Kalau mau terima beres lagi, perpanjang masa aktif atau ambil lifetime. Biaya pihak ketiga seperti domain, Google, email, dan Moota mengikuti akun dan pemakaianmu.",
   "btnText": "Lihat Self Dev Quest langsung",
   "starterKit": {
     "name": "1 tahun",
     "description": "Instalasi oleh team SDQ, update, support, dan maintenance selama 1 tahun. Setiap tambah 1 tahun +Rp500.000: dua tahun Rp2.997.000, tiga tahun Rp3.497.000.",
     "price": "Rp2.497.000",
     "cents": "",
-    "billingFrequency": "/ 1 tahun",
+    "billingFrequency": "/tahun",
     "features": [
       "Instalasi oleh team SDQ",
       "Update, support, maintenance 1 tahun",
-      "Sistem di Cloudflare kamu",
+      "Dedicated infrastructure milikmu",
       "Subdomain nulis.in atau domainmu",
       "Alamat staging terpisah"
     ],
@@ -29,7 +29,7 @@
     "features": [
       "Instalasi oleh team SDQ",
       "Update, support, maintenance lifetime",
-      "Sistem di Cloudflare kamu",
+      "Dedicated infrastructure milikmu",
       "Subdomain nulis.in atau domainmu",
       "Alamat staging terpisah"
     ],
