@@ -279,3 +279,24 @@ describe("Manage grant-picker answer = resolveGate (server, not browser)", () =>
     expect(resolveGate([courseRow], member({ activeMember: false })).allowed).toBe(false);
   });
 });
+
+describe("Fase gate satu pintu: absent gate never overwrites stored gate", () => {
+  const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  test("event/quest update keeps stored gate when gate fields absent", () => {
+    for (const f of ["events.ts", "gamification.ts"]) {
+      const s = src(f);
+      expect([
+        "const gateSent = input.gate_tier !== undefined || input.gate_level !== undefined;",
+        "gate_tier = CASE WHEN ? THEN ? ELSE gate_tier END",
+        "gate_level = CASE WHEN ? THEN ? ELSE gate_level END",
+      ].every((part) => s.includes(part))).toBe(true);
+    }
+  });
+  test("manage-routes only gate-checks an explicitly sent gate", () => {
+    const s = src("manage-routes.ts");
+    // Course autosave without gate_tier is content save, not "member".
+    expect(s.includes("const wantedGate = i.gate_tier === undefined ? null")).toBe(true);
+    // Event + quest update without gate fields is not a gate change.
+    expect(s.match(/gateChanged = gateSent && !!cur/g)).toHaveLength(2);
+  });
+});

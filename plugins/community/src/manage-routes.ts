@@ -716,8 +716,12 @@ export async function handleManageRoute(
       }
       if (i.action === "update-course" && i.course_id && i.title) {
         const existing = await c.getCourseAdmin(i.course_id) as { gate_tier?: string | null } | null;
-        const wantedGate = normalizeGateTierAlias(i.gate_tier) ?? "member";
-        if (existing && wantedGate !== (existing.gate_tier ?? "member") && !canSetGate(actor))
+        // Gate absen = autosave konten; jangan anggap "member" lalu
+        // memblokir staff di course premium / menimpa gate instant.
+        const wantedGate = i.gate_tier === undefined ? null
+          : normalizeGateTierAlias(i.gate_tier) ?? "member";
+        if (existing && wantedGate !== null
+          && wantedGate !== (existing.gate_tier ?? "member") && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");
         const out = await c.updateCourse(i.course_id, { title: i.title, description: i.description, description_pt: i.description_pt, cover_url: i.cover_url, status: i.status, outcome: i.outcome, prerequisite_course_id: i.prerequisite_course_id, bloom: i.bloom, teaser_mode: i.teaser_mode, category_ids: i.category_ids });
         await (await members()).logAdmin(user.id, "course.update", i.course_id, i.title, String((i as any).reason ?? ""));
@@ -822,11 +826,14 @@ export async function handleManageRoute(
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
         // Staff edit content; changing who can access is owner-only.
+        // Gate absen pada update = save konten, gate instant tersimpan
+        // tidak disentuh dan tidak dianggap berubah ke "member".
+        const gateSent = i.gate_tier !== undefined || i.gate_level !== undefined;
         const gateTier = i.gate_tier ?? "member";
         let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
         if (i.action === "update" && i.id) {
           const cur = await e.getEventAdmin(i.id) as any;
-          gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
+          gateChanged = gateSent && !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
         }
         if (gateChanged && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");
@@ -864,11 +871,14 @@ export async function handleManageRoute(
       if (i.action === "get" && i.id) return g.getQuestAdmin(i.id);
       const actorId = user.id;
       if (i.action === "create" || i.action === "update") {
+        // Gate absen pada update = save konten/reorder, gate instant
+        // tersimpan tidak disentuh dan tidak dianggap berubah.
+        const gateSent = i.gate_tier !== undefined || i.gate_level !== undefined;
         const gateTier = i.gate_tier ?? "member";
         let gateChanged = gateTier !== "member" || (i.gate_level ?? 0) !== 0;
         if (i.action === "update" && i.id) {
           const cur = await g.getQuestAdmin(i.id) as any;
-          gateChanged = !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
+          gateChanged = gateSent && !!cur && (gateTier !== (cur.gate_tier ?? "member") || (i.gate_level ?? 0) !== (cur.gate_level ?? 0));
         }
         if (gateChanged && !canSetGate(actor))
           throw new Error("Only the community owner can set access gates.");

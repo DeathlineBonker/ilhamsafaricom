@@ -121,6 +121,36 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   };
   const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
 
+  // Gate satu pilihan: instant, sama seperti Classroom/Access.
+  // Event yang sudah ada: Audience/Level langsung tersimpan lewat
+  // pintu resources (Access matrix), tidak menunggu Save draft dan
+  // tidak ikut terkirim basi saat Save. Event baru: pilihan awal
+  // ikut create, sesudah itu instant.
+  const setGate = async (patch: { gate_tier?: string; gate_level?: number }) => {
+    if (!draft) return;
+    if (!draft.id) { edit(patch); return; }
+    const gate_tier = patch.gate_tier ?? draft.gate_tier;
+    const gate_level = patch.gate_level ?? draft.gate_level;
+    if (gate_tier === "free" && draft.gate_tier !== "free") {
+      const ok = await ask({
+        title: `Make "${draft.title || "(untitled)"}" free?`,
+        body: "Everyone can access it — visitors without an account included, "
+          + "no membership or payment needed. You can change the gate back any time.",
+        confirmLabel: "Make free", danger: true,
+      });
+      if (!ok) return;
+    }
+    setBusy(true); setError("");
+    try {
+      await call("resources", { action: "set", kind: "event", id: draft.id, gate_tier, gate_level });
+      setDraft((d) => d && { ...d, gate_tier, gate_level });
+      setEvents((prev) => prev?.map((e) => e.id === draft.id ? { ...e, gate_tier, gate_level } : e) ?? prev);
+      notify("Gate saved.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save gate.");
+    } finally { setBusy(false); }
+  };
+
   const save = async (publish = false) => {
     if (!draft || busy) return;
     setBusy(true); setError("");
@@ -131,7 +161,10 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         starts_at: fromLocalInput(draft.starts, draft.timezone),
         ends_at: fromLocalInput(draft.ends, draft.timezone),
         timezone: draft.timezone, location: draft.location, join_url: draft.join_url.trim(), cover_url: draft.cover_url.trim(),
-        gate_tier: draft.gate_tier, gate_level: draft.gate_level, capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
+        // Update tidak mengirim gate (instant di setGate/Access);
+        // create mengirim gate awal pilihan owner.
+        ...(draft.id ? {} : { gate_tier: draft.gate_tier, gate_level: draft.gate_level }),
+        capacity: draft.capacity > 0 ? draft.capacity : null, status: publish ? "published" : draft.status,
       };
       await call("events", body);
       try { localStorage.setItem("sdq-last-event", JSON.stringify({
@@ -230,18 +263,18 @@ export function EventsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
                       {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
                     </NativeSelect>
                   </Field>
-                  <Field label={<>Audience{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="events-audience">
-                    <NativeSelect id="events-audience" value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
-                      onChange={(e) => edit({ gate_tier: e.target.value })}>
+                  <Field label={<>Audience{draft.id ? " (saves immediately)" : ""}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="events-audience">
+                    <NativeSelect id="events-audience" value={draft.gate_tier} disabled={!isOwner || busy} title={!isOwner ? "Owner only" : undefined}
+                      onChange={(e) => void setGate({ gate_tier: e.target.value })}>
                       <option value="free">Free (visitor)</option>
                       <option value="member">Members (Standard+)</option>
                       <option value="premium">Premium</option>
                       <option value="vip">VIP</option>
                     </NativeSelect>
                   </Field>
-                  <Field label="Minimum level" htmlFor="events-level">
-                    <NativeSelect id="events-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
-                      onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+                  <Field label={`Minimum level${draft.id ? " (saves immediately)" : ""}`} htmlFor="events-level">
+                    <NativeSelect id="events-level" value={draft.gate_level} disabled={!isOwner || busy} title={!isOwner ? "Owner only" : undefined}
+                      onChange={(e) => void setGate({ gate_level: Number(e.target.value) })}>
                       {Array.from({ length: 10 }, (_, i) => (
                         <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                       ))}

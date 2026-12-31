@@ -132,6 +132,36 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
   };
   const edit = (patch: Partial<Draft>) => { setDraft((d) => d && { ...d, ...patch }); setDirty(true); };
 
+  // Gate satu pilihan: instant, sama seperti Classroom/Access.
+  // Quest yang sudah ada: Audience/Level langsung tersimpan lewat
+  // pintu resources (Access matrix), tidak menunggu Save draft dan
+  // tidak ikut terkirim basi saat Save/reorder. Quest baru: pilihan
+  // awal ikut create, sesudah itu instant.
+  const setGate = async (patch: { gate_tier?: string; gate_level?: number }) => {
+    if (!draft) return;
+    if (!draft.id) { edit(patch); return; }
+    const gate_tier = patch.gate_tier ?? draft.gate_tier;
+    const gate_level = patch.gate_level ?? draft.gate_level;
+    if (gate_tier === "free" && draft.gate_tier !== "free") {
+      const ok = await ask({
+        title: `Make "${draft.title || "(untitled)"}" free?`,
+        body: "Everyone can access it — visitors without an account included, "
+          + "no membership or payment needed. You can change the gate back any time.",
+        confirmLabel: "Make free", danger: true,
+      });
+      if (!ok) return;
+    }
+    setBusy(true); setError("");
+    try {
+      await call("resources", { action: "set", kind: "quest", id: draft.id, gate_tier, gate_level });
+      setDraft((d) => d && { ...d, gate_tier, gate_level });
+      setQuests((prev) => prev?.map((q) => q.id === draft.id ? { ...q, gate_tier, gate_level } : q) ?? prev);
+      notify("Gate saved.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save gate.");
+    } finally { setBusy(false); }
+  };
+
   const save = async (publish = false) => {
     if (!draft || busy) return;
     setBusy(true); setError("");
@@ -140,7 +170,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         action: draft.id ? "update" : "create", id: draft.id,
         title: draft.title.trim(), description: draft.description, description_pt: draft.description_pt ?? "",
         points: draft.points,
-        gate_tier: draft.gate_tier, gate_level: draft.gate_level,
+        // Update tidak mengirim gate (instant di setGate/Access);
+        // create mengirim gate awal pilihan owner.
+        ...(draft.id ? {} : { gate_tier: draft.gate_tier, gate_level: draft.gate_level }),
         status: publish ? "published" : draft.status,
         bloom: draft.bloom, related_course_id: draft.related_course_id || null,
         category_ids: draft.category_ids,
@@ -185,7 +217,6 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
         await call("quests", {
           action: "update", id: q.id, title: q.title, description: q.description,
           description_pt: q.description_pt ?? "", points: q.points,
-          gate_tier: q.gate_tier ?? "member", gate_level: q.gate_level ?? 0,
           status: q.status === "published" ? "published" : "draft",
           sort_order: base + i + 1, bloom: q.bloom ?? null,
           related_course_id: q.related_course_id ?? null,
@@ -397,9 +428,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
               <Input id="quests-points" type="number" min={1} max={1000} value={draft.points}
                 onChange={(e) => edit({ points: Math.max(1, Number(e.target.value) || 1) })} />
             </Field>
-            <Field label={<>Audience{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="quests-audience">
-              <NativeSelect id="quests-audience" value={draft.gate_tier} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
-                onChange={(e) => edit({ gate_tier: e.target.value })}>
+            <Field label={<>Audience{draft.id ? " (saves immediately)" : ""}{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} htmlFor="quests-audience">
+              <NativeSelect id="quests-audience" value={draft.gate_tier} disabled={!isOwner || busy} title={!isOwner ? "Owner only" : undefined}
+                onChange={(e) => void setGate({ gate_tier: e.target.value })}>
                 <option value="free">Free (visitor)</option>
                 <option value="member">Members (Standard+)</option>
                 <option value="premium">Premium</option>
@@ -425,9 +456,9 @@ export function QuestsTab({ notify, onDirtyChange, selection, onSelect, isOwner 
               emptyHint={questTopics === null
                 ? "Loading quest topics…"
                 : "No quest topics yet — add them in Quest topics below the quest list."} />
-            <Field label="Minimum level" htmlFor="quests-level">
-              <NativeSelect id="quests-level" value={draft.gate_level} disabled={!isOwner} title={!isOwner ? "Owner only" : undefined}
-                onChange={(e) => edit({ gate_level: Number(e.target.value) })}>
+            <Field label={`Minimum level${draft.id ? " (saves immediately)" : ""}`} htmlFor="quests-level">
+              <NativeSelect id="quests-level" value={draft.gate_level} disabled={!isOwner || busy} title={!isOwner ? "Owner only" : undefined}
+                onChange={(e) => void setGate({ gate_level: Number(e.target.value) })}>
                 {Array.from({ length: 10 }, (_, i) => (
                   <option key={i} value={i}>{i === 0 ? "Any level" : `Level ${i}+`}</option>
                 ))}

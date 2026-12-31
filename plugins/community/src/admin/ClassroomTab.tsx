@@ -236,7 +236,6 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   const detailForRef = useRef("");
   const [moduleTitle, setModuleTitle] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
-  const [openGateLesson, setOpenGateLesson] = useState("");
   const [openGateCourse, setOpenGateCourse] = useState(false);
   const [openGateModule, setOpenGateModule] = useState("");
   const [quickLesson, setQuickLesson] = useState<Record<string, string>>({});
@@ -454,7 +453,12 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
     try {
       const next = publish ? { ...form, status: "published" } : form;
       const wasNew = !form.id;
-      const payload = { ...next, prerequisite_course_id: next.prerequisite_course_id || null };
+      // Gate satu pintu instant (GateControl/Access): autosave/update
+      // tidak pernah mengirim gate_tier form yang bisa basi dan
+      // menimpa/memblokir save. Create saja yang mengirim gate awal.
+      const { gate_tier: _gateTier, ...rest } = next;
+      const payload = { ...(form.id ? rest : next),
+        prerequisite_course_id: next.prerequisite_course_id || null };
       const result = await act(
         form.id
           ? { action: "update-course", course_id: form.id, ...payload }
@@ -761,7 +765,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
               <DropdownMenuItem disabled={!!busy} onSelect={() => void act({
                 action: "update-course", course_id: c.id, title: c.title, description: c.description,
                 description_pt: c.description_pt ?? "",
-                gate_tier: c.gate_tier ?? "member", cover_url: c.cover_url,
+                cover_url: c.cover_url,
                 status: c.status === "published" ? "draft" : "published",
               }, c.status === "published" ? "Course unpublished." : "Course published.")}>
                 {c.status === "published" ? "Unpublish" : "Publish"}
@@ -860,7 +864,7 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
   };
 
   const lessonRow = (l: LessonRow) => {
-    const { chain, names } = lessonChain(l);
+    const { chain } = lessonChain(l);
     const eff = effectiveGateWithSource(chain);
     const gateDiffers = gateDiffersFromParent(chain);
     return (
@@ -878,9 +882,6 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             <DropdownMenuItem disabled={!!busy} onSelect={() => void openLesson(l)}>Edit lesson</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void copyLink(lessonPath(selected, l.id))}>Copy lesson link</DropdownMenuItem>
             <DropdownMenuItem disabled={!!busy}
-              aria-expanded={openGateLesson === l.id}
-              onClick={() => setOpenGateLesson(openGateLesson === l.id ? "" : l.id)}>Access gate</DropdownMenuItem>
-            <DropdownMenuItem disabled={!!busy}
               onClick={() => void act({ action: "duplicate-lesson", lesson_id: l.id }, "Lesson duplicated.")}>
               Duplicate lesson
             </DropdownMenuItem>
@@ -894,10 +895,6 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
           </OverflowMenu>
         </span>}
       />
-      {openGateLesson === l.id && (
-        <GateControl target="lesson" id={l.id} own={l} chain={chain}
-          sourceNames={names} busy={!!busy || !isOwner} onSave={saveGate} />
-      )}
     </div>
     );
   };
@@ -1221,7 +1218,8 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
       {form.status === "published"
         ? <Button type="button" variant="ghost" size="sm" disabled={!!busy} onClick={() => {
             const next = { ...form, status: "draft" }; setForm(next);
-            void act({ action: "update-course", course_id: form.id, ...next, prerequisite_course_id: next.prerequisite_course_id || null }, "Course unpublished.")
+            const { gate_tier: _gt, ...nextRest } = next;
+            void act({ action: "update-course", course_id: form.id, ...nextRest, prerequisite_course_id: next.prerequisite_course_id || null }, "Course unpublished.")
               .then((ok) => { if (ok) setFormSaved(JSON.stringify(next)); });
           }}>Unpublish</Button>
         : null}

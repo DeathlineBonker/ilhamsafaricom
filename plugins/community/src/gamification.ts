@@ -613,14 +613,20 @@ export async function updateQuest(id: string, input: QuestInput): Promise<{ id: 
   // that does not know them yet never wipes owner data by saving.
   const related = input.related_course_id === undefined
     ? undefined : await checkedRelatedCourse(input.related_course_id);
+  // Gate satu pintu instant (Access/editor): gate absen = gate
+  // tersimpan dipertahankan, save/reorder tidak menimpanya ke member.
+  const gateSent = input.gate_tier !== undefined || input.gate_level !== undefined;
   await db.prepare(
     `UPDATE community_quests SET title = ?, description = ?, description_pt = ?, points = ?,
-       gate_tier = ?, gate_level = ?, status = ?, updated_at = ?,
+       gate_tier = CASE WHEN ? THEN ? ELSE gate_tier END,
+       gate_level = CASE WHEN ? THEN ? ELSE gate_level END,
+       status = ?, updated_at = ?,
        sort_order = COALESCE(?, sort_order),
        related_course_id = CASE WHEN ? THEN ? ELSE related_course_id END,
        bloom = CASE WHEN ? THEN ? ELSE bloom END
      WHERE id = ? AND community_id = ?`,
-  ).bind(v.title, v.description, v.description_pt, v.points, v.gate_tier, v.gate_level, v.status, now(),
+  ).bind(v.title, v.description, v.description_pt, v.points,
+    gateSent ? 1 : 0, v.gate_tier, gateSent ? 1 : 0, v.gate_level, v.status, now(),
     input.sort_order ?? null,
     related === undefined ? 0 : 1, related ?? null,
     input.bloom === undefined ? 0 : 1, v.bloom,

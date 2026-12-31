@@ -215,7 +215,7 @@ export function ResourcesTab({ notify, isOwner = false }: {
     <>
       <Card>
         <SectionHeader title={<>Access — resource × tier{!isOwner && <> <Badge variant="muted">Owner only</Badge></>}</>} />
-        <p className={mutedClass}>One gate per resource. Saves immediately; Plans benefits follow.</p>
+        <p className={mutedClass}>The one gate matrix: one gate per resource, saves immediately. Classroom, Events and Quests editors save gates through this same door; Plans benefits follow.</p>
         {error && <ErrorAlert>{error}</ErrorAlert>}
         {tiersError && <ErrorAlert>{tiersError}{" "}
           <Button type="button" variant="outline" size="sm" onClick={() => void loadTiers()}>Retry</Button></ErrorAlert>}
