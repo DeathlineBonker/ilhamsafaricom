@@ -289,3 +289,19 @@ test('Fase 4 ratchet: ilustrasi component asli, nol screenshot, data generik nul
   // CTA keluar tetap 9: tombol ilustrasi bukan link.
   assert.equal((html.match(/href="https:\/\/(wa\.me|sdq\.nulis\.in)/g) || []).length, 9, 'total CTA keluar tetap 9');
 });
+
+test('Fase 5 ratchet: sitemap, og banner, legal, theme', () => {
+  const meta = read('src/components/Meta.astro');
+  assert.match(meta, /og-nulis-in-1200x630\.png/);
+  assert.match(meta, /og:image:height" \/>|content="630"/);
+  assert.doesNotMatch(meta, /sitemap-index|#facc15/);
+  assert.match(meta, /href="\/sitemap\.xml"/);
+  assert.match(meta, /theme-color" content="#3F5244"/);
+  const sitemap = read('public/sitemap.xml');
+  for (const u of ['https://nulis.in/','https://nulis.in/privacy/','https://nulis.in/terms/']) assert.ok(sitemap.includes(u), u);
+  assert.equal(existsSync(join(root, 'public/og-nulis-in-1200x630.png')), true);
+  assert.equal(existsSync(join(root, 'src/pages/privacy.astro')), true);
+  assert.equal(existsSync(join(root, 'src/pages/terms.astro')), true);
+  const nav = read('src/data_files/navigation.ts');
+  assert.match(nav, /\/privacy\//); assert.match(nav, /\/terms\//);
+});

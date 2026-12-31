@@ -20,7 +20,9 @@ export type FooterLinkId =
   | 'tools'
   | 'services'
   | 'blog'
-  | 'customers';
+  | 'customers'
+  | 'privacy'
+  | 'terms';
 
 export const footerSections: {
   id: FooterSectionId;
@@ -39,6 +41,8 @@ export const footerSections: {
     links: [
       { id: 'blog', path: 'https://allplay.nulis.in' },
       { id: 'customers', path: 'mailto:hello@ilhamsafari.com' },
+      { id: 'privacy', path: '/privacy/' },
+      { id: 'terms', path: '/terms/' },
     ],
   },
 ];

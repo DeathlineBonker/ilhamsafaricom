@@ -53,6 +53,8 @@ export const en = {
         services: 'Harga',
         blog: 'Allplay',
         customers: 'Kirim email',
+        privacy: 'Privasi',
+        terms: 'Ketentuan',
       },
       hiringBadge: '',
       stayUpToDate: 'Sistem komunitas di akunmu sendiri.',
