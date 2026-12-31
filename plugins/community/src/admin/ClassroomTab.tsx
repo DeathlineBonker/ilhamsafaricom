@@ -762,14 +762,6 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             {arrange ? arrangeArrows("course", c.id, c.title) : null}
             <OverflowMenu>
               <DropdownMenuItem onSelect={() => void copyLink(coursePath(c.id))}>Copy course link</DropdownMenuItem>
-              <DropdownMenuItem disabled={!!busy} onSelect={() => void act({
-                action: "update-course", course_id: c.id, title: c.title, description: c.description,
-                description_pt: c.description_pt ?? "",
-                cover_url: c.cover_url,
-                status: c.status === "published" ? "draft" : "published",
-              }, c.status === "published" ? "Course unpublished." : "Course published.")}>
-                {c.status === "published" ? "Unpublish" : "Publish"}
-              </DropdownMenuItem>
               <DropdownMenuItem disabled={!!busy}
                 onClick={() => void act({ action: "duplicate-course", course_id: c.id }, "Course duplicated as draft.")}>
                 Duplicate course
@@ -1013,8 +1005,6 @@ export function ClassroomTab({ notify, selection, onSelect, onDirtyChange, isOwn
             actions={<span className="flex items-center" onClick={(e) => e.stopPropagation()}>
               {arrange ? arrangeArrows("module", m.id, m.title) : null}
               <OverflowMenu>
-                <DropdownMenuItem disabled={!!busy}
-                  onClick={() => void openLesson("new", m.id)}>Add lesson (full editor)</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void copyLink(modulePath(selected, m.id))}>Copy module link</DropdownMenuItem>
                 <DropdownMenuItem disabled={!!busy}
                   aria-expanded={openGateModule === m.id}

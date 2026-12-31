@@ -189,7 +189,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
           <div class="pending__actions">
             <button type="button" class="pending__approve" data-mod="approve" data-kind={item.kind} data-id={item.id}>Approve</button>
             <button type="button" data-mod="hide" data-kind={item.kind} data-id={item.id}>Hide</button>
-            <button type="button" data-mod="trust" data-kind="member" data-id={item.author_id}>Trust author</button>
+            <button type="button" data-mod="trust" data-kind="member" data-id={item.author_id}>Trust member</button>
             {item.kind === "post" && <a href={`${COMMUNITY_PATH}/feed/${item.post_id}`}>Open</a>}
           </div>
         </article>
@@ -467,7 +467,7 @@ const joinHref = `${COMMUNITY_PATH}/${user ? "join" : "sign-in"}?returnTo=${enco
         affected.forEach((n) => n.remove());
         if (section && !section.querySelector("[data-pending-item]")) section.remove();
         actionFeedback(res, el.dataset.mod === "approve" ? "Approved — post is live."
-          : el.dataset.mod === "hide" ? "Hidden." : "Author trusted — their queued posts are live.");
+          : el.dataset.mod === "hide" ? "Hidden." : "Member trusted; their queued items are approved.");
       } else {
         affected.forEach((n) => { n.hidden = false; });
         if (section) section.hidden = false;

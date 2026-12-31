@@ -199,3 +199,44 @@ describe("Fase gate satu pintu: instant everywhere, no stale save", () => {
       expect(admin(file)).not.toContain("bulk-set");
   });
 });
+
+describe("Fase 4 satu pintu: trust, publish, moderator, payment modal", () => {
+  test("Trust one name + one effect text in Overview and Members", () => {
+    const o = admin("OverviewTab.tsx"); const m = admin("MembersTab.tsx");
+    for (const s of [o, m]) {
+      expect(s).toContain("Trust member");
+      expect(s).toContain("Member trusted; their queued items are approved.");
+      expect(s).not.toContain("Trust author");
+    }
+    expect(m).toContain("Trust members");
+    expect(m).toContain("published content stays published");
+  });
+  test("Classroom publish one per-course door; add lesson one door", () => {
+    const c = admin("ClassroomTab.tsx");
+    // Editor footer Publish/Unpublish + bulk batch remain; the row
+    // overflow toggle and full-editor add-lesson path are dead.
+    expect(c).not.toContain('status: c.status === "published" ? "draft" : "published"');
+    expect(c).not.toContain("Add lesson (full editor)");
+    expect(c.match(/label="Add lesson"/g)).toHaveLength(1);
+    expect(hasAll(c, ['void bulk("publish")', "void saveCourse(true)"])).toBe(true);
+  });
+  test("Category moderator label distinct from team moderator role", () => {
+    const m = admin("MembersTab.tsx");
+    expect(hasAll(m, [
+      "Moderator (team — all categories)",
+      "Category moderator assignment",
+      "Assign category moderator",
+      "does not change their team role",
+      "Category moderators:",
+    ])).toBe(true);
+    expect(m).not.toContain(">Assign moderator</Button>");
+    expect(m).not.toContain("Team: {moderators.map");
+  });
+  test("Payment desk: no local Dialog, host confirm decides all", () => {
+    const desk = read("../../payment/src/PaymentDesk.tsx");
+    expect(desk).not.toContain("components/ui/dialog");
+    expect(desk).not.toContain("<Dialog");
+    expect(desk.match(/hostConfirm\(/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(admin("PaymentTab.tsx")).toContain("confirm={confirmDialog}");
+  });
+});

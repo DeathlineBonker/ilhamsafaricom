@@ -1,6 +1,7 @@
 // Community Manage mounts payment's desk (contract payment best
 // practice generik §3a): the desk is payment's, community only
-// injects its Manage transport + confirm dialog.
+// injects its Manage transport + the one confirm dialog
+// (confirmDialog — Fase 4: Payment has no local modal system).
 import { PaymentDesk } from "../../../payment/src/PaymentDesk";
 import { call } from "./api";
 import { confirmDialog } from "../confirm-dialog";

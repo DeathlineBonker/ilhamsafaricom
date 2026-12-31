@@ -80,7 +80,7 @@ const date = displayDate(post.created_at);
       <strong>Waiting for moderation</strong>
       <button type="button" class="pending-bar__approve" data-mod="approve" data-id={post.id}>Approve</button>
       <button type="button" data-mod="hide" data-id={post.id}>Hide</button>
-      <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust author</button>
+      <button type="button" data-mod="trust" data-kind="member" data-id={post.author_id}>Trust member</button>
     </div>
   )}
   <p class="meta meta--author"><Avatar name={post.author_name} avatarUrl={post.author_avatar_url} size={32} level={levelForPoints(post.author_points ?? 0, parseLevelConfig(community.level_config))} /><span class="author-lines"><strong class="author-name">{post.author_name || "Member"}</strong><span class="author-sub"><time datetime={post.created_at} title={fullDateTime(post.created_at)}>{date}</time>{post.edited_at ? " (edited)" : ""}{post.category_label && post.category_slug ? <> • <a href={`${COMMUNITY_PATH}?category=${post.category_slug}`}>{post.category_label}</a></> : ""}</span></span>{!isPrivateCommunity(community) && post.status === "published" && isPublicGate(gate) && <ShareButton url={`${origin}${COMMUNITY_PATH}/feed/${post.slug ?? post.id}`} title={display.title} medium="post" label="Share post" iconOnly />}</p>
@@ -205,7 +205,7 @@ const date = displayDate(post.created_at);
         if (res?.ok) {
           bar?.remove(); invalidate();
           actionFeedback(res, modBtn.dataset.mod === "approve" ? "Approved — post is live."
-            : modBtn.dataset.mod === "hide" ? "Hidden." : "Author trusted.");
+            : modBtn.dataset.mod === "hide" ? "Hidden." : "Member trusted; their queued items are approved.");
         } else { if (bar) bar.hidden = false; modBtn.disabled = false; actionFeedback(res, "Moderation failed. Try again."); }
         return;
       }
