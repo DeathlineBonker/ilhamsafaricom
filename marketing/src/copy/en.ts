@@ -83,13 +83,13 @@ export const en = {
       rating: '',
       reviews: '',
       imageAlt:
-        'Feed diskusi komunitas contoh yang berjalan dengan nulis.in',
+        'Ilustrasi contoh feed diskusi komunitasmu di nulis.in',
     },
     featuresGeneral: {
       title: 'Kamu tidak kekurangan aplikasi. Kamu kekurangan satu tempat yang fokus.',
       subTitle:
         'Materi di Drive. Diskusi di WhatsApp atau Telegram. Live di Zoom. Progress di spreadsheet. Pembayaran dicek manual dari tangkapan layar. Lalu course yang kamu buat berbulan-bulan dibagikan ulang tanpa izin, atau group tempat komunitasmu tinggal kena banned. Member membuka satu alamat, lalu tahu langkah berikutnya.',
-      imageAlt: 'Classroom komunitas contoh: course dan lesson untuk member',
+      imageAlt: 'Ilustrasi contoh classroom komunitasmu di nulis.in: course dan lesson untuk member',
     },
     featuresNavs: {
       title:
@@ -99,20 +99,79 @@ export const en = {
           heading: 'Perjalanan member',
           content:
             'Pagi ini, seorang member membuka komunitasmu dari ponsel. Ia membalas diskusi, melanjutkan lesson, melihat event minggu ini, lalu namanya naik di leaderboard. Teman yang ia ajak menjadi member berbayar, poin referral masuk. Tidak ada lagi pertanyaan materi ada di aplikasi mana.',
-          alt: 'Calendar komunitas contoh: jadwal event untuk member',
+          alt: 'Ilustrasi contoh calendar dan quest komunitasmu di nulis.in',
         },
         dashboard: {
           heading: 'Perjalanan owner',
           content:
             'Paket berbayar kamu atur sendiri. Member membayar melalui transfer bank, pembayaran diverifikasi dengan Moota. Manage adalah dashboard-nya, atau hubungkan AI agent melalui MCP untuk pekerjaan owner yang sama dengan Manage, misalnya menyiapkan broadcast ke member atau memeriksa daftar member, lewat pintu yang sama.',
-          alt: 'Halaman plans komunitas contoh: paket berbayar yang diatur owner',
+          alt: 'Ilustrasi contoh plans dan member komunitasmu di nulis.in',
         },
         features: {
           heading: 'Cara kerjanya',
           content:
             'Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis.in. Untuk komunitasmu, team SDQ memasang feed, classroom, calendar, leaderboard, plans, pembayaran, email, Manage, dan MCP di akunmu sendiri, dengan staging terpisah. Datanya kamu pegang sendiri, full control di level infrastruktur. Lalu undang member masuk dengan Google atau magic link. Selama masa aktif, update, support, dan maintenance diurus team SDQ.',
-          alt: 'Daftar member komunitas contoh yang berjalan dengan nulis.in',
+          alt: 'Ilustrasi contoh alur mulai komunitasmu di nulis.in',
         },
+      },
+    },
+    /**
+     * Fase 4: data contoh generik untuk ilustrasi UI component asli.
+     * Ini contoh, bukan komunitas/member/hasil nyata; brand-nya nulis.in.
+     */
+    illustrations: {
+      label: 'Ilustrasi contoh',
+      feed: {
+        header: 'Komunitasmu · nulis.in',
+        posts: [
+          { icon: 'chatBubble', heading: 'Hasil praktik minggu ini', content: 'Sari · Diskusi · 12 suka · 4 balasan' },
+          { icon: 'clipboard', heading: 'Tanya jawab live berikutnya', content: 'Budi · Event · 8 suka · 6 balasan' },
+          { icon: 'guides', heading: 'Checklist mulai untuk member baru', content: 'Rina · Panduan · 15 suka · 3 balasan' },
+        ],
+        leaderboardHeading: 'Leaderboard contoh',
+        leaderboard: [
+          { name: 'Sari', points: '120 poin contoh' },
+          { name: 'Budi', points: '95 poin contoh' },
+          { name: 'Rina', points: '80 poin contoh' },
+        ],
+      },
+      classroom: {
+        header: 'Classroom · Komunitasmu',
+        courses: [
+          { icon: 'books', heading: 'Mulai dari dasar', content: '6 lesson contoh · Premium', progress: 70, progressLabel: 'Progress contoh 70%' },
+          { icon: 'guides', heading: 'Praktik terarah', content: '8 lesson contoh · Premium', progress: 40, progressLabel: 'Progress contoh 40%' },
+          { icon: 'chatBubble', heading: 'Sesi tanya jawab', content: '4 lesson contoh · Semua member', progress: 15, progressLabel: 'Progress contoh 15%' },
+        ],
+      },
+      member: {
+        icon: 'community',
+        header: 'Calendar & quest · Komunitasmu',
+        cta: '',
+        rows: [
+          { icon: 'clipboard', heading: 'Live tanya jawab — Sabtu 19.00', content: 'Event contoh · RSVP: ikut' },
+          { icon: 'sparks', heading: 'Quest: kirim hasil praktik', content: 'Status contoh: menunggu review mentor' },
+          { icon: 'frame', heading: 'Level naik', content: 'Frame level contoh di avatar member' },
+        ],
+      },
+      owner: {
+        icon: 'dashboard',
+        header: 'Plans & member · Komunitasmu',
+        cta: 'Lihat plans contoh',
+        rows: [
+          { icon: 'user', heading: 'Sari — Premium', content: 'Member contoh · aktif' },
+          { icon: 'user', heading: 'Budi — Standard', content: 'Member contoh · aktif' },
+          { icon: 'dashboard', heading: 'Plans komunitasmu', content: 'Paket contoh diatur owner · transfer bank' },
+        ],
+      },
+      steps: {
+        icon: 'rocket',
+        header: 'Cara mulai · nulis.in',
+        cta: 'Mulai lewat WhatsApp',
+        rows: [
+          { icon: 'chatBubble', heading: '1. Chat WhatsApp', content: 'Ceritakan komunitasmu' },
+          { icon: 'tools', heading: '2. Instalasi di akunmu', content: 'Tim memasang di akun milikmu, staging terpisah' },
+          { icon: 'rocket', heading: '3. Komunitas live', content: 'Undang member masuk dengan Google atau magic link' },
+        ],
       },
     },
     faqTitle: 'Pertanyaan<br />yang sering ditanya',

@@ -1,21 +1,27 @@
 ---
 import MainLayout from '@/layouts/MainLayout.astro';
-import HeroSection from '@components/sections/landing/HeroSection.astro';
 import PrimaryCTA from '@components/ui/buttons/PrimaryCTA.astro';
 import SecondaryCTA from '@components/ui/buttons/SecondaryCTA.astro';
 import FeaturesGeneral from '@components/sections/features/FeaturesGeneral.astro';
-import FeaturesNavs from '@components/sections/features/FeaturesNavs.astro';
 import PricingSection from '@components/sections/pricing/PricingSection.astro';
 import FAQ from '@components/sections/misc/FAQ.astro';
-import heroImage from '@images/sdq-feed.webp';
-import featureImage from '@images/sdq-classroom.webp';
-import construction from '@images/sdq-members.webp';
-import tools from '@images/sdq-calendar.webp';
-import dashboard from '@images/sdq-plans.webp';
+import IconBlock from '@components/ui/blocks/IconBlock.astro';
+import TabNav from '@components/ui/blocks/TabNav.astro';
+import Icon from '@components/ui/icons/Icon.astro';
+import { assertIconName } from '@components/ui/icons/icons';
 import { getCopy } from '@/copy';
-import { localePath, type MarketingLocale } from '@utils/locale';
+import type { MarketingLocale } from '@utils/locale';
 
-/** The home page in one locale. Copy comes from the locale's copy table. */
+/**
+ * The home page in one locale. Copy comes from the locale's copy table.
+ *
+ * Fase 4: nol screenshot. Ilustrasi UI disusun di sini dari component asli
+ * codebase (IconBlock, Icon, TabNav, PrimaryCTA, SecondaryCTA) dengan pola
+ * kartu section yang sudah ada, diisi data contoh generik dari copy table.
+ * Avatar.astro butuh src gambar dan TabContent.astro hanya menampilkan
+ * gambar, jadi keduanya diganti component asli lain (Icon "user" dan panel
+ * tab dengan pola id/role/hidden yang sama) — nol component baru.
+ */
 interface Props {
   locale: MarketingLocale;
 }
@@ -23,59 +29,185 @@ interface Props {
 const { locale } = Astro.props;
 const t = getCopy(locale);
 const copy = t.home;
+const ill = copy.illustrations;
 
+const tabs = [
+  { ...copy.featuresNavs.tabs.tools, svg: 'tools' as const, first: true },
+  { ...copy.featuresNavs.tabs.dashboard, svg: 'dashboard' as const, first: false },
+  { ...copy.featuresNavs.tabs.features, svg: 'house' as const, first: false },
+];
+const tabPanels = [ill.member, ill.owner, ill.steps];
+
+const cardClass =
+  'rounded-xl border border-neutral-200 bg-neutral-50 p-5 shadow-xl shadow-neutral-200 dark:border-neutral-700 dark:bg-neutral-800 dark:shadow-neutral-900/[.2] sm:p-6';
+const iconClass = 'mt-1 h-8 w-8 shrink-0 text-orange-400 dark:text-orange-300';
 ---
 
 <MainLayout>
+  {/* Hero: pola grid HeroSection asli, gambar diganti ilustrasi feed */}
+  <section class="mx-auto grid max-w-[85rem] gap-4 px-4 py-14 sm:px-6 md:grid-cols-2 md:items-center md:gap-8 lg:px-8 2xl:max-w-full">
+    <div>
+      <h1 class="block text-3xl font-bold tracking-tight text-balance text-neutral-800 sm:text-4xl lg:text-6xl lg:leading-tight dark:text-neutral-200">
+        <Fragment set:html={copy.hero.title} />
+      </h1>
+      <p class="mt-3 text-lg leading-relaxed text-pretty text-neutral-700 lg:w-4/5 dark:text-neutral-400">
+        {copy.hero.subTitle}
+      </p>
+      <div class="mt-7 grid w-full gap-3 sm:inline-flex">
+        <PrimaryCTA
+          title={copy.hero.primaryBtn}
+          url="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya."
+        />
+        <SecondaryCTA title={copy.hero.secondaryBtn} url="https://sdq.nulis.in" />
+      </div>
+    </div>
 
-  <HeroSection
-    title={copy.hero.title}
-    subTitle={copy.hero.subTitle}
-    primaryBtn={copy.hero.primaryBtn}
-    primaryBtnURL="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya."
-    secondaryBtn={copy.hero.secondaryBtn}
-    secondaryBtnURL="https://sdq.nulis.in"
-    withReview={false}
-    rating={copy.hero.rating}
-    starCount={4}
-    reviews={copy.hero.reviews}
-    src={heroImage}
-    alt={copy.hero.imageAlt}
-  />
-
+    <figure role="img" aria-label={copy.hero.imageAlt} class={cardClass}>
+      <div aria-hidden="true">
+        <div class="flex items-center justify-between gap-3">
+          <span class="flex items-center gap-2 text-lg font-bold text-neutral-800 dark:text-neutral-200">
+            <Icon name="community" class="h-6 w-6 shrink-0 text-orange-400 dark:text-orange-300" />
+            {ill.feed.header}
+          </span>
+          <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400">{ill.label}</span>
+        </div>
+        <div class="mt-5 grid gap-5">
+          {ill.feed.posts.map(post => (
+            <IconBlock heading={post.heading} content={post.content}>
+              <Icon name={assertIconName(post.icon)} class={iconClass} />
+            </IconBlock>
+          ))}
+        </div>
+        <div class="mt-6 border-t border-neutral-200 pt-4 dark:border-neutral-700">
+          <p class="flex items-center gap-2 font-bold text-neutral-800 dark:text-neutral-200">
+            <Icon name="verified" class="h-5 w-5 shrink-0 text-orange-400 dark:text-orange-300" />
+            {ill.feed.leaderboardHeading}
+          </p>
+          <ul class="mt-2 grid gap-1 text-neutral-700 dark:text-neutral-300">
+            {ill.feed.leaderboard.map(row => (
+              <li class="flex items-center justify-between gap-3">
+                <span class="flex items-center gap-2">
+                  <Icon name="user" class="h-4 w-4 shrink-0 text-neutral-500 dark:text-neutral-400" />
+                  {row.name}
+                </span>
+                <span>{row.points}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </figure>
+  </section>
 
   <div id="kenapa"></div>
+  {/* Fitur: ilustrasi classroom, lalu grid feature asli tanpa gambar */}
+  <section class="mx-auto max-w-[85rem] px-4 pt-10 sm:px-6 lg:px-8 lg:pt-14 2xl:max-w-full">
+    <figure role="img" aria-label={copy.featuresGeneral.imageAlt} class={cardClass}>
+      <div aria-hidden="true">
+        <div class="flex items-center justify-between gap-3">
+          <span class="flex items-center gap-2 text-lg font-bold text-neutral-800 dark:text-neutral-200">
+            <Icon name="books" class="h-6 w-6 shrink-0 text-orange-400 dark:text-orange-300" />
+            {ill.classroom.header}
+          </span>
+          <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400">{ill.label}</span>
+        </div>
+        <div class="mt-5 grid gap-6 sm:grid-cols-3">
+          {ill.classroom.courses.map(course => (
+            <div>
+              <IconBlock heading={course.heading} content={course.content}>
+                <Icon name={assertIconName(course.icon)} class={iconClass} />
+              </IconBlock>
+              <div class="mt-3 h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700">
+                <div class="h-full rounded-full bg-orange-400 dark:bg-orange-300" style={`width: ${course.progress}%`}></div>
+              </div>
+              <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+                {course.progressLabel}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </figure>
+  </section>
   <FeaturesGeneral
     title={copy.featuresGeneral.title}
     subTitle={copy.featuresGeneral.subTitle}
-    src={featureImage}
-    alt={copy.featuresGeneral.imageAlt}
     features={t.data.features}
   />
 
   <div id="cara-kerja"></div>
-  <FeaturesNavs
-    title={copy.featuresNavs.title}
-    tabs={[
-      {
-        ...copy.featuresNavs.tabs.tools,
-        svg: 'tools',
-        src: tools,
-        first: true,
-      },
-      {
-        ...copy.featuresNavs.tabs.dashboard,
-        svg: 'dashboard',
-        src: dashboard,
-        second: true,
-      },
-      {
-        ...copy.featuresNavs.tabs.features,
-        svg: 'house',
-        src: construction,
-      },
-    ]}
-  />
+  {/* Tab asli (TabNav + pola panel TabContent), isi ilustrasi component */}
+  <section class="mx-auto max-w-[85rem] px-4 py-10 sm:px-6 lg:px-8 lg:py-14 2xl:max-w-full">
+    <div class="relative p-6 md:p-16">
+      <div class="relative z-10 lg:grid lg:grid-cols-12 lg:items-center lg:gap-16">
+        <div class="mb-10 lg:order-2 lg:col-span-6 lg:col-start-8 lg:mb-0">
+          <h2 class="text-2xl font-bold text-neutral-800 sm:text-3xl dark:text-neutral-200">
+            <Fragment set:html={copy.featuresNavs.title} />
+          </h2>
+          <nav class="mt-5 grid gap-4 md:mt-10" aria-label="Tabs" role="tablist">
+            {tabs.map((tab, index) => (
+              <TabNav
+                id={`tabs-with-card-item-${index + 1}`}
+                dataTab={`#tabs-with-card-${index + 1}`}
+                aria={`tabs-with-card-${index + 1}`}
+                heading={tab.heading}
+                content={tab.content}
+                first={tab.first}
+              >
+                <Icon
+                  name={tab.svg}
+                  class="mt-2 h-6 w-6 shrink-0 text-neutral-700 hs-tab-active:text-orange-400 md:h-7 md:w-7 dark:text-neutral-300 dark:hs-tab-active:text-orange-300"
+                />
+              </TabNav>
+            ))}
+          </nav>
+        </div>
+
+        <div class="lg:col-span-6">
+          <div class="relative">
+            <div>
+              {tabPanels.map((panel, index) => (
+                <div
+                  id={`tabs-with-card-${index + 1}`}
+                  role="tabpanel"
+                  class={index === 0 ? '' : 'hidden'}
+                  aria-labelledby={`tabs-with-card-item-${index + 1}`}
+                >
+                  <figure role="img" aria-label={tabs[index].alt} class={cardClass}>
+                    <div aria-hidden="true">
+                      <div class="flex items-center justify-between gap-3">
+                        <span class="flex items-center gap-2 text-lg font-bold text-neutral-800 dark:text-neutral-200">
+                          <Icon name={assertIconName(panel.icon)} class="h-6 w-6 shrink-0 text-orange-400 dark:text-orange-300" />
+                          {panel.header}
+                        </span>
+                        <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400">{ill.label}</span>
+                      </div>
+                      <div class="mt-5 grid gap-5">
+                        {panel.rows.map(row => (
+                          <IconBlock heading={row.heading} content={row.content}>
+                            <Icon name={assertIconName(row.icon)} class={iconClass} />
+                          </IconBlock>
+                        ))}
+                      </div>
+                      {panel.cta && (
+                        <div class="mt-6">
+                          <PrimaryCTA title={panel.cta} tabindex="-1" aria-hidden="true" />
+                        </div>
+                      )}
+                    </div>
+                  </figure>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="absolute inset-0 grid h-full w-full grid-cols-12">
+        <div class="col-span-full h-5/6 w-full rounded-xl bg-neutral-100 sm:h-3/4 lg:col-span-7 lg:col-start-6 lg:h-full dark:bg-white/[.075]"></div>
+      </div>
+    </div>
+  </section>
 
   {/* Satu CTA primary di akhir Cara kerja (Fase 1: titik keputusan) */}
   <div class="mx-auto flex max-w-[85rem] justify-center px-4 pb-10 sm:px-6 lg:px-8">
@@ -88,7 +220,7 @@ const copy = t.home;
   <div id="faq"></div>
   <FAQ title={copy.faqTitle} faqs={t.data.faqs} />
 
-  {/* Final CTA (Fase 1): WhatsApp primary, contoh komunitas secondary, nol email */}
+  {/* Final CTA (Fase 1): WhatsApp primary, contoh komunitas secondary, nol email, tanpa gambar */}
   <section class="relative mx-auto max-w-[85rem] px-4 pt-10 pb-24 sm:px-6 lg:px-8">
     <div class="mx-auto mt-5 max-w-xl text-center">
       <h2 class="block text-4xl leading-tight font-bold tracking-tight text-balance text-neutral-800 md:text-5xl lg:text-6xl dark:text-neutral-200">

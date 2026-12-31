@@ -157,14 +157,15 @@ test('Fase 2 ratchet: branding nulis.in, Self Dev Quest maks 2 sebutan contoh, a
   assert.ok(count(llms) <= 1, 'Self Dev Quest maks 1 di llms.txt');
   assert.match(en, /Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis\.in/);
   assert.match(faqs, /Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis\.in/);
-  // Alt akurat per gambar, bukan nama brand contoh, dan semuanya beda.
+  // Label akurat per ilustrasi, bukan nama brand contoh, dan semuanya beda.
   const alts = [...en.matchAll(/(?:imageAlt|alt):\s*\n?\s*'([^']+)'/g)].map((m) => m[1]);
-  assert.ok(alts.length >= 5, 'lima alt gambar');
+  assert.ok(alts.length >= 5, 'lima label ilustrasi');
   assert.equal(new Set(alts).size, alts.length, 'alt tidak generik/duplikat');
   for (const alt of alts) assert.doesNotMatch(alt, /Self Dev Quest/);
-  for (const word of ['Feed', 'Classroom', 'Calendar', 'plans', 'member']) {
-    assert.ok(alts.some((a) => a.includes(word)), `alt menyebut ${word}`);
+  for (const word of ['feed', 'classroom', 'calendar', 'plans', 'alur mulai']) {
+    assert.ok(alts.some((a) => a.toLowerCase().includes(word)), `alt menyebut ${word}`);
   }
+  for (const alt of alts) assert.match(alt, /^Ilustrasi contoh /, 'alt menyebut ilustrasi contoh, bukan screenshot nyata');
   // Meta/nav/footer/brand selaras nulis.in, nol Self Dev Quest.
   const constants = read('src/data_files/constants.ts');
   const nav = read('src/data_files/navigation.ts');
@@ -251,4 +252,40 @@ test('Fase 3 ratchet: free plan berbatas, feature berkelompok, kartu dibedakan, 
   assert.match(text, /Biaya pihak ketiga di akunmu bila dipakai/);
   assert.doesNotMatch(text, /gratis selamanya|tanpa batas/i);
   assert.ok((text.match(/dedicated infrastructure/gi) || []).length <= 2, 'rendered dedicated maks 2');
+});
+
+test('Fase 4 ratchet: ilustrasi component asli, nol screenshot, data generik nulis.in', () => {
+  const home = read('src/views/HomeView.astro');
+  const en = read('src/copy/en.ts');
+  // Nol media screenshot: tidak ada import gambar/webp di HomeView.
+  assert.doesNotMatch(home, /@images\/|\.webp|sdq-(feed|classroom|calendar|plans|members)/);
+  assert.doesNotMatch(home, /HeroSection|FeaturesNavs|TabContent|Avatar/);
+  // Lima file screenshot Fase 4 sudah dihapus dari repo.
+  for (const f of ['sdq-feed.webp','sdq-classroom.webp','sdq-calendar.webp','sdq-plans.webp','sdq-members.webp']) {
+    assert.equal(existsSync(join(root, 'src/images', f)), false, `${f} harus terhapus`);
+  }
+  // Ilustrasi disusun dari component asli codebase, nol component baru.
+  for (const c of ['IconBlock','TabNav','Icon','PrimaryCTA','SecondaryCTA','FeaturesGeneral']) {
+    assert.match(home, new RegExp(`<${c}[\\s>]`), `ilustrasi memakai ${c}`);
+  }
+  assert.match(home, /role="img"/);
+  assert.match(home, /aria-label=\{copy\.hero\.imageAlt\}/);
+  // Data contoh generik brand nulis.in, dilabeli ilustrasi, nol SDQ/screenshot.
+  const ill = en.slice(en.indexOf('illustrations:'));
+  assert.match(ill, /Ilustrasi contoh/);
+  assert.match(ill, /Komunitasmu · nulis\.in/);
+  assert.doesNotMatch(ill, /Self Dev Quest|sdq|screenshot/i);
+  for (const kw of ['Diskusi','Leaderboard contoh','Classroom','Progress contoh','RSVP','review mentor','Plans','Chat WhatsApp','Instalasi di akunmu','Komunitas live']) {
+    assert.ok(ill.includes(kw), `ilustrasi menyebut ${kw}`);
+  }
+  const dist = join(root, 'dist');
+  if (!existsSync(dist)) return;
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.doesNotMatch(html, /sdq-(feed|classroom|calendar|plans|members)|\.webp/);
+  assert.match(text, /Ilustrasi contoh/);
+  assert.match(text, /Komunitasmu · nulis\.in/);
+  assert.match(html, /aria-label="Ilustrasi contoh feed/);
+  // CTA keluar tetap 9: tombol ilustrasi bukan link.
+  assert.equal((html.match(/href="https:\/\/(wa\.me|sdq\.nulis\.in)/g) || []).length, 9, 'total CTA keluar tetap 9');
 });
