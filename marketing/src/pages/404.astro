@@ -1,17 +1,5 @@
 ---
-import MainLayout from '../layouts/MainLayout.astro';
-import Navbar from '../components/Navbar.astro';
-import FooterSection from '../components/FooterSection.astro';
+import NotFoundView from '@views/NotFoundView.astro';
 ---
 
-<MainLayout title="404 — nulis.in" description="Halaman ini tidak ada di nulis.in.">
-  <Navbar />
-  <main id="konten" class="mx-auto max-w-3xl px-4 py-20 text-center sm:px-6">
-    <h1 class="text-4xl font-bold">Halaman ini tidak ada.</h1>
-    <p class="mt-5 text-lg text-graphite">
-      Kembali ke <a class="font-semibold text-sage underline underline-offset-4" href="/">beranda nulis.in</a> atau masuk ke
-      <a class="font-semibold text-sage underline underline-offset-4" href="https://sdq.nulis.in">Self Dev Quest</a>.
-    </p>
-  </main>
-  <FooterSection />
-</MainLayout>
+<NotFoundView locale="en" />
