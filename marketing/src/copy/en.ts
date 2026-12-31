@@ -45,7 +45,7 @@ export const en = {
       /** Section titles and link labels for `footerSections` in `@data/navigation`, keyed by id. */
       sectionTitles: {
         ecosystem: 'nulis.in',
-        company: 'Lihat langsung',
+        company: 'Allplay & kontak',
       },
       links: {
         documentation: 'Kenapa',
@@ -66,13 +66,13 @@ export const en = {
     title: 'Halaman tidak ditemukan',
     subTitle: 'Alamat ini tidak ada di nulis.in.',
     content:
-      'Kembali ke beranda untuk melihat Self Dev Quest dan cara kerja nulis.in.',
+      'Kembali ke beranda untuk melihat cara kerja nulis.in dan contoh komunitasnya.',
     goHome: 'Ke beranda',
     goBack: 'Kembali',
   },
 
   home: {
-    banner: 'Lihat Self Dev Quest langsung',
+    banner: 'Lihat contoh komunitas langsung',
     hero: {
       title:
         'Komunitasmu adalah aset. Simpan di <span class="text-yellow-500 dark:text-yellow-400">akunmu sendiri.</span>',
@@ -83,13 +83,13 @@ export const en = {
       rating: '',
       reviews: '',
       imageAlt:
-        'Self Dev Quest, komunitas yang sudah berjalan dengan nulis.in',
+        'Feed diskusi komunitas contoh yang berjalan dengan nulis.in',
     },
     featuresGeneral: {
       title: 'Kamu tidak kekurangan aplikasi. Kamu kekurangan satu tempat yang fokus.',
       subTitle:
         'Materi di Drive. Diskusi di WhatsApp atau Telegram. Live di Zoom. Progress di spreadsheet. Pembayaran dicek manual dari tangkapan layar. Lalu course yang kamu buat berbulan-bulan dibagikan ulang tanpa izin, atau group tempat komunitasmu tinggal kena banned. Member membuka satu alamat, lalu tahu langkah berikutnya.',
-      imageAlt: 'Classroom Self Dev Quest',
+      imageAlt: 'Classroom komunitas contoh: course dan lesson untuk member',
     },
     featuresNavs: {
       title:
@@ -99,19 +99,19 @@ export const en = {
           heading: 'Perjalanan member',
           content:
             'Pagi ini, seorang member membuka komunitasmu dari ponsel. Ia membalas diskusi, melanjutkan lesson, melihat event minggu ini, lalu namanya naik di leaderboard. Teman yang ia ajak menjadi member berbayar, poin referral masuk. Tidak ada lagi pertanyaan materi ada di aplikasi mana.',
-          alt: 'Self Dev Quest',
+          alt: 'Calendar komunitas contoh: jadwal event untuk member',
         },
         dashboard: {
           heading: 'Perjalanan owner',
           content:
             'Paket berbayar kamu atur sendiri. Member membayar melalui transfer bank, pembayaran diverifikasi dengan Moota. Manage adalah dashboard-nya, atau hubungkan AI agent melalui MCP: 126 owner tools yang memakai pintu yang sama dengan Manage.',
-          alt: 'Self Dev Quest',
+          alt: 'Halaman plans komunitas contoh: paket berbayar yang diatur owner',
         },
         features: {
           heading: 'Cara kerjanya',
           content:
-            'Tanya dan lihat buktinya di Self Dev Quest. Team SDQ memasang feed, classroom, calendar, leaderboard, plans, pembayaran, email, Manage, dan MCP di dedicated infrastructure milikmu, dengan staging terpisah. Datanya kamu pegang sendiri, full control di level infrastruktur. Lalu undang member masuk dengan Google atau magic link. Selama masa aktif, update, support, dan maintenance diurus team SDQ.',
-          alt: 'Self Dev Quest',
+            'Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis.in. Untuk komunitasmu, team SDQ memasang feed, classroom, calendar, leaderboard, plans, pembayaran, email, Manage, dan MCP di dedicated infrastructure milikmu, dengan staging terpisah. Datanya kamu pegang sendiri, full control di level infrastruktur. Lalu undang member masuk dengan Google atau magic link. Selama masa aktif, update, support, dan maintenance diurus team SDQ.',
+          alt: 'Daftar member komunitas contoh yang berjalan dengan nulis.in',
         },
       },
     },
