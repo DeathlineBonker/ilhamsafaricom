@@ -282,7 +282,7 @@ test('Fase 4 ratchet: ilustrasi component asli, nol screenshot, data generik nul
   if (!existsSync(dist)) return;
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.doesNotMatch(html, /sdq-(feed|classroom|calendar|plans|members)|\.webp/);
+  assert.doesNotMatch(html, /sdq-(feed|classroom|calendar|plans|members)/); // icon brand .webp boleh, screenshot tidak
   assert.match(text, /Ilustrasi contoh/);
   assert.match(text, /Komunitasmu · nulis\.in/);
   assert.match(html, /aria-label="Ilustrasi contoh feed/);
