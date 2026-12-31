@@ -39,7 +39,7 @@ export const en = {
       products: 'Cara kerja',
       services: 'Harga',
       blog: 'FAQ',
-      contact: 'Self Dev Quest',
+      contact: 'Tanya lewat WhatsApp',
     },
     footer: {
       /** Section titles and link labels for `footerSections` in `@data/navigation`, keyed by id. */
@@ -51,9 +51,7 @@ export const en = {
         documentation: 'Kenapa',
         tools: 'Cara kerja',
         services: 'Harga',
-        about: 'Self Dev Quest',
         blog: 'Allplay',
-        careers: 'Tanya lewat WhatsApp',
         customers: 'Kirim email',
       },
       hiringBadge: '',
@@ -80,8 +78,8 @@ export const en = {
         'Komunitasmu adalah aset. Simpan di <span class="text-yellow-500 dark:text-yellow-400">akunmu sendiri.</span>',
       subTitle:
         'Course dibajak. Materi terpencar di WhatsApp, Drive, dan Zoom. Group yang kamu bangun bertahun-tahun bisa kena banned. nulis.in memasang feed, classroom, calendar, leaderboard, dan pembayaran transfer bank di dedicated infrastructure milikmu, di alamatmu sendiri. Datanya kamu pegang sendiri, full control di level infrastruktur. Mulai Rp2.497.000/tahun. Lifetime Rp9.997.000.',
-      primaryBtn: 'Lihat Self Dev Quest langsung',
-      secondaryBtn: 'Tanya lewat WhatsApp',
+      primaryBtn: 'Tanya lewat WhatsApp',
+      secondaryBtn: 'Lihat contoh komunitas',
       rating: '',
       reviews: '',
       imageAlt:
@@ -119,10 +117,11 @@ export const en = {
     },
     faqTitle: 'Pertanyaan<br />yang sering ditanya',
     heroAlt: {
-      title: 'Masuk ke Self Dev Quest. Lihat rumahnya dari dalam.',
+      title: 'Komunitasmu berikutnya tinggal di akunmu sendiri.',
       subTitle:
-        'Perhatikan bagaimana member berpindah dari diskusi ke materi, event, dan leaderboard tanpa meninggalkan alamat komunitasnya. Course dibajak? Allplay adalah add-on player yang hanya memutar video di domain yang kamu izinkan, dengan batas screen recording yang kami sampaikan sejak awal. Kalau itu rumah yang komunitasmu butuhkan, pakai button di bawah ini untuk melihat demo atau bertanya.',
-      btn: 'Lihat Self Dev Quest langsung',
+        'Diskusi, materi, event, dan leaderboard dalam satu alamat milikmu. Course dibajak? Allplay adalah add-on player yang hanya memutar video di domain yang kamu izinkan, dengan batas screen recording yang kami sampaikan sejak awal. Ceritakan komunitasmu lewat WhatsApp, atau lihat dulu contoh komunitas yang sudah berjalan.',
+      btn: 'Tanya lewat WhatsApp',
+      secondaryBtn: 'Lihat contoh komunitas',
     },
   },
 

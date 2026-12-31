@@ -11,7 +11,7 @@ export const navLinks: { id: NavLinkId; path: string }[] = [
   { id: 'products', path: '/#cara-kerja' },
   { id: 'services', path: '/#harga' },
   { id: 'blog', path: '/#faq' },
-  { id: 'contact', path: 'https://sdq.nulis.in' },
+  { id: 'contact', path: 'https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya.' },
 ];
 
 export type FooterSectionId = 'ecosystem' | 'company';
@@ -19,9 +19,7 @@ export type FooterLinkId =
   | 'documentation'
   | 'tools'
   | 'services'
-  | 'about'
   | 'blog'
-  | 'careers'
   | 'customers';
 
 export const footerSections: {
@@ -39,9 +37,7 @@ export const footerSections: {
   {
     id: 'company',
     links: [
-      { id: 'about', path: 'https://sdq.nulis.in' },
       { id: 'blog', path: 'https://allplay.nulis.in' },
-      { id: 'careers', path: 'https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya.' },
       { id: 'customers', path: 'mailto:hello@ilhamsafari.com' },
     ],
   },

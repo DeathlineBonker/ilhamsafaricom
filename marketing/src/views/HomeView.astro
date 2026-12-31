@@ -1,7 +1,8 @@
 ---
 import MainLayout from '@/layouts/MainLayout.astro';
 import HeroSection from '@components/sections/landing/HeroSection.astro';
-import HeroSectionAlt from '@components/sections/landing/HeroSectionAlt.astro';
+import PrimaryCTA from '@components/ui/buttons/PrimaryCTA.astro';
+import SecondaryCTA from '@components/ui/buttons/SecondaryCTA.astro';
 import FeaturesGeneral from '@components/sections/features/FeaturesGeneral.astro';
 import FeaturesNavs from '@components/sections/features/FeaturesNavs.astro';
 import PricingSection from '@components/sections/pricing/PricingSection.astro';
@@ -31,9 +32,9 @@ const copy = t.home;
     title={copy.hero.title}
     subTitle={copy.hero.subTitle}
     primaryBtn={copy.hero.primaryBtn}
-    primaryBtnURL="https://sdq.nulis.in"
+    primaryBtnURL="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya."
     secondaryBtn={copy.hero.secondaryBtn}
-    secondaryBtnURL="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya."
+    secondaryBtnURL="https://sdq.nulis.in"
     withReview={false}
     rating={copy.hero.rating}
     starCount={4}
@@ -76,6 +77,10 @@ const copy = t.home;
     ]}
   />
 
+  {/* Satu CTA primary di akhir Cara kerja (Fase 1: titik keputusan) */}
+  <div class="mx-auto flex max-w-[85rem] justify-center px-4 pb-10 sm:px-6 lg:px-8">
+    <PrimaryCTA title={copy.hero.primaryBtn} url="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tahu%20cara%20kerja%20nulis.in%20untuk%20komunitas%20saya." />
+  </div>
 
   <div id="harga"></div>
   <PricingSection pricing={t.data.pricing} />
@@ -83,9 +88,21 @@ const copy = t.home;
   <div id="faq"></div>
   <FAQ title={copy.faqTitle} faqs={t.data.faqs} />
 
-  <HeroSectionAlt
-    title={copy.heroAlt.title}
-    subTitle={copy.heroAlt.subTitle}
-    url="https://sdq.nulis.in"
-  />
+  {/* Final CTA (Fase 1): WhatsApp primary, contoh komunitas secondary, nol email */}
+  <section class="relative mx-auto max-w-[85rem] px-4 pt-10 pb-24 sm:px-6 lg:px-8">
+    <div class="mx-auto mt-5 max-w-xl text-center">
+      <h2 class="block text-4xl leading-tight font-bold tracking-tight text-balance text-neutral-800 md:text-5xl lg:text-6xl dark:text-neutral-200">
+        {copy.heroAlt.title}
+      </h2>
+    </div>
+    <div class="mx-auto mt-5 max-w-3xl text-center">
+      <p class="text-lg text-pretty text-neutral-600 dark:text-neutral-400">
+        {copy.heroAlt.subTitle}
+      </p>
+    </div>
+    <div class="mt-8 flex flex-wrap justify-center gap-3">
+      <PrimaryCTA title={copy.heroAlt.btn} url="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20mulai%20memasang%20nulis.in%20untuk%20komunitas%20saya." />
+      <SecondaryCTA title={copy.heroAlt.secondaryBtn} url="https://sdq.nulis.in" />
+    </div>
+  </section>
 </MainLayout>

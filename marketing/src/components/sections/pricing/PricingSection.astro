@@ -1,6 +1,5 @@
 ---
 // Import SecondaryCTA component for use in this module
-import SecondaryCTA from '@components/ui/buttons/SecondaryCTA.astro';
 import Icon from '@components/ui/icons/Icon.astro';
 
 // Define props from Astro
@@ -23,7 +22,6 @@ interface PricingSectionProps {
   subTitle: string;
   badge: string;
   thirdOption: string;
-  btnText: string;
   pricing: {
     title: string;
     subTitle: string;
@@ -130,12 +128,9 @@ interface PricingSectionProps {
       </a>
     </div>
   </div>
-  {/* Call to action for Enterprise Solutions */}
-  <div class="mt-8 flex items-center justify-center gap-x-3 md:mt-12">
-    <p class="text-sm text-neutral-600 dark:text-neutral-400">
+  <div class="mt-8 flex items-center justify-center md:mt-12">
+    <p class="max-w-3xl text-center text-sm text-neutral-600 dark:text-neutral-400">
       {pricing.thirdOption}
     </p>
-
-    <SecondaryCTA title={pricing.btnText} url="https://sdq.nulis.in" />
   </div>
 </section>
