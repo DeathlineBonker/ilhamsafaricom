@@ -21,7 +21,7 @@ const socialIconClass =
       </div>
       {/* Link sections from the copy table (Ecosystem, Company, …) */}
       {footerSections.map(section => (
-        <div class="col-span-1">
+        <div class="col-span-1 min-w-0">
           <h3 class="font-bold text-neutral-800 dark:text-neutral-200">
             {footer.sectionTitles[section.id]}
           </h3>
@@ -30,7 +30,7 @@ const socialIconClass =
               <li>
                 <a
                   href={localePath(locale, link.path)}
-                  class="inline-flex gap-x-2 rounded-lg text-neutral-600 ring-zinc-500 outline-hidden transition duration-300 hover:text-neutral-500 focus-visible:ring-3 dark:text-neutral-400 dark:ring-zinc-200 dark:hover:text-neutral-300 dark:focus:outline-hidden"
+                  class="inline-flex max-w-full gap-x-2 rounded-lg break-all text-neutral-600 ring-zinc-500 outline-hidden transition duration-300 hover:text-neutral-500 focus-visible:ring-3 dark:text-neutral-400 dark:ring-zinc-200 dark:hover:text-neutral-300 dark:focus:outline-hidden"
                 >
                   {footer.links[link.id]}
                 </a>
