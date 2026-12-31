@@ -60,8 +60,10 @@ describe("Manage design system pilot", () => {
     expect(desk).not.toContain("cm-");
     expect(desk).toContain("data-manage-ds");
     for (const ui of ["button", "badge", "input", "select", "table",
-      "dropdown-menu", "dialog", "separator"])
+      "dropdown-menu", "separator"])
       expect(desk).toContain(`src/components/ui/${ui}`);
+    // Fase 4 satu pintu: no local Dialog; host confirm decides.
+    expect(desk).not.toContain("src/components/ui/dialog");
   });
 
   test("Payment table columns are fixed; Buyer cannot be squeezed", () => {
