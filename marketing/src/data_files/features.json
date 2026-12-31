@@ -1,0 +1,22 @@
+[
+  {
+    "heading": "Satu tempat yang fokus",
+    "content": "Feed dan kategori, classroom, calendar, leaderboard dan level. Materi tidak lagi terpencar di Drive, WhatsApp, Zoom, dan spreadsheet.",
+    "svg": "groups"
+  },
+  {
+    "heading": "Pintu untuk course berbayar",
+    "content": "Akses mengikuti paket member. Add-on Allplay hanya memutar video di domain yang kamu izinkan; screen recording tetap bisa menyalin video.",
+    "svg": "verified"
+  },
+  {
+    "heading": "Pembayaran transfer bank",
+    "content": "Kamu membuat paket dengan harga dan masa aktifmu sendiri. Member membayar melalui transfer bank, pembayaran diverifikasi dengan Moota.",
+    "svg": "frame"
+  },
+  {
+    "heading": "Tinggal di akunmu",
+    "content": "Sistem berjalan di Cloudflare kamu, di subdomain nulis.in atau domainmu sendiri. Masa aktif selesai, instalasi tetap milikmu.",
+    "svg": "books"
+  }
+]
