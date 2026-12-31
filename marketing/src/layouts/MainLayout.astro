@@ -1,54 +1,110 @@
 ---
-import { copy } from '../copy';
-import '../styles/global.css';
+import Meta from '@components/Meta.astro';
+import Navbar from '@components/sections/navbar&footer/Navbar.astro';
+import FooterSection from '@components/sections/navbar&footer/FooterSection.astro';
+import { buildPageMetadata, type PageKind } from '@utils/metadata';
+import '@styles/global.css';
 
+/**
+ * Marketing-page layout. A page tells it what the page *is* (title,
+ * description, section, kind); the layout derives the whole `<head>` from
+ * that via `buildPageMetadata()` and wraps the content in Navbar +
+ * FooterSection. The locale is the one resolved from the URL by the
+ * middleware (`Astro.locals.locale`), the single source for the whole tree.
+ */
 interface Props {
+  /** Page title without the site suffix. Omit on the home page. */
   title?: string;
   description?: string;
+  ogTitle?: string;
+  /** Site section for the OG title, e.g. `copy.blog.ogSection`. */
+  section?: string;
+  kind?: PageKind;
+  hideFooter?: boolean;
 }
-const { title = copy.meta.title, description = copy.meta.description } = Astro.props;
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    { '@type': 'WebSite', name: 'nulis.in', url: 'https://nulis.in/' },
-    { '@type': 'Organization', name: 'nulis.in', url: 'https://nulis.in/' },
-    {
-      '@type': 'SoftwareApplication',
-      name: 'nulis.in',
-      applicationCategory: 'BusinessApplication',
-      operatingSystem: 'Web',
-      description: copy.meta.description,
-      url: 'https://nulis.in/',
-    },
-  ],
-};
+
+const {
+  title,
+  description,
+  ogTitle,
+  section,
+  kind,
+  hideFooter = false,
+} = Astro.props;
+const { locale, copy: t } = Astro.locals;
+
+const metadata = buildPageMetadata({
+  locale,
+  pathname: Astro.url.pathname,
+  title,
+  description,
+  ogTitle,
+  section,
+  kind,
+});
 ---
 
-<!doctype html>
-<html lang="id">
+<html
+  lang={metadata.lang}
+  class="scrollbar-hide lenis lenis-smooth scroll-pt-16"
+>
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <link rel="canonical" href={copy.meta.canonical} />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="nulis.in" />
-    <meta property="og:title" content={copy.meta.ogTitle} />
-    <meta property="og:description" content={copy.meta.ogDescription} />
-    <meta property="og:url" content={copy.meta.canonical} />
-    <meta property="og:image" content="https://nulis.in/og-nulis-in-1200x630.png" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+    <Meta metadata={metadata} />
+    <script is:inline>
+      // Script to handle dark mode. It will check if the theme is stored in localStorage or if dark theme is preferred by system settings
+      if (
+        localStorage.getItem('hs_theme') === 'dark' ||
+        (!('hs_theme' in localStorage) &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches)
+      ) {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+    </script>
+    <script>
+      import '@scripts/lenisSmoothScroll.js';
+    </script>
   </head>
-  <body class="bg-paper text-ink antialiased">
+  <body class="flex min-h-screen flex-col bg-neutral-200 selection:bg-yellow-400 selection:text-neutral-700 dark:bg-neutral-800">
     <a
-      href="#konten"
-      class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-sage focus:px-4 focus:py-2 focus:text-paper"
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-100 focus:rounded-lg focus:bg-yellow-400 focus:px-4 focus:py-2 focus:text-neutral-800"
     >
-      Lewati ke konten
+      {t.layout.skipToContent}
     </a>
-    <slot />
+    {/*
+    Setting up the main structure of the page.
+    The Navbar is placed at the top, with a slot for the main content and FooterSection at the bottom.
+    */}
+    <div class="mx-auto w-full max-w-(--breakpoint-2xl) grow px-4 sm:px-6 lg:px-8">
+      <Navbar />
+      <main id="main-content">
+        <slot />
+      </main>
+    </div>
+    {!hideFooter && <FooterSection />}
+    <script>
+      // https://preline.co
+      import 'preline';
+      const init = () =>
+        (
+          window as Window & { HSStaticMethods?: { autoInit?: () => void } }
+        ).HSStaticMethods?.autoInit?.();
+      if (document.readyState === 'loading')
+        document.addEventListener('DOMContentLoaded', init);
+      else init();
+    </script>
+    <style>
+      /* CSS rules for the page scrollbar */
+      .scrollbar-hide::-webkit-scrollbar {
+        display: none;
+      }
+
+      .scrollbar-hide {
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+      }
+    </style>
   </body>
 </html>

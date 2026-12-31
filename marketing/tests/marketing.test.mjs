@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
-
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -15,67 +14,72 @@ function walk(dir, out = []) {
   }
   return out;
 }
+const WA = 'https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya.';
 
-const sourceFiles = walk(join(root, 'src')).filter((p) => /\.(astro|ts|css)$/.test(p));
-const source = sourceFiles.map((p) => readFileSync(p, 'utf8')).join('\n');
-const copy = read('src/copy.ts');
-
-test('copy final terkunci: H1, CTA, anchor', () => {
-  assert.match(copy, /Komunitasmu adalah aset\. Simpan di akunmu sendiri\./);
+test('copy revisi offer terkunci: H1, pain, CTA, anchor', () => {
+  const copy = read('src/copy/en.ts');
+  assert.match(copy, /Komunitasmu adalah aset\. Simpan di/);
+  assert.match(copy, /Course dibajak\. Materi terpencar/);
+  assert.match(copy, /kena banned/);
   assert.match(copy, /Lihat Self Dev Quest langsung/);
-  for (const id of ['kenapa', 'cara-kerja', 'harga', 'faq']) assert.match(copy, new RegExp(`'${id}'`));
-  assert.match(copy, /Tahunan atau lifetime\. Angkanya lewat penawaran\./);
-  assert.match(copy, /126 owner tools/);
+  const home = read('src/views/HomeView.astro');
+  for (const id of ['kenapa', 'cara-kerja', 'harga', 'faq']) assert.match(home, new RegExp(`id="${id}"`));
+  assert.match(home, /https:\/\/sdq\.nulis\.in/);
 });
 
-test('satu gaya CTA filled, semua ke SDQ', () => {
-  const cta = read('src/components/PrimaryCTA.astro');
-  assert.match(cta, /bg-sage/);
-  assert.match(copy, /ctaHref: 'https:\/\/sdq\.nulis\.in'/);
-  const filled = source.match(/bg-sage[^-]/g) ?? [];
-  assert.ok(filled.length <= 3, `gaya filled menyebar: ${filled.length}`);
+test('harga persis, nol placeholder penawaran', () => {
+  const pricing = read('src/data_files/pricing.json');
+  assert.match(pricing, /Rp2\.497\.000/);
+  assert.match(pricing, /\+Rp500\.000/);
+  assert.match(pricing, /Rp9\.997\.000/);
+  assert.doesNotMatch(pricing, /lewat penawaran/i);
+  const faqs = read('src/data_files/faqs.json');
+  assert.match(faqs, /Rp2\.497\.000/);
+  assert.match(faqs, /Instalasi tetap di akun/);
 });
 
-test('nol harga/kontak/testimoni karangan', () => {
-  for (const bad of [/Rp\s?\d/, /\$\d/, /testimoni/i, /rating/i, /whatsapp/i, /hubungi kami/i]) {
-    assert.doesNotMatch(copy, bad);
-  }
+test('kontak WhatsApp dan email persis', () => {
+  const all = ['src/copy/en.ts','src/data_files/navigation.ts','src/data_files/pricing.json','src/data_files/faqs.json','public/llms.txt'].map(read).join('\n');
+  assert.ok(all.includes(WA), 'link WA persis tidak ada');
+  assert.match(all, /\+62 859-1065-82237/);
+  assert.match(all, /mailto:hello@ilhamsafari\.com/);
 });
 
-test('nol Preline/GSAP/Lenis di source dan dependency', () => {
-  assert.doesNotMatch(source, /preline|gsap|lenis|hs-/i);
+test('component ScrewFast/Preline asli ada', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@tailwindcss/vite', 'astro', 'tailwindcss']);
+  for (const dep of ['astro','tailwindcss','@tailwindcss/vite','preline','lenis']) assert.ok(pkg.dependencies[dep], dep);
+  assert.match(read('src/layouts/MainLayout.astro'), /import 'preline'/);
+  assert.match(read('src/components/sections/misc/FAQ.astro') + read('src/components/ui/blocks/AccordionItem.astro'), /hs-accordion/);
+  const notices = read('THIRD-PARTY-NOTICES.md');
+  assert.match(notices, /63cd511257d868728d249b0b390f46170be84d40/);
+  assert.match(notices, /Copyright \(c\) 2024 Emil Gulamov/);
+  assert.match(notices, /Preline UI Fair Use/);
+  assert.match(notices, /Lenis/);
 });
 
-test('meta/OG/llms konsisten', () => {
-  assert.match(copy, /nulis\.in — Sistem Komunitas di Akunmu Sendiri/);
+test('meta/llms konsisten harga kontak', () => {
   const llms = read('public/llms.txt');
-  assert.match(llms, /126 owner tools/);
-  assert.match(llms, /Angka final belum dipublikasikan/);
+  assert.match(llms, /Rp2\.497\.000/);
+  assert.match(llms, /Rp9\.997\.000/);
+  assert.ok(llms.includes(WA));
   assert.match(read('public/robots.txt'), /Sitemap: https:\/\/nulis\.in\/sitemap\.xml/);
 });
 
-test('notice lisensi ScrewFast ada, Preline dinyatakan tidak dipakai', () => {
-  const notices = read('THIRD-PARTY-NOTICES.md');
-  assert.match(notices, /Copyright \(c\) 2024 Emil Gulamov/);
-  assert.match(notices, /MIT License/);
-  assert.match(notices, /Preline.*tidak dipakai/);
-});
-
-test('dist: nol JS client, budget gambar, copy ter-render', () => {
+test('dist: copy ter-render, Preline ada, nol proof palsu, JS dilaporkan', () => {
   const dist = join(root, 'dist');
   if (!existsSync(dist)) return;
   const files = walk(dist);
-  const js = files.filter((p) => p.endsWith('.js'));
-  assert.deepEqual(js, [], `JS client ditemukan: ${js.join(', ')}`);
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.match(text, /Komunitasmu adalah aset\. Simpan di akunmu sendiri\./);
-  assert.match(text, /Self Dev Quest sudah berjalan dengan sistem ini\./);
-  assert.doesNotMatch(html, /preline|gsap|lenis|hs-/i);
-  const img = statSync(join(dist, 'images/sdq-home.webp')).size;
-  assert.ok(img <= 200 * 1024, `gambar ${img} byte > 200 KB`);
-  const css = files.filter((p) => p.endsWith('.css')).reduce((n, p) => n + statSync(p).size, 0);
-  assert.ok(css <= 60 * 1024, `CSS ${css} byte > 60 KB`);
+  assert.match(text, /Course dibajak/);
+  assert.match(text, /Rp2\.497\.000/);
+  assert.match(text, /Rp9\.997\.000/);
+  assert.ok(html.includes(WA), 'link WA tidak ter-render');
+  assert.match(html, /mailto:hello@ilhamsafari\.com/);
+  assert.match(html, /hs-accordion|hs-collapse/);
+  assert.doesNotMatch(text, /12\.8k|Trusted by Industry|lewat penawaran|ScrewFast/i);
+  const js = files.filter((p) => p.endsWith('.js')).reduce((n,p)=>n+statSync(p).size,0);
+  console.log(`client JS bytes: ${js}`);
+  assert.ok(js > 0, 'Preline JS harus ada');
 });

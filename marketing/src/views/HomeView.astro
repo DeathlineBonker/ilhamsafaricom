@@ -1,0 +1,91 @@
+---
+import MainLayout from '@/layouts/MainLayout.astro';
+import HeroSection from '@components/sections/landing/HeroSection.astro';
+import HeroSectionAlt from '@components/sections/landing/HeroSectionAlt.astro';
+import FeaturesGeneral from '@components/sections/features/FeaturesGeneral.astro';
+import FeaturesNavs from '@components/sections/features/FeaturesNavs.astro';
+import PricingSection from '@components/sections/pricing/PricingSection.astro';
+import FAQ from '@components/sections/misc/FAQ.astro';
+import heroImage from '@images/sdq-home.webp';
+import featureImage from '@images/sdq-home.webp';
+import construction from '@images/sdq-home.webp';
+import tools from '@images/sdq-home.webp';
+import dashboard from '@images/sdq-home.webp';
+import { getCopy } from '@/copy';
+import { localePath, type MarketingLocale } from '@utils/locale';
+
+/** The home page in one locale. Copy comes from the locale's copy table. */
+interface Props {
+  locale: MarketingLocale;
+}
+
+const { locale } = Astro.props;
+const t = getCopy(locale);
+const copy = t.home;
+
+---
+
+<MainLayout>
+
+  <HeroSection
+    title={copy.hero.title}
+    subTitle={copy.hero.subTitle}
+    primaryBtn={copy.hero.primaryBtn}
+    primaryBtnURL="https://sdq.nulis.in"
+    secondaryBtn={copy.hero.secondaryBtn}
+    secondaryBtnURL="https://wa.me/62859106582237?text=Halo%20Henry%2C%20saya%20mau%20tanya%20tentang%20nulis.in%20untuk%20komunitas%20saya."
+    withReview={false}
+    rating={copy.hero.rating}
+    starCount={4}
+    reviews={copy.hero.reviews}
+    src={heroImage}
+    alt={copy.hero.imageAlt}
+  />
+
+
+  <div id="kenapa"></div>
+  <FeaturesGeneral
+    title={copy.featuresGeneral.title}
+    subTitle={copy.featuresGeneral.subTitle}
+    src={featureImage}
+    alt={copy.featuresGeneral.imageAlt}
+    features={t.data.features}
+  />
+
+  <div id="cara-kerja"></div>
+  <FeaturesNavs
+    title={copy.featuresNavs.title}
+    tabs={[
+      {
+        ...copy.featuresNavs.tabs.tools,
+        svg: 'tools',
+        src: tools,
+        first: true,
+      },
+      {
+        ...copy.featuresNavs.tabs.dashboard,
+        svg: 'dashboard',
+        src: dashboard,
+        second: true,
+      },
+      {
+        ...copy.featuresNavs.tabs.features,
+        svg: 'house',
+        src: construction,
+      },
+    ]}
+  />
+
+
+  <div id="harga"></div>
+  <PricingSection pricing={t.data.pricing} />
+
+  <div id="faq"></div>
+  <FAQ title={copy.faqTitle} faqs={t.data.faqs} />
+
+  <HeroSectionAlt
+    title={copy.heroAlt.title}
+    subTitle={copy.heroAlt.subTitle}
+    url="https://sdq.nulis.in"
+  />
+</MainLayout>

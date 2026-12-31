@@ -1,0 +1,41 @@
+{
+  "subTitle": "Jawaban jujur, termasuk batasnya.",
+  "faqs": [
+    {
+      "question": "Apakah nulis.in SaaS?",
+      "answer": "nulis.in dipasang di akun Cloudflare kamu. Kamu membayar codebase, infrastruktur, instalasi, update, support, dan maintenance selama masa aktif. Komunitasmu hidup di subdomain nulis.in atau domainmu sendiri."
+    },
+    {
+      "question": "Berapa harganya?",
+      "answer": "Satu tahun Rp2.497.000. Setiap tambah satu tahun, tambah Rp500.000. Lifetime Rp9.997.000."
+    },
+    {
+      "question": "Kalau masa aktif selesai, komunitas saya hilang?",
+      "answer": "Tidak. Instalasi tetap di akun atau infrastrukturmu. Yang berhenti adalah update, support, dan maintenance dari team SDQ. Kamu boleh mengurusnya manual sendiri tanpa bayar lagi, atau perpanjang kalau mau terima beres."
+    },
+    {
+      "question": "Saya tidak teknis. Siapa yang mengurus sistemnya?",
+      "answer": "Team SDQ memasang sistemnya dan mengurus update, support, serta maintenance selama masa aktif. Pengelolaan harian komunitas dilakukan dari Manage atau lewat AI agent."
+    },
+    {
+      "question": "Bagaimana member membayar?",
+      "answer": "Kamu membuat paket dengan harga dan masa aktifmu sendiri. Member membayar melalui transfer bank, pembayaran diverifikasi dengan Moota, dan akses mengikuti paket yang aktif."
+    },
+    {
+      "question": "Course saya dibajak. Apakah nulis.in menghentikannya?",
+      "answer": "Tidak ada sistem yang bisa menjanjikan pembajakan berhenti total. nulis.in memberi pintu akses per member dan paket. Add-on Allplay hanya memutar video di domain yang kamu izinkan dan mengarahkan link langsung pergi. Screen recording tetap bisa menyalin video."
+    },
+    {
+      "question": "Kenapa tidak memakai Skool atau grup chat saja?",
+      "answer": "Pakai platform hosted bila discovery adalah kebutuhan utamamu. Pakai grup chat bila percakapan realtime adalah jantung komunitasmu. Pilih nulis.in bila course-mu dibajak, materimu terpencar, kamu takut kena banned, dan kamu ingin rumah komunitasmu tinggal di akunmu."
+    },
+    {
+      "question": "Sudah ada komunitas yang memakainya?",
+      "answer": "Self Dev Quest berjalan di sdq.nulis.in sebagai komunitas pertama dan tempat pengembangan nulis.in. Masuk dan lihat feed, classroom, calendar, serta leaderboard-nya sebelum kamu memutuskan."
+    },
+    {
+      "question": "Bagaimana cara mulai?",
+      "answer": "Lihat Self Dev Quest langsung, lalu tanya lewat WhatsApp +62 859-1065-82237 atau email hello@ilhamsafari.com."
+    }
+  ]
+}
