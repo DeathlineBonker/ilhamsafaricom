@@ -149,3 +149,38 @@ test('Fase 1 ratchet: CTA 9 (WhatsApp 7 + SDQ 2), email footer saja, pesan per p
   assert.equal(count(/href="mailto:/g), 1, 'email footer saja');
   assert.equal(count(/href="https:\/\/(wa\.me|sdq\.nulis\.in)/g), 9, 'total CTA keluar 9');
 });
+
+test('Fase 2 ratchet: branding nulis.in, Self Dev Quest maks 2 sebutan contoh, alt akurat', () => {
+  const en = read('src/copy/en.ts');
+  const faqs = read('src/data_files/faqs.json');
+  const llms = read('public/llms.txt');
+  const count = (s) => (s.match(/Self Dev Quest/g) || []).length;
+  assert.ok(count(en) + count(faqs) <= 2, 'Self Dev Quest maks 2 di copy halaman');
+  assert.ok(count(llms) <= 1, 'Self Dev Quest maks 1 di llms.txt');
+  assert.match(en, /Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis\.in/);
+  assert.match(faqs, /Self Dev Quest adalah komunitas pertama yang berjalan dengan nulis\.in/);
+  // Alt akurat per gambar, bukan nama brand contoh, dan semuanya beda.
+  const alts = [...en.matchAll(/(?:imageAlt|alt):\s*\n?\s*'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(alts.length >= 5, 'lima alt gambar');
+  assert.equal(new Set(alts).size, alts.length, 'alt tidak generik/duplikat');
+  for (const alt of alts) assert.doesNotMatch(alt, /Self Dev Quest/);
+  for (const word of ['Feed', 'Classroom', 'Calendar', 'plans', 'member']) {
+    assert.ok(alts.some((a) => a.includes(word)), `alt menyebut ${word}`);
+  }
+  // Meta/nav/footer/brand selaras nulis.in, nol Self Dev Quest.
+  const constants = read('src/data_files/constants.ts');
+  const nav = read('src/data_files/navigation.ts');
+  const logo = read('src/components/BrandLogo.astro');
+  for (const s of [constants, nav, logo]) assert.doesNotMatch(s, /Self Dev Quest/);
+  assert.match(constants, /title: 'nulis\.in'/);
+  assert.match(constants, /nulis\.in memasang komunitas/);
+  assert.match(en, /nulis\.in memasang komunitas/);
+  assert.match(logo, /nulis/);
+  assert.doesNotMatch(en, /banner: 'Lihat Self Dev Quest/);
+  const dist = join(root, 'dist');
+  if (!existsSync(dist)) return;
+  const html = readFileSync(join(dist, 'index.html'), 'utf8');
+  const text = html.replace(/<[^>]+>/g, ' ');
+  assert.ok((text.match(/Self Dev Quest/g) || []).length <= 2, 'rendered Self Dev Quest maks 2');
+  for (const m of html.matchAll(/alt="([^"]*)"/g)) assert.doesNotMatch(m[1], /Self Dev Quest/);
+});
