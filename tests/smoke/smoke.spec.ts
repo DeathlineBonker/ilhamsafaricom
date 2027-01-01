@@ -10,10 +10,9 @@ import baseline from "./axe-baseline.json" with { type: "json" };
 
 const SURFACES: [string, string][] = [
   ["home-en", "/"],
-  ["community-guest", "/community/sdq"],
-  ["plans", "/community/sdq/plans"],
-  ["sign-in", "/community/sdq/sign-in"],
-  ["pay", "/pay/smoke-order"],
+  ["posts", "/posts"],
+  ["terms", "/terms"],
+  ["privacy", "/privacy"],
 ];
 
 async function readSeoCounts(page: Page) {
@@ -33,8 +32,6 @@ async function readSeoCounts(page: Page) {
 }
 
 async function expectSingleSeo(page: Page) {
-  // Community shell swaps/reloads itself once after load
-  // (ClientRouter); an evaluate can race that navigation in CI.
   // Retry the read, never the assertion.
   let counts: Record<string, number> | null = null;
   for (let attempt = 0; attempt < 5 && !counts; attempt++) {
@@ -74,13 +71,6 @@ test("home-id renders Indonesian homepage", async ({ browser }) => {
     .toContain("id");
   await expectSingleSeo(page);
   await ctx.close();
-});
-
-test("member surfaces gate guests to sign-in", async ({ page }) => {
-  for (const path of ["/community/sdq/manage", "/community/sdq/checkout"]) {
-    await page.goto(path, { waitUntil: "load" });
-    expect(page.url()).toContain("/sign-in");
-  }
 });
 
 test("consent dialog keyboard: open, customize, reject, escape", async ({ page }) => {
@@ -128,30 +118,10 @@ test("consent dialog keyboard: open, customize, reject, escape", async ({ page }
     .toBe(true);
 });
 
-test("sort menu keyboard: arrow opens and moves, escape closes", async ({ page }) => {
-  await page.goto("/community/sdq", { waitUntil: "load" });
-  const trigger = page.locator(".sort-menu__btn");
-  await trigger.focus();
-  await page.keyboard.press("ArrowDown");
-  const menu = page.locator("#cm-sort-menu");
-  await expect(menu).toBeVisible();
-  expect(await page.evaluate(() =>
-    document.querySelector("#cm-sort-menu")
-      ?.contains(document.activeElement))).toBe(true);
-  const first = await page.evaluate(() =>
-    document.activeElement?.textContent?.trim());
-  await page.keyboard.press("ArrowDown");
-  const second = await page.evaluate(() =>
-    document.activeElement?.textContent?.trim());
-  expect(second).not.toBe(first);
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-});
-
 test("touch targets >=44 at 360/768/1024 (baseline only down)", async ({ page }) => {
   for (const width of [360, 768, 1024]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/community/sdq", { waitUntil: "load" });
+    await page.goto("/", { waitUntil: "load" });
     const small = await page.evaluate(() => {
       const els = [...document.querySelectorAll<HTMLElement>(
         "button, input, select, textarea, .cm__tab, [role='menuitem']")];
@@ -175,7 +145,7 @@ test("touch targets >=44 at 360/768/1024 (baseline only down)", async ({ page })
   }
 });
 
-for (const [name, path] of SURFACES.slice(0, 4)) {
+for (const [name, path] of SURFACES.slice(0, 1)) {
   test(`axe ${name} no new violations over baseline`, async ({ page }) => {
     await page.goto(path, { waitUntil: "load" });
     const results = await new AxeBuilder({ page }).analyze();

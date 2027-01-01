@@ -1,8 +1,6 @@
 // Analytics public door: surfaces and host routes only talk here.
 // record -> rollup (always, aggregate) + outbox per active provider
-// (consent-gated at enqueue AND at send). Payment facts arrive via
-// the sink; analytics never reads payment tables.
-import { registerPaymentFactSink, type PaymentFact } from "../../payment/src/public";
+// (consent-gated at enqueue AND at send).
 import { currentConsent, normalizeConsent, providerConsentGranted, type ConsentChoice } from "./consent";
 import type { Zone } from "./constants";
 import { activeProviders, adapterById } from "./providers";
@@ -16,7 +14,7 @@ import {
   pendingOutbox, recordConsent, rollupEvent, saveAttribution,
 } from "./store";
 import {
-  factToEvent, isSurface, scrubUrl, thirdPartyAllowed,
+  isSurface, scrubUrl, thirdPartyAllowed,
   type CanonicalEvent,
 } from "./taxonomy";
 
@@ -88,37 +86,6 @@ export async function recordEvent(
   return { queued: await enqueueEvent(clean, providers) };
 }
 
-/** Payment fact sink: money truth in, canonical event out. */
-export async function handlePaymentFact(fact: PaymentFact): Promise<void> {
-  const event = factToEvent(fact);
-  if (event) await recordEvent(event);
-}
-let sinkRegistered = false;
-export function registerAnalyticsFactSink(): void {
-  if (sinkRegistered) return;
-  sinkRegistered = true;
-  registerPaymentFactSink("analytics", handlePaymentFact);
-}
-
-/** Registration only when the first active membership row is made;
- *  dedup id makes sign-in repeats harmless. Caller passes created. */
-export async function recordRegistration(opts: {
-  membershipId: string; email?: string; userId?: string;
-  attribution?: Record<string, unknown> | null;
-  consent?: ConsentChoice; hostname?: string;
-}): Promise<void> {
-  await recordEvent({
-    eventId: `registration:${opts.membershipId}`,
-    kind: "registration", occurredAt: new Date().toISOString(),
-    zone: "conversion", surface: "auth", email: opts.email,
-    externalId: opts.userId, attribution: opts.attribution ?? null,
-    consent: opts.consent, url: "/community",
-  }, { hostname: opts.hostname });
-  if (opts.userId && opts.attribution) {
-    const clean = sanitizeAttribution(opts.attribution);
-    if (clean) await saveAttribution(opts.userId, clean).catch(() => {});
-  }
-}
 export async function recordLead(opts: {
   eventId: string; email?: string;
   consent?: ConsentChoice; hostname?: string;
@@ -230,7 +197,7 @@ export async function analyticsHealth() {
 }
 export { latestConsent };
 
-// --- Manage door (owner-only enforced by community dispatch) --------
+// --- Owner door (settings/report; no admin page in this repo) ---
 export async function analyticsOwnerView() {
   const { readSettings, settingsView } = await import("./settings");
   const settings = await readSettings();

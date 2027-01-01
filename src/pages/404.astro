@@ -1,12 +1,6 @@
 ---
 import Base from "../layouts/Base.astro";
 import { localizePath } from "../utils/locale";
-import { isCommunityHostname } from "../../plugins/community/src/constants";
-
-// Pola B: community hostname gets the community shell + brand
-// meta from Base, and doors back into the community — never the
-// personal nav/contact. Website host unchanged.
-const community = isCommunityHostname(Astro.url.hostname);
 
 const currentLocale = Astro.currentLocale ?? "en";
 const t = currentLocale === "id"
@@ -14,7 +8,7 @@ const t = currentLocale === "id"
 	: { title: "Page not found", lead: "This page doesn’t exist or has moved.", home: "Go home", contact: "Contact us" };
 ---
 
-<Base title={t.title} robots="noindex, nofollow" favicon={community ? "community" : "website"}>
+<Base title={t.title} robots="noindex, nofollow">
 	<section class="container empty-state">
 		<p class="display not-found__code">404</p>
 		<h1 class="display empty-state__title">{t.title}</h1>
@@ -22,17 +16,13 @@ const t = currentLocale === "id"
 			{t.lead}
 		</p>
 		<div class="actions">
-			<a href={community ? "/" : localizePath("/", currentLocale)} class="btn btn-lg">{t.home}</a>
-			{community ? (
-				<a href="/sign-in" class="btn btn-lg btn-secondary">Sign in</a>
-			) : (
-				<a
-					href={localizePath("/contact", currentLocale)}
-					class="btn btn-lg btn-secondary"
-				>
-					{t.contact}
-				</a>
-			)}
+			<a href={localizePath("/", currentLocale)} class="btn btn-lg">{t.home}</a>
+			<a
+				href={localizePath("/contact", currentLocale)}
+				class="btn btn-lg btn-secondary"
+			>
+				{t.contact}
+			</a>
 		</div>
 	</section>
 </Base>

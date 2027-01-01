@@ -1,7 +1,6 @@
 // Canonical taxonomy: one event list, provider mapping lives in
-// providers.ts. Surfaces and payment facts only ever speak these.
+// providers.ts. Surfaces only ever speak these.
 import { SURFACES, THIRD_PARTY_ZONES, type Surface, type Zone } from "./constants";
-import type { PaymentFact } from "../../payment/src/public";
 
 export type CanonicalKind =
   | "page_view" | "view_content" | "cta_click" | "search" | "lead"
@@ -42,44 +41,6 @@ export function scrubUrl(raw: string): string {
   if (path.startsWith("/pay/")) return "/pay";
   path = path.replace(/\/(invite|token|magic)[^/]*/gi, "/$1");
   return path.slice(0, 300) || "/";
-}
-
-const FACT_KIND: Partial<Record<PaymentFact["kind"], CanonicalKind>> = {
-  order_created: "order_created",
-  payment_attempt: "payment_attempt",
-  payment_proof_submitted: "payment_proof",
-  payment_succeeded: "purchase",
-  payment_failed: "payment_failed",
-  payment_proof_rejected: "payment_failed",
-  refund_succeeded: "refund",
-  dispute_opened: "dispute",
-  dispute_closed: "dispute",
-};
-
-/** Payment fact -> canonical event. Value is amount_idr, never the
- *  collected total with its unique code. */
-export function factToEvent(fact: PaymentFact): CanonicalEvent | null {
-  const kind = FACT_KIND[fact.kind];
-  if (!kind) return null;
-  return {
-    eventId: fact.factId,
-    kind,
-    occurredAt: fact.occurredAt,
-    zone: "conversion",
-    surface: "checkout",
-    valueAmount: kind === "refund"
-      ? fact.detail?.refundAmount ?? fact.valueAmount
-      : fact.valueAmount,
-    currency: fact.currency,
-    orderId: fact.orderId,
-    productRef: fact.productRef,
-    reason: fact.detail?.reason ?? fact.detail?.disputeStatus,
-    email: fact.buyer.email || undefined,
-    externalId: fact.buyer.userId ?? undefined,
-    attribution: fact.attribution as Record<string, unknown> | null,
-    consent: fact.attribution?.consent,
-    url: "/pay",
-  };
 }
 
 /** Provider event names per canonical kind; null = platform has no

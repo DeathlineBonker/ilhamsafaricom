@@ -96,7 +96,6 @@ describe("one transport door guard", () => {
 
   it("src senders do not import the mailer directly", () => {
     for (const rel of [
-      "src/lib/member-auth.ts",
       "src/pages/api/contact.ts",
       "src/pages/api/mailketing-settings.ts",
     ]) {
@@ -120,12 +119,8 @@ describe("one transport door guard", () => {
 describe("runtime import safety (PR #246 404 regression)", () => {
   it("no runtime file imports the descriptor index", async () => {
     const files = [
-      "../../community/src/plugin.ts",
-      "../../payment/src/plugin.ts",
-      "../../../src/lib/member-auth.ts",
       "../../../src/pages/api/contact.ts",
       "../../../src/pages/api/mailketing-settings.ts",
-      "../../../src/pages/api/community/manage/[route].ts",
     ];
     for (const f of files) {
       const src = readFileSync(new URL(f, import.meta.url), "utf8");

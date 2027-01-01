@@ -1,7 +1,9 @@
 # AGENTS.md — rules for changing this repo
 
-This is an EmDash site (CMS on Astro, Cloudflare Workers/D1/R2) plus
-the Self Dev Quest community. Read [`README.md`](README.md) for what
+This is Ilham Safari's personal website: an EmDash site (CMS on
+Astro, Cloudflare Workers/D1/R2). The Self Dev Quest community
+product lives in the separate `nulis-in` repo (Fase 4 split);
+this repo only doors to it. Read [`README.md`](README.md) for what
 the system is and how it copies/deploys, and
 [`docs/environment-manifest.md`](docs/environment-manifest.md) for
 environments, secrets, bindings, and the external checklist. This
@@ -35,24 +37,17 @@ file is only the working rules; it does not repeat those documents.
 
 ## System rules (do not re-invent)
 
-- Auth is two fully separate doors: community members sign in with
-  Better Auth (signing in makes someone a member; first sign-in on
-  a fresh copy claims ownership); EmDash auth is CMS admin only and
-  never signs anyone into the community, and vice versa. Staff
-  rights live in the membership role, granted by the owner in
-  Manage — never from email alone. No bridge between the doors.
+- Auth is EmDash CMS admin only. There is no member sign-in on
+  this website; community members sign in at sdq.nulis.in.
 - EmDash-first, no monkey patch: use EmDash's official surfaces
   only; custom behavior lives in our middleware/plugins with
   upgrade guard tests, so an EmDash patch update cannot break us.
 - The codebase is the source of truth: schema/config declared in
-  the repo, deploys via GitHub Actions only, staging and production
-  the same system (parity test enforces it). Manual Cloudflare
-  config is a portability bug; the only external steps are the
-  manifest §5 checklist.
-- Identity for a copy lives in `site.config.ts` only (runtime site
-  settings / Manage community name override it). The community
-  slug `sdq` is a system identity — changing it is a migration,
-  not a rename.
+  the repo, deploys via the Deploy Personal GitHub Actions
+  workflow only. Manual Cloudflare config is a portability bug.
+- Identity lives in `site.config.ts` only (runtime EmDash site
+  settings override it). The community block there is only a
+  door (name/description/hostnames), never a local system.
 - Design tokens: `src/styles/theme.css` (brand overrides) over
   `src/styles/tokens.css` (defaults) is the one token source.
 

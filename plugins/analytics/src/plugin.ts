@@ -4,10 +4,9 @@ import {
 } from "../../../src/lib/email-outbox";
 import { PLUGIN_ID, PLUGIN_VERSION, PROVIDER_HOSTS } from "./constants";
 
-// Back-office only: no EmDash admin page (Manage Settings > Analytics
-// is the one settings path, owner-only). Cron drains the distribution
-// outbox and sweeps retention. The payment fact sink registers on
-// boot so payment's drain always has its consumer.
+// Back-office only: no EmDash admin page. Cron drains the
+// distribution outbox and sweeps retention. Settings are filled
+// through the owner door in public.ts (empty IDs = fully off).
 export const ANALYTICS_CRON_NAME = "analytics-dispatch";
 const CRON_SCHEDULE = "* * * * *";
 export const ensureAnalyticsCronRegistered = createCronSelfHeal({
@@ -22,8 +21,6 @@ const stepLoud = (name: string, run: () => Promise<unknown>) =>
 
 export function createPlugin() {
   void ensureAnalyticsCronRegistered();
-  void import("./public").then((m) => m.registerAnalyticsFactSink())
-    .catch((e) => console.error("[analytics] fact sink registration failed:", e));
   return definePlugin({
     id: PLUGIN_ID,
     version: PLUGIN_VERSION,
@@ -41,7 +38,6 @@ export function createPlugin() {
         handler: async (event: any) => {
           if (event?.name !== ANALYTICS_CRON_NAME) return;
           const pub = await import("./public");
-          pub.registerAnalyticsFactSink();
           await stepLoud("dispatch", () => pub.dispatchOutbox());
           if (new Date().getUTCMinutes() === 0) {
             const store = await import("./store");

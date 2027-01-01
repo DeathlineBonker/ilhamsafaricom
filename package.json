@@ -11,8 +11,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "setup:copy": "node scripts/setup-copy.mjs",
-    "deploy": "echo 'Deploys run through GitHub Actions only (Deploy Staging / Deploy Production workflows). See docs/environment-manifest.md.' && exit 1",
+    "deploy": "echo 'Deploys run through GitHub Actions only (Deploy Personal workflow). See docs/environment-manifest.md.' && exit 1",
     "typecheck": "astro check",
     "test": "bun test plugins/",
     "smoke": "playwright test"

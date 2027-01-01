@@ -1,10 +1,10 @@
-// THE one identity config for a copy of this system (portable phase B).
-// A client copy changes identity HERE only. Runtime data still wins
-// where it exists: EmDash site settings (title/tagline/logo) and the
-// community name/description edited in Manage override these values;
-// this file is the default/seed those surfaces fall back to.
-// The community slug is a system identity (URLs, cookies, tokens,
-// database ids): changing it is a migration, not a rename.
+// THE one identity config for the personal website (Fase 4 repo
+// split: the community product lives in the nulis-in repo; this
+// repo is ilhamsafari.com only). Runtime data still wins where it
+// exists: EmDash site settings (title/tagline/logo) override
+// these defaults. The community block below is only a door: name,
+// description and hostnames for links from this website to the
+// community on its own hostname. No community system lives here.
 export interface SiteSocialLink {
   platform: string;
   label: string;
@@ -12,9 +12,6 @@ export interface SiteSocialLink {
   icon: string;
 }
 
-// Fase 2C-2: deployment pribadi staging (EmDash saja) vs
-// deployment komunitas. Satu pintu identitas per deployment;
-// brand rumah sebelah tidak bocor ke deployment pribadi.
 export const personalDeployment = {
   stagingHostname: "dev.ilhamsafari.com",
   productionHostname: "ilhamsafari.com",
@@ -29,34 +26,20 @@ export const siteConfig = {
     id: "Website dan sistem untuk kolaborasi manusia dan AI",
   },
   contactEmail: "hello@ilhamsafari.com",
-  // Sender identity (Henry 2026-12-27): NO noreply — every email
-  // must be replyable. Transactional mail and the Google consent
-  // support email share team@ on the community production
-  // hostname (same address staging + production); recap and
-  // broadcast use news@ so their reputation never drags magic links. Mailketing
-  // has no reply-to, so replies land on the From address itself:
-  // both must route to a monitored inbox. A from name/email saved
-  // in Mailketing plugin settings overrides these defaults at send
-  // time — keep the saved values aligned too.
-  mailFromName: "Self Dev Quest",
+  // Sender identity: NO noreply — every email must be replyable.
+  // The From address stays on the Mailketing-verified
+  // sdq.nulis.in domain until ilhamsafari.com is verified as a
+  // sending domain there; replies route to a monitored inbox. A
+  // from name/email saved in Mailketing plugin settings overrides
+  // these defaults at send time.
+  mailFromName: "Ilham Safari",
   mailFromEmail: "team@sdq.nulis.in",
   community: {
-    id: "sdq",
-    slug: "sdq",
     name: "Self Dev Quest",
     description:
-      "Self Dev Quest adalah komunitas untuk belajar membangun sistem digital menggunakan AI, sistem yang bekerja untukmu, bukan sekadar tools yang kamu coba lalu tinggalkan. Website, automation, internal tools, MVP, AI workspace, atau bentuk lain yang pekerjaanmu butuhkan. Kamu yang menentukan project-nya, kami bantu kamu menyelesaikannya.",
-    // Pola baku client (Henry 2026-12-27): production
-    // <nama>.nulis.in, staging <nama>-dev.nulis.in, dua deployment
-    // sendiri per client. Fase 1 membuktikan staging; production
-    // hostname menyusul fase berikutnya.
+      "A community for people building a normal, capable life: clear mind, honest work, steady growth.",
     stagingHostname: "sdq-dev.nulis.in",
     productionHostname: "sdq.nulis.in",
-    // Brand hostname (Fase 1B): community surfaces title/og/manifest
-    // carry the community brand, never the website brand.
-    titleSuffix: "Self Dev Quest",
-    supportEmail: "team@sdq.nulis.in",
-    broadcastEmail: "news@sdq.nulis.in",
   },
   socialLinks: [
     {
@@ -108,24 +91,17 @@ export const siteConfig = {
       icon: "ph:telegram-logo",
     },
   ] as SiteSocialLink[],
-  // MCP platform origin for the SSO bridge; empty string disables
-  // SSO cleanly (the /sso route answers 404).
-  // Web app manifest per surface, served by the worker (static
-  // public files run before the worker and cannot vary by host).
   manifest: {
     backgroundColor: "#FBF9F5",
     themeColor: "#3F5244",
     websiteIcon: "/brand/is-icon-2026-12-27-512.png",
     websiteFavicon: "/brand/is-icon-2026-12-27-favicon-32.png",
-    communityIcon: "/brand/sdq-icon-2026-12-28-512.png",
-    communityFavicon: "/brand/sdq-icon-2026-12-28-favicon-32.png",
   },
-  mcpUrl: "https://mcp.ilhamsafari.com",
 };
 
-// Pola community card/section homepage website (Henry 2026-12-28):
-// website staging -> komunitas staging, website production ->
-// komunitas production. Satu pintu; null = bukan hostname website.
+// Community door from the website (Henry 2026-12-28): website
+// staging -> community staging, website production -> community
+// production. One door; null = not a website hostname.
 export function communityUrlForWebsiteHostname(hostname: string): string | null {
   if (hostname === personalDeployment.stagingHostname)
     return `https://${siteConfig.community.stagingHostname}/`;
@@ -133,4 +109,36 @@ export function communityUrlForWebsiteHostname(hostname: string): string | null 
     || hostname === `www.${personalDeployment.productionHostname}`)
     return `https://${siteConfig.community.productionHostname}/`;
   return null;
+}
+
+/** Legacy door: the old website address of the community
+ *  (/community/sdq...) 301s to the production community
+ *  hostname, short path + query (referral ref) intact. Website
+ *  staging host is never claimed. */
+export function legacyCommunityRedirect(url: URL): string | null {
+  const host = url.hostname.toLowerCase();
+  if (host !== siteConfig.domain && host !== `www.${siteConfig.domain}`)
+    return null;
+  if (url.pathname !== "/community/sdq"
+    && !url.pathname.startsWith("/community/sdq/")) return null;
+  const short = url.pathname.slice("/community/sdq".length) || "/";
+  return `https://${siteConfig.community.productionHostname}${short}${url.search}`;
+}
+
+/** Web app manifest, served by the worker (static public files
+ *  run before the worker). */
+export function manifestForHostname(): string {
+  return JSON.stringify({
+    name: siteConfig.siteName,
+    short_name: siteConfig.siteName,
+    start_url: "/",
+    display: "standalone",
+    background_color: siteConfig.manifest.backgroundColor,
+    theme_color: siteConfig.manifest.themeColor,
+    icons: [{
+      src: siteConfig.manifest.websiteIcon,
+      sizes: "512x512",
+      type: "image/png",
+    }],
+  });
 }

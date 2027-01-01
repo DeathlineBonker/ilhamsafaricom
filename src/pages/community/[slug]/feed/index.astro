@@ -1,6 +1,0 @@
----
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../../../../plugins/community/src/constants";
-import { communityNotFound } from "../../../../../plugins/community/src/notfound";
-if (Astro.params.slug !== COMMUNITY_SLUG) return communityNotFound();
-return Astro.redirect(COMMUNITY_PATH);
----

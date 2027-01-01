@@ -1,5 +1,5 @@
 import type { PageContentBlock } from "../../emdash-env";
-import { OG_WEBSITE_IMAGE } from "../../plugins/community/src/seo";
+import { OG_WEBSITE_IMAGE } from "../lib/seo";
 
 type HeroBlock = Extract<PageContentBlock, { _type: "marketing_hero" }>;
 type HeroImage = NonNullable<HeroBlock["image"]>;

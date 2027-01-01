@@ -1,8 +1,5 @@
 ---
-import { communityUrlForWebsiteHostname, personalDeployment, siteConfig } from "../../site.config";
-import { COMMUNITY_PATH } from "../../plugins/community/src/constants";
-import { communityProof, getCommunityBySlug } from "../../plugins/community/src/store";
-import { COMMUNITY_SLUG } from "../../plugins/community/src/constants";
+import { communityUrlForWebsiteHostname, siteConfig } from "../../site.config";
 import { localizePath } from "../utils/locale";
 import Marquee from "./home21/Marquee";
 import NumberTicker from "./home21/NumberTicker";
@@ -11,13 +8,11 @@ import NumberTicker from "./home21/NumberTicker";
 // courses, next event) supporting the ask below it. All numbers/titles are live from D1 -- nothing static to go
 // stale or fake. Fail-open: homepage never breaks on community data.
 const id = Astro.currentLocale === "id";
-// Fase 2C-2: deployment pribadi tidak membaca data komunitas.
-// Funnel tetap mengantar ke komunitas di hostname-nya sendiri.
-const isPersonalHost = Astro.url.hostname === personalDeployment.stagingHostname;
-const communityName = isPersonalHost
-  ? siteConfig.community.name
-  : (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
-const communityHref = communityUrlForWebsiteHostname(Astro.url.hostname) ?? COMMUNITY_PATH;
+// Funnel mengantar ke komunitas di hostname-nya sendiri; data
+// komunitas tidak dibaca dari website pribadi (Fase 4).
+const communityName = siteConfig.community.name;
+const communityHref = communityUrlForWebsiteHostname(Astro.url.hostname)
+  ?? `https://${siteConfig.community.productionHostname}/`;
 const t = id ? {
   eyebrow: `Komunitas ${communityName}`,
   headline: "Hemat berjam-jam tiap minggu dengan sistem yang bisa kamu jalankan.",
@@ -34,7 +29,6 @@ const t = id ? {
   inside: "Classroom",
 };
 let proof = { members: 0, courses: 0, events: 0, avatars: [] as { display_name: string; avatar_url: string }[], courseTitles: [] as string[], nextEvent: null as { title: string; starts_at: string } | null };
-try { if (!isPersonalHost) proof = await communityProof(); } catch {}
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 const nextEventAt = proof.nextEvent ? new Date(proof.nextEvent.starts_at) : null;
 const eventDate = nextEventAt && !Number.isNaN(nextEventAt.getTime())

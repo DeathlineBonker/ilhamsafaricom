@@ -4,7 +4,7 @@ import {
   sendSiteEmail,
   SiteEmailNotConfiguredError,
 } from "../../../plugins/mailketing/src/door";
-import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../../plugins/community/src/ratelimit";
+import { checkRateLimits, clientIp, getEnv, tooManyRequests } from "../../lib/ratelimit";
 import { validateContactInput } from "../../utils/contact-form";
 import { apiFail, apiOk, csrfGuard } from "../../lib/api";
 import { renderEmailTemplate } from "../../lib/email-outbox";
@@ -37,7 +37,7 @@ function contactSubject(name: string, locale: string): string {
     .trim()
     .slice(0, 80)
     .trim();
-  return `${siteConfig.community.name} — contact form (${locale.toUpperCase()}): ${cleanName}`;
+  return `${siteConfig.siteName} — contact form (${locale.toUpperCase()}): ${cleanName}`;
 }
 
 export const POST: APIRoute = async ({ request, locals }) => {
@@ -50,11 +50,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const parsed = validateContactInput(body);
   if (!parsed.ok) return fail(parsed.error, 400);
   const { name, email, message, locale } = parsed.value;
-  // Environment origin door (Batch K): staging contact mail must
-  // link staging, never the production domain from site.config.
-  const origin = await import("../../../plugins/community/src/email")
-    .then((m) => m.resolveOrigin(new URL(request.url).origin))
-    .catch(() => `https://${siteConfig.domain}`);
+  // Contact mail links the origin it was sent from (dev mail
+  // links dev, apex mail links apex).
+  const origin = new URL(request.url).origin;
   const sentAt = fullDateTime(new Date().toISOString());
   const reason = `Sent from the contact form on ${siteConfig.domain}.`;
   const detailRows: { label: string; value: string; href?: string }[] = [
@@ -83,7 +81,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         to: CONTACT_INBOX,
         subject: contactSubject(name, locale),
         html: renderTemplate({
-          brand: siteConfig.community.name,
+          brand: siteConfig.siteName,
           heading: `New contact message from ${name}`,
           preheader: message.slice(0, 120),
           footerReason: reason,

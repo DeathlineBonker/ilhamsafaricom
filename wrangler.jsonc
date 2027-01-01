@@ -1,22 +1,19 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	// Top level is the SHARED runtime shape only. Everything
-	// environment-specific (worker name, routes, vars, D1/R2/KV
-	// bindings, ratelimit namespaces) is owned by exactly one place:
-	// the env.staging / env.production blocks below, rewritten per
-	// copy by scripts/setup-copy.mjs. This name is a local-dev
-	// default; deploys always pass --env. Local dev against an
-	// environment's bindings: CLOUDFLARE_ENV=staging npm run dev.
-	"name": "ilhamsafaricom-staging",
+	// Personal website only (Fase 4 repo split). Top level is the
+	// SHARED runtime shape; environment-specific values (worker
+	// name, routes, vars, D1/R2/KV bindings, ratelimit namespaces)
+	// live in the env blocks below. Deploys always pass --env.
+	// Local dev: CLOUDFLARE_ENV=personal-staging npm run dev.
+	"name": "ilhamsafari-personal-staging",
 	"main": "./src/worker.ts",
 	"compatibility_date": "2026-02-24",
 	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-	// Secret names (values live in GitHub Environment secrets, synced by
-	// the deploy workflows): BETTER_AUTH_SECRET, TURNSTILE_SITE_KEY,
-	// TURNSTILE_SECRET_KEY, EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (one
-	// Google client per environment; register both callbacks:
-	// <BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback and
-	// <BETTER_AUTH_URL>/api/auth/callback/google).
+	// Secret names (values live in the GitHub Environment
+	// personal-staging, synced by the deploy workflow):
+	// TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY,
+	// EMDASH_OAUTH_GOOGLE_CLIENT_ID/SECRET (callback:
+	// <BETTER_AUTH_URL>/_emdash/api/auth/oauth/google/callback).
 	// Workers Cache in front of the Worker (Astro route cache provider
 	// also writes this into generated config; explicit here because
 	// deploys use this file + custom src/worker.ts entrypoint).
@@ -29,7 +26,7 @@
 	},
 	// Co-editing rooms, one Durable Object per entry being edited.
 	// Env blocks do not inherit durable_objects/exports/triggers, so
-	// each environment repeats them explicitly (Stage 0 lesson).
+	// each environment repeats them explicitly.
 	"durable_objects": {
 		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
 	},
@@ -43,73 +40,6 @@
 		"crons": ["* * * * *"],
 	},
 	"env": {
-		"staging": {
-			"name": "ilhamsafaricom-staging",
-			// Community hostname first (canonical staging origin,
-			// BETTER_AUTH_URL); website staging stays alive during
-			// the transition. Rollback = drop the first route.
-			"routes": [
-				{ "pattern": "sdq-dev.nulis.in", "custom_domain": true },
-			],
-			"workers_dev": false,
-			// env blocks do not inherit durable_objects/exports/triggers:
-			// without these the staging deploy drops the rooms DO and
-			// the every-minute cron trigger (Stage 0).
-			"durable_objects": {
-				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
-			},
-			"exports": {
-				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
-			},
-			"triggers": { "crons": ["* * * * *"] },
-			// Member auth ON: see top-level vars note + environment manifest.
-			"vars": {
-				"MEMBER_AUTH_ENABLED": "1",
-				"BETTER_AUTH_URL": "https://sdq-dev.nulis.in",
-			},
-			"cache": { "enabled": true },
-			"observability": {
-				"enabled": true,
-				"logs": { "enabled": true, "invocation_logs": true },
-			},
-			"ratelimits": [
-				{ "name": "RL_WRITE", "namespace_id": "731001", "simple": { "limit": 30, "period": 60 } },
-				{ "name": "RL_LIKE", "namespace_id": "731002", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_UPLOAD", "namespace_id": "731003", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_SEARCH", "namespace_id": "731004", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_JOIN", "namespace_id": "731005", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_CHECK_ORDER", "namespace_id": "731006", "simple": { "limit": 6, "period": 60 } },
-				{ "name": "RL_CREATE_ORDER", "namespace_id": "731007", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_WEBHOOK", "namespace_id": "731008", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_ANALYTICS", "namespace_id": "731009", "simple": { "limit": 120, "period": 60 } },
-			],
-			"d1_databases": [
-				{
-					"binding": "DB",
-					"database_name": "ilhamsafaricom-staging",
-					"database_id": "1e5a741b-0056-4590-b445-ca56f584d494",
-				},
-			],
-			"r2_buckets": [
-				{
-					"binding": "MEDIA",
-					"bucket_name": "ilhamsafaricom-staging-media",
-				},
-			],
-			// SSO tickets for the optional external MCP worker
-			// (src/pages/sso/[app].ts). Staging tickets go to a staging-only
-			// namespace, never the production one an MCP worker reads.
-			// SESSION is the legacy Astro session KV, pinned explicitly so
-			// a deploy can never silently rebind it; sessions now live in
-			// D1 (src/lib/d1-session-driver.ts), this stays for rollback.
-			"kv_namespaces": [
-				{ "binding": "SESSION", "id": "4c0571a58bb34bf594be6b3dd35f6de1" },
-				{ "binding": "MCP_SSO_KV", "id": "44115d67476b40f7a2f13af6a48f2a04" },
-				{ "binding": "SEARCH_CACHE_KV", "id": "93d23ec2b7564cea9ce7bf2201cba46c" },
-				// Community MCP OAuth grants (Workers OAuth Provider).
-				{ "binding": "OAUTH_KV", "id": "b4ac3034477b4421a5aa2e61c9c3dfb6" },
-			],
-		},
 		"personal-staging": {
 			// Henry 2026-12-28: korbankan pemisahan staging-
 			// production website pribadi. Deployment ini melayani
@@ -161,70 +91,6 @@
 			"kv_namespaces": [
 				{ "binding": "SESSION", "id": "48baf87905b3420d95211b672426c241" },
 				{ "binding": "SEARCH_CACHE_KV", "id": "aefa5b1253974d74bc9a4c0636873d25" },
-			],
-		},
-		"production": {
-			"name": "ilhamsafaricom-production",
-			// Fase 2C-3: SDQ production only. Website apex + www
-			// live on personal-production below; data SDQ tetap di
-			// Worker/D1 ini, tidak disentuh cutover pribadi.
-			"routes": [
-				{ "pattern": "sdq.nulis.in", "custom_domain": true },
-			],
-			"workers_dev": false,
-			// env blocks do not inherit durable_objects/exports/triggers
-			// (same Stage 0 lesson as staging): without these the
-			// production deploy drops the rooms DO and the
-			// every-minute cron (email outbox + payment cashier).
-			"durable_objects": {
-				"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
-			},
-			"exports": {
-				"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
-			},
-			"triggers": { "crons": ["* * * * *"] },
-			// Member auth ON, same as staging (environment manifest).
-			"vars": {
-				"MEMBER_AUTH_ENABLED": "1",
-				"BETTER_AUTH_URL": "https://sdq.nulis.in",
-			},
-			"cache": { "enabled": true },
-			"observability": {
-				"enabled": true,
-				"logs": { "enabled": true, "invocation_logs": true },
-			},
-			"ratelimits": [
-				{ "name": "RL_WRITE", "namespace_id": "731101", "simple": { "limit": 30, "period": 60 } },
-				{ "name": "RL_LIKE", "namespace_id": "731102", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_UPLOAD", "namespace_id": "731103", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_SEARCH", "namespace_id": "731104", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_JOIN", "namespace_id": "731105", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_CHECK_ORDER", "namespace_id": "731106", "simple": { "limit": 6, "period": 60 } },
-				{ "name": "RL_CREATE_ORDER", "namespace_id": "731107", "simple": { "limit": 10, "period": 60 } },
-				{ "name": "RL_WEBHOOK", "namespace_id": "731108", "simple": { "limit": 60, "period": 60 } },
-				{ "name": "RL_ANALYTICS", "namespace_id": "731109", "simple": { "limit": 120, "period": 60 } },
-			],
-			"d1_databases": [
-				{
-					"binding": "DB",
-					"database_name": "ilhamsafaricom-production",
-					"database_id": "b9fe6e3f-cb2e-4f26-b555-af75fd76d875",
-				},
-			],
-			"r2_buckets": [
-				{
-					"binding": "MEDIA",
-					"bucket_name": "ilhamsafaricom-production-media",
-				},
-			],
-			// MCP_SSO_KV is the namespace the optional external MCP worker
-			// reads for SSO tickets. Separate from this site's SESSION.
-			"kv_namespaces": [
-				{ "binding": "SESSION", "id": "663869ef2d97485197c8dfa473371b7c" },
-				{ "binding": "MCP_SSO_KV", "id": "76a0e969da1e4d80aff9873f0ecbe2bf" },
-				{ "binding": "SEARCH_CACHE_KV", "id": "dcb9dd7ec8f147c186fa522f4ffd8cdf" },
-				// Community MCP OAuth grants (Workers OAuth Provider).
-				{ "binding": "OAUTH_KV", "id": "554647593b644ff880c26dae30d10189" },
 			],
 		},
 		"personal-production": {
