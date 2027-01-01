@@ -116,11 +116,23 @@ jobs:
           echo "/_emdash/admin/login (follow): $code"; [ "$code" = "200" ]
           loc=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://ilhamsafari.com/community/sdq/join?ref=VERIFY")
           echo "legacy redirect: $loc"; [ "$loc" = "301 https://sdq.nulis.in/join?ref=VERIFY" ]
-          html=$(curl -s "https://ilhamsafari.com/")
-          grep -q "<title>ILHAMSAFARI</title>" <<<"$html" || { echo "title pribadi salah"; exit 1; }
-          curl -s "https://ilhamsafari.com/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
-          grep -q 'href="https://sdq.nulis.in/"' <<<"$html" || { echo "kartu community tidak ke sdq"; exit 1; }
-          if grep -q 'href="/community/' <<<"$html"; then
-            echo "link komunitas lokal mati di homepage pribadi"; exit 1
+          # Retry: edge cache may serve the previous deploy's
+          # homepage variant for a short window after deploy.
+          ok=0
+          for attempt in $(seq 1 12); do
+            html=$(curl -s "https://ilhamsafari.com/")
+            if grep -q "<title>ILHAMSAFARI</title>" <<<"$html" \
+              && grep -q 'href="https://sdq.nulis.in/"' <<<"$html" \
+              && ! grep -q 'href="/community/' <<<"$html"; then
+              ok=1; break
+            fi
+            sleep 10
+          done
+          if [ "$ok" != "1" ]; then
+            echo "homepage pribadi salah; door hrefs:"
+            grep -o 'href="https://sdq[^"]*"' <<<"$html" | sort | uniq -c || true
+            grep -o "<title>[^<]*</title>" <<<"$html" || true
+            exit 1
           fi
+          curl -s "https://ilhamsafari.com/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
           echo "personal surfaces ok, brand pribadi, community ke sdq"
