@@ -117,10 +117,10 @@ jobs:
           loc=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://ilhamsafari.com/community/sdq/join?ref=VERIFY")
           echo "legacy redirect: $loc"; [ "$loc" = "301 https://sdq.nulis.in/join?ref=VERIFY" ]
           html=$(curl -s "https://ilhamsafari.com/")
-          echo "$html" | grep -q "<title>ILHAMSAFARI</title>" || { echo "title pribadi salah"; exit 1; }
+          grep -q "<title>ILHAMSAFARI</title>" <<<"$html" || { echo "title pribadi salah"; exit 1; }
           curl -s "https://ilhamsafari.com/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
-          echo "$html" | grep -q 'href="https://sdq.nulis.in/"' || { echo "kartu community tidak ke sdq"; exit 1; }
-          if echo "$html" | grep -q 'href="/community/'; then
+          grep -q 'href="https://sdq.nulis.in/"' <<<"$html" || { echo "kartu community tidak ke sdq"; exit 1; }
+          if grep -q 'href="/community/' <<<"$html"; then
             echo "link komunitas lokal mati di homepage pribadi"; exit 1
           fi
           echo "personal surfaces ok, brand pribadi, community ke sdq"
