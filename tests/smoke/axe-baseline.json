@@ -1,16 +1,9 @@
 {
-  "_note": "Fase 3E initial baseline 2026-12-29, local preview. Counts may only go down; lower in the change that fixes them. label-content-name-mismatch: locale link (home) and community identity link aria-label vs visible text.",
+  "_note": "Personal website baseline (Fase 4). Counts may only go down; lower in the change that fixes them.",
   "axe": {
     "home-en": {
       "label-content-name-mismatch": 1
-    },
-    "community-guest": {
-      "label-content-name-mismatch": 1
-    },
-    "plans": {
-      "label-content-name-mismatch": 1
-    },
-    "sign-in": {}
+    }
   },
   "targets": {
     "360": 0,

@@ -62,20 +62,6 @@ export async function apiJson<T>(
   }
 }
 
-/** Community sign-out closes the Better Auth session only
- *  (Henry, 2026-12-19: two doors fully separate). EmDash CMS
- *  sign-out lives in the CMS admin. Throws on real failure. */
-export async function signOutMemberDoor(opts: {
-  memberSession: boolean;
-  fetchFn?: typeof fetch;
-}): Promise<void> {
-  const doFetch = opts.fetchFn ?? ((p: string, i: ApiInit) => apiFetch(p, i));
-  void opts.memberSession;
-  const res = await doFetch("/api/auth/sign-out", { method: "POST", body: "{}" });
-  if (!(res.ok || res.status === 401 || res.status === 403))
-    throw new Error("sign-out incomplete — you may still be signed in");
-}
-
 // --- Server side: the same envelope + the one CSRF guard. ---
 
 export function apiOk<T>(data: T, status = 200, headers: Record<string, string> = {}): Response {

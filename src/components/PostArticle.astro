@@ -6,8 +6,6 @@ import PostCard from "./PostCard.astro";
 import { localizePath } from "../utils/locale";
 import { formatDate } from "../lib/format";
 import { communityUrlForWebsiteHostname, siteConfig } from "../../site.config";
-import { COMMUNITY_PATH, COMMUNITY_SLUG } from "../../plugins/community/src/constants";
-import { getCommunityBySlug } from "../../plugins/community/src/store";
 import { formatReadingTime, getReadingTime } from "../utils/reading-time";
 import "../styles/prose.css";
 
@@ -17,8 +15,9 @@ interface Props {
 }
 
 const { post, otherPosts } = Astro.props;
-const communityDoorHref = communityUrlForWebsiteHostname(Astro.url.hostname) ?? COMMUNITY_PATH;
-const communityName = (await getCommunityBySlug(COMMUNITY_SLUG).catch(() => null))?.name || siteConfig.community.name;
+const communityDoorHref = communityUrlForWebsiteHostname(Astro.url.hostname)
+	?? `https://${siteConfig.community.productionHostname}/`;
+const communityName = siteConfig.community.name;
 
 // Bylines are already hydrated by getEmDashEntry.
 const bylines = post.data.bylines ?? [];

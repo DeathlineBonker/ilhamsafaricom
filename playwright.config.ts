@@ -1,11 +1,7 @@
-// Fase 3E smoke: real browser render of the mandatory surfaces
-// against a LOCAL preview (astro dev, staging bindings simulated
-// by miniflare, empty auto-seeded DB). No production, no secrets:
-// member-only surfaces are asserted as guest gates (redirect to
-// sign-in) because a member session cannot be minted in CI without
-// mail/Google; member rendering stays staging/Henry-Chrome proof.
-// SMOKE_BASE_URL overrides the target (e.g. staging) and skips the
-// local web server.
+// Smoke: real browser render of the personal surfaces against a
+// LOCAL preview (astro dev, personal-staging bindings simulated
+// by miniflare, empty auto-seeded DB). No production, no secrets.
+// SMOKE_BASE_URL overrides the target and skips the local server.
 import { defineConfig } from "@playwright/test";
 
 const external = process.env.SMOKE_BASE_URL;
@@ -28,7 +24,7 @@ export default defineConfig({
       ? { executablePath: process.env.SMOKE_CHROMIUM_PATH } : {},
   } }],
   webServer: external ? undefined : {
-    command: "CLOUDFLARE_ENV=staging npm run dev -- --port 4399",
+    command: "CLOUDFLARE_ENV=personal-staging SITE_ENV=personal-staging npm run dev -- --port 4399",
     url: "http://localhost:4399/",
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,

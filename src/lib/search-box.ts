@@ -12,8 +12,8 @@
 // stale answers, and an LRU of the last 30 queries per scope makes
 // backspace instant. Without JS the GET form underneath is
 // untouched: Enter always reaches the full results page.
-import { pushEscape } from "../../plugins/community/src/escape-stack";
-import { replaceUrl } from "../../plugins/community/src/url-state";
+import { pushEscape } from "./escape-stack";
+import { replaceUrl } from "./url-state";
 import { apiFetch, readEnvelope } from "./api";
 
 export const SEARCH_MIN_MEANINGFUL = 2;
@@ -129,7 +129,7 @@ export function initSearchBox(form: HTMLFormElement): SearchBoxHandle {
   installSearchBoxStyles();
   form.classList.add("search-box");
 
-  const scope = form.dataset.searchScope === "community" ? "community" : "site";
+  const scope = "site";
   const locale = form.dataset.searchLocale === "id" ? "id" : "en";
   const viewer = form.dataset.searchViewer ?? "anon";
   const targetSelector = form.dataset.searchResultsTarget ?? "";

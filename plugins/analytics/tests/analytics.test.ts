@@ -25,7 +25,7 @@ export function d1Shim() {
 import { configureAnalyticsCore, aggregateReport } from "../src/store";
 import { attributionFromCookies, recordEvent, dispatchOutbox, handleCollect, sanitizeAttribution, sanitizeViewerGroup } from "../src/public";
 import { consentCookieValue } from "../src/consent";
-import { factToEvent, scrubUrl } from "../src/taxonomy";
+import { scrubUrl } from "../src/taxonomy";
 import { readFileSync } from "node:fs";
 
 const db = d1Shim();
@@ -49,18 +49,6 @@ describe("analytics taxonomy + outbox", () => {
   test("scrubUrl drops query and pay id", () => {
     expect(scrubUrl("/pay/abc?t=tok")).toBe("/pay");
     expect(scrubUrl("https://x.test/plans?utm=a")).toBe("/plans");
-  });
-  test("fact value excludes unique code", () => {
-    const ev = factToEvent({
-      factId: "payment_succeeded:o1", kind: "payment_succeeded",
-      orderId: "o1", seller: "community", productRef: "vip",
-      valueAmount: 99000, collectedAmount: 99497, uniqueCode: 497,
-      currency: "IDR", method: "bank-transfer", provider: "manual",
-      occurredAt: new Date().toISOString(), attribution: null,
-      buyer: { userId: "u1", email: "b@example.com" },
-    } as any);
-    expect(ev?.kind).toBe("purchase");
-    expect(ev?.valueAmount).toBe(99000);
   });
   test("consent granted queues + dispatch sends once, dedup on re-record", async () => {
     const a = await recordEvent(purchase("payment_succeeded:o1", { marketing: true }));

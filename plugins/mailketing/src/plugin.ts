@@ -3,12 +3,12 @@ import { siteConfig } from "../../../site.config";
 import { ADMIN_PAGES, PLUGIN_ID, PLUGIN_VERSION, SETTINGS_KEYS, SETTINGS_SCHEMA } from "./constants";
 import { sendViaMailketing } from "./mailer";
 
-// The one transport door: every email in the system — community and
-// payment outbox drains (ctx.email.send), Manage sends, the admin test
-// email and authenticated site routes (locals.emdash.email) — reaches
-// Mailketing only through this exclusive email:deliver hook. The single
-// declared exception is sendSiteEmail() in ./index.ts for anonymous host
-// routes, where EmDash's middleware exposes no pipeline in locals.
+// The one transport door: every email in this system — the admin
+// test email and authenticated site routes (locals.emdash.email)
+// — reaches Mailketing only through this exclusive email:deliver
+// hook. The single declared exception is sendSiteEmail() for
+// anonymous host routes, where EmDash's middleware exposes no
+// pipeline in locals.
 export function createPlugin() {
   return definePlugin({
     id: PLUGIN_ID,

@@ -1,0 +1,126 @@
+name: Deploy Personal
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-personal
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Smoke + axe (local preview)
+        run: npm run smoke
+      - name: Upload smoke traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-results
+          path: test-results/
+          if-no-files-found: ignore
+
+  deploy-personal:
+    needs: smoke
+    # Website pribadi: satu deployment personal-staging melayani
+    # dev + apex + www (Henry 2026-12-28). Environment
+    # personal-staging; secret kosong = merah jujur sebelum deploy.
+    runs-on: ubuntu-latest
+    environment: personal-staging
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - name: Validate required secrets (personal)
+        env:
+          EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
+          EMDASH_ENCRYPTION_KEY: ${{ secrets.EMDASH_ENCRYPTION_KEY }}
+          EMDASH_PREVIEW_SECRET: ${{ secrets.EMDASH_PREVIEW_SECRET }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          missing=0
+          for k in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID EMDASH_AUTH_SECRET EMDASH_ENCRYPTION_KEY EMDASH_PREVIEW_SECRET EMDASH_OAUTH_GOOGLE_CLIENT_ID EMDASH_OAUTH_GOOGLE_CLIENT_SECRET TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY; do
+            if [ -z "${!k}" ]; then echo "missing required secret: $k"; missing=1; fi
+          done
+          exit $missing
+      - name: Test suite
+        run: bun test plugins/
+      - name: Typecheck + build (personal)
+        run: |
+          npm run typecheck
+          npm run build
+        env:
+          CLOUDFLARE_ENV: personal-staging
+          SITE_ENV: personal-staging
+      - name: Deploy Worker (personal)
+        env:
+          EMDASH_AUTH_SECRET: ${{ secrets.EMDASH_AUTH_SECRET }}
+          EMDASH_ENCRYPTION_KEY: ${{ secrets.EMDASH_ENCRYPTION_KEY }}
+          EMDASH_PREVIEW_SECRET: ${{ secrets.EMDASH_PREVIEW_SECRET }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_ID }}
+          EMDASH_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.EMDASH_OAUTH_GOOGLE_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          trap 'rm -f /tmp/secrets-personal.json' EXIT
+          node -e '
+            const keys = ["EMDASH_AUTH_SECRET","EMDASH_ENCRYPTION_KEY","EMDASH_PREVIEW_SECRET",
+              "EMDASH_OAUTH_GOOGLE_CLIENT_ID","EMDASH_OAUTH_GOOGLE_CLIENT_SECRET",
+              "TURNSTILE_SITE_KEY","TURNSTILE_SECRET_KEY"];
+            const out = {};
+            for (const k of keys) out[k] = process.env[k];
+            require("fs").writeFileSync("/tmp/secrets-personal.json", JSON.stringify(out));
+          '
+          npx wrangler deploy --env=personal-staging --secrets-file /tmp/secrets-personal.json
+      - name: Verify personal surfaces
+        run: |
+          for HOST in ilhamsafari.com dev.ilhamsafari.com; do
+            for path in / /contact /terms; do
+              code=000
+              for attempt in $(seq 1 12); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST$path" || echo 000)
+                [ "$code" = "200" ] && break
+                sleep 5
+              done
+              echo "$HOST$path: $code"; [ "$code" = "200" ]
+            done
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept-Language: id-ID' "https://ilhamsafari.com/id")
+          echo "/id (id-ID): $code"; [ "$code" = "200" ]
+          code=$(curl -s -L -o /dev/null -w '%{http_code}' "https://ilhamsafari.com/_emdash/admin/login")
+          echo "/_emdash/admin/login (follow): $code"; [ "$code" = "200" ]
+          loc=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://ilhamsafari.com/community/sdq/join?ref=VERIFY")
+          echo "legacy redirect: $loc"; [ "$loc" = "301 https://sdq.nulis.in/join?ref=VERIFY" ]
+          html=$(curl -s "https://ilhamsafari.com/")
+          echo "$html" | grep -q "<title>ILHAMSAFARI</title>" || { echo "title pribadi salah"; exit 1; }
+          curl -s "https://ilhamsafari.com/manifest.webmanifest" | grep -q '"name":"Ilham Safari"' || { echo "manifest pribadi salah"; exit 1; }
+          echo "$html" | grep -q 'href="https://sdq.nulis.in/"' || { echo "kartu community tidak ke sdq"; exit 1; }
+          if echo "$html" | grep -q 'href="/community/'; then
+            echo "link komunitas lokal mati di homepage pribadi"; exit 1
+          fi
+          echo "personal surfaces ok, brand pribadi, community ke sdq"

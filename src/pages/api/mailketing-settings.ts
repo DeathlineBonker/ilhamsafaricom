@@ -7,7 +7,7 @@ import {
 } from "../../../plugins/mailketing/src/door";
 import { validateTestEmailInput } from "../../../plugins/mailketing/src/settings";
 import { renderEmailTemplate } from "../../lib/email-outbox";
-import { absoluteBrandUrl } from "../../../plugins/community/src/brand";
+import { absoluteBrandUrl } from "../../lib/brand";
 import { escapeHtml, fullDateTime } from "../../lib/format";
 
 // The shared template may grow optional preheader/footerReason
@@ -27,10 +27,8 @@ const error = (code: string, message: string, status: number): Response =>
 export const prerender = false;
 
 // Test email MUST go through the EmDash email pipeline (requirePipeline)
-// — the same exclusive email:deliver door the community/payment outbox
-// drains use — so a success proves provider selection + credentials +
-// transport together. The old direct-mailer test could pass while the
-// outbox queue was dead (kontrak tulang cron/email §3.2).
+// — the exclusive email:deliver door — so a success proves provider
+// selection + credentials + transport together.
 export const POST: APIRoute = async ({ locals, request }) => {
   const user = locals.user;
   if (!user) {
@@ -55,15 +53,9 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
   // The test proves the REAL design: same polished template, brand
   // and sender identity members see, plus who sent it and when.
-  const brandInfo = await import("../../../plugins/community/src/email")
-    .then((m) => m.communityBrand())
-    .catch(() => ({ name: siteConfig.community.name, logo: "", accent: "" }));
-  const brand = brandInfo.name?.trim() || siteConfig.community.name;
-  // Environment origin door (Batch K): a staging test email links
-  // staging, never the production domain from site.config.
-  const siteUrl = await import("../../../plugins/community/src/email")
-    .then((m) => m.resolveOrigin(new URL(request.url).origin))
-    .catch(() => `https://${siteConfig.domain}`);
+  const brandInfo = { name: siteConfig.siteName, logo: "", accent: "" };
+  const brand = brandInfo.name;
+  const siteUrl = new URL(request.url).origin;
   // One brand door: shared absolutize; empty logo = monogram.
   const brandLogo = absoluteBrandUrl(brandInfo.logo, siteUrl) || undefined;
   const sender = user as { name?: unknown; email?: unknown };
@@ -73,8 +65,8 @@ export const POST: APIRoute = async ({ locals, request }) => {
   const sentAt = fullDateTime(new Date().toISOString());
   const reason = `You received this because ${sentBy} sent a test email from the ${brand} admin.`;
   const bodyText = "This is a test email sent from the Mailketing dashboard through the EmDash email pipeline. "
-    + "If you can read this, the same door the community and payment outboxes use is working — "
-    + "and this is the design members see.";
+    + "If you can read this, the email door is working — "
+    + "and this is the design recipients see.";
   const detailRows = [
     { label: "Sent by", value: sentBy },
     ...(sentAt ? [{ label: "Sent", value: sentAt }] : []),

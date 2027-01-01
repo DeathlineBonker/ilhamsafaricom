@@ -31,18 +31,12 @@ export interface SiteEmailMessage {
   category?: string;
 }
 
-/** Pola C sender door: recap + broadcast (announcements) send
- *  from the broadcast address so their reputation never drags
- *  transactional mail; transactional sends from the team address.
- *  Both live in site.config (one owner). No category = no
- *  opinion: the saved plugin sender / config default applies. */
+/** Sender door: an explicit fromEmail on the message wins;
+ *  otherwise the saved plugin sender / site.config default
+ *  applies. (Community category senders live in nulis-in.) */
 export function senderForCategory(
-  category?: string | null,
+  _category?: string | null,
 ): string | undefined {
-  if (category === "announcements" || category === "recap")
-    return siteConfig.community.broadcastEmail;
-  if (category === "transactional")
-    return siteConfig.community.supportEmail;
   return undefined;
 }
 
@@ -126,24 +120,14 @@ export async function sendSiteEmail(
       "Mailketing is not configured. Set the API token in the Mailketing dashboard in the admin.",
     );
   }
-  // Sender default from config (Pola C): an empty saved from-email
+  // Sender default from config: an empty saved from-email
   // never blocks sending while site.config names the sender.
   const savedFromEmail = typeof fromEmail === "string" && fromEmail.trim()
     ? fromEmail : siteConfig.mailFromEmail;
-  // One sender identity (acceptance 13): the community brand name
-  // members recognize wins when it can be read; the saved plugin
-  // from-name and the site.config default are fallbacks only. The
-  // from email stays the configured sender on the site domain.
-  // Dynamic import: community email pulls the store graph, and this
-  // door must stay importable from anonymous host routes.
-  const brandName = await import("../../community/src/email")
-    .then((m) => m.communityBrandName())
-    .catch(() => "");
   const result = await sendViaMailketing(cleanMessage, {
     apiToken,
     defaultFromEmail: cleanMessage.fromEmail ?? savedFromEmail,
-    defaultFromName: brandName.trim()
-      || (typeof fromName === "string" && fromName.trim() ? fromName : siteConfig.mailFromName),
+    defaultFromName: (typeof fromName === "string" && fromName.trim() ? fromName : siteConfig.mailFromName),
   });
   return { via: "direct", messageId: result.messageId };
 }

@@ -1,14 +1,10 @@
 ---
 import { siteConfig } from "../../site.config";
 import Base from "../layouts/Base.astro";
-import { isCommunityHostname } from "../../plugins/community/src/constants";
 interface Props { title: string; intro: string; updated: string; sections: { h: string; p: string }[]; brand?: string; }
 const { title, intro, updated, sections, brand } = Astro.props;
-// Pola B: on the community hostname Base renders the community
-// shell (never the personal nav) and the community brand meta.
-const community = isCommunityHostname(Astro.url.hostname);
 ---
-<Base title={`${title} | ${brand ?? siteConfig.siteName}`} description={intro} favicon={community ? "community" : "website"}>
+<Base title={`${title} | ${brand ?? siteConfig.siteName}`} description={intro}>
   <main class="legal">
     <h1>{title}</h1>
     <p class="legal__intro">{intro}</p>

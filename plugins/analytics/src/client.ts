@@ -19,7 +19,7 @@ import { consentCookieValue, currentConsent } from "./consent";
 // hand-wired fixed section.
 import {
   closeDialog, DIALOG_SHEET_CSS, openDialog,
-} from "../../community/src/dialog";
+} from "../../../src/lib/dialog";
 import type { PublicConfig } from "./settings";
 
 export interface ClientConsent {
